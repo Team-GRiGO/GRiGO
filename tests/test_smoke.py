@@ -1,7 +1,11 @@
+import time
+
 import pytest
 from fastapi.testclient import TestClient
+from jobs import finish
 from main import app
 from runtime import app as runtime
+from packages.local import db, put
 from packages.sitespec import A, B, Landing
 from workers.ai.provider import generate
 
@@ -17,6 +21,7 @@ hb = {"Authorization": "Bearer dev-b", "Idempotency-Key": "request"}
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.delenv("GRIGO_TIMEOUT", raising=False)
     public.cookies.clear()
 
 
@@ -46,6 +51,50 @@ def test_bad_generation():
         control.get(a + "generations/" + job["jobId"], headers=ha).json()["status"]
         == "failed"
     )
+
+
+def generation(key, prompt="new page"):
+    headers = {**ha, "Idempotency-Key": key}
+    job = control.post(
+        a + "generations", headers=headers, json={"prompt": prompt}
+    ).json()
+    return control.get(a + "generations/" + job["jobId"], headers=ha).json()
+
+
+def test_error_codes(monkeypatch):
+    assert generation("model", "mock:fail")["errorCode"] == "GENERATION_FAILED"
+    monkeypatch.setattr("workers.ai.provider.generate", lambda prompt: {"blocks": []})
+    assert generation("output")["errorCode"] == "INVALID_OUTPUT"
+
+
+def test_interrupted_job_times_out():
+    path = a + "generations/interrupted"
+    job = dict(jobId="interrupted", status="running")
+    with db() as c:
+        put(c, "founder-a", "job", "interrupted", dict(job, startedAt=time.time()))
+    assert control.get(path, headers=ha).json() == job
+    with db() as c:
+        put(c, "founder-a", "job", "interrupted", dict(job, startedAt=time.time() - 61))
+    failed = dict(jobId="interrupted", status="failed", errorCode="GENERATION_TIMEOUT")
+    assert control.get(path, headers=ha).json() == failed
+    finish("founder-a", "interrupted", A["prompt"])
+    assert control.get(path, headers=ha).json() == failed
+
+
+def test_late_result_is_discarded(monkeypatch):
+    calls = []
+
+    def slow(prompt):
+        calls.append(prompt)
+        monkeypatch.setenv("GRIGO_TIMEOUT", "0")
+        return A["spec"]
+
+    monkeypatch.setattr("workers.ai.provider.generate", slow)
+    for _ in range(2):
+        assert generation("late")["errorCode"] == "GENERATION_TIMEOUT"
+    monkeypatch.setenv("GRIGO_TIMEOUT", "60")
+    assert generation("late")["errorCode"] == "GENERATION_TIMEOUT"
+    assert len(calls) == 1
 
 
 def test_proposal():
