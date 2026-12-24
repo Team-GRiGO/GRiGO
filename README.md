@@ -38,7 +38,7 @@ npm.cmd run dev
 | GET report → GET reports/report-b-01/proposal | B의 고정 집계와 사전 제작한 시안. 수치에서 이탈 원인을 단정하지 않는다 |
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. B는 선택 후 적용할 때만 게시. 202 pending 후 조회하면 live |
 | GET /sites/{siteId} | 8001 공개 API에서 B의 v1 또는 v2 확인. A는 첫 게시 전 404 |
-| GET /auth/{provider}/start | 8001에서 kakao 또는 naver 선택. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |
+| GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |
 
 BE2 단독 실행 후 다른 PowerShell에서 아래 예제로 B를 전환할 수 있다.
 

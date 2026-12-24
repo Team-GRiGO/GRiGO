@@ -28,9 +28,12 @@ def owner(siteId: str, auth=Depends(tokens)):
 
 def app_for(name):
     app = FastAPI(title=f"GRiGO {name} · LOCAL MOCK", version="0.3.0")
+    origins = ["http://127.0.0.1:3000", "http://127.0.0.1:3001"]
+    if name == "runtime" and os.getenv("GRIGO_AUTH_MODE") == "oauth":
+        origins = [os.getenv("GRIGO_PUBLIC_ORIGIN", "").rstrip("/")]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://127.0.0.1:3000", "http://127.0.0.1:3001"],
+        allow_origins=origins,
         allow_credentials=True,
         allow_methods=["GET", "POST"],
         allow_headers=["Authorization", "Idempotency-Key", "Content-Type"],

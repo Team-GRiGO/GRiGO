@@ -75,8 +75,9 @@ def test_proposal():
     assert public.get("/sites/founder-b").json()["spec"] == B["candidate"]
 
 
-@pytest.mark.parametrize("provider", ["kakao", "naver"])
-def test_auth(provider):
+@pytest.mark.parametrize("provider", ["kakao", "google", "naver"])
+def test_auth(provider, monkeypatch):
+    monkeypatch.setenv("GRIGO_ENABLE_NAVER", "1" if provider == "naver" else "0")
     path = "/auth/" + provider + "/start"
     redirect = public.get(path, follow_redirects=False).headers["location"]
     assert public.get(redirect, follow_redirects=False).status_code == 307
