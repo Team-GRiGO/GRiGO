@@ -16,8 +16,6 @@
 
 # 팀 KB 작업본 · 위 전달본으로만 공유
 /docs/grigo/
-/AGENTS.md
-/CLAUDE.md
 /.agents/
 /.cursor/
 /.github/copilot-instructions.md
@@ -50,6 +48,8 @@ node_modules/
 Thumbs.db
 
 # Development workspace
+!/AGENTS.md
+!/CLAUDE.md
 !/README.md
 !/apps/
 !/packages/
