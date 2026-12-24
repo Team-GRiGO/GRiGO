@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GRIGO 디자인시스템</title>
+<meta name="claude:search" content="GRIGO 제품 화면을 구현하는 프론트엔드 개발자용 디자인시스템 문서. 로고, 색상, 글자, 아이콘, 레이아웃, 버튼과 입력창 등 컴포넌트의 규칙과 복사할 수 있는 HTML, CSS가 있다. 흰 바탕에 검정과 라임을 쓰고 왼쪽에 목차가 있다.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<!-- GRIGO 토큰과 컴포넌트. 이 블록이 FE에 전달하는 CSS입니다. -->
+<style id="grigo-css">
+/* @tokens */
+:root{
+  /* 글자 */
+  --g-ink:#111216; --g-ink-hover:#2b2d33; --g-text-sub:#444; --g-mute:#6b6f7b; --g-weak:#8a8e98;
+  /* 라임: 면에만 사용. 위에 올리는 글자는 항상 --g-ink */
+  --g-lime:#CAF301; --g-lime-hover:#b9df00; --g-lime-tint:#eefbb0;
+  /* 배경 */
+  --g-bg:#fff; --g-fill:#f1f2f6; --g-fill-bubble:#f0f2f4; --g-fill-mark:#eef0f3; --g-fill-panel:#f5f8f9; --g-fill-disabled:#e6e8ec;
+  /* 선 */
+  --g-line:rgba(17,18,22,.08); --g-line-strong:rgba(17,18,22,.2); --g-line-step:#d3d6dc; --g-line-mark:#dfe3e8;
+  /* 상태 */
+  --g-focus:#1a8fd0; --g-draw:#1fa8f5; --g-progress:#1fcf9f; --g-error:#d03b3b; --g-error-text:#b52d2d; --g-icon-disabled:#a2a6af; --g-link:#1a4fb4; --g-link-sub:#4b4f59;
+  /* 차트 */
+  --g-chart:#1a8fd0; --g-chart-before:#a9b0ba;
+  /* 글꼴 */
+  --g-font:'Pretendard Variable',Pretendard,-apple-system,'Apple SD Gothic Neo',sans-serif;
+  --g-display:clamp(28px,max(6vw,min(38px,8.6vw)),68px);
+  --g-title:clamp(21px,2.3vw,28px);
+  /* 모서리 */
+  --g-r-panel:10px; --g-r-field:12px; --g-r-ask:18px; --g-r-prompt:20px; --g-r-full:999px;
+  /* 그림자 */
+  --g-shadow-prompt:0 0 0 1px var(--g-line),0 24px 60px -20px rgba(20,90,110,.28),0 0 60px rgba(255,255,255,.6);
+  --g-shadow-ask:0 0 0 1px var(--g-line),0 12px 30px -16px rgba(20,90,110,.3);
+  /* 움직임 */
+  --g-ease:cubic-bezier(.4,0,.2,1); --g-ease-out:cubic-bezier(.2,.8,.2,1);
+}
+/* @base */
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--g-font);color:var(--g-ink);background:var(--g-bg);line-height:1.5;-webkit-font-smoothing:antialiased;word-break:keep-all;overflow-wrap:anywhere}
+button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+/* 여러 컴포넌트가 함께 쓰는 움직임 */
+@keyframes g-turn{to{transform:rotate(360deg)}}
+@keyframes g-blink{50%{opacity:0}}
+@keyframes g-rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes g-enter{from{opacity:0}to{opacity:1}}
+/* @logo */
+.g-logo{display:block;height:22px;width:auto}
+@media(max-width:860px){.g-nav--studio .g-logo{height:17px}}
+/* @hero */
+.g-hero-bg{background:
+  linear-gradient(180deg,rgba(255,255,255,.95) 0%,rgba(255,255,255,.8) 18%,rgba(255,255,255,.4) 42%,rgba(255,255,255,0) 70%),
+  radial-gradient(50% 46% at 50% 36%,rgba(255,255,255,.92) 0%,rgba(255,255,255,.62) 45%,rgba(255,255,255,0) 100%),
+  radial-gradient(55% 60% at 4% 0%,rgba(142,245,26,.60) 0%,rgba(142,245,26,.22) 50%,rgba(142,245,26,0) 100%),
+  radial-gradient(65% 70% at 96% 0%,rgba(255,238,40,.70) 0%,rgba(255,238,40,.28) 50%,rgba(255,238,40,0) 100%),
+  radial-gradient(60% 60% at 100% 100%,rgba(160,175,245,.75) 0%,rgba(160,175,245,.30) 50%,rgba(160,175,245,0) 100%),
+  radial-gradient(85% 75% at 8% 95%,rgba(69,232,248,.70) 0%,rgba(69,232,248,.32) 50%,rgba(69,232,248,0) 100%),
+  #fbfcfa}
+.g-display{font-size:var(--g-display);font-weight:700;letter-spacing:-.045em;line-height:1.12}
+.g-display em{font-style:normal;display:inline-block;color:transparent;
+  background:linear-gradient(100deg,var(--g-ink) 20%,#2f7bff 31%,#3ddc2e 40%,#1fcf9f 50%,#1fa8f5 60%,#3ddc2e 70%,var(--g-ink) 80%) 50% 0/500% 100% no-repeat;
+  -webkit-background-clip:text;background-clip:text;animation:g-sweep 6s infinite}
+@keyframes g-sweep{
+  0%,8%{background-position:100% 0;animation-timing-function:cubic-bezier(.45,.05,.3,1)}
+  38%,66%{background-position:50% 0;animation-timing-function:cubic-bezier(.45,.05,.3,1)}
+  96%,100%{background-position:0% 0}}
+/* @button */
+.g-btn{height:34px;padding:0 13px;border-radius:var(--g-r-full);font-size:13px;color:var(--g-text-sub);background:rgba(255,255,255,.8);box-shadow:0 0 0 1px var(--g-line);white-space:nowrap}
+.g-btn:hover{background:var(--g-lime-tint)}
+.g-btn[aria-pressed=true]{background:var(--g-ink);color:#fff}
+.g-btn:disabled{opacity:.4;cursor:default;background:rgba(255,255,255,.8)}
+.g-btn[aria-pressed=true]:disabled{background:var(--g-ink);color:#fff;opacity:1}
+.g-row .g-btn:disabled{opacity:1}
+.g-btn--primary{padding:0 18px;background:var(--g-lime);color:var(--g-ink);font-weight:700;box-shadow:none}
+.g-btn--primary:hover:not(:disabled){background:var(--g-lime-hover)}
+.g-btn--primary:disabled{background:var(--g-fill-disabled);color:var(--g-weak);opacity:1}
+.g-btn--live,.g-btn--live:disabled{padding:0 18px;background:var(--g-ink);color:#fff;font-weight:700;box-shadow:none;opacity:1}
+.g-btn--live:hover:not(:disabled){background:var(--g-ink-hover)}
+.g-btn--md{height:38px;padding:0 16px;font-size:14px}
+.g-btn--lg{height:42px;padding:0 24px;font-size:15px}
+.g-btn--xl{height:46px;padding:0 26px;font-size:15px}
+.g-btn:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
+/* @icon-button */
+.g-send,.g-plus{border-radius:50%;display:grid;place-items:center;flex:none}
+.g-send{width:36px;height:36px;background:var(--g-lime);color:var(--g-ink);transition:.2s}
+.g-send:hover{transform:scale(1.08)}
+.g-send:disabled{background:var(--g-fill-disabled);color:var(--g-icon-disabled);cursor:default;transform:none}
+.g-plus{width:32px;height:32px;background:var(--g-fill);color:var(--g-text-sub);transition:.15s}
+.g-plus:hover{background:var(--g-lime-tint);color:var(--g-ink)}
+.g-send:focus-visible,.g-plus:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
+/* @chip */
+.g-chips{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.g-chip{font-size:13px;padding:6px 12px;border-radius:var(--g-r-full);background:var(--g-fill);color:var(--g-text-sub);transition:.15s}
+.g-chip:hover{background:var(--g-lime-tint);color:var(--g-ink)}
+.g-chip--do{background:var(--g-lime);color:var(--g-ink);font-weight:700}
+.g-chip--do:hover{background:var(--g-lime-hover)}
+.g-chip:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
+/* @touch */
+/* 보이는 크기는 그대로 두고 누를 수 있는 범위만 44px로 넓힘 */
+@media(max-width:860px),(pointer:coarse){
+  .g-btn,.g-chip,.g-send,.g-plus{position:relative}
+  .g-btn::after,.g-chip::after,.g-send::after,.g-plus::after{content:"";position:absolute;top:50%;left:50%;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%)}
+}
+/* @layout */
+.g-nav--fixed{position:fixed;top:0;left:0;right:0;z-index:50}
+.g-studio{display:grid;grid-template-columns:minmax(320px,390px) minmax(0,1fr);height:100vh;height:100svh;padding-top:58px;animation:g-enter .5s ease both} /* 58px = 고정된 상단 바 */
+.g-side{display:flex;flex-direction:column;min-height:0;background:var(--g-bg);border-right:1px solid var(--g-line)}
+.g-side .g-log{flex:1;min-height:0;overflow:auto}
+.g-side .g-ask{margin:0 14px 14px}
+.g-view{min-width:0;min-height:0;overflow:auto;background:var(--g-bg)}
+.g-paper{width:100%;max-width:900px;margin:0 auto;padding:44px 28px 40px}
+.g-sheet{max-width:100%;margin:0 auto;transition:max-width .5s var(--g-ease)}
+.g-sheet--phone{max-width:380px;box-shadow:0 0 0 1px var(--g-line)}
+@media(max-width:860px){
+  .g-studio{grid-template-columns:minmax(0,1fr);grid-template-rows:54svh minmax(0,1fr)}
+  .g-view{order:-1} /* 내용이 위, 대화가 아래 */
+  .g-side{border-right:0;border-top:1px solid var(--g-line)}
+  .g-side .g-log{padding:14px 16px}
+  .g-paper{padding:26px 18px 24px}
+}
+/* @nav */
+.g-nav{display:flex;align-items:center;justify-content:space-between;padding:14px 28px}
+.g-nav--studio{height:58px;padding:0 20px 0 28px;justify-content:flex-start;gap:40px;background:var(--g-bg);border-bottom:1px solid var(--g-line)}
+.g-tabs{display:flex;gap:26px;height:100%}
+.g-tab{position:relative;height:100%;font-size:15px;color:var(--g-mute);white-space:nowrap}
+.g-tab:hover:not(:disabled){color:var(--g-ink)}
+.g-tab[aria-current]{color:var(--g-ink);font-weight:700}
+.g-tab[aria-current]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:var(--g-ink)}
+.g-tab:disabled{cursor:default}
+.g-tab:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
+.g-nav-right{display:flex;align-items:center;gap:8px;margin-left:auto}
+.g-nav-right .g-btn--primary,.g-nav-right .g-btn--live{margin-left:8px}
+.g-state{display:flex;align-items:center;gap:8px;margin-right:12px;white-space:nowrap;font-size:14px;font-weight:600}
+.g-state::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--g-progress);flex:none;animation:g-blink 1s steps(1) infinite}
+@media(max-width:860px){
+  .g-nav--studio{padding:0 14px;gap:18px}.g-tabs{gap:16px}.g-tab{font-size:14px}
+  .g-nav-right .g-device,.g-nav-right .g-state{display:none}
+  .g-nav-right .g-btn--primary,.g-nav-right .g-btn--live{margin-left:0;padding:0 13px}
+}
+@media(max-width:560px){.g-nav:not(.g-nav--studio){padding:12px 16px}}
+/* @prompt */
+.g-prompt{position:relative;width:100%;max-width:680px;margin:0 auto;padding:16px 16px 14px;border-radius:var(--g-r-prompt);background:rgba(255,255,255,.92);text-align:left;box-shadow:var(--g-shadow-prompt)}
+.g-prompt textarea{width:100%;min-height:56px;border:0;outline:0;resize:none;background:transparent;font:inherit;font-size:16px;color:var(--g-ink)}
+.g-ask{padding:12px;border-radius:var(--g-r-ask);background:var(--g-bg);box-shadow:var(--g-shadow-ask)}
+.g-ask textarea{display:block;width:100%;height:44px;border:0;outline:0;resize:none;background:transparent;font:inherit;font-size:15px;color:var(--g-ink)}
+.g-prompt:focus-within{box-shadow:0 0 0 2px var(--g-focus),0 24px 60px -20px rgba(20,90,110,.28),0 0 60px rgba(255,255,255,.6)}
+.g-ask:focus-within{box-shadow:0 0 0 2px var(--g-focus),0 12px 30px -16px rgba(20,90,110,.3)}
+.g-input-bar{display:flex;align-items:center;justify-content:space-between}
+.g-prompt .g-input-bar{margin-top:6px}
+@media(max-width:560px){.g-prompt .g-input-bar{align-items:flex-end;gap:8px}}
+/* @chat */
+.g-log{display:flex;flex-direction:column;gap:16px;padding:18px 20px;font-size:15px}
+.g-log>*{animation:g-rise .35s ease both}
+.g-me{align-self:flex-end;max-width:88%;padding:10px 14px;border-radius:18px 18px 5px 18px;background:var(--g-fill-bubble);white-space:pre-wrap}
+.g-ai{max-width:96%}
+.g-steps{list-style:none;display:grid;gap:9px;margin-top:12px;font-size:14px;color:var(--g-mute)}
+.g-steps li{display:flex;align-items:center;gap:9px;transition:color .3s}
+.g-steps li::before{content:"";width:16px;height:16px;flex:none;border-radius:50%;border:1.5px solid var(--g-line-step)}
+.g-steps .run{color:var(--g-ink);font-weight:600}
+.g-steps .run::before{border-color:var(--g-progress);border-top-color:transparent;animation:g-turn .8s linear infinite}
+.g-steps .ok{color:var(--g-ink)}
+.g-steps .ok::before{border-color:var(--g-lime);background:var(--g-lime) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23111216' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E") center/12px no-repeat}
+/* @field */
+.g-field{display:flex;align-items:center;max-width:420px;height:46px;padding:0 16px;border-radius:var(--g-r-field);box-shadow:0 0 0 1px var(--g-line-strong);font-size:16px}
+.g-field:focus-within{box-shadow:0 0 0 2px var(--g-focus)}
+.g-field--bad{box-shadow:0 0 0 2px var(--g-error)}
+.g-field input{flex:1;min-width:0;border:0;outline:0;padding:0;background:transparent;font:inherit;font-weight:600;color:var(--g-ink)}
+.g-field span{color:var(--g-mute);white-space:nowrap}
+.g-hint{margin-top:9px;font-size:14px;color:var(--g-mute)}
+.g-hint--bad{color:var(--g-error-text)}
+/* @publish */
+.g-row{display:grid;grid-template-columns:26px 190px minmax(0,1fr);gap:0 14px;padding:24px 0;border-top:1px solid var(--g-line)}
+.g-row h3{margin:2px 0 5px;font-size:16px;font-weight:700;letter-spacing:-.02em}
+.g-row h3+p{font-size:14px;color:var(--g-mute)}
+.g-bank{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin-top:16px;font-size:14px}
+.g-bank b{font-weight:600}
+.g-mark{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--g-fill-mark);font-style:normal;font-size:13px;font-weight:700}
+.g-mark--run{background:none;border:2px solid var(--g-line-mark);border-top-color:var(--g-draw);animation:g-turn .8s linear infinite}
+.g-mark--ok{background:var(--g-lime)}
+.g-row-end{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding-top:24px;border-top:1px solid var(--g-line)}
+@media(max-width:860px){
+  .g-row{grid-template-columns:26px minmax(0,1fr);padding:20px 0}.g-row-ctl{grid-column:1/-1;margin-top:14px}
+  .g-row-end{position:sticky;bottom:0;padding:12px 0;background:var(--g-bg)}.g-row-end .g-btn{flex:1;padding:0 12px}
+}
+/* @found */
+.g-found{font-size:14px}
+.g-found small{display:block;margin-bottom:8px;font-size:13px;color:var(--g-mute)}
+.g-found strong{display:block;font-size:17px;font-weight:600;color:var(--g-link);letter-spacing:-.02em}
+.g-found span{display:block;margin-top:3px;color:var(--g-link-sub);overflow-wrap:anywhere}
+/* @bars */
+.g-bars{display:grid;gap:10px}
+.g-bar{display:grid;grid-template-columns:82px minmax(0,1fr) 62px 132px;align-items:center;gap:12px;font-size:14px;font-variant-numeric:tabular-nums}
+.g-bar i{display:block;height:18px;min-width:3px;border-radius:0 4px 4px 0;background:var(--g-chart);transition:width .9s var(--g-ease-out)}
+.g-bar b{text-align:right}
+.g-bar small{font-size:13px;color:var(--g-mute);white-space:nowrap;letter-spacing:-.02em}
+.g-bar .worst{color:var(--g-ink);font-weight:700}
+.g-bar .worst::before{content:"!";display:inline-grid;place-items:center;width:16px;height:16px;margin-right:5px;border-radius:50%;background:var(--g-error);color:#fff;font-size:11px}
+.g-fix{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 20px;align-items:center;padding:16px 0;border-top:1px solid var(--g-line)}
+.g-fix strong{font-size:15px}
+.g-fix p{grid-column:1;font-size:14px;color:var(--g-mute)}
+.g-fix>em{grid-column:2;grid-row:1/3;font-style:normal;font-size:14px;font-weight:700}
+.g-vs{grid-column:1/-1;display:grid;gap:7px;margin-top:10px;padding:14px 16px;border-radius:var(--g-r-panel);background:var(--g-fill-panel)}
+.g-vs .g-bar{grid-template-columns:82px minmax(0,1fr) 62px}
+.g-vs .g-bar:first-child i{background:var(--g-chart-before)}
+@media(max-width:860px){
+  .g-bar{grid-template-columns:70px minmax(0,1fr) 50px 122px;gap:8px;font-size:13px}.g-bar small{font-size:12px}
+  .g-vs .g-bar{grid-template-columns:70px minmax(0,1fr) 50px}
+}
+/* @empty */
+.g-empty{display:grid;place-items:center;min-height:360px;text-align:center}
+.g-empty h2{font-size:var(--g-title);font-weight:700;line-height:1.35;letter-spacing:-.035em;max-width:24em}
+.g-empty p{margin-top:8px;font-size:13px;color:var(--g-mute)}
+.g-empty .g-btn{margin-top:20px}
+/* @draw */
+.g-frame{position:absolute;left:0;top:0;width:100%;height:100%;border:1.5px solid var(--g-draw);border-radius:8px;pointer-events:none;transition:width .34s var(--g-ease),height .34s var(--g-ease),opacity .25s}
+.g-frame b{position:absolute;left:-1.5px;top:-1.5px;padding:1px 7px;border-radius:7px 0 7px 0;background:var(--g-draw);color:#fff;font-size:11px;font-weight:600;white-space:nowrap}
+.g-pen{position:absolute;pointer-events:none;transition:transform .34s var(--g-ease),opacity .3s}
+.g-pen svg{display:block;filter:drop-shadow(0 2px 4px rgba(0,0,0,.25))}
+.g-pen b{position:absolute;left:16px;top:18px;padding:2px 9px;border-radius:3px 10px 10px 10px;background:var(--g-lime);color:var(--g-ink);font-size:12px;font-weight:700;white-space:nowrap}
+</style>
+<!-- 이 문서 화면에만 쓰는 스타일. 구현에는 필요 없습니다. -->
+<style>
+html{color-scheme:light;scroll-behavior:smooth;scroll-padding-top:90px}
+body{overflow-x:clip}
+a{color:inherit}
+.d-top{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:28px;height:58px;padding:0 28px;background:#fff;border-bottom:1px solid var(--g-line)}
+.d-top span{font-size:14px;color:var(--g-mute)}
+.d-top nav{display:flex;gap:24px;margin-left:auto;font-size:14px;font-weight:600}
+.d-top nav a{text-decoration:none;color:var(--g-mute)}.d-top nav a:hover{color:var(--g-ink)}
+#d-menu{display:none;margin-left:auto}
+.d-wrap{display:grid;grid-template-columns:232px minmax(0,1fr);max-width:1240px;margin:0 auto}
+.d-side{position:sticky;top:58px;height:calc(100vh - 58px);overflow:auto;padding:28px 16px 40px 20px;font-size:14px;scrollbar-width:thin;scrollbar-color:#d3d6dc transparent}
+.d-side p{margin:22px 12px 6px;font-size:13px;color:var(--g-mute)}.d-side p:first-child{margin-top:0}
+.d-side a{display:block;padding:8px 12px;border-radius:10px;color:var(--g-mute);text-decoration:none}
+.d-side a:hover{color:var(--g-ink)}.d-side a.on{background:var(--g-ink);color:#fff;font-weight:600}
+.d-main{min-width:0;padding:0 40px 120px}
+.d-cover{padding:clamp(56px,9vw,120px) max(28px,calc(50vw - 592px)) clamp(48px,7vw,88px)}
+.d-cover .g-logo{width:100%;height:auto;max-width:760px}
+.d-cover h1{margin-top:36px;font-size:clamp(26px,3.4vw,40px);font-weight:700;letter-spacing:-.04em;line-height:1.2}
+.d-cover p{margin-top:12px;max-width:38em;font-size:17px;color:#444}
+.d-main>section{padding-top:72px}
+.d-main .part{margin-top:96px;padding:0 0 14px;border-bottom:3px solid var(--g-ink);font-size:clamp(26px,3vw,36px);font-weight:700;letter-spacing:-.04em;line-height:1.2}
+.d-main .part.first{margin-top:56px}
+.d-main>.part+section{padding-top:44px;scroll-margin-top:84px}
+.scroll+.d-ul,.scroll+.d-p,.d-code+.d-ul{margin-top:20px}.d-ul+.dd{margin-top:22px}
+.d-h{font-size:clamp(23px,2.4vw,30px);font-weight:700;letter-spacing:-.035em;line-height:1.3}
+.d-h3{margin:40px 0 12px;font-size:18px;font-weight:700;letter-spacing:-.02em}
+.d-p{margin-top:10px;max-width:44em;color:#444}
+.d-ul{margin:10px 0 0 20px;max-width:46em;display:grid;gap:6px;color:#33353c}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em;padding:1px 5px;border-radius:5px;background:var(--g-fill);overflow-wrap:anywhere}
+.scroll{overflow-x:auto;margin-top:14px}
+.d-t{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.d-t th{text-align:left;padding:10px 14px 10px 0;border-bottom:1px solid var(--g-ink);font-weight:600;white-space:nowrap}
+.d-t td{padding:11px 14px 11px 0;border-bottom:1px solid var(--g-line);vertical-align:top}
+.d-t td:first-child{font-weight:600}
+.tag{display:inline-block;padding:1px 8px;border-radius:6px;font-size:12px;font-weight:600;line-height:1.6;white-space:nowrap;vertical-align:.08em}
+.tag.o{box-shadow:inset 0 0 0 1px rgba(17,18,22,.25)}.tag.p{background:var(--g-lime)}.tag.m{background:var(--g-ink);color:#fff}.sw .tag{display:inline-block}
+.demo{position:relative;margin-top:16px;padding:32px;border-radius:16px;overflow:hidden}
+.demo:not(.g-hero-bg){background:#f7f7f7}
+.demo.w:not(.g-hero-bg){background:#fff;box-shadow:inset 0 0 0 1px var(--g-line)}
+.demo.pad0{padding:0}
+.demo .rowx{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.d-code{margin-top:8px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--g-line);overflow:hidden}
+.d-code summary{padding:11px 16px;font-size:14px;font-weight:600;cursor:pointer}
+.d-code summary:focus-visible,.d-top a:focus-visible,.d-side a:focus-visible,.sw:focus-visible,.ic:focus-visible{outline:2px solid var(--g-focus);outline-offset:-2px}
+.d-bar{display:flex;gap:6px;padding:0 12px 12px}.d-bar .cp{margin-left:auto}
+pre{max-height:440px;overflow:auto;padding:16px;background:var(--g-ink);color:#e9eaee;font:13px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;tab-size:2;word-break:normal;overflow-wrap:normal}
+pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
+.sws{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin-top:14px}
+.sw{display:block;width:100%;text-align:left;border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px var(--g-line);font-size:13px;background:#fff}
+.sw i{display:block;height:76px}.sw span{display:block;padding:12px 14px 14px}
+.sw b{display:block;font-size:14px}.sw code{display:inline-block;margin:4px 0;padding:0;background:none;color:var(--g-mute)}.sw small{display:block;font-size:13px;color:#444}
+.dd{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:16px}
+.dd>div{border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px var(--g-line)}
+.dd .fig{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;min-height:132px;padding:20px;background:#f7f7f7}
+.dd p{padding:14px 16px;font-size:14px;color:#33353c}
+.dd p b{display:block;margin-bottom:2px}.dd .no p b{color:var(--g-error-text)}
+.dd .g-logo{height:30px}
+.ics{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;margin-top:14px}
+.ic{width:100%;padding:24px 16px 16px;border-radius:14px;background:#f7f7f7;text-align:left;font-size:13px}
+.ic:hover{background:var(--g-lime-tint)}
+.ic svg{display:block;width:40px;height:40px;margin-bottom:22px}.ic b{display:block;font-size:14px}.ic span{display:block;color:#444}
+.play{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:12px;margin-top:16px;padding:12px;border-radius:16px;background:#f7f7f7}
+.play .out{display:grid;place-items:center;min-height:220px}
+.play form{padding:18px;border-radius:12px;background:#fff;display:grid;gap:14px;align-content:start}
+.play fieldset{border:0;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px}.play legend{margin-bottom:4px;font-size:13px;color:var(--g-mute)}
+.play label{display:flex;align-items:center;gap:6px;min-height:28px;cursor:pointer}.play input{accent-color:#111216;width:16px;height:16px}
+.st td{vertical-align:middle}.st .g-btn,.st .g-chip{pointer-events:none}
+.g-btn.is-h{background:var(--g-lime-tint)}.g-btn--primary.is-h{background:var(--g-lime-hover)}.g-btn--live.is-h{background:var(--g-ink-hover)}
+.is-f{outline:2px solid var(--g-focus);outline-offset:2px}
+.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:16px}
+.flow div{padding:20px 16px;border-radius:14px;background:#f7f7f7;font-size:14px}.flow p{margin-top:14px;color:#444}.flow b{display:block;color:var(--g-ink)}
+.lay{margin-top:16px;border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px var(--g-line);font-size:13px;line-height:1.4}
+.lay b{display:block;font-size:14px}.lay>div,.lay .b{padding:14px 16px}
+.lay .nv{border-bottom:1px solid var(--g-line);background:#fff}
+.l1{display:grid;justify-items:center;gap:14px;text-align:center;padding:40px 16px!important}
+.l1 .pr{width:min(100%,420px);padding:22px;border-radius:14px;background:#fff;box-shadow:0 0 0 1px var(--g-line)}
+.l2{display:grid;grid-template-columns:27% minmax(0,1fr);padding:0!important;min-height:270px}
+.l2>div:first-child{display:flex;flex-direction:column;justify-content:space-between;border-right:1px solid var(--g-line)}
+.l2 .in{padding:12px;border-radius:12px;box-shadow:0 0 0 1px var(--g-line-strong)}
+.l2>div:last-child{background:#f7f7f7}
+.pp{max-width:74%;margin:18px auto;padding:20px;background:#fff;border-radius:10px}
+.phones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:16px}
+.ph{height:440px;display:flex;flex-direction:column;border-radius:24px;overflow:hidden;box-shadow:0 0 0 1px var(--g-line-strong);font-size:13px;text-align:center}
+.ph div{display:grid;place-content:center;padding:10px;border-bottom:1px solid var(--g-line)}
+.radii,.shad{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:14px;margin-top:16px;font-size:13px}
+.radii i{display:block;height:84px;margin-bottom:10px;background:#f1f2f6;border-top:2px solid #111216;border-left:2px solid #111216}
+.radii b,.shad b{display:block;font-size:14px}
+.shad{grid-template-columns:repeat(2,minmax(0,1fr));gap:28px;padding:32px;border-radius:16px;background:#f7f7f7}
+.shad>div{padding:28px 22px;background:#fff}
+.ty{padding:22px 0;border-bottom:1px solid var(--g-line)}.ty p{overflow-wrap:anywhere}
+.ty small{display:block;margin-top:8px;font-size:13px;color:var(--g-mute)}
+.files{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}.files>div{border-radius:14px;overflow:hidden}.files img{display:block;width:100%;height:auto}.files p{padding:14px 16px;border-top:1px solid var(--g-line);font-size:14px;color:#444}.files b{display:block;color:var(--g-ink)}
+.lb{padding:20px 28px;border-radius:10px}
+.clear{display:grid;place-items:center;padding:36px 16px}
+.clear>div{padding:28px;border:1px dashed #8a8e98;background:repeating-linear-gradient(45deg,#eefbb0 0 6px,#fff 6px 12px)}.clear .g-logo{height:56px;background:#fff}
+@media(max-width:600px){.clear>div{padding:18px}.clear .g-logo{height:36px}}
+.site-c{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:16px;font-size:13px}
+.site-c div{border-radius:12px;padding:18px 14px}.site-c b{display:block;font-size:16px}
+#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:50;padding:11px 20px;border-radius:999px;background:var(--g-ink);color:#fff;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s}#toast.on{opacity:1}
+@media(max-width:960px){
+  .d-wrap{display:block}.d-top nav,.d-top span{display:none}#d-menu{display:block}
+  .d-side{display:none;position:fixed;inset:58px 0 0 0;height:auto;z-index:20;background:#fff}.d-side.open{display:block}
+  .d-main{padding:0 20px 90px}.play{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:600px){
+  .demo{padding:20px 16px}.demo.pad0{padding:0}.dd,.files,.phones,.shad{grid-template-columns:minmax(0,1fr)}.flow,.site-c{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .d-t{min-width:560px}.d-top{padding:0 16px}.shad{padding:20px}.l2{grid-template-columns:42% minmax(0,1fr)}.pp{max-width:92%;padding:14px}
+}
+
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="grigo-logo" viewBox="97 90 418 77"><path d="M137.205 127.157H175.565V138.91C171.69 158.8 155.546 166.55 135.914 166.55C111.115 166.55 97.1663 149.889 97.1663 129.223C97.1663 107.396 111.115 90.7342 135.914 90.7342C157.354 90.7342 170.657 99.9044 173.757 116.824H160.841C158.516 105.975 150.508 102.358 136.043 102.358C117.573 102.358 110.082 112.045 110.082 129.223C110.082 145.239 117.573 154.926 136.043 154.926C148.829 154.926 159.55 152.343 162.262 138.91H137.205V127.157Z" fill="black"/><path d="M250.638 93.3174C263.166 93.3174 270.011 101.067 270.011 115.016C270.011 123.153 267.687 129.094 263.424 132.84C268.72 139.427 271.303 150.276 271.303 165.387H258.387C258.387 144.335 253.996 137.102 240.434 137.102H212.924V165.387H199.75V93.3174H250.638ZM212.924 125.349H244.309C252.575 125.349 257.096 121.732 257.096 115.145C257.096 108.558 252.575 104.942 244.309 104.942H212.924V125.349Z" fill="black"/><path d="M299.333 121H312.248L312.248 165.258H299.333L299.333 121Z" fill="black"/><path d="M377.205 127.157H415.565V138.91C411.69 158.8 395.546 166.55 375.914 166.55C351.115 166.55 337.166 149.889 337.166 129.223C337.166 107.396 351.115 90.7342 375.914 90.7342C397.354 90.7342 410.657 99.9044 413.757 116.824H400.841C398.516 105.975 390.508 102.358 376.043 102.358C357.573 102.358 350.082 112.045 350.082 129.223C350.082 145.239 357.573 154.926 376.043 154.926C388.829 154.926 399.55 152.343 402.262 138.91H377.205V127.157Z" fill="black"/><path d="M475.268 154.926C493.479 154.926 501.616 144.593 501.616 128.707C501.616 112.82 493.479 102.488 475.268 102.488C456.927 102.488 448.791 112.82 448.791 128.707C448.791 144.593 456.927 154.926 475.268 154.926ZM435.875 128.707C435.875 107.912 449.953 90.8633 475.268 90.8633C500.454 90.8633 514.532 107.912 514.532 128.707C514.532 149.501 500.454 166.55 475.268 166.55C449.953 166.55 435.875 149.501 435.875 128.707Z" fill="black"/><path d="M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z" fill="black"/></symbol><symbol id="grigo-logo-on-black" viewBox="97 90 418 77"><path d="M137.205 127.157H175.565V138.91C171.691 158.8 155.546 166.55 135.914 166.55C111.116 166.55 97.1665 149.888 97.1665 129.223C97.1665 107.396 111.116 90.7341 135.914 90.7341C157.354 90.7341 170.657 99.9044 173.757 116.824H160.841C158.517 105.975 150.509 102.358 136.043 102.358C117.573 102.358 110.082 112.045 110.082 129.223C110.082 145.239 117.573 154.926 136.043 154.926C148.83 154.926 159.55 152.342 162.262 138.91H137.205V127.157Z" fill="white"/><path d="M250.638 93.3174C263.166 93.3174 270.011 101.067 270.011 115.016C270.011 123.153 267.687 129.094 263.424 132.84C268.72 139.427 271.303 150.276 271.303 165.387H258.387C258.387 144.335 253.996 137.102 240.434 137.102H212.924V165.387H199.75V93.3174H250.638ZM212.924 125.349H244.309C252.575 125.349 257.096 121.732 257.096 115.145C257.096 108.558 252.575 104.942 244.309 104.942H212.924V125.349Z" fill="white"/><path d="M299.333 121H312.248L312.248 165.258H299.333L299.333 121Z" fill="white"/><path d="M377.205 127.157H415.565V138.91C411.691 158.8 395.546 166.55 375.914 166.55C351.116 166.55 337.167 149.888 337.167 129.223C337.167 107.396 351.116 90.7341 375.914 90.7341C397.354 90.7341 410.657 99.9044 413.757 116.824H400.841C398.517 105.975 390.509 102.358 376.043 102.358C357.573 102.358 350.082 112.045 350.082 129.223C350.082 145.239 357.573 154.926 376.043 154.926C388.83 154.926 399.55 152.342 402.262 138.91H377.205V127.157Z" fill="white"/><path d="M475.268 154.926C493.479 154.926 501.616 144.593 501.616 128.707C501.616 112.82 493.479 102.487 475.268 102.487C456.927 102.487 448.79 112.82 448.79 128.707C448.79 144.593 456.927 154.926 475.268 154.926ZM435.875 128.707C435.875 107.912 449.953 90.8633 475.268 90.8633C500.453 90.8633 514.532 107.912 514.532 128.707C514.532 149.501 500.453 166.55 475.268 166.55C449.953 166.55 435.875 149.501 435.875 128.707Z" fill="white"/><path d="M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z" fill="#CAF301"/></symbol></svg>
+<header class="d-top"><a href="#top" aria-label="맨 위로"><svg class="g-logo" viewBox="0 0 418 77" role="img" aria-label="GRIGO"><use href="#grigo-logo"/></svg></a><span>디자인시스템</span><nav aria-label="큰 목차"><a href="#p-start">시작하기</a><a href="#p-found">기초</a><a href="#p-comp">컴포넌트</a><a href="#p-rule">화면 규칙</a><a href="#p-open">확인이 필요한 것</a></nav><button class="g-btn" type="button" id="d-menu" aria-expanded="false" aria-controls="side">목차</button></header>
+<div class="d-cover g-hero-bg" id="top"><svg class="g-logo" viewBox="0 0 418 77" role="img" aria-label="GRIGO"><use href="#grigo-logo"/></svg><h1>디자인시스템</h1><p>GRIGO 화면을 만드는 데 필요한 로고, 색상, 글자, 아이콘, 레이아웃, 컴포넌트 규칙과 코드입니다.</p></div>
+<div class="d-wrap"><nav class="d-side" id="side" aria-label="목차"><p>시작하기</p><a href="#use">이 문서 사용법</a><a href="#install">설치</a><p>기초</p><a href="#logo">로고</a><a href="#color">색상</a><a href="#type">글자</a><a href="#icon">아이콘</a><a href="#layout">레이아웃</a><a href="#shape">모서리, 그림자</a><a href="#motion">움직임</a><p>컴포넌트</p><a href="#button">버튼</a><a href="#icon-button">아이콘 버튼</a><a href="#chip">제안 칩</a><a href="#nav">상단 바와 탭</a><a href="#input">입력창</a><a href="#chat">대화</a><a href="#field">주소 입력칸</a><a href="#publish">공개 단계</a><a href="#chart">분석 막대</a><a href="#empty">빈 화면</a><a href="#draw">그리기 표시</a><p>화면 규칙</p><a href="#writing">문구</a><a href="#state">화면별 상태</a><a href="#site">고객 사이트 영역</a><a href="#a11y">접근성</a><p>확인</p><a href="#open">확인이 필요한 것</a></nav><main class="d-main">
+<h2 class="part first" id="p-start">시작하기</h2>
+<section id="use"><h2 class="d-h">이 문서 사용법</h2><p class="d-p">GRIGO 와이어프레임(<code>와이어프레임.html</code>)의 값을 뽑아 토큰과 컴포넌트로 정리했습니다. 미리보기는 아래 코드로 실제 렌더링한 것이라, 코드를 복사하면 같은 모양이 나옵니다.</p><div class="scroll"><table class="d-t "><thead><tr><th>표시</th><th>뜻</th><th>구현할 때</th></tr></thead><tbody><tr><td><b class="tag o">원본</b></td><td>와이어프레임과 로고 파일에 있는 값 그대로</td><td>그대로 구현합니다.</td></tr><tr><td><b class="tag m">수정</b></td><td>와이어프레임에서 바꾸기로 정한 값</td><td>이 문서의 값으로 구현합니다.</td></tr><tr><td><b class="tag p">제안</b></td><td>와이어프레임에 없어 이 문서에서 새로 정한 규칙</td><td>디자이너가 확정하기 전까지는 바뀔 수 있습니다. 남은 결정은 <a href="#open">확인이 필요한 것</a>에 모았습니다.</td></tr></tbody></table></div><ul class="d-ul"><li>표시가 없는 수치는 모두 원본입니다. ‘이렇게 하세요’와 ‘이렇게 하지 마세요’, 개수를 제한하는 문장(한 화면에 하나 등)은 와이어프레임을 보고 정리한 제안입니다.</li><li>클래스 이름의 <code>g-</code>는 충돌을 막으려고 새로 붙였습니다. 와이어프레임의 <code>.tool</code>은 <code>.g-btn</code>, <code>.tool.go</code>는 <code>.g-btn--primary</code>입니다.</li><li>다루는 범위는 GRIGO 제품 화면입니다. GRIGO가 만들어 주는 고객 사이트의 색과 모양은 <a href="#site">고객 사이트 영역</a>에 따로 적었습니다.</li></ul></section>
+<section id="install"><h2 class="d-h">설치</h2><p class="d-p">글꼴을 불러오고, 토큰과 컴포넌트 CSS를 한 번에 복사해 붙이면 됩니다.</p><h3 class="d-h3">글꼴</h3><pre data-src="font"><code>&lt;link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"&gt;</code></pre><h3 class="d-h3">디자인 토큰</h3><div data-css="tokens"></div><h3 class="d-h3">기본 스타일</h3><div data-css="base"></div><h3 class="d-h3">전체 CSS</h3><p class="d-p">토큰, 기본 스타일, 이 문서의 모든 컴포넌트가 들어 있습니다. 필요한 컴포넌트의 CSS만 쓸 때도 토큰과 기본 스타일은 함께 넣으세요. 입력창, 공개 단계처럼 여러 부품으로 된 것은 버튼, 아이콘 버튼, 칩, 주소 입력칸의 CSS도 필요합니다.</p><p style="margin-top:14px"><button type="button" class="g-btn g-btn--primary g-btn--xl" id="copy-all">전체 CSS 복사하기</button></p></section>
+<h2 class="part" id="p-found">기초</h2>
+<section id="logo"><h2 class="d-h">로고</h2><p class="d-p">로고 파일은 두 개입니다. 흰 배경에는 <code>logo_white.svg</code>, 검정 배경에는 <code>grigo_logo.svg</code>를 씁니다.</p><div class="files"><div style="box-shadow:0 0 0 1px var(--g-line)"><img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjEyIiBoZWlnaHQ9IjIzNSIgdmlld0JveD0iMCAwIDYxMiAyMzUiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxyZWN0IHdpZHRoPSI2MTIiIGhlaWdodD0iMjM1IiBmaWxsPSJ3aGl0ZSIvPgo8cGF0aCBkPSJNMTM3LjIwNSAxMjcuMTU3SDE3NS41NjVWMTM4LjkxQzE3MS42OSAxNTguOCAxNTUuNTQ2IDE2Ni41NSAxMzUuOTE0IDE2Ni41NUMxMTEuMTE1IDE2Ni41NSA5Ny4xNjYzIDE0OS44ODkgOTcuMTY2MyAxMjkuMjIzQzk3LjE2NjMgMTA3LjM5NiAxMTEuMTE1IDkwLjczNDIgMTM1LjkxNCA5MC43MzQyQzE1Ny4zNTQgOTAuNzM0MiAxNzAuNjU3IDk5LjkwNDQgMTczLjc1NyAxMTYuODI0SDE2MC44NDFDMTU4LjUxNiAxMDUuOTc1IDE1MC41MDggMTAyLjM1OCAxMzYuMDQzIDEwMi4zNThDMTE3LjU3MyAxMDIuMzU4IDExMC4wODIgMTEyLjA0NSAxMTAuMDgyIDEyOS4yMjNDMTEwLjA4MiAxNDUuMjM5IDExNy41NzMgMTU0LjkyNiAxMzYuMDQzIDE1NC45MjZDMTQ4LjgyOSAxNTQuOTI2IDE1OS41NSAxNTIuMzQzIDE2Mi4yNjIgMTM4LjkxSDEzNy4yMDVWMTI3LjE1N1oiIGZpbGw9ImJsYWNrIi8+CjxwYXRoIGQ9Ik0yNTAuNjM4IDkzLjMxNzRDMjYzLjE2NiA5My4zMTc0IDI3MC4wMTEgMTAxLjA2NyAyNzAuMDExIDExNS4wMTZDMjcwLjAxMSAxMjMuMTUzIDI2Ny42ODcgMTI5LjA5NCAyNjMuNDI0IDEzMi44NEMyNjguNzIgMTM5LjQyNyAyNzEuMzAzIDE1MC4yNzYgMjcxLjMwMyAxNjUuMzg3SDI1OC4zODdDMjU4LjM4NyAxNDQuMzM1IDI1My45OTYgMTM3LjEwMiAyNDAuNDM0IDEzNy4xMDJIMjEyLjkyNFYxNjUuMzg3SDE5OS43NVY5My4zMTc0SDI1MC42MzhaTTIxMi45MjQgMTI1LjM0OUgyNDQuMzA5QzI1Mi41NzUgMTI1LjM0OSAyNTcuMDk2IDEyMS43MzIgMjU3LjA5NiAxMTUuMTQ1QzI1Ny4wOTYgMTA4LjU1OCAyNTIuNTc1IDEwNC45NDIgMjQ0LjMwOSAxMDQuOTQySDIxMi45MjRWMTI1LjM0OVoiIGZpbGw9ImJsYWNrIi8+CjxwYXRoIGQ9Ik0yOTkuMzMzIDEyMUgzMTIuMjQ4TDMxMi4yNDggMTY1LjI1OEgyOTkuMzMzTDI5OS4zMzMgMTIxWiIgZmlsbD0iYmxhY2siLz4KPHBhdGggZD0iTTM3Ny4yMDUgMTI3LjE1N0g0MTUuNTY1VjEzOC45MUM0MTEuNjkgMTU4LjggMzk1LjU0NiAxNjYuNTUgMzc1LjkxNCAxNjYuNTVDMzUxLjExNSAxNjYuNTUgMzM3LjE2NiAxNDkuODg5IDMzNy4xNjYgMTI5LjIyM0MzMzcuMTY2IDEwNy4zOTYgMzUxLjExNSA5MC43MzQyIDM3NS45MTQgOTAuNzM0MkMzOTcuMzU0IDkwLjczNDIgNDEwLjY1NyA5OS45MDQ0IDQxMy43NTcgMTE2LjgyNEg0MDAuODQxQzM5OC41MTYgMTA1Ljk3NSAzOTAuNTA4IDEwMi4zNTggMzc2LjA0MyAxMDIuMzU4QzM1Ny41NzMgMTAyLjM1OCAzNTAuMDgyIDExMi4wNDUgMzUwLjA4MiAxMjkuMjIzQzM1MC4wODIgMTQ1LjIzOSAzNTcuNTczIDE1NC45MjYgMzc2LjA0MyAxNTQuOTI2QzM4OC44MjkgMTU0LjkyNiAzOTkuNTUgMTUyLjM0MyA0MDIuMjYyIDEzOC45MUgzNzcuMjA1VjEyNy4xNTdaIiBmaWxsPSJibGFjayIvPgo8cGF0aCBkPSJNNDc1LjI2OCAxNTQuOTI2QzQ5My40NzkgMTU0LjkyNiA1MDEuNjE2IDE0NC41OTMgNTAxLjYxNiAxMjguNzA3QzUwMS42MTYgMTEyLjgyIDQ5My40NzkgMTAyLjQ4OCA0NzUuMjY4IDEwMi40ODhDNDU2LjkyNyAxMDIuNDg4IDQ0OC43OTEgMTEyLjgyIDQ0OC43OTEgMTI4LjcwN0M0NDguNzkxIDE0NC41OTMgNDU2LjkyNyAxNTQuOTI2IDQ3NS4yNjggMTU0LjkyNlpNNDM1Ljg3NSAxMjguNzA3QzQzNS44NzUgMTA3LjkxMiA0NDkuOTUzIDkwLjg2MzMgNDc1LjI2OCA5MC44NjMzQzUwMC40NTQgOTAuODYzMyA1MTQuNTMyIDEwNy45MTIgNTE0LjUzMiAxMjguNzA3QzUxNC41MzIgMTQ5LjUwMSA1MDAuNDU0IDE2Ni41NSA0NzUuMjY4IDE2Ni41NUM0NDkuOTUzIDE2Ni41NSA0MzUuODc1IDE0OS41MDEgNDM1Ljg3NSAxMjguNzA3WiIgZmlsbD0iYmxhY2siLz4KPHBhdGggZD0iTTI5NS43ODMgMTAzLjRDMjk0LjQ4MyAxMDIuOTE5IDI5NC40ODMgMTAxLjA4MSAyOTUuNzgzIDEwMC42QzI5OS44NjggOTkuMDg4NyAzMDMuMDg5IDk1Ljg2NzggMzA0LjYgOTEuNzgyNkMzMDUuMDgxIDkwLjQ4MzMgMzA2LjkxOSA5MC40ODMzIDMwNy40IDkxLjc4MjZDMzA4LjkxMSA5NS44Njc4IDMxMi4xMzIgOTkuMDg4NyAzMTYuMjE3IDEwMC42QzMxNy41MTcgMTAxLjA4MSAzMTcuNTE3IDEwMi45MTkgMzE2LjIxNyAxMDMuNEMzMTIuMTMyIDEwNC45MTEgMzA4LjkxMSAxMDguMTMyIDMwNy40IDExMi4yMTdDMzA2LjkxOSAxMTMuNTE3IDMwNS4wODEgMTEzLjUxNyAzMDQuNiAxMTIuMjE3QzMwMy4wODkgMTA4LjEzMiAyOTkuODY4IDEwNC45MTEgMjk1Ljc4MyAxMDMuNFoiIGZpbGw9ImJsYWNrIi8+Cjwvc3ZnPgo=" alt="흰 배경의 검정 GRIGO 로고"><p><b>logo_white.svg</b>흰 배경용. 글자와 별 모두 검정</p></div><div style="box-shadow:0 0 0 1px var(--g-line)"><img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjEyIiBoZWlnaHQ9IjIzNSIgdmlld0JveD0iMCAwIDYxMiAyMzUiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxyZWN0IHdpZHRoPSI2MTIiIGhlaWdodD0iMjM1IiBmaWxsPSJibGFjayIvPgo8cGF0aCBkPSJNMTM3LjIwNSAxMjcuMTU3SDE3NS41NjVWMTM4LjkxQzE3MS42OTEgMTU4LjggMTU1LjU0NiAxNjYuNTUgMTM1LjkxNCAxNjYuNTVDMTExLjExNiAxNjYuNTUgOTcuMTY2NSAxNDkuODg4IDk3LjE2NjUgMTI5LjIyM0M5Ny4xNjY1IDEwNy4zOTYgMTExLjExNiA5MC43MzQxIDEzNS45MTQgOTAuNzM0MUMxNTcuMzU0IDkwLjczNDEgMTcwLjY1NyA5OS45MDQ0IDE3My43NTcgMTE2LjgyNEgxNjAuODQxQzE1OC41MTcgMTA1Ljk3NSAxNTAuNTA5IDEwMi4zNTggMTM2LjA0MyAxMDIuMzU4QzExNy41NzMgMTAyLjM1OCAxMTAuMDgyIDExMi4wNDUgMTEwLjA4MiAxMjkuMjIzQzExMC4wODIgMTQ1LjIzOSAxMTcuNTczIDE1NC45MjYgMTM2LjA0MyAxNTQuOTI2QzE0OC44MyAxNTQuOTI2IDE1OS41NSAxNTIuMzQyIDE2Mi4yNjIgMTM4LjkxSDEzNy4yMDVWMTI3LjE1N1oiIGZpbGw9IndoaXRlIi8+CjxwYXRoIGQ9Ik0yNTAuNjM4IDkzLjMxNzRDMjYzLjE2NiA5My4zMTc0IDI3MC4wMTEgMTAxLjA2NyAyNzAuMDExIDExNS4wMTZDMjcwLjAxMSAxMjMuMTUzIDI2Ny42ODcgMTI5LjA5NCAyNjMuNDI0IDEzMi44NEMyNjguNzIgMTM5LjQyNyAyNzEuMzAzIDE1MC4yNzYgMjcxLjMwMyAxNjUuMzg3SDI1OC4zODdDMjU4LjM4NyAxNDQuMzM1IDI1My45OTYgMTM3LjEwMiAyNDAuNDM0IDEzNy4xMDJIMjEyLjkyNFYxNjUuMzg3SDE5OS43NVY5My4zMTc0SDI1MC42MzhaTTIxMi45MjQgMTI1LjM0OUgyNDQuMzA5QzI1Mi41NzUgMTI1LjM0OSAyNTcuMDk2IDEyMS43MzIgMjU3LjA5NiAxMTUuMTQ1QzI1Ny4wOTYgMTA4LjU1OCAyNTIuNTc1IDEwNC45NDIgMjQ0LjMwOSAxMDQuOTQySDIxMi45MjRWMTI1LjM0OVoiIGZpbGw9IndoaXRlIi8+CjxwYXRoIGQ9Ik0yOTkuMzMzIDEyMUgzMTIuMjQ4TDMxMi4yNDggMTY1LjI1OEgyOTkuMzMzTDI5OS4zMzMgMTIxWiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTM3Ny4yMDUgMTI3LjE1N0g0MTUuNTY1VjEzOC45MUM0MTEuNjkxIDE1OC44IDM5NS41NDYgMTY2LjU1IDM3NS45MTQgMTY2LjU1QzM1MS4xMTYgMTY2LjU1IDMzNy4xNjcgMTQ5Ljg4OCAzMzcuMTY3IDEyOS4yMjNDMzM3LjE2NyAxMDcuMzk2IDM1MS4xMTYgOTAuNzM0MSAzNzUuOTE0IDkwLjczNDFDMzk3LjM1NCA5MC43MzQxIDQxMC42NTcgOTkuOTA0NCA0MTMuNzU3IDExNi44MjRINDAwLjg0MUMzOTguNTE3IDEwNS45NzUgMzkwLjUwOSAxMDIuMzU4IDM3Ni4wNDMgMTAyLjM1OEMzNTcuNTczIDEwMi4zNTggMzUwLjA4MiAxMTIuMDQ1IDM1MC4wODIgMTI5LjIyM0MzNTAuMDgyIDE0NS4yMzkgMzU3LjU3MyAxNTQuOTI2IDM3Ni4wNDMgMTU0LjkyNkMzODguODMgMTU0LjkyNiAzOTkuNTUgMTUyLjM0MiA0MDIuMjYyIDEzOC45MUgzNzcuMjA1VjEyNy4xNTdaIiBmaWxsPSJ3aGl0ZSIvPgo8cGF0aCBkPSJNNDc1LjI2OCAxNTQuOTI2QzQ5My40NzkgMTU0LjkyNiA1MDEuNjE2IDE0NC41OTMgNTAxLjYxNiAxMjguNzA3QzUwMS42MTYgMTEyLjgyIDQ5My40NzkgMTAyLjQ4NyA0NzUuMjY4IDEwMi40ODdDNDU2LjkyNyAxMDIuNDg3IDQ0OC43OSAxMTIuODIgNDQ4Ljc5IDEyOC43MDdDNDQ4Ljc5IDE0NC41OTMgNDU2LjkyNyAxNTQuOTI2IDQ3NS4yNjggMTU0LjkyNlpNNDM1Ljg3NSAxMjguNzA3QzQzNS44NzUgMTA3LjkxMiA0NDkuOTUzIDkwLjg2MzMgNDc1LjI2OCA5MC44NjMzQzUwMC40NTMgOTAuODYzMyA1MTQuNTMyIDEwNy45MTIgNTE0LjUzMiAxMjguNzA3QzUxNC41MzIgMTQ5LjUwMSA1MDAuNDUzIDE2Ni41NSA0NzUuMjY4IDE2Ni41NUM0NDkuOTUzIDE2Ni41NSA0MzUuODc1IDE0OS41MDEgNDM1Ljg3NSAxMjguNzA3WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTI5NS43ODMgMTAzLjRDMjk0LjQ4MyAxMDIuOTE5IDI5NC40ODMgMTAxLjA4MSAyOTUuNzgzIDEwMC42QzI5OS44NjggOTkuMDg4NyAzMDMuMDg5IDk1Ljg2NzggMzA0LjYgOTEuNzgyNkMzMDUuMDgxIDkwLjQ4MzMgMzA2LjkxOSA5MC40ODMzIDMwNy40IDkxLjc4MjZDMzA4LjkxMSA5NS44Njc4IDMxMi4xMzIgOTkuMDg4NyAzMTYuMjE3IDEwMC42QzMxNy41MTcgMTAxLjA4MSAzMTcuNTE3IDEwMi45MTkgMzE2LjIxNyAxMDMuNEMzMTIuMTMyIDEwNC45MTEgMzA4LjkxMSAxMDguMTMyIDMwNy40IDExMi4yMTdDMzA2LjkxOSAxMTMuNTE3IDMwNS4wODEgMTEzLjUxNyAzMDQuNiAxMTIuMjE3QzMwMy4wODkgMTA4LjEzMiAyOTkuODY4IDEwNC45MTEgMjk1Ljc4MyAxMDMuNFoiIGZpbGw9IiNDQUYzMDEiLz4KPC9zdmc+Cg==" alt="검정 배경의 흰 GRIGO 로고, 별은 라임색"><p><b>grigo_logo.svg</b>검정 배경용. 글자는 흰색, 별은 라임</p></div></div><p class="d-p">파일 이름의 white는 로고 색이 아니라 <b>배경색</b>입니다.</p><div class="scroll"><table class="d-t "><thead><tr><th>항목</th><th>값</th><th>구분</th></tr></thead><tbody><tr><td>흰 배경</td><td><code>logo_white.svg</code>. 글자와 별 <code>#000000</code></td><td><b class="tag o">원본</b></td></tr><tr><td>검정 배경</td><td><code>grigo_logo.svg</code>. 글자 <code>#ffffff</code>, 별 <code>#CAF301</code></td><td><b class="tag o">원본</b></td></tr><tr><td>첫 화면 그라데이션</td><td>밝은 배경이므로 검정 로고. 흰 배경 상자는 빼고 씁니다.</td><td><b class="tag o">원본</b></td></tr><tr><td>파일 크기</td><td>612 × 235. 배경 상자와 바깥 여백 포함</td><td><b class="tag o">원본</b></td></tr><tr><td>로고만의 비율</td><td>418 : 77. 높이만 정하고 너비는 <code>auto</code></td><td><b class="tag o">원본</b></td></tr><tr><td>높이</td><td>기본 22px. 제작 화면에서 너비 860px 이하이면 17px. 바깥 여백을 뺀 높이</td><td><b class="tag o">원본</b></td></tr><tr><td>최소 높이</td><td>17px. 더 작으면 i의 별이 뭉개집니다.</td><td><b class="tag p">제안</b></td></tr><tr><td>여백</td><td>로고 높이의 절반 이상을 사방에 비웁니다. 높이 22px이면 11px입니다.</td><td><b class="tag p">제안</b></td></tr><tr><td>링크</td><td>누르면 첫 화면으로 이동. <code>aria-label="GRIGO 첫 화면"</code></td><td><b class="tag o">원본</b></td></tr></tbody></table></div><h3 class="d-h3">여백 <b class="tag p">제안</b></h3><div class="demo w clear"><div><svg class="g-logo" viewBox="0 0 418 77" role="img" aria-label="GRIGO"><use href="#grigo-logo"/></svg></div></div><h3 class="d-h3">사용 규칙</h3><div class="dd"><div class="ok"><div class="fig"><span class="lb" style="background:#fff"><svg class="g-logo" viewBox="0 0 418 77" role="img" aria-label="GRIGO"><use href="#grigo-logo"/></svg></span></div><p><b>이렇게 하세요</b>흰색이나 밝은 배경에는 검정 로고를 씁니다.</p></div><div class="no"><div class="fig"><span class="lb" style="background:#fff;box-shadow:0 0 0 1px var(--g-line)"><svg class="g-logo" viewBox="97 90 418 77" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="GRIGO">
+  <path d="M137.205 127.157H175.565V138.91C171.69 158.8 155.546 166.55 135.914 166.55C111.115 166.55 97.1663 149.889 97.1663 129.223C97.1663 107.396 111.115 90.7342 135.914 90.7342C157.354 90.7342 170.657 99.9044 173.757 116.824H160.841C158.516 105.975 150.508 102.358 136.043 102.358C117.573 102.358 110.082 112.045 110.082 129.223C110.082 145.239 117.573 154.926 136.043 154.926C148.829 154.926 159.55 152.343 162.262 138.91H137.205V127.157Z" fill="#CAF301"/>
+  <path d="M250.638 93.3174C263.166 93.3174 270.011 101.067 270.011 115.016C270.011 123.153 267.687 129.094 263.424 132.84C268.72 139.427 271.303 150.276 271.303 165.387H258.387C258.387 144.335 253.996 137.102 240.434 137.102H212.924V165.387H199.75V93.3174H250.638ZM212.924 125.349H244.309C252.575 125.349 257.096 121.732 257.096 115.145C257.096 108.558 252.575 104.942 244.309 104.942H212.924V125.349Z" fill="#CAF301"/>
+  <path d="M299.333 121H312.248L312.248 165.258H299.333L299.333 121Z" fill="#CAF301"/>
+  <path d="M377.205 127.157H415.565V138.91C411.69 158.8 395.546 166.55 375.914 166.55C351.115 166.55 337.166 149.889 337.166 129.223C337.166 107.396 351.115 90.7342 375.914 90.7342C397.354 90.7342 410.657 99.9044 413.757 116.824H400.841C398.516 105.975 390.508 102.358 376.043 102.358C357.573 102.358 350.082 112.045 350.082 129.223C350.082 145.239 357.573 154.926 376.043 154.926C388.829 154.926 399.55 152.343 402.262 138.91H377.205V127.157Z" fill="#CAF301"/>
+  <path d="M475.268 154.926C493.479 154.926 501.616 144.593 501.616 128.707C501.616 112.82 493.479 102.488 475.268 102.488C456.927 102.488 448.791 112.82 448.791 128.707C448.791 144.593 456.927 154.926 475.268 154.926ZM435.875 128.707C435.875 107.912 449.953 90.8633 475.268 90.8633C500.454 90.8633 514.532 107.912 514.532 128.707C514.532 149.501 500.454 166.55 475.268 166.55C449.953 166.55 435.875 149.501 435.875 128.707Z" fill="#CAF301"/>
+  <path d="M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z" fill="#CAF301"/>
+</svg></span></div><p><b>이렇게 하지 마세요</b>글자 전체를 라임이나 다른 색으로 칠하지 않습니다.</p></div><div class="ok"><div class="fig"><span class="lb" style="background:#000"><svg class="g-logo" viewBox="0 0 418 77" role="img" aria-label="GRIGO"><use href="#grigo-logo-on-black"/></svg></span></div><p><b>이렇게 하세요</b>검정 배경에는 흰 글자와 라임 별 로고를 씁니다.</p></div><div class="no"><div class="fig"><span class="lb" style="background:#000"><svg class="g-logo" viewBox="97 90 418 77" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="GRIGO">
+  <path d="M137.205 127.157H175.565V138.91C171.69 158.8 155.546 166.55 135.914 166.55C111.115 166.55 97.1663 149.889 97.1663 129.223C97.1663 107.396 111.115 90.7342 135.914 90.7342C157.354 90.7342 170.657 99.9044 173.757 116.824H160.841C158.516 105.975 150.508 102.358 136.043 102.358C117.573 102.358 110.082 112.045 110.082 129.223C110.082 145.239 117.573 154.926 136.043 154.926C148.829 154.926 159.55 152.343 162.262 138.91H137.205V127.157Z" fill="#fff"/>
+  <path d="M250.638 93.3174C263.166 93.3174 270.011 101.067 270.011 115.016C270.011 123.153 267.687 129.094 263.424 132.84C268.72 139.427 271.303 150.276 271.303 165.387H258.387C258.387 144.335 253.996 137.102 240.434 137.102H212.924V165.387H199.75V93.3174H250.638ZM212.924 125.349H244.309C252.575 125.349 257.096 121.732 257.096 115.145C257.096 108.558 252.575 104.942 244.309 104.942H212.924V125.349Z" fill="#fff"/>
+  <path d="M299.333 121H312.248L312.248 165.258H299.333L299.333 121Z" fill="#fff"/>
+  <path d="M377.205 127.157H415.565V138.91C411.69 158.8 395.546 166.55 375.914 166.55C351.115 166.55 337.166 149.889 337.166 129.223C337.166 107.396 351.115 90.7342 375.914 90.7342C397.354 90.7342 410.657 99.9044 413.757 116.824H400.841C398.516 105.975 390.508 102.358 376.043 102.358C357.573 102.358 350.082 112.045 350.082 129.223C350.082 145.239 357.573 154.926 376.043 154.926C388.829 154.926 399.55 152.343 402.262 138.91H377.205V127.157Z" fill="#fff"/>
+  <path d="M475.268 154.926C493.479 154.926 501.616 144.593 501.616 128.707C501.616 112.82 493.479 102.488 475.268 102.488C456.927 102.488 448.791 112.82 448.791 128.707C448.791 144.593 456.927 154.926 475.268 154.926ZM435.875 128.707C435.875 107.912 449.953 90.8633 475.268 90.8633C500.454 90.8633 514.532 107.912 514.532 128.707C514.532 149.501 500.454 166.55 475.268 166.55C449.953 166.55 435.875 149.501 435.875 128.707Z" fill="#fff"/>
+  <path d="M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z" fill="#fff"/>
+</svg></span></div><p><b>이렇게 하지 마세요</b>검정 배경에서 별을 흰색으로 바꾸지 않습니다. 별만 떼어 쓰지도 않습니다.</p></div><div class="ok"><div class="fig"><span class="lb g-hero-bg"><svg class="g-logo" viewBox="0 0 418 77" role="img" aria-label="GRIGO"><use href="#grigo-logo"/></svg></span></div><p><b>이렇게 하세요</b>첫 화면처럼 밝은 그라데이션 위에서는 배경 상자 없이 씁니다.</p></div><div class="no"><div class="fig"><svg class="g-logo" style="transform:scaleX(1.45)" viewBox="0 0 418 77" role="img" aria-label="GRIGO"><use href="#grigo-logo"/></svg></div><p><b>이렇게 하지 마세요</b>늘이거나 기울이지 않고, 그림자와 외곽선도 넣지 않습니다.</p></div></div><h3 class="d-h3">상단 바에 넣는 코드</h3><p class="d-p">파일을 그대로 높이 22px로 넣으면 바깥 여백까지 줄어 글자가 약 7px로 작아집니다. 아래 코드는 파일의 도형과 색을 그대로 두고 배경 상자와 바깥 여백만 뺀 것입니다.</p><p class="d-p"><b>흰 배경용</b> (logo_white.svg)</p><pre data-src="logo"><code>&lt;svg class=&quot;g-logo&quot; viewBox=&quot;97 90 418 77&quot; fill=&quot;none&quot; xmlns=&quot;http://www.w3.org/2000/svg&quot; role=&quot;img&quot; aria-label=&quot;GRIGO&quot;&gt;
+  &lt;path d=&quot;M137.205 127.157H175.565V138.91C171.69 158.8 155.546 166.55 135.914 166.55C111.115 166.55 97.1663 149.889 97.1663 129.223C97.1663 107.396 111.115 90.7342 135.914 90.7342C157.354 90.7342 170.657 99.9044 173.757 116.824H160.841C158.516 105.975 150.508 102.358 136.043 102.358C117.573 102.358 110.082 112.045 110.082 129.223C110.082 145.239 117.573 154.926 136.043 154.926C148.829 154.926 159.55 152.343 162.262 138.91H137.205V127.157Z&quot; fill=&quot;black&quot;/&gt;
+  &lt;path d=&quot;M250.638 93.3174C263.166 93.3174 270.011 101.067 270.011 115.016C270.011 123.153 267.687 129.094 263.424 132.84C268.72 139.427 271.303 150.276 271.303 165.387H258.387C258.387 144.335 253.996 137.102 240.434 137.102H212.924V165.387H199.75V93.3174H250.638ZM212.924 125.349H244.309C252.575 125.349 257.096 121.732 257.096 115.145C257.096 108.558 252.575 104.942 244.309 104.942H212.924V125.349Z&quot; fill=&quot;black&quot;/&gt;
+  &lt;path d=&quot;M299.333 121H312.248L312.248 165.258H299.333L299.333 121Z&quot; fill=&quot;black&quot;/&gt;
+  &lt;path d=&quot;M377.205 127.157H415.565V138.91C411.69 158.8 395.546 166.55 375.914 166.55C351.115 166.55 337.166 149.889 337.166 129.223C337.166 107.396 351.115 90.7342 375.914 90.7342C397.354 90.7342 410.657 99.9044 413.757 116.824H400.841C398.516 105.975 390.508 102.358 376.043 102.358C357.573 102.358 350.082 112.045 350.082 129.223C350.082 145.239 357.573 154.926 376.043 154.926C388.829 154.926 399.55 152.343 402.262 138.91H377.205V127.157Z&quot; fill=&quot;black&quot;/&gt;
+  &lt;path d=&quot;M475.268 154.926C493.479 154.926 501.616 144.593 501.616 128.707C501.616 112.82 493.479 102.488 475.268 102.488C456.927 102.488 448.791 112.82 448.791 128.707C448.791 144.593 456.927 154.926 475.268 154.926ZM435.875 128.707C435.875 107.912 449.953 90.8633 475.268 90.8633C500.454 90.8633 514.532 107.912 514.532 128.707C514.532 149.501 500.454 166.55 475.268 166.55C449.953 166.55 435.875 149.501 435.875 128.707Z&quot; fill=&quot;black&quot;/&gt;
+  &lt;path d=&quot;M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z&quot; fill=&quot;black&quot;/&gt;
+&lt;/svg&gt;</code></pre><p class="d-p" style="margin-top:24px"><b>검정 배경용</b> (grigo_logo.svg)</p><pre data-src="logo-b"><code>&lt;svg class=&quot;g-logo&quot; viewBox=&quot;97 90 418 77&quot; fill=&quot;none&quot; xmlns=&quot;http://www.w3.org/2000/svg&quot; role=&quot;img&quot; aria-label=&quot;GRIGO&quot;&gt;
+  &lt;path d=&quot;M137.205 127.157H175.565V138.91C171.691 158.8 155.546 166.55 135.914 166.55C111.116 166.55 97.1665 149.888 97.1665 129.223C97.1665 107.396 111.116 90.7341 135.914 90.7341C157.354 90.7341 170.657 99.9044 173.757 116.824H160.841C158.517 105.975 150.509 102.358 136.043 102.358C117.573 102.358 110.082 112.045 110.082 129.223C110.082 145.239 117.573 154.926 136.043 154.926C148.83 154.926 159.55 152.342 162.262 138.91H137.205V127.157Z&quot; fill=&quot;white&quot;/&gt;
+  &lt;path d=&quot;M250.638 93.3174C263.166 93.3174 270.011 101.067 270.011 115.016C270.011 123.153 267.687 129.094 263.424 132.84C268.72 139.427 271.303 150.276 271.303 165.387H258.387C258.387 144.335 253.996 137.102 240.434 137.102H212.924V165.387H199.75V93.3174H250.638ZM212.924 125.349H244.309C252.575 125.349 257.096 121.732 257.096 115.145C257.096 108.558 252.575 104.942 244.309 104.942H212.924V125.349Z&quot; fill=&quot;white&quot;/&gt;
+  &lt;path d=&quot;M299.333 121H312.248L312.248 165.258H299.333L299.333 121Z&quot; fill=&quot;white&quot;/&gt;
+  &lt;path d=&quot;M377.205 127.157H415.565V138.91C411.691 158.8 395.546 166.55 375.914 166.55C351.116 166.55 337.167 149.888 337.167 129.223C337.167 107.396 351.116 90.7341 375.914 90.7341C397.354 90.7341 410.657 99.9044 413.757 116.824H400.841C398.517 105.975 390.509 102.358 376.043 102.358C357.573 102.358 350.082 112.045 350.082 129.223C350.082 145.239 357.573 154.926 376.043 154.926C388.83 154.926 399.55 152.342 402.262 138.91H377.205V127.157Z&quot; fill=&quot;white&quot;/&gt;
+  &lt;path d=&quot;M475.268 154.926C493.479 154.926 501.616 144.593 501.616 128.707C501.616 112.82 493.479 102.487 475.268 102.487C456.927 102.487 448.79 112.82 448.79 128.707C448.79 144.593 456.927 154.926 475.268 154.926ZM435.875 128.707C435.875 107.912 449.953 90.8633 475.268 90.8633C500.453 90.8633 514.532 107.912 514.532 128.707C514.532 149.501 500.453 166.55 475.268 166.55C449.953 166.55 435.875 149.501 435.875 128.707Z&quot; fill=&quot;white&quot;/&gt;
+  &lt;path d=&quot;M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z&quot; fill=&quot;#CAF301&quot;/&gt;
+&lt;/svg&gt;</code></pre><div data-css="logo"></div></section>
+<section id="color"><h2 class="d-h">색상</h2><p class="d-p">흰 바탕에 검정 글자를 쓰고, 라임은 주요 행동과 완료 표시에 씁니다. 색상 칸을 누르면 변수 이름이 복사됩니다.</p><h3 class="d-h3">브랜드</h3><div class="sws"><button type="button" class="sw" data-copy="var(--g-lime)"><i style="background:var(--g-lime)"></i><span><b>라임</b><code>--g-lime<br>#CAF301</code><small>주요 버튼, 보내기, 완료 표시, 검정 배경 로고의 별</small></span></button><button type="button" class="sw" data-copy="var(--g-lime-hover)"><i style="background:var(--g-lime-hover)"></i><span><b>라임 진하게</b><code>--g-lime-hover<br>#b9df00</code><small>라임 버튼에 마우스를 올렸을 때</small></span></button><button type="button" class="sw" data-copy="var(--g-lime-tint)"><i style="background:var(--g-lime-tint)"></i><span><b>라임 연하게</b><code>--g-lime-tint<br>#eefbb0</code><small>보조 버튼과 칩에 마우스를 올렸을 때</small></span></button><button type="button" class="sw" data-copy="var(--g-ink)"><i style="background:var(--g-ink)"></i><span><b>잉크</b><code>--g-ink<br>#111216</code><small>본문, 선택된 버튼</small></span></button></div><h3 class="d-h3">글자</h3><div class="sws"><button type="button" class="sw" data-copy="var(--g-mute)"><i style="background:var(--g-mute)"></i><span><b>보조 글자</b><code>--g-mute<br>#6b6f7b</code><small>설명, 도움말, 선택하지 않은 탭, 대기 중인 단계</small></span></button><button type="button" class="sw" data-copy="var(--g-text-sub)"><i style="background:var(--g-text-sub)"></i><span><b>버튼 글자</b><code>--g-text-sub<br>#444444</code><small>보조 버튼, 칩, 추가 버튼</small></span></button><button type="button" class="sw" data-copy="var(--g-weak)"><i style="background:var(--g-weak)"></i><span><b>약한 글자</b><code>--g-weak<br>#8a8e98</code><small>비활성 버튼</small></span></button><button type="button" class="sw" data-copy="var(--g-ink-hover)"><i style="background:var(--g-ink-hover)"></i><span><b>잉크 밝게</b><code>--g-ink-hover<br>#2b2d33</code><small>공개 완료 버튼에 마우스를 올렸을 때</small></span></button></div><h3 class="d-h3">배경</h3><div class="sws"><button type="button" class="sw" data-copy="var(--g-bg)"><i style="background:var(--g-bg)"></i><span><b>기본</b><code>--g-bg<br>#ffffff</code><small>제작 화면 전체</small></span></button><button type="button" class="sw" data-copy="var(--g-fill)"><i style="background:var(--g-fill)"></i><span><b>채움</b><code>--g-fill<br>#f1f2f6</code><small>칩, 추가 버튼</small></span></button><button type="button" class="sw" data-copy="var(--g-fill-bubble)"><i style="background:var(--g-fill-bubble)"></i><span><b>말풍선</b><code>--g-fill-bubble<br>#f0f2f4</code><small>사용자 메시지</small></span></button><button type="button" class="sw" data-copy="var(--g-fill-mark)"><i style="background:var(--g-fill-mark)"></i><span><b>번호 표시</b><code>--g-fill-mark<br>#eef0f3</code><small>공개 단계 번호</small></span></button><button type="button" class="sw" data-copy="var(--g-fill-panel)"><i style="background:var(--g-fill-panel)"></i><span><b>비교 상자</b><code>--g-fill-panel<br>#f5f8f9</code><small>바꾸기 전과 후 비교</small></span></button><button type="button" class="sw" data-copy="var(--g-fill-disabled)"><i style="background:var(--g-fill-disabled)"></i><span><b>비활성</b><code>--g-fill-disabled<br>#e6e8ec</code><small>비활성 주요 버튼</small></span></button></div><h3 class="d-h3">상태와 차트</h3><div class="sws"><button type="button" class="sw" data-copy="var(--g-focus)"><i style="background:var(--g-focus)"></i><span><b>포커스 <b class="tag m">수정</b></b><code>--g-focus<br>#1a8fd0</code><small>키보드 포커스, 입력 중</small></span></button><button type="button" class="sw" data-copy="var(--g-draw)"><i style="background:var(--g-draw)"></i><span><b>그리기</b><code>--g-draw<br>#1fa8f5</code><small>그리기 틀, 공개 진행 표시</small></span></button><button type="button" class="sw" data-copy="var(--g-progress)"><i style="background:var(--g-progress)"></i><span><b>진행</b><code>--g-progress<br>#1fcf9f</code><small>진행 중인 단계, 작업 상태 점</small></span></button><button type="button" class="sw" data-copy="var(--g-error)"><i style="background:var(--g-error)"></i><span><b>오류</b><code>--g-error<br>#d03b3b</code><small>오류 테두리, 많이 나간 곳 표시</small></span></button><button type="button" class="sw" data-copy="var(--g-error-text)"><i style="background:var(--g-error-text)"></i><span><b>오류 글자</b><code>--g-error-text<br>#b52d2d</code><small>오류 도움말</small></span></button><button type="button" class="sw" data-copy="var(--g-chart)"><i style="background:var(--g-chart)"></i><span><b>차트</b><code>--g-chart<br>#1a8fd0</code><small>막대, 바꾼 뒤</small></span></button><button type="button" class="sw" data-copy="var(--g-chart-before)"><i style="background:var(--g-chart-before)"></i><span><b>차트 비교</b><code>--g-chart-before<br>#a9b0ba</code><small>바꾸기 전</small></span></button></div><h3 class="d-h3">선</h3><div class="scroll"><table class="d-t "><thead><tr><th>토큰</th><th>값</th><th>쓰는 곳</th></tr></thead><tbody><tr><td>--g-line</td><td><code>rgba(17,18,22,.08)</code></td><td>구분선, 버튼 테두리, 카드 테두리</td></tr><tr><td>--g-line-strong</td><td><code>rgba(17,18,22,.2)</code></td><td>입력칸 테두리</td></tr><tr><td>--g-line-step</td><td><code>#d3d6dc</code></td><td>대기 중인 단계의 원</td></tr><tr><td>--g-line-mark</td><td><code>#dfe3e8</code></td><td>공개 진행 표시의 원</td></tr></tbody></table></div><h3 class="d-h3">명암비</h3><p class="d-p">글자는 4.5:1, 아이콘과 테두리는 3:1 이상이어야 합니다(WCAG AA).</p><div class="scroll"><table class="d-t "><thead><tr><th>조합</th><th>명암비</th><th>판정</th></tr></thead><tbody><tr><td>라임 위 잉크</td><td>14.56 : 1</td><td>사용</td></tr><tr><td>잉크 위 흰색</td><td>18.72 : 1</td><td>사용</td></tr><tr><td>흰색 위 보조 글자 <code>#6b6f7b</code></td><td>5.02 : 1</td><td>사용</td></tr><tr><td>채움 위 버튼 글자 <code>#444</code></td><td>8.71 : 1</td><td>사용</td></tr><tr><td>흰색 위 오류 글자 <code>#b52d2d</code></td><td>6.22 : 1</td><td>사용</td></tr><tr><td>흰색 위 약한 글자 <code>#8a8e98</code></td><td>3.28 : 1</td><td>읽어야 하는 글자에는 사용 금지. 비활성 버튼에만 사용</td></tr><tr><td>흰색 위 포커스 <code>#1a8fd0</code> <b class="tag m">수정</b></td><td>3.57 : 1</td><td>테두리에 사용</td></tr><tr><td>흰색 위 라임</td><td>1.29 : 1</td><td>밝은 배경의 글자와 아이콘에 사용 금지</td></tr></tbody></table></div><h3 class="d-h3">사용 규칙</h3><div class="dd"><div class="ok"><div class="fig"><button class="g-btn g-btn--primary g-btn--xl" type="button">이대로 공개하기</button></div><p><b>이렇게 하세요</b>라임은 면으로 쓰고 그 위에 잉크색 글자를 올립니다.</p></div><div class="no"><div class="fig"><b style="color:#CAF301;font-size:20px">이대로 공개하기</b></div><p><b>이렇게 하지 마세요</b>밝은 배경에서 라임을 글자색으로 쓰지 않습니다. 잉크색 배경 위에서는 쓸 수 있습니다(14.56 : 1).</p></div></div></section>
+<section id="type"><h2 class="d-h">글자</h2><p class="d-p">글꼴은 Pretendard Variable 하나만 씁니다. 제목은 700에 자간을 좁히고, 본문은 400에 기본 자간을 씁니다.</p><div class="ty"><p class="g-display">말 한마디로 홈페이지를</p><small>Display</small></div><div class="ty"><p style="font-size:var(--g-title);font-weight:700;line-height:1.35;letter-spacing:-.035em">세 가지만 확인하면 공개할 수 있어요</p><small>Title</small></div><div class="ty"><p style="font-size:17px;color:var(--g-mute)">지금 바로 아이디어만 말해보세요.</p><small>Subtitle</small></div><div class="ty"><p style="font-size:16px;font-weight:700;letter-spacing:-.02em">고객이 지나온 길</p><small>Heading</small></div><div class="ty"><p style="font-size:15px">첫 화면이 완성됐어요. 바꾸고 싶은 점이 있으면 편하게 말해주세요.</p><small>Body</small></div><div class="ty"><p style="font-size:14px;color:var(--g-mute)">고객이 찾아올 주소예요</p><small>Label</small></div><div class="ty"><p style="font-size:13px;color:var(--g-mute)">미리 채워두었어요. 바꿀 것이 없으면 바로 공개하세요.</p><small>Caption</small></div><div class="scroll"><table class="d-t "><thead><tr><th>이름</th><th>크기</th><th>굵기</th><th>행간</th><th>자간</th><th>쓰는 곳</th></tr></thead><tbody><tr><td>Display</td><td>28~68px</td><td>700</td><td>1.12</td><td>-0.045em</td><td>첫 화면 제목</td></tr><tr><td>Title</td><td>21~28px</td><td>700</td><td>1.35</td><td>-0.035em</td><td>공개, 분석 화면 제목. 최대 너비 24em</td></tr><tr><td>Subtitle</td><td>17px</td><td>400</td><td>1.5</td><td>0</td><td>첫 화면 설명</td></tr><tr><td>Heading</td><td>16px</td><td>700</td><td>1.5</td><td>-0.02em</td><td>구역 제목, 공개 단계 이름</td></tr><tr><td>Body L</td><td>16px</td><td>400 / 600</td><td>1.5</td><td>0</td><td>첫 화면 입력창 / 주소 입력칸</td></tr><tr><td>Body</td><td>15px</td><td>400 / 700</td><td>1.5</td><td>0</td><td>대화, 탭 / 선택된 탭, 큰 버튼</td></tr><tr><td>Label</td><td>14px</td><td>400 / 600</td><td>1.5</td><td>0</td><td>단계, 설명, 선택 버튼 / 작업 상태</td></tr><tr><td>Caption</td><td>13px</td><td>400 / 700</td><td>1.5</td><td>0</td><td>칩, 작은 버튼, 도움말 / 공개하기 버튼</td></tr><tr><td>Micro</td><td>11~12px</td><td>600 / 700</td><td>1.5</td><td>0</td><td>그리기 이름표, 느낌표 표시</td></tr></tbody></table></div><h3 class="d-h3">화면 너비에 따른 크기</h3><div class="scroll"><table class="d-t "><thead><tr><th>이름</th><th>식</th><th>1440px</th><th>1024px</th><th>375px</th></tr></thead><tbody><tr><td>Display</td><td><code>clamp(28px, max(6vw, min(38px, 8.6vw)), 68px)</code></td><td>68px</td><td>61.4px</td><td>32.3px</td></tr><tr><td>Title</td><td><code>clamp(21px, 2.3vw, 28px)</code></td><td>28px</td><td>23.6px</td><td>21px</td></tr></tbody></table></div><h3 class="d-h3">줄바꿈과 숫자</h3><ul class="d-ul"><li>한글은 단어 단위로 줄을 바꿉니다: <code>word-break: keep-all</code>. 긴 주소가 넘치지 않도록 <code>overflow-wrap: anywhere</code>를 함께 씁니다.</li><li>표와 차트의 숫자는 폭을 맞춥니다: <code>font-variant-numeric: tabular-nums</code></li><li>천 단위에 쉼표를 넣습니다: <code>toLocaleString('ko-KR')</code></li><li>첫 화면 제목의 색 흐름 효과는 ‘홈페이지’ 한 단어에만 쓰고, 다른 화면에서는 쓰지 않습니다. <b class="tag p">제안</b></li></ul></section>
+<section id="icon"><h2 class="d-h">아이콘</h2><p class="d-p">와이어프레임에서 쓰는 아이콘은 4개입니다. 누르면 SVG가 복사됩니다.</p><div class="ics"><button type="button" class="ic" data-svg><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><b>추가</b><span>14px, 선 2.4</span><span>추가 버튼</span></button><button type="button" class="ic" data-svg><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg><b>보내기</b><span>16px, 선 2.6</span><span>보내기 버튼</span></button><button type="button" class="ic" data-svg><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg><b>완료</b><span>13px, 선 4</span><span>완료 표시</span></button><button type="button" class="ic" data-svg><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3l16 7.5-6.8 2.3L10.5 20z" fill="#111216" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><b>GRIGO 커서</b><span>22px, 채움</span><span>사이트를 그리는 중</span></button></div><h3 class="d-h3">그리는 규칙</h3><div class="scroll"><table class="d-t "><thead><tr><th>항목</th><th>규칙</th><th>구분</th></tr></thead><tbody><tr><td>그리드</td><td><code>viewBox="0 0 24 24"</code></td><td><b class="tag o">원본</b></td></tr><tr><td>선</td><td><code>stroke-linecap="round"</code>, <code>stroke-linejoin="round"</code>, 채움 없음</td><td><b class="tag o">원본</b></td></tr><tr><td>색</td><td><code>currentColor</code>. 버튼의 글자색을 따라갑니다.</td><td><b class="tag o">원본</b></td></tr><tr><td>화면에서의 선 두께</td><td>1.4~2.2px. 선 두께 = 화면 크기 ÷ 24 × <code>stroke-width</code></td><td><b class="tag o">원본</b></td></tr><tr><td>버튼 안 크기</td><td>32px 원에 14px, 36px 원에 16px, 26px 원에 13px</td><td><b class="tag o">원본</b></td></tr><tr><td>새 아이콘</td><td>Lucide에서 가져옵니다. 추가와 보내기 아이콘이 Lucide의 plus, arrow-up과 같은 모양이라 잘 섞입니다. 14px은 2.4, 16px은 2.6으로 선 두께를 맞춥니다.</td><td><b class="tag p">제안</b></td></tr></tbody></table></div><ul class="d-ul"><li>아이콘만 있는 버튼에는 <code>aria-label</code>을 넣고, 안의 SVG에는 <code>aria-hidden="true"</code>를 넣습니다.</li><li>이모지는 첫 화면의 예시 칩과 고객 사이트의 임시 상품 그림에만 씁니다. 버튼이나 상태 표시에는 쓰지 않습니다. <b class="tag p">제안</b></li></ul><div class="dd"><div class="ok"><div class="fig"><button class="g-plus" type="button" aria-label="추가"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button class="g-send" type="button" aria-label="보내기"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div><p><b>이렇게 하세요</b>원 안 가운데에 놓고, 정해진 크기를 지킵니다.</p></div><div class="no"><div class="fig"><span style="font-size:30px">➕ ⬆️ ✅</span></div><p><b>이렇게 하지 마세요</b>아이콘 자리에 이모지를 넣지 않습니다.</p></div></div></section>
+<section id="layout"><h2 class="d-h">레이아웃</h2><p class="d-p">화면은 첫 화면과 제작 화면 두 가지입니다. 제작 화면은 왼쪽 대화를 고정하고 오른쪽 내용만 바꿉니다.</p><h3 class="d-h3">첫 화면</h3><div class="lay"><div class="g-hero-bg l1"><div><b>제목과 설명</b>제목 아래 20px에 설명, 설명 최대 너비 560px</div><div class="pr"><b>입력창</b>최대 너비 680px, 제목 영역과 44px 간격</div></div></div><ul class="d-ul"><li>높이는 화면 전체(<code>100svh</code>), 최소 560px입니다. 좌우 여백은 24px입니다.</li><li>세로는 <code>1fr auto 1fr</code>로 나눠 입력창이 화면 가운데에 옵니다.</li><li>배경 그라데이션은 첫 화면에만 씁니다. 제작 화면은 흰색입니다.</li></ul><h3 class="d-h3">제작 화면</h3><div class="lay"><div class="nv"><b>상단 바</b>높이 58px, 왼쪽 여백 28px, 오른쪽 여백 20px</div><div class="l2"><div class="b"><div><b>대화</b>320~390px<br>여백 18px 20px</div><div class="in"><b>입력창</b>바깥 여백 14px</div></div><div class="b"><b>내용</b>남은 너비 전체<div class="pp"><b>본문 (공개, 분석)</b>최대 너비 900px, 가운데 정렬<br>여백 위 44px, 좌우 28px, 아래 40px</div></div></div></div><div data-css="layout"></div><h3 class="d-h3">모바일 (860px 이하)</h3><div class="phones"><div class="ph g-hero-bg"><div style="height:48px;border:0">로고, 여백 12px 16px</div><div style="flex:1;border:0"><b>제목</b></div><div style="margin:0 16px;height:110px;border:0;border-radius:16px;background:#fff"><b>입력창</b></div><div style="flex:1;border:0"></div></div><div class="ph"><div style="height:48px"><b>상단 바 58px</b></div><div style="height:54%;background:#f7f7f7"><b>사이트 미리보기</b>높이 54svh</div><div style="flex:1"><b>대화</b>여백 14px 16px</div><div style="height:72px;border:0">입력창</div></div><div class="ph"><div style="height:48px"><b>상단 바 58px</b></div><div style="height:calc(54% - 54px);background:#f7f7f7"><b>공개, 분석 본문</b>여백 26px 18px 24px</div><div style="height:54px"><b>공개 버튼 아래 고정</b></div><div style="flex:1;border:0"><b>대화</b></div></div></div><h3 class="d-h3">화면 너비 기준</h3><div class="scroll"><table class="d-t "><thead><tr><th>기준</th><th>바뀌는 것</th></tr></thead><tbody><tr><td>860px 이하</td><td>한 줄 배치(내용 위, 대화 아래), 로고 17px, 탭 14px, PC·모바일 버튼과 작업 상태 숨김, 공개 버튼 아래 고정</td></tr><tr><td>560px 이하</td><td>첫 화면 상단 바 여백 12px 16px, 첫 화면 입력창의 버튼을 아래쪽에 정렬</td></tr></tbody></table></div><h3 class="d-h3">간격</h3><p class="d-p">와이어프레임의 간격은 대부분 4의 배수이고, 9·10·14·18px이 섞여 있습니다. 컴포넌트 안쪽은 원본 값을 그대로 쓰고, 새 화면을 만들 때만 아래 단계를 씁니다. <b class="tag p">제안</b></p><div class="scroll"><table class="d-t "><thead><tr><th>간격</th><th>쓰는 곳</th></tr></thead><tbody><tr><td>4px</td><td>제목과 바로 붙은 설명</td></tr><tr><td>8px</td><td>칩 사이, 버튼 사이</td></tr><tr><td>12px</td><td>막대 항목 사이, 입력창 안쪽</td></tr><tr><td>16px</td><td>메시지 사이, 입력창 안쪽</td></tr><tr><td>24px</td><td>단계 위아래, 화면 좌우 여백</td></tr><tr><td>32px</td><td>구역 제목 위</td></tr><tr><td>44px</td><td>본문 위 여백, 제목과 입력창 사이</td></tr></tbody></table></div></section>
+<section id="shape"><h2 class="d-h">모서리, 그림자</h2><p class="d-p">누르는 것은 완전히 둥글게, 입력하는 것은 12~20px, 정보 상자는 10px입니다.</p><div class="radii"><div><i style="border-top-left-radius:10px"></i><b>10px</b>비교 상자</div><div><i style="border-top-left-radius:12px"></i><b>12px</b>주소 입력칸</div><div><i style="border-top-left-radius:18px"></i><b>18px</b>말풍선, 대화 입력창</div><div><i style="border-top-left-radius:20px"></i><b>20px</b>첫 화면 입력창</div><div><i style="border-top-left-radius:84px"></i><b>999px</b>버튼, 칩</div></div><p class="d-p">사용자 말풍선은 오른쪽 아래만 5px입니다: <code>18px 18px 5px 18px</code></p><h3 class="d-h3">그림자</h3><div class="shad"><div style="border-radius:20px;box-shadow:var(--g-shadow-prompt)"><b>첫 화면 입력창</b><code>--g-shadow-prompt</code></div><div style="border-radius:18px;box-shadow:var(--g-shadow-ask)"><b>대화 입력창</b><code>--g-shadow-ask</code></div></div><ul class="d-ul"><li>그림자는 입력창 두 곳에만 씁니다(그리는 커서는 예외). 나머지 구역은 1px 선으로 나눕니다.</li><li>버튼과 입력칸의 테두리는 <code>border</code> 대신 <code>box-shadow: 0 0 0 1px</code>로 그립니다. 테두리 두께가 바뀌어도 크기가 흔들리지 않습니다.</li></ul></section>
+<section id="motion"><h2 class="d-h">움직임</h2><p class="d-p">작업이 진행되고 있다는 것을 알릴 때 씁니다.</p><div class="scroll"><table class="d-t "><thead><tr><th>이름</th><th>시간</th><th>속도</th><th>쓰는 곳</th></tr></thead><tbody><tr><td>색 변화</td><td>0.15s</td><td>ease</td><td>칩, 추가 버튼</td></tr><tr><td>보내기 확대</td><td>0.2s</td><td>ease</td><td>마우스를 올리면 1.08배</td></tr><tr><td>메시지 등장</td><td>0.35s</td><td>ease</td><td>새 메시지. 아래 8px에서 올라옵니다.</td></tr><tr><td>본문 등장</td><td>0.45s</td><td>ease</td><td>공개, 분석 본문</td></tr><tr><td>화면 전환</td><td>0.5s</td><td>ease</td><td>첫 화면에서 제작 화면으로</td></tr><tr><td>그리기</td><td>0.34s</td><td><code>--g-ease</code></td><td>커서 이동, 틀 그리기</td></tr><tr><td>미리보기 너비</td><td>0.5s</td><td><code>--g-ease</code></td><td>PC와 모바일 전환</td></tr><tr><td>막대 늘어남</td><td>0.9s</td><td><code>--g-ease-out</code></td><td>분석 막대</td></tr><tr><td>회전</td><td>0.8s 반복</td><td>linear</td><td>진행 중 표시</td></tr><tr><td>깜빡임</td><td>1s 반복</td><td>steps(1)</td><td>작업 상태 점, 입력 커서</td></tr><tr><td>제목 색 흐름</td><td>6s 반복</td><td>cubic-bezier(.45,.05,.3,1)</td><td>첫 화면 제목의 ‘홈페이지’</td></tr></tbody></table></div><ul class="d-ul"><li><code>prefers-reduced-motion: reduce</code>이면 모든 전환과 애니메이션을 끕니다. 첫 화면의 자동 타이핑도 실행하지 않습니다.</li><li>움직임이 꺼져도 모든 내용이 보여야 합니다.</li></ul></section>
+<h2 class="part" id="p-comp">컴포넌트</h2>
+<section id="button"><h2 class="d-h">버튼</h2><p class="d-p">모든 버튼은 양끝이 둥근 알약 모양입니다. 너비는 글자 길이에 맞추고 높이는 네 가지로 고정합니다.</p><div class="play"><div class="out" id="play-out"></div><form id="play"><fieldset><legend>종류</legend><label><input type="radio" name="kind" value="primary" checked>주요</label><label><input type="radio" name="kind" value="secondary">보조</label><label><input type="radio" name="kind" value="toggle">선택됨</label><label><input type="radio" name="kind" value="live">공개 완료</label></fieldset><fieldset><legend>크기</legend><label><input type="radio" name="size" value="sm" checked>34</label><label><input type="radio" name="size" value="md">38</label><label><input type="radio" name="size" value="lg">42</label><label><input type="radio" name="size" value="xl">46</label></fieldset><fieldset><legend>상태</legend><label><input type="radio" name="state" value="on" checked>기본</label><label><input type="radio" name="state" value="off">비활성</label></fieldset></form></div><pre id="play-code"><code></code></pre><h3 class="d-h3">종류</h3><div class="scroll"><table class="d-t st"><thead><tr><th>종류</th><th>모양</th><th>언제</th></tr></thead><tbody><tr><td>주요 <code>--primary</code></td><td><button class="g-btn g-btn--primary" type="button">공개하기</button></td><td>화면에서 가장 중요한 행동. 한 화면에 하나만 둡니다.</td></tr><tr><td>보조 <code>기본값</code></td><td><button class="g-btn " type="button">사이트 보기</button></td><td>주요 행동 옆의 다른 선택, 단독 보조 행동</td></tr><tr><td>선택 <code>aria-pressed</code></td><td><span class="g-chips"><button class="g-btn " type="button" aria-pressed="true">PC</button><button class="g-btn " type="button" aria-pressed="false">모바일</button></span></td><td>PC·모바일처럼 하나를 고르거나, 결제 방법처럼 여러 개를 켜고 끌 때</td></tr><tr><td>공개 완료 <code>--live</code></td><td><button class="g-btn g-btn--live" type="button">공개 완료</button></td><td>공개가 끝난 상단 버튼에만 사용</td></tr></tbody></table></div><h3 class="d-h3">크기</h3><div class="scroll"><table class="d-t "><thead><tr><th>크기</th><th>높이</th><th>좌우 여백</th><th>글자</th><th>쓰는 곳</th></tr></thead><tbody><tr><td>sm</td><td>34px</td><td>보조 13px, 주요 18px</td><td>13px</td><td>상단 바</td></tr><tr><td>md</td><td>38px</td><td>16px</td><td>14px</td><td>공개 단계 안의 선택 버튼</td></tr><tr><td>lg</td><td>42px</td><td>24px</td><td>15px</td><td>빈 화면 안내</td></tr><tr><td>xl</td><td>46px</td><td>26px</td><td>15px</td><td>본문 마지막 버튼</td></tr></tbody></table></div><p class="d-p">주요와 공개 완료는 700, 보조는 400입니다. 860px 이하에서는 상단 공개 버튼의 좌우 여백이 13px로 줄고, xl은 너비를 꽉 채우며 좌우 여백이 12px이 됩니다.</p><h3 class="d-h3">상태</h3><div class="scroll"><table class="d-t st"><thead><tr><th>종류</th><th>기본</th><th>마우스 올림</th><th>포커스</th><th>비활성</th></tr></thead><tbody><tr><td>주요</td><td><button class="g-btn g-btn--primary" type="button">공개하기</button></td><td><button class="g-btn g-btn--primary is-h" type="button">공개하기</button></td><td><button class="g-btn g-btn--primary is-f" type="button">공개하기</button></td><td><button class="g-btn g-btn--primary" type="button" disabled>공개하기</button></td></tr><tr><td>보조</td><td><button class="g-btn " type="button">모바일</button></td><td><button class="g-btn is-h" type="button">모바일</button></td><td><button class="g-btn is-f" type="button">모바일</button></td><td><button class="g-btn " type="button" disabled>모바일</button></td></tr><tr><td>선택됨</td><td><button class="g-btn " type="button" aria-pressed="true">PC</button></td><td>기본과 같음</td><td><button class="g-btn is-f" type="button" aria-pressed="true">PC</button></td><td>공개 중에는 기본과 같은 모양을 유지</td></tr><tr><td>공개 완료</td><td><button class="g-btn g-btn--live" type="button">공개 완료</button></td><td><button class="g-btn g-btn--live is-h" type="button">공개 완료</button></td><td><button class="g-btn g-btn--live is-f" type="button">공개 완료</button></td><td>기본과 같음</td></tr></tbody></table></div><p class="d-p">누르는 순간의 모양은 와이어프레임에 없습니다. 정해지기 전까지는 마우스를 올린 모양을 그대로 씁니다. <b class="tag p">제안</b></p><h3 class="d-h3">상단 공개 버튼의 변화</h3><div class="flow"><div><button class="g-btn g-btn--primary" type="button">공개하기</button><p><b>공개 전</b>누르면 공개 화면을 엽니다. 바로 공개하지 않습니다.</p></div><div><button class="g-btn g-btn--primary" type="button" disabled>공개 중…</button><p><b>공개하는 중</b>비활성. 공개 전에 공개 화면을 보는 동안에도 <code>disabled</code>를 넣습니다. <b class="tag m">수정</b></p></div><div><button class="g-btn g-btn--live" type="button">공개 완료</button><p><b>공개한 뒤</b>누르면 공개 설정을 다시 봅니다.</p></div><div><button class="g-btn g-btn--primary" type="button">공개하기</button><p><b>공개 뒤 수정함</b>아직 반영하지 않은 내용이 있어 다시 라임색이 됩니다.</p></div></div><h3 class="d-h3">사용 규칙</h3><div class="dd"><div class="ok"><div class="fig"><button class="g-btn g-btn--primary g-btn--xl" type="button">분석 보기</button><button class="g-btn g-btn--xl" type="button">사이트 보기</button></div><p><b>이렇게 하세요</b>주요 버튼을 왼쪽에, 보조 버튼을 오른쪽에 10px 간격으로 둡니다.</p></div><div class="no"><div class="fig"><button class="g-btn g-btn--primary g-btn--xl" type="button">분석 보기</button><button class="g-btn g-btn--primary g-btn--xl" type="button">사이트 보기</button></div><p><b>이렇게 하지 마세요</b>주요 버튼 두 개를 나란히 두지 않습니다.</p></div><div class="ok"><div class="fig"><button class="g-btn g-btn--primary g-btn--xl" type="button">바뀐 내용 공개하기</button></div><p><b>이렇게 하세요</b>무엇을 하는지 ‘~하기’, ‘~보기’로 씁니다.</p></div><div class="no"><div class="fig"><button class="g-btn g-btn--primary g-btn--xl" style="border-radius:8px" type="button">확인</button></div><p><b>이렇게 하지 마세요</b>모서리와 높이를 바꾸지 않고, ‘확인’처럼 결과를 알 수 없는 말도 쓰지 않습니다.</p></div></div><div data-css="button"></div><h3 class="d-h3" id="touch">누르는 범위 <b class="tag m">수정</b></h3><p class="d-p">버튼, 칩, 보내기, 추가 버튼은 모바일(860px 이하)과 터치 화면에서 누를 수 있는 범위만 44px로 넓힙니다. 보이는 크기는 같습니다. 칩이 두 줄이 되면 줄 간격이 8px이라 위아래 범위가 약 4px 겹치고, 겹친 곳은 뒤에 있는 칩이 눌립니다.</p><div data-css="touch"></div></section>
+<section id="icon-button"><h2 class="d-h">아이콘 버튼</h2><p class="d-p">보내기와 추가 두 가지입니다. 둘 다 원 모양이며 입력창 안에서만 씁니다.</p><div class="demo " data-code="icon-button">
+<div class="rowx">
+  <button class="g-plus" type="button" aria-label="추가"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button class="g-send" type="button" aria-label="보내기"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+  <button disabled class="g-send" type="button" aria-label="보내기"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+</div>
+</div><div class="scroll"><table class="d-t "><thead><tr><th>종류</th><th>원</th><th>아이콘</th><th>마우스 올림</th><th>비활성</th></tr></thead><tbody><tr><td>보내기</td><td>36px, 라임</td><td>16px</td><td>1.08배로 커짐</td><td>배경 <code>#e6e8ec</code>, 아이콘 <code>#a2a6af</code></td></tr><tr><td>추가</td><td>32px, <code>#f1f2f6</code></td><td>14px</td><td>배경 <code>#eefbb0</code></td><td>없음</td></tr></tbody></table></div><ul class="d-ul"><li>GRIGO가 작업하는 동안 보내기 버튼을 비활성으로 바꿉니다.</li><li>모바일과 터치 화면에서는 누를 수 있는 범위가 44×44px입니다. <a href="#touch">누르는 범위</a> CSS를 함께 넣으세요. <b class="tag m">수정</b></li></ul></section>
+<section id="chip"><h2 class="d-h">제안 칩</h2><p class="d-p">사용자가 말할 문장을 대신 눌러 보낼 수 있게 합니다. 버튼과 달리 대화의 답변처럼 씁니다.</p><div class="demo w" data-code="chip">
+<div class="g-chips">
+  <button class="g-chip g-chip--do" type="button">배송비 알리기</button>
+  <button class="g-chip" type="button">다른 방법 추천해줘</button>
+  <button class="g-chip" type="button">왜 결제 전에 나가?</button>
+</div>
+</div><div class="scroll"><table class="d-t "><thead><tr><th>종류</th><th>언제</th><th>누르면</th></tr></thead><tbody><tr><td>기본</td><td>대화 아래의 다음 요청 제안</td><td>문장이 사용자 메시지로 바로 전송됩니다.</td></tr><tr><td>추천 <code>--do</code></td><td>분석에서 GRIGO가 권하는 방법 하나</td><td>개선안을 바로 적용합니다.</td></tr><tr><td>첫 화면 예시</td><td>이모지와 짧은 이름</td><td>입력창을 예시 문장으로 채우고 포커스를 옮깁니다. 전송하지는 않습니다.</td></tr></tbody></table></div><ul class="d-ul"><li>안쪽 여백 6px 12px, 글자 13px, 간격 8px. 넘치면 다음 줄로 내립니다.</li><li>마지막 메시지 아래에만 보여주고, 새 메시지를 보내면 지웁니다.</li><li>추천 칩은 한 번에 하나만 둡니다.</li><li>문구는 ‘~해줘’처럼 사용자가 말하는 투로 씁니다. 추천 칩만 ‘배송비 알리기’처럼 짧은 행동 이름을 씁니다.</li></ul></section>
+<section id="nav"><h2 class="d-h">상단 바와 탭</h2><p class="d-p">첫 화면에는 로고만, 제작 화면에는 탭과 작업 상태, 공개 버튼을 함께 둡니다.</p><div class="demo w pad0" data-code="nav">
+<header class="g-nav g-nav--studio">
+  <a href="#logo" aria-label="GRIGO 첫 화면"><svg class="g-logo" viewBox="97 90 418 77" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="GRIGO">
+  <path d="M137.205 127.157H175.565V138.91C171.69 158.8 155.546 166.55 135.914 166.55C111.115 166.55 97.1663 149.889 97.1663 129.223C97.1663 107.396 111.115 90.7342 135.914 90.7342C157.354 90.7342 170.657 99.9044 173.757 116.824H160.841C158.516 105.975 150.508 102.358 136.043 102.358C117.573 102.358 110.082 112.045 110.082 129.223C110.082 145.239 117.573 154.926 136.043 154.926C148.829 154.926 159.55 152.343 162.262 138.91H137.205V127.157Z" fill="black"/>
+  <path d="M250.638 93.3174C263.166 93.3174 270.011 101.067 270.011 115.016C270.011 123.153 267.687 129.094 263.424 132.84C268.72 139.427 271.303 150.276 271.303 165.387H258.387C258.387 144.335 253.996 137.102 240.434 137.102H212.924V165.387H199.75V93.3174H250.638ZM212.924 125.349H244.309C252.575 125.349 257.096 121.732 257.096 115.145C257.096 108.558 252.575 104.942 244.309 104.942H212.924V125.349Z" fill="black"/>
+  <path d="M299.333 121H312.248L312.248 165.258H299.333L299.333 121Z" fill="black"/>
+  <path d="M377.205 127.157H415.565V138.91C411.69 158.8 395.546 166.55 375.914 166.55C351.115 166.55 337.166 149.889 337.166 129.223C337.166 107.396 351.115 90.7342 375.914 90.7342C397.354 90.7342 410.657 99.9044 413.757 116.824H400.841C398.516 105.975 390.508 102.358 376.043 102.358C357.573 102.358 350.082 112.045 350.082 129.223C350.082 145.239 357.573 154.926 376.043 154.926C388.829 154.926 399.55 152.343 402.262 138.91H377.205V127.157Z" fill="black"/>
+  <path d="M475.268 154.926C493.479 154.926 501.616 144.593 501.616 128.707C501.616 112.82 493.479 102.488 475.268 102.488C456.927 102.488 448.791 112.82 448.791 128.707C448.791 144.593 456.927 154.926 475.268 154.926ZM435.875 128.707C435.875 107.912 449.953 90.8633 475.268 90.8633C500.454 90.8633 514.532 107.912 514.532 128.707C514.532 149.501 500.454 166.55 475.268 166.55C449.953 166.55 435.875 149.501 435.875 128.707Z" fill="black"/>
+  <path d="M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z" fill="black"/>
+</svg></a>
+  <div class="g-tabs">
+    <button class="g-tab" type="button" aria-current="page">사이트</button>
+    <button class="g-tab" type="button">분석</button>
+  </div>
+  <div class="g-nav-right">
+    <div class="g-state">색 입히는 중</div>
+    <button class="g-btn g-device" type="button" aria-pressed="true">PC</button>
+    <button class="g-btn g-device" type="button" aria-pressed="false">모바일</button>
+    <button class="g-btn g-btn--primary" type="button">공개하기</button>
+  </div>
+</header>
+</div><div class="scroll"><table class="d-t "><thead><tr><th>요소</th><th>규칙</th></tr></thead><tbody><tr><td>상단 바</td><td>높이 58px, 화면 위에 고정(<code>.g-nav--fixed</code>를 함께 넣기), 아래 1px 선. 첫 화면에서는 배경과 선 없이 여백 14px 28px</td></tr><tr><td>탭</td><td>15px, 간격 26px. 선택하면 700과 아래 3px 선. <code>aria-current="page"</code>로 표시</td></tr><tr><td>작업 상태</td><td>14px 600. 앞의 8px 점이 깜빡입니다. 작업이 끝나면 숨깁니다.</td></tr><tr><td>PC·모바일</td><td>사이트 탭에서만 보입니다. 모바일을 고르면 미리보기 너비가 380px이 됩니다.</td></tr><tr><td>작업 중</td><td>탭과 공개 버튼을 모두 비활성으로 바꿉니다.</td></tr><tr><td>공개 화면</td><td>선택된 탭이 없습니다.</td></tr></tbody></table></div></section>
+<section id="input"><h2 class="d-h">입력창</h2><p class="d-p">GRIGO에 말을 거는 곳입니다. 첫 화면은 크게, 제작 화면은 작게 씁니다.</p><h3 class="d-h3">첫 화면 입력창</h3><div class="demo g-hero-bg" data-code="prompt">
+<div class="g-prompt">
+  <textarea aria-label="어떤 홈페이지를 만들고 싶으세요?" placeholder="어떤 홈페이지를 만들고 싶으세요?"></textarea>
+  <div class="g-input-bar">
+    <div class="g-chips">
+      <button class="g-plus" type="button" aria-label="추가"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button class="g-chip" type="button">👕 온라인 쇼핑몰</button>
+      <button class="g-chip" type="button">☕ 카페 예약</button>
+      <button class="g-chip" type="button">🎨 클래스 신청</button>
+    </div>
+    <button class="g-send" type="button" aria-label="보내기"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+  </div>
+</div>
+</div><h3 class="d-h3">대화 입력창</h3><div class="demo w" data-code="">
+<form class="g-ask" style="max-width:362px">
+  <textarea aria-label="바꾸고 싶은 점" placeholder="바꾸고 싶은 점을 말해보세요"></textarea>
+  <div class="g-input-bar">
+    <button class="g-plus" type="button" aria-label="추가"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="g-send" type="submit" aria-label="보내기"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+  </div>
+</form>
+</div><div class="scroll"><table class="d-t "><thead><tr><th></th><th>첫 화면</th><th>대화</th></tr></thead><tbody><tr><td>최대 너비</td><td>680px</td><td>대화 칸 너비 - 28px</td></tr><tr><td>안쪽 여백</td><td>16px 16px 14px</td><td>12px</td></tr><tr><td>모서리</td><td>20px</td><td>18px</td></tr><tr><td>글자</td><td>16px</td><td>15px</td></tr><tr><td>글 영역 높이</td><td>최소 56px</td><td>44px</td></tr><tr><td>배경</td><td>흰색 92%</td><td>흰색</td></tr><tr><td>포커스 <b class="tag m">수정</b></td><td>2px <code>#1a8fd0</code> 테두리</td><td>2px <code>#1a8fd0</code> 테두리</td></tr></tbody></table></div><h3 class="d-h3">동작</h3><ul class="d-ul"><li>Enter는 보내기, Shift+Enter는 줄바꿈입니다.</li><li>한글을 조합하는 중에는 보내지 않습니다. <code>event.isComposing</code>을 꼭 확인하세요. 빠뜨리면 마지막 글자가 두 번 전송될 수 있습니다.</li><li>첫 화면에서 빈 채로 보내면 자동 타이핑의 예시 문장을 씁니다. 대화에서 비어 있으면 보내지 않습니다.</li><li>자동 타이핑은 입력창에 포커스가 있거나 글이 있으면 숨깁니다. 화면 낭독기가 읽지 않도록 <code>aria-hidden="true"</code>를 넣습니다.</li></ul><div class="scroll"><table class="d-t "><thead><tr><th>열린 화면</th><th>대화 입력창 안내 문구</th></tr></thead><tbody><tr><td>사이트</td><td>바꾸고 싶은 점을 말해보세요</td></tr><tr><td>공개</td><td>주소나 결제 방법을 말해보세요</td></tr><tr><td>분석</td><td>궁금한 점이나 적용할 방법을 말해보세요</td></tr></tbody></table></div></section>
+<section id="chat"><h2 class="d-h">대화</h2><p class="d-p">사용자의 말은 오른쪽 말풍선, GRIGO의 말은 왼쪽에 말풍선 없이 둡니다.</p><div class="demo w" data-code="chat">
+<div class="g-log" aria-live="polite" style="max-width:390px">
+  <div class="g-me">온라인으로 옷을 파는 쇼핑몰을 만들어줘</div>
+  <div class="g-ai">좋아요, 옷 쇼핑몰을 그려볼게요.
+    <ul class="g-steps">
+      <li class="ok">화면 구조 그리기</li>
+      <li class="run">색 입히기</li>
+      <li>글과 상품 채우기</li>
+      <li>결제 안내 넣기</li>
+    </ul>
+  </div>
+</div>
+</div><div class="scroll"><table class="d-t "><thead><tr><th>요소</th><th>규칙</th></tr></thead><tbody><tr><td>사용자 메시지</td><td>최대 너비 88%, 여백 10px 14px, 배경 <code>#f0f2f4</code>. 입력한 줄바꿈을 유지합니다.</td></tr><tr><td>GRIGO 메시지</td><td>최대 너비 96%, 배경 없음</td></tr><tr><td>메시지 간격</td><td>16px. 새 메시지가 오면 맨 아래로 스크롤합니다.</td></tr><tr><td>진행 단계</td><td>14px, 간격 9px. 대기는 회색 원, 진행은 <code>.run</code>, 완료는 <code>.ok</code></td></tr><tr><td>낭독</td><td>대화 목록에 <code>aria-live="polite"</code>를 넣습니다.</td></tr></tbody></table></div></section>
+<section id="field"><h2 class="d-h">주소 입력칸</h2><p class="d-p">공개할 주소를 적는 한 줄 입력칸입니다. 뒤에 붙는 주소는 고정 글자로 보여줍니다.</p><div class="demo w" data-code="field">
+<label class="g-field">
+  <input value="modern-closet" aria-label="사이트 주소" aria-describedby="hint-1" autocapitalize="off" autocomplete="off" spellcheck="false" maxlength="30">
+  <span>.grigo.site</span>
+</label>
+<p class="g-hint" id="hint-1">쓸 수 있는 주소예요</p>
+<br>
+<label class="g-field g-field--bad">
+  <input value="옷장" aria-label="사이트 주소" aria-invalid="true" aria-describedby="hint-2">
+  <span>.grigo.site</span>
+</label>
+<p class="g-hint g-hint--bad" id="hint-2">영어 소문자와 숫자로 3자 이상 써주세요</p>
+</div><div class="scroll"><table class="d-t "><thead><tr><th>상태</th><th>테두리</th><th>도움말</th></tr></thead><tbody><tr><td>기본</td><td>1px <code>rgba(17,18,22,.2)</code></td><td>보조 글자색</td></tr><tr><td>입력 중</td><td>2px <code>#1a8fd0</code> <b class="tag m">수정</b></td><td>보조 글자색</td></tr><tr><td>오류</td><td>2px <code>#d03b3b</code></td><td>오류 글자색. 고치는 방법을 씁니다.</td></tr></tbody></table></div><ul class="d-ul"><li>높이 46px, 최대 너비 420px, 모서리 12px, 입력 글자 600.</li><li>영어 소문자, 숫자, 하이픈으로 3~30자입니다. 하이픈으로 시작하거나 끝날 수 없습니다: <code>/^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/</code></li><li>입력할 때마다 검사하고, 틀리면 공개 버튼을 비활성으로 바꿉니다.</li><li>오류일 때 <code>aria-invalid="true"</code>를 넣습니다. <b class="tag p">제안</b></li></ul></section>
+<section id="publish"><h2 class="d-h">공개 단계</h2><p class="d-p">주소, 결제, 검색 등록을 한 화면에서 확인하고 공개합니다.</p><div class="demo w" data-code="publish">
+<section class="g-row">
+  <i class="g-mark" role="img" aria-label="1번">1</i>
+  <div><h3>사이트 주소</h3><p>고객이 찾아올 주소예요</p></div>
+  <div class="g-row-ctl"><label class="g-field"><input value="modern-closet" aria-label="사이트 주소"><span>.grigo.site</span></label></div>
+</section>
+<section class="g-row">
+  <i class="g-mark" role="img" aria-label="2번">2</i>
+  <div><h3>결제 받기</h3><p>고객이 낼 수 있는 방법이에요</p></div>
+  <div class="g-row-ctl">
+    <div class="g-chips">
+      <button class="g-btn g-btn--md" type="button" aria-pressed="true">카드</button>
+      <button class="g-btn g-btn--md" type="button" aria-pressed="true">계좌이체</button>
+      <button class="g-btn g-btn--md" type="button" aria-pressed="false">간편결제</button>
+    </div>
+    <div class="g-bank"><b>판매한 돈을 받을 계좌가 필요해요</b><button class="g-btn g-btn--md" type="button">계좌 연결하기</button></div>
+  </div>
+</section>
+<section class="g-row">
+  <i class="g-mark" role="img" aria-label="3번">3</i>
+  <div><h3>검색에 나오게 하기</h3><p>고객이 검색해서 찾을 수 있어요</p></div>
+  <div class="g-row-ctl g-chips">
+    <button class="g-btn g-btn--md" type="button" aria-pressed="true">네이버</button>
+    <button class="g-btn g-btn--md" type="button" aria-pressed="false">구글</button>
+  </div>
+</section>
+<div class="g-row-end"><button class="g-btn g-btn--primary g-btn--xl" type="button">이대로 공개하기</button></div>
+</div><h3 class="d-h3">단계 표시</h3><div class="demo w" data-code="">
+<div class="rowx">
+  <i class="g-mark" role="img" aria-label="1번">1</i>
+  <i class="g-mark g-mark--run" role="img" aria-label="진행 중"></i>
+  <i class="g-mark g-mark--ok" role="img" aria-label="완료"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg></i>
+</div>
+</div><h3 class="d-h3">검색 미리보기</h3><div class="demo w" data-code="found">
+<div class="g-found">
+  <small>검색하면 이렇게 보여요</small>
+  <strong>모던옷장</strong>
+  <span>modern-closet.grigo.site</span>
+  <span>매일 입기 좋은 옷을 골라 담았어요</span>
+</div>
+</div><p class="d-p">검색 결과를 흉내 낸 영역이라 여기에서만 파란 제목을 씁니다. 검색 등록을 모두 끄면 숨깁니다.</p><div class="scroll"><table class="d-t "><thead><tr><th>요소</th><th>규칙</th></tr></thead><tbody><tr><td>열 너비</td><td>표시 26px, 설명 190px, 나머지는 입력. 열 간격 14px</td></tr><tr><td>단계 간격</td><td>위아래 24px, 위쪽 1px 선. 모바일은 위아래 20px</td></tr><tr><td>표시</td><td>26px 원. 대기는 번호, 진행은 회전, 완료는 라임 원과 체크</td></tr><tr><td>정산 계좌</td><td>결제 방법 아래 16px. 연결하면 버튼을 없애고 문구를 ‘정산 계좌가 연결됐어요’로 바꿉니다.</td></tr><tr><td>공개 중</td><td>모든 입력을 비활성으로 바꾸고 마지막 버튼을 숨깁니다. <code>&lt;fieldset disabled&gt;</code>로 묶으면 됩니다.</td></tr><tr><td>완료 표시 조건</td><td>주소가 올바르고, 결제는 방법과 정산 계좌가 모두 있고, 검색은 하나 이상 골라야 합니다. 빠진 것은 번호로 남깁니다.</td></tr></tbody></table></div></section>
+<section id="chart"><h2 class="d-h">분석 막대</h2><p class="d-p">고객이 단계마다 얼마나 남는지 보여줍니다. 색으로만 구분하지 않고 숫자를 항상 함께 씁니다.</p><div class="demo w" data-code="bars">
+<div class="g-bars">
+  <div class="g-bar"><span>방문</span><i style="width:100%"></i><b>1,000명</b><small>360명 나감 (36%)</small></div>
+  <div class="g-bar"><span>상품 보기</span><i style="width:64%"></i><b>640명</b><small>430명 나감 (67%)</small></div>
+  <div class="g-bar"><span>장바구니</span><i style="width:21%"></i><b>210명</b><small class="worst">147명 나감 (70%)</small></div>
+  <div class="g-bar"><span>결제 시작</span><i style="width:6.3%"></i><b>63명</b><small>15명 나감 (24%)</small></div>
+  <div class="g-bar"><span>구매</span><i style="width:4.8%"></i><b>48명</b><small></small></div>
+</div>
+</div><h3 class="d-h3">개선 결과</h3><div class="demo w" data-code="">
+<div class="g-fix">
+  <strong>배송비를 미리 알려주기</strong>
+  <p>절반의 고객에게만 7일 동안 보여주고 비교했어요</p>
+  <em>구매 24명 늘어남</em>
+  <div class="g-vs">
+    <div class="g-bar"><span>바꾸기 전</span><i style="width:66.7%"></i><b>48명</b></div>
+    <div class="g-bar"><span>바꾼 뒤</span><i style="width:100%"></i><b>72명</b></div>
+  </div>
+</div>
+</div><ul class="d-ul"><li>막대 높이 18px, 오른쪽 모서리만 4px. 값이 작아도 최소 3px은 보입니다.</li><li>가장 많이 나간 곳 하나만 느낌표와 굵은 글자로 강조합니다. 막대 색은 바꾸지 않습니다.</li><li>비교에서는 회색이 바꾸기 전, 파랑이 바꾼 뒤입니다.</li><li>막대 색에 라임을 쓰지 않습니다. 라임은 주요 행동과 완료를 뜻합니다. <b class="tag p">제안</b></li><li>위 숫자는 와이어프레임의 예시 데이터입니다.</li></ul></section>
+<section id="empty"><h2 class="d-h">빈 화면</h2><p class="d-p">아직 보여줄 내용이 없을 때, 무엇을 하면 볼 수 있는지 알려줍니다.</p><div class="demo w" data-code="empty">
+<div class="g-empty">
+  <div>
+    <h2>공개하면 고객이 어디서 나가는지 알려드려요</h2>
+    <p>원인을 찾고, 고칠 방법까지 제안해요.</p>
+    <button class="g-btn g-btn--primary g-btn--lg" type="button">공개하기</button>
+  </div>
+</div>
+</div><ul class="d-ul"><li>제목 한 줄, 설명 한 줄, 버튼 하나로 만듭니다. 그림은 넣지 않습니다.</li><li>제목은 ‘데이터가 없습니다’ 대신 무엇을 볼 수 있는지로 씁니다.</li></ul></section>
+<section id="draw"><h2 class="d-h">그리기 표시</h2><p class="d-p">GRIGO가 사이트를 만드는 과정을 커서와 틀로 보여줍니다.</p><div class="demo w" data-code="draw">
+<div style="position:relative;height:150px;margin:6px 80px 34px 6px;border-radius:10px;background:#f3f4f7">
+  <div class="g-frame"><b>메인 배너</b></div>
+  <div class="g-pen" style="left:calc(100% - 4px);top:calc(100% - 4px)" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3l16 7.5-6.8 2.3L10.5 20z" fill="#111216" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><b>GRIGO</b></div>
+</div>
+</div><ul class="d-ul"><li>순서: 커서가 왼쪽 위로 이동(0.38초), 오른쪽 아래로 끌며 틀 그리기(0.4초), 회색 덩어리 표시, 색 입히기, 내용 채우기.</li><li>틀에는 구역 이름(상단 메뉴, 메인 배너, 상품 목록, 결제 안내)을 붙입니다.</li><li>커서가 오른쪽 끝에 있으면 이름표를 왼쪽으로 뒤집습니다.</li><li>장식이므로 화면 낭독기에서는 숨깁니다. 진행 상황은 대화의 단계 목록이 알려줍니다.</li></ul></section>
+<h2 class="part" id="p-rule">화면 규칙</h2>
+<section id="writing"><h2 class="d-h">문구</h2><p class="d-p">짧은 해요체로 쓰고, 기술 용어 대신 가게 주인이 쓰는 말을 씁니다.</p><div class="scroll"><table class="d-t "><thead><tr><th>상황</th><th>이렇게</th><th>이렇게 말고</th></tr></thead><tbody><tr><td>끝맺음</td><td>사이트를 공개했어요</td><td>사이트 공개가 완료되었습니다</td></tr><tr><td>오류</td><td>영어 소문자와 숫자로 3자 이상 써주세요</td><td>유효하지 않은 형식입니다</td></tr><tr><td>진행 중</td><td>공개 중…, 메인 배너 그리는 중</td><td>로딩 중</td></tr><tr><td>완료</td><td>공개 완료</td><td>성공</td></tr><tr><td>변경 알림</td><td>배송비 3,000원 → 2,500원. 바꿨어요.</td><td>설정이 변경되었습니다</td></tr><tr><td>용어</td><td>공개</td><td>배포, 퍼블리시</td></tr><tr><td>용어</td><td>사이트 주소</td><td>도메인, URL, 슬러그</td></tr><tr><td>용어</td><td>고객, 나감</td><td>유저, 이탈률</td></tr></tbody></table></div><p class="d-p">‘이렇게 말고’ 열은 비교를 위해 새로 쓴 예입니다. <b class="tag p">제안</b></p><ul class="d-ul"><li>와이어프레임의 ‘(예시)’, ‘예시 데이터’, ‘데모라서 실제로 인터넷에 올라가지는 않아요’는 데모용 문구입니다. 실제 서비스에서는 빼세요.</li></ul></section>
+<section id="state"><h2 class="d-h">화면별 상태</h2><p class="d-p">와이어프레임의 화면 전환을 그대로 정리했습니다.</p><div class="scroll"><table class="d-t "><thead><tr><th>상황</th><th>탭</th><th>PC·모바일</th><th>상단 공개 버튼</th><th>내용</th></tr></thead><tbody><tr><td>처음 만드는 중</td><td>비활성</td><td>보임</td><td>비활성</td><td>사이트를 그리는 과정</td></tr><tr><td>완성, 공개 전</td><td>사이트</td><td>보임</td><td>공개하기</td><td>완성된 사이트</td></tr><tr><td>공개 화면</td><td>선택 없음</td><td>숨김</td><td>비활성 (<code>disabled</code>) <b class="tag m">수정</b></td><td>세 단계 확인</td></tr><tr><td>공개하는 중</td><td>비활성</td><td>숨김</td><td>공개 중…</td><td>단계별 진행 표시</td></tr><tr><td>공개한 뒤</td><td>누른 화면에 따름</td><td>사이트 탭에서 보임</td><td>공개 완료</td><td>분석 보기, 사이트 보기</td></tr><tr><td>공개 뒤 수정함</td><td>사이트</td><td>보임</td><td>공개하기</td><td>바뀐 내용만 다시 공개</td></tr><tr><td>분석, 공개 전</td><td>분석</td><td>숨김</td><td>공개하기</td><td>빈 화면 안내</td></tr><tr><td>분석, 공개 뒤</td><td>분석</td><td>숨김</td><td>공개 완료</td><td>단계별 막대와 개선 결과</td></tr></tbody></table></div><ul class="d-ul"><li>첫 화면과 제작 화면은 주소의 <code>#make</code>로 구분해 브라우저 뒤로 가기가 동작합니다.</li><li>새 작업이 시작되면 진행 중이던 작업은 멈춥니다.</li></ul></section>
+<section id="site"><h2 class="d-h">고객 사이트 영역</h2><p class="d-p">GRIGO가 만들어 준 사이트입니다. 가게마다 색이 다르므로 GRIGO의 라임과 잉크 토큰을 쓰지 않습니다.</p><div class="site-c"><div style="background:#cfdcff;color:#16245c"><b>쇼핑몰</b>배너 #cfdcff<br>글자 #16245c<br>상품 칸 #e9eefc</div><div style="background:#5a3a2a;color:#fff1e3"><b>카페</b>배너 #5a3a2a<br>글자 #fff1e3<br>상품 칸 #f4e8de</div><div style="background:#ffd3c2;color:#5e2312"><b>클래스</b>배너 #ffd3c2<br>글자 #5e2312<br>상품 칸 #ffece4</div><div style="background:#c9f0d8;color:#123d27"><b>그 외</b>배너 #c9f0d8<br>글자 #123d27<br>상품 칸 #e6f7ec</div></div><div class="scroll"><table class="d-t "><thead><tr><th>변수</th><th>밝게</th><th>어둡게</th><th>쓰는 곳</th></tr></thead><tbody><tr><td>--bg</td><td><code>#ffffff</code></td><td><code>#131417</code></td><td>사이트 배경</td></tr><tr><td>--fg</td><td><code>#17181c</code></td><td><code>#f3f3f5</code></td><td>사이트 글자</td></tr><tr><td>--soft</td><td><code>#f3f4f7</code></td><td><code>#1f2126</code></td><td>안내 상자</td></tr><tr><td>--gray</td><td><code>#e7e9ee</code></td><td><code>#2b2e35</code></td><td>채우기 전 회색 덩어리</td></tr></tbody></table></div><ul class="d-ul"><li>가게별 색은 <code>--hero</code>, <code>--on</code>, <code>--tile</code>로 넣습니다. GRIGO 토큰(<code>--g-</code>)과 이름이 겹치지 않습니다.</li><li>화면 너비가 아니라 미리보기 너비로 바뀝니다. <code>container-type: inline-size</code>를 쓰고 기준은 560px 이하, 1000px 이상입니다.</li><li>어두운 색은 고객 사이트에만 있습니다. GRIGO 화면에는 어두운 모드가 없습니다.</li></ul></section>
+<section id="a11y"><h2 class="d-h">접근성</h2><p class="d-p">구현을 마치기 전에 아래 항목을 확인하세요.</p><ul class="d-ul"><li>키보드만으로 첫 화면부터 공개까지 할 수 있습니다.</li><li>모든 버튼과 탭에 <code>:focus-visible</code> 테두리(2px, 간격 2px)가 보입니다.</li><li>아이콘 버튼, 입력칸, 진행 표시에 <code>aria-label</code>이 있습니다.</li><li>고르는 버튼은 <code>aria-pressed</code>, 탭은 <code>aria-current="page"</code>를 씁니다.</li><li>결제 방법처럼 화면을 다시 그리는 버튼은 누른 뒤에도 포커스를 유지합니다.</li><li>움직임 줄이기 설정에서 모든 내용이 보입니다.</li></ul></section>
+<h2 class="part" id="p-open">확인이 필요한 것</h2>
+<section id="open"><h2 class="d-h">디자이너 결정 목록</h2><p class="d-p">와이어프레임을 정리하며 찾은 빈 곳과 어긋난 곳입니다. 접근성 항목은 반영했고, ‘서로 다른 값’의 제안은 배경색과 쓰지 않는 변수를 빼고 아직 반영하지 않았습니다.</p><h3 class="d-h3">와이어프레임에서 바꾼 것</h3><p class="d-p">접근성을 위해 바꾸기로 정한 항목입니다. 와이어프레임에는 반영하지 않았으니, 두 값이 다르면 이 문서를 따르세요. <b class="tag m">수정</b></p><div class="scroll"><table class="d-t "><thead><tr><th>항목</th><th>와이어프레임</th><th>이 문서</th></tr></thead><tbody><tr><td>포커스 테두리</td><td><code>#1fa8f5</code>, 2.63 : 1</td><td><code>#1a8fd0</code>, 3.57 : 1</td></tr><tr><td>대기 중인 단계 글자</td><td><code>#8a8e98</code>, 3.28 : 1</td><td><code>#6b6f7b</code>, 5.02 : 1</td></tr><tr><td>입력창 포커스</td><td>표시 없음</td><td><code>:focus-within</code>에 2px 테두리</td></tr><tr><td>누르는 범위</td><td>버튼 34px, 추가 32px, 보내기 36px, 칩 약 32px</td><td>모바일과 터치 화면에서 44px. 보이는 크기는 같음</td></tr><tr><td>공개 화면의 상단 버튼</td><td>마우스만 막음</td><td><code>disabled</code> 속성으로 키보드도 막음</td></tr></tbody></table></div><h3 class="d-h3">서로 다른 값</h3><div class="scroll"><table class="d-t "><thead><tr><th>항목</th><th>지금</th><th>제안</th></tr></thead><tbody><tr><td>비슷한 회색 4개</td><td><code>#f0f2f4</code> <code>#f1f2f6</code> <code>#eef0f3</code> <code>#f5f8f9</code></td><td><code>#f1f2f6</code> 하나로 합치기</td></tr><tr><td>회전 표시 색 2개</td><td>대화 <code>#1fcf9f</code>, 공개 <code>#1fa8f5</code></td><td>하나로 합치기</td></tr><tr><td>체크 모양 2개</td><td><code>M6 12.5l4 4 8-9</code>, <code>M5 13l4 4L19 7</code></td><td><code>M5 13l4 4L19 7</code>로 합치기</td></tr><tr><td>라임 버튼이 두 개인 화면</td><td>공개 전 분석 화면에서 상단과 본문에 모두 ‘공개하기’</td><td>본문 버튼만 라임으로 두기</td></tr><tr><td>쓰지 않는 변수</td><td><code>--blue</code> <code>--card</code> <code>--ok</code> <code>--warn</code></td><td>구현에서 제외. 이 문서의 토큰에도 넣지 않았습니다.</td></tr><tr><td>보이지 않는 배경색</td><td><code>body</code>의 <code>#fbfaf8</code>. 다른 배경에 늘 가려집니다.</td><td>흰색으로 통일. 이 문서의 기본 스타일은 흰색으로 넣었습니다.</td></tr><tr><td>작업 중인 탭</td><td>비활성인데 모양이 그대로</td><td>약한 글자색으로 바꾸기</td></tr></tbody></table></div><h3 class="d-h3">아직 정하지 않은 것</h3><ul class="d-ul"><li>추가(+) 버튼을 눌렀을 때의 동작. 와이어프레임에는 연결된 기능이 없습니다.</li><li>공개 실패, 인터넷 끊김, 응답 지연 때의 화면</li><li>긴 글을 입력할 때 입력창이 늘어나는지, 최대 글자 수는 몇 자인지</li><li>버튼을 누르는 순간의 모양</li><li>GRIGO 화면의 어두운 모드 지원 여부</li><li>파비콘과 앱 아이콘</li><li>로그인, 내 사이트 목록처럼 와이어프레임에 없는 화면</li></ul></section>
+</main></div>
+<div id="toast" role="status"></div>
+<script>
+{
+const $=(q,r=document)=>r.querySelector(q),$$=(q,r=document)=>[...r.querySelectorAll(q)];
+const toast=$('#toast');let timer;
+const tell=t=>{toast.textContent=t;toast.classList.add('on');clearTimeout(timer);timer=setTimeout(()=>toast.classList.remove('on'),1600)};
+const fallback=t=>{const a=document.createElement('textarea');a.value=t;a.style.cssText='position:fixed;opacity:0';document.body.append(a);a.select();const ok=document.execCommand('copy');a.remove();return ok};
+const copy=async(t,msg='복사했어요')=>{let ok=true;try{await navigator.clipboard.writeText(t)}catch(e){ok=fallback(t)}tell(ok?msg:'복사하지 못했어요. 코드를 직접 선택해주세요')};
+const css=$('#grigo-css').textContent.trim();
+const part=n=>{const m=css.split(/(?=^\/\* @)/m).find(s=>s.startsWith(`/* @${n} */`));return m?m.replace(/^.*\n/,'').trim():''};
+const tidy=h=>{const l=h.replace(/^\n+|\s+$/g,'').split('\n'),n=Math.min(...l.filter(x=>x.trim()).map(x=>x.match(/^ */)[0].length));return l.map(x=>x.slice(n)).join('\n').replace(/=""/g,'')};
+const btn=(t,c='')=>{const b=document.createElement('button');b.type='button';b.className='g-btn '+c;b.textContent=t;return b};
+// 코드 상자: 탭마다 [이름, 내용]
+const codeBox=(tabs,open)=>{
+  const d=document.createElement('details');d.className='d-code';d.open=!!open;
+  const s=document.createElement('summary');s.textContent='코드 보기';
+  const bar=document.createElement('div');bar.className='d-bar';
+  const pre=document.createElement('pre'),code=document.createElement('code');pre.tabIndex=0;pre.append(code);
+  const show=i=>{code.textContent=tabs[i][1];$$('[aria-pressed]',bar).forEach((b,k)=>b.setAttribute('aria-pressed',k===i))};
+  tabs.forEach(([n],i)=>{const b=btn(n);b.setAttribute('aria-pressed',false);b.onclick=()=>show(i);bar.append(b)});
+  const c=btn('복사하기','cp');c.onclick=()=>copy(code.textContent);bar.append(c);
+  d.append(s,bar,pre);show(0);return d;
+};
+$$('[data-code]').forEach(d=>{const n=d.dataset.code,t=[['HTML',tidy(d.innerHTML)]];if(n)t.push(['CSS',part(n)]);d.after(codeBox(t))});
+$$('[data-css]').forEach(d=>d.replaceWith(codeBox([['CSS',d.dataset.css==='tokens'?part('tokens'):part(d.dataset.css)]],d.dataset.css==='tokens')));
+$$('pre[data-src]').forEach(p=>{const w=document.createElement('p');w.style.margin='8px 0 0';const b=btn('복사하기');b.onclick=()=>copy(p.textContent);w.append(b);p.tabIndex=0;p.style.borderRadius='12px';p.style.marginTop='14px';p.after(w)});
+$('#copy-all').onclick=()=>copy(css,'전체 CSS를 복사했어요');
+$$('.sw').forEach(b=>b.onclick=()=>copy(b.dataset.copy,b.dataset.copy+' 복사했어요'));
+$$('[data-svg]').forEach(b=>b.onclick=()=>copy($('svg',b).outerHTML,'SVG를 복사했어요'));
+$$('.demo form').forEach(f=>f.onsubmit=e=>e.preventDefault());
+// 버튼 조합해 보기
+const play=$('#play'),out=$('#play-out'),pc=$('#play-code');pc.style.cssText='border-radius:12px;margin-top:8px';
+const draw=()=>{
+  const f=new FormData(play),k=f.get('kind'),z=f.get('size'),off=f.get('state')==='off';
+  const c=['g-btn',...(k==='primary'||k==='live'?['g-btn--'+k]:[]),...(z==='sm'?[]:['g-btn--'+z])].join(' ');
+  out.innerHTML=`<button class="${c}" type="button"${k==='toggle'?' aria-pressed="true"':''}${off?' disabled':''}>${{primary:'공개하기',secondary:'사이트 보기',toggle:'카드',live:'공개 완료'}[k]}</button>`;
+  $('code',pc).textContent=out.innerHTML.replace(/=""/g,'');
+};
+play.onchange=draw;play.onsubmit=e=>e.preventDefault();draw();
+// 목차
+const side=$('#side'),menu=$('#d-menu'),links=$$('a',side),secs=links.map(a=>$(a.getAttribute('href')));
+const close=()=>{side.classList.remove('open');menu.setAttribute('aria-expanded',false)};
+menu.onclick=()=>menu.setAttribute('aria-expanded',side.classList.toggle('open'));
+links.forEach(a=>a.addEventListener('click',close));
+addEventListener('keydown',e=>{if(e.key==='Escape')close()});
+let now;const spy=()=>{
+  let i=secs.findLastIndex(s=>s.getBoundingClientRect().top<200);if(innerHeight+scrollY>=document.documentElement.scrollHeight-4)i=secs.length-1;
+  if(i===now)return;now=i;links.forEach((a,k)=>{a.classList.toggle('on',k===i);if(k===i)a.setAttribute('aria-current','true');else a.removeAttribute('aria-current')});
+  if(i>=0&&!side.classList.contains('open')){const a=links[i],t=a.offsetTop;if(t<side.scrollTop||t>side.scrollTop+side.clientHeight-50)side.scrollTop=t-side.clientHeight/2}
+};
+addEventListener('scroll',spy,{passive:true});addEventListener('resize',spy);spy();
+}
+</script>
+</body>
+</html>
