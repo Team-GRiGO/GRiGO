@@ -89,13 +89,22 @@ export default function Studio() {
   }
   async function send(site: string, body: object) {
     lock(true);
-    say("");
+    say("배포 요청 처리 중…");
     link("");
     const hash = JSON.stringify(body);
     const key = writes.current.get(hash) || crypto.randomUUID();
     writes.current.set(hash, key);
     try {
       const result = await publish(site, body, key);
+      if (result.status === "failed") {
+        writes.current.delete(hash);
+        say("배포 실패 · 기존 공개본 유지 · " + result.requestId);
+        return;
+      }
+      if (result.status === "pending") {
+        say("배포 확인 대기 중 · 다시 눌러 조회하세요 · " + result.requestId);
+        return;
+      }
       say("배포 요청 " + result.requestId + " · " + result.status);
       if (result.status === "live") {
         link(result.publicUrl);

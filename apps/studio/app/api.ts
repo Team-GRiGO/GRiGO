@@ -78,6 +78,11 @@ export async function publish(site: string, body: object, key: string) {
             encodeURIComponent(JSON.stringify((body as { spec: Spec }).spec))
           : ""),
     };
-  const result = await call(site, "releases", body, key);
-  return call(site, "releases/" + result.requestId);
+  let result = await call(site, "releases", body, key);
+  const deadline = Date.now() + 35_000;
+  while (result.status === "pending" && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    result = await call(site, "releases/" + result.requestId);
+  }
+  return result;
 }

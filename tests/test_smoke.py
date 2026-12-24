@@ -17,6 +17,7 @@ hb = {"Authorization": "Bearer dev-b", "Idempotency-Key": "request"}
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
     public.cookies.clear()
 
 

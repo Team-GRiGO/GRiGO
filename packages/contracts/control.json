@@ -148,31 +148,6 @@
         "title": "ExistingPage",
         "type": "object"
       },
-      "Failed": {
-        "additionalProperties": false,
-        "properties": {
-          "errorCode": {
-            "title": "Errorcode",
-            "type": "string"
-          },
-          "jobId": {
-            "title": "Jobid",
-            "type": "string"
-          },
-          "status": {
-            "const": "failed",
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "jobId",
-          "status",
-          "errorCode"
-        ],
-        "title": "Failed",
-        "type": "object"
-      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -434,6 +409,56 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "jobs__Failed": {
+        "additionalProperties": false,
+        "properties": {
+          "errorCode": {
+            "title": "Errorcode",
+            "type": "string"
+          },
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "status": {
+            "const": "failed",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "status",
+          "errorCode"
+        ],
+        "title": "Failed",
+        "type": "object"
+      },
+      "releases__Failed": {
+        "additionalProperties": false,
+        "properties": {
+          "errorCode": {
+            "title": "Errorcode",
+            "type": "string"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          },
+          "status": {
+            "const": "failed",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "status",
+          "errorCode"
+        ],
+        "title": "Failed",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -565,7 +590,7 @@
                       "$ref": "#/components/schemas/Done"
                     },
                     {
-                      "$ref": "#/components/schemas/Failed"
+                      "$ref": "#/components/schemas/jobs__Failed"
                     }
                   ],
                   "title": "Response Status V1 Sites  Siteid  Generations  Jobid  Get"
@@ -699,6 +724,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Live"
+                    },
+                    {
+                      "$ref": "#/components/schemas/releases__Failed"
                     }
                   ],
                   "title": "Response Status V1 Sites  Siteid  Releases  Requestid  Get"

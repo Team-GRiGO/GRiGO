@@ -51,7 +51,7 @@ class Prompt(Strict):
     prompt: str = Field(min_length=1, max_length=2000)
 
 
-def finish(site, job, prompt):
+def finish(site, job, prompt, base_release):
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
         if os.getenv("GRIGO_ROLE") == "be1":
@@ -67,7 +67,7 @@ def finish(site, job, prompt):
     except Exception:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
     with db() as c:
-        put(c, site, "job", job, result)
+        put(c, site, "job", job, {**result, "baseRelease": base_release})
 
 
 @router.post("/generations", status_code=202, response_model=Running)
@@ -83,7 +83,9 @@ def generate(
     def create(job):
         result = dict(jobId=job, status="running")
         put(c, siteId, "job", job, result)
-        background.add_task(finish, siteId, job, body.prompt)
+        active = get(c, siteId, "active", "current")
+        base_release = active["releaseId"] if active else None
+        background.add_task(finish, siteId, job, body.prompt, base_release)
         return result
 
     with db() as c:
@@ -100,7 +102,7 @@ def status(siteId: str, jobId: str):
         result = get(c, siteId, "job", jobId)
     if not result:
         raise HTTPException(404)
-    return result
+    return {key: value for key, value in result.items() if key != "baseRelease"}
 
 
 @router.get("/report", response_model=Report)
