@@ -1,0 +1,28 @@
+import { test, expect } from "@playwright/test";
+test("M01–06 · integrated mock", async ({ page, context }) => {
+  await page.goto("http://127.0.0.1:3000");
+  await page.getByText("페이지 생성 →").click();
+  const popup = context.waitForEvent("page");
+  await page.getByText(/B · 공개 사이트/).click();
+  const b = await popup;
+  await expect(b.getByText("신청 코드 안내")).toBeVisible();
+  await b.getByText("카카오 로그인").click();
+  await expect(b.getByText(/kakao · 로그아웃/)).toBeVisible();
+  await page.getByText("B · 대시보드").click();
+  await expect(page.getByText(/144명/)).toBeVisible();
+  await page.getByText(/개선 시안 보기/).click();
+  await page.getByText("개선안 선택").click();
+  await page.getByText("V2 적용").click();
+  await expect(page.getByRole("status")).toContainText("live");
+  await b.reload();
+  await expect(b.getByText(/AB-1234/)).toBeVisible();
+  await expect(b.getByText(/kakao · 로그아웃/)).toBeVisible();
+  await page.getByText(/A · 제작/).click();
+  await page.getByLabel("제목").fill("토요 클래스");
+  await page.locator(".handle").first().click();
+  await page.getByText("배포", { exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("live");
+  const a = await context.newPage();
+  await a.goto("http://127.0.0.1:3001/?site=founder-a");
+  await expect(a.getByText("토요 클래스")).toBeVisible();
+});

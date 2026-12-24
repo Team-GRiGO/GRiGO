@@ -1,0 +1,25 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GRiGO · 교육 사이트 디자인 기준</title>
+<style>.studio{--background:#F3F4F7;--surface:#FFFFFF;--text:#111216;--muted:#505463;--action:#CAF301;--onAction:#111216;--focus:#2349B0;--error:#A12020;--success:#11633E;--radiusPx:8px;--headingFont:system-ui, sans-serif;}.catalog{--background:#F4F7FF;--surface:#FFFFFF;--text:#15254A;--muted:#475677;--action:#2349B0;--onAction:#FFFFFF;--focus:#143B93;--error:#A12020;--success:#11633E;--radiusPx:16px;--headingFont:system-ui, sans-serif;}.schedule{--background:#FBF7EE;--surface:#FFFFFF;--text:#203B31;--muted:#4A6058;--action:#175844;--onAction:#FFFFFF;--focus:#175844;--error:#A12020;--success:#11633E;--radiusPx:6px;--headingFont:Georgia, Batang, serif;}
+*{box-sizing:border-box}body{margin:0;background:#e8eaf0;font:16px/1.55 system-ui,sans-serif;color:#111216;word-break:keep-all;overflow-wrap:anywhere}
+main{margin:auto;max-width:1200px;padding:28px}header,.bar,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{background:#111216;color:white;padding:16px 24px;border-radius:12px}header b{font-size:23px;letter-spacing:3px}header span{color:#caf301;font-size:13px}
+h1{font-size:clamp(24px,3vw,36px);margin:36px 0 4px}p{margin:6px 0 18px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}article{min-width:0;background:var(--background);color:var(--text);padding:clamp(16px,2vw,30px);border-radius:var(--radiusPx)}
+h2{font:700 clamp(24px,2.5vw,34px)/1.24 var(--headingFont);margin:24px 0 8px}small{color:var(--muted)}
+.card{background:var(--surface);border-radius:var(--radiusPx);padding:18px;margin-top:12px;border:1px solid #15254a20}
+.cta{background:var(--action);color:var(--onAction);padding:11px 16px;display:block;text-align:center;font-weight:700;border-radius:var(--radiusPx);margin-top:16px;min-height:44px}
+.row{padding:14px 0;border-bottom:1px solid #203b3133}.row strong{font-size:20px}.schedule .row{align-items:baseline}
+.palette{display:flex;gap:6px;margin-top:20px;flex-wrap:wrap}.palette span{padding:5px 9px;border-radius:5px;font:12px monospace}
+footer{margin:20px 0;color:#505463;font-size:14px}@media(max-width:820px){.grid{grid-template-columns:1fr}main{padding:14px}}@media print{main{padding:0}*{print-color-adjust:exact}}
+</style><main class="studio"><header><b>GRiGO</b><span>STUDIO　/　디자인 검토용 정적 예시</span></header>
+<h1>같은 실습을 두 가지 순서로 안내합니다</h1><p>대학생 대상 · 오프라인 무료 수업 · 토요일 한 회차 선택 · 시작 전까지 취소 가능</p>
+<div class="grid"><article class="catalog"><div class="bar"><b>01　강좌 목록형</b><small>내용부터 탐색</small></div>
+<h2>무엇을 배울까요?</h2><p>관심 있는 강좌를 고르고 시간을 확인하세요.</p>
+<div class="card"><small>데이터 분석　/　입문</small><h3>파이썬 데이터 분석 입문</h3>
+<p>직접 데이터를 불러오고 간단한 표를 만드는 실습입니다.</p>
+<div class="row">토요일 오전 <b>정원 12명</b></div><div class="row">토요일 오후 <b>정원 10명</b></div><div class="cta">회차 선택하기</div></div><div class="palette"><span style="background:#15254A;color:white">#15254A</span><span style="background:#475677;color:white">#475677</span><span style="background:#2349B0;color:white">#2349B0</span></div></article>
+<article class="schedule"><div class="bar"><b>02　시간표형</b><small>시간부터 탐색</small></div>
+<h2>이번 토요일, 언제 오실 수 있나요?</h2><p>파이썬 데이터 분석 입문 · 한 회차 선택</p>
+<div class="card"><div class="row"><strong>오전</strong> 정원 12명</div><div class="row"><strong>오후</strong> 정원 10명</div>
+<div class="cta">회차 선택하기</div></div><p>직접 데이터를 불러오고 간단한 표를 만드는 실습입니다.</p><div class="palette"><span style="background:#203B31;color:white">#203B31</span><span style="background:#4A6058;color:white">#4A6058</span><span style="background:#175844;color:white">#175844</span></div></article></div>
+<footer>두 시안은 같은 강좌와 신청 조건을 사용합니다. 버튼은 외형 예시이며 신청·저장·게시 기능은 연결되지 않았습니다. 색상은 토큰 v1 기준입니다.</footer></main></html>

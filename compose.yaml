@@ -1,0 +1,19 @@
+name: grigo-local
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: grigo
+      POSTGRES_DB: grigo
+      POSTGRES_PASSWORD: grigo_local
+    ports:
+      - "127.0.0.1:5435:5432"
+    volumes:
+      - grigo_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U grigo -d grigo"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+volumes:
+  grigo_data:

@@ -1,0 +1,14 @@
+{
+  "name": "@grigo/studio",
+  "private": true,
+  "scripts": {
+    "build": "next build --webpack",
+    "dev": "next dev --webpack"
+  },
+  "dependencies": {
+    "next": "^16.0.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "@grigo/renderer": "*"
+  }
+}

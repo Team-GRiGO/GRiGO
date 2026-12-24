@@ -1,0 +1,138 @@
+import pytest
+from fastapi.testclient import TestClient
+from main import app
+from runtime import app as runtime
+from packages.sitespec import A, B, Landing
+from workers.ai.provider import generate
+
+control = TestClient(app)
+public = TestClient(runtime)
+a = "/v1/sites/founder-a/"
+b = "/v1/sites/founder-b/"
+ha = {"Authorization": "Bearer dev-a", "Idempotency-Key": "job"}
+hb = {"Authorization": "Bearer dev-b", "Idempotency-Key": "request"}
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    public.cookies.clear()
+
+
+def test_job_and_publish():
+    def post(prompt):
+        return control.post(a + "generations", headers=ha, json={"prompt": prompt})
+
+    first = post(A["prompt"])
+    assert first.status_code == 202
+    assert post(A["prompt"]).json() == first.json()
+    assert post("changed").status_code == 409
+    path = a + "generations/" + first.json()["jobId"]
+    assert control.get(path, headers=hb).status_code == 403
+    job = control.get(path, headers=ha).json()
+    job.pop("status")
+    job["spec"]["blocks"][0]["text"] = "Edited"
+    assert control.post(a + "releases", headers=ha, json=job).status_code == 202
+    assert public.get("/sites/founder-a").json()["spec"] == job["spec"]
+    assert public.get("/sites/founder-b").json()["releaseId"] == "v1"
+
+
+def test_bad_generation():
+    job = control.post(
+        a + "generations", headers=ha, json={"prompt": "mock:fail"}
+    ).json()
+    assert (
+        control.get(a + "generations/" + job["jobId"], headers=ha).json()["status"]
+        == "failed"
+    )
+
+
+def test_proposal():
+    assert control.get(b + "report").status_code == 401
+    assert control.get(b + "report", headers=ha).status_code == 403
+    assert control.get(b + "report", headers=hb).json()["dailyVisitors"][-2:] == [
+        120,
+        144,
+    ]
+    p = control.get(b + "reports/" + B["reportId"] + "/proposal", headers=hb).json()
+    data = {k: p[k] for k in ("candidateHash", "proposalId", "baseRelease")}
+
+    def release(headers, body):
+        return control.post(b + "releases", headers=headers, json=body)
+
+    assert release(hb, {**data, "candidateHash": "tamper"}).status_code == 409
+    first = release(hb, data)
+    assert first.status_code == 202
+    assert first.json() == release(hb, data).json()
+    assert release({**hb, "Idempotency-Key": "stale"}, data).status_code == 409
+    assert (
+        control.get(b + "releases/" + first.json()["requestId"], headers=hb).json()[
+            "releaseId"
+        ]
+        == "v2"
+    )
+    assert public.get("/sites/founder-b").json()["spec"] == B["candidate"]
+
+
+@pytest.mark.parametrize("provider", ["kakao", "naver"])
+def test_auth(provider):
+    path = "/auth/" + provider + "/start"
+    redirect = public.get(path, follow_redirects=False).headers["location"]
+    assert public.get(redirect, follow_redirects=False).status_code == 307
+    assert public.get(redirect, follow_redirects=False).status_code == 400
+    assert public.get("/auth/me").json()["provider"] == provider
+    assert control.get(b + "report").status_code == 401
+    public.post("/auth/logout")
+    assert public.get("/auth/me").json() == {}
+    denied = public.get(path + "?deny=1", follow_redirects=False)
+    assert (
+        "denied=1"
+        in public.get(denied.headers["location"], follow_redirects=False).headers[
+            "location"
+        ]
+    )
+    assert public.get("/auth/me").json() == {}
+
+
+def test_landing():
+    spec = generate(A["prompt"])
+    assert spec == A["spec"]
+    with pytest.raises(ValueError):
+        Landing.model_validate({**spec, "pages": []})
+    spec["blocks"][1]["targetId"] = "missing"
+    with pytest.raises(ValueError):
+        Landing.model_validate(spec)
+
+
+@pytest.mark.parametrize("role", ["be1", "be2"])
+def test_independent_roles(monkeypatch, role):
+    import json, runpy
+    from packages.sitespec import ROOT
+
+    monkeypatch.setenv("GRIGO_ROLE", role)
+    requests = json.loads((ROOT / "fixtures/requests.json").read_text("utf8"))
+    api = TestClient(runpy.run_path(str(ROOT / "apps/control-api/main.py"))["app"])
+    if role == "be1":
+        assert (
+            api.post(a + "releases", headers=ha, json=requests["publishA"]).status_code
+            == 404
+        )
+        job = api.post(a + "generations", headers=ha, json=requests["generate"]).json()
+        assert (
+            api.get(a + "generations/" + job["jobId"], headers=ha).json()["spec"]
+            == A["spec"]
+        )
+        assert api.get(b + "report", headers=hb).json()["dailyVisitors"][-1] == 144
+    else:
+        assert api.get(b + "report", headers=hb).status_code == 404
+        for site, headers, body in [(a, ha, "publishA"), (b, hb, "publishB")]:
+            res = api.post(site + "releases", headers=headers, json=requests[body])
+            assert res.status_code == 202
+            assert (
+                api.get(
+                    site + "releases/" + res.json()["requestId"], headers=headers
+                ).json()["status"]
+                == "live"
+            )
+        assert public.get("/sites/founder-b").json()["releaseId"] == "v2"

@@ -1,0 +1,35 @@
+{
+  "name": "grigo",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.14 <23"
+  },
+  "scripts": {
+    "setup": "uv sync --frozen",
+    "dev": "node scripts/dev.mjs all",
+    "dev:fe": "node scripts/dev.mjs fe",
+    "dev:be1": "node scripts/dev.mjs be1",
+    "dev:be2": "node scripts/dev.mjs be2",
+    "dev:infra": "node scripts/dev.mjs infra",
+    "dev:ai": "node scripts/dev.mjs ai",
+    "e2e": "playwright test",
+    "check:contracts": "uv run --frozen python scripts/schema.py --check",
+    "test": "uv run --frozen pytest -q",
+    "contracts": "uv run --frozen python scripts/schema.py",
+    "typecheck": "tsc --noEmit -p apps/studio && tsc --noEmit -p apps/runtime-web",
+    "build": "npm run build -w @grigo/studio && npm run build -w @grigo/runtime-web"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "concurrently": "^9.2.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3"
+  }
+}

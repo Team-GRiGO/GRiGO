@@ -1,0 +1,58 @@
+{
+  "exampleOnly": true,
+  "baseRevision": 42,
+  "tokenVersion": 1,
+  "brief": {
+    "industry": "교육",
+    "audience": "대학생",
+    "goal": "토요일 오프라인 실습 한 회차 신청",
+    "brand": "차분하고 명료함",
+    "reference": "설명만 제공"
+  },
+  "fixed": {
+    "courseId": "python-intro",
+    "capacity": {
+      "am": 12,
+      "pm": 10
+    },
+    "feeKrw": 0,
+    "maxSelections": 1,
+    "cancel": "before-start",
+    "fields": [
+      "member_ref"
+    ],
+    "action": "selectSlot",
+    "event": "application_started",
+    "elementIds": [
+      "course",
+      "slots",
+      "cta",
+      "am",
+      "pm"
+    ]
+  },
+  "variants": [
+    {
+      "theme": "catalog",
+      "layout": "course-card",
+      "order": [
+        "course",
+        "slots",
+        "cta"
+      ],
+      "emphasis": "course",
+      "why": "강좌 내용을 보고 시간대를 고릅니다."
+    },
+    {
+      "theme": "schedule",
+      "layout": "time-list",
+      "order": [
+        "slots",
+        "course",
+        "cta"
+      ],
+      "emphasis": "slots",
+      "why": "참여 가능한 시간을 먼저 찾습니다."
+    }
+  ]
+}

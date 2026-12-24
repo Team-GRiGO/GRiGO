@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "shared": {
+    "spacePx": [
+      4,
+      8,
+      12,
+      16,
+      24,
+      32,
+      48
+    ],
+    "bodyPx": 16,
+    "controlMinPx": 44,
+    "focusPx": 3,
+    "motionMs": 150,
+    "reducedMotionMs": 0,
+    "shadow": "0 4px 16px rgba(20,30,44,.08)"
+  },
+  "studio": {
+    "background": "#F3F4F7",
+    "surface": "#FFFFFF",
+    "text": "#111216",
+    "muted": "#505463",
+    "action": "#CAF301",
+    "onAction": "#111216",
+    "focus": "#2349B0",
+    "error": "#A12020",
+    "success": "#11633E",
+    "radiusPx": 8,
+    "headingFont": "system-ui, sans-serif"
+  },
+  "catalog": {
+    "background": "#F4F7FF",
+    "surface": "#FFFFFF",
+    "text": "#15254A",
+    "muted": "#475677",
+    "action": "#2349B0",
+    "onAction": "#FFFFFF",
+    "focus": "#143B93",
+    "error": "#A12020",
+    "success": "#11633E",
+    "radiusPx": 16,
+    "headingFont": "system-ui, sans-serif"
+  },
+  "schedule": {
+    "background": "#FBF7EE",
+    "surface": "#FFFFFF",
+    "text": "#203B31",
+    "muted": "#4A6058",
+    "action": "#175844",
+    "onAction": "#FFFFFF",
+    "focus": "#175844",
+    "error": "#A12020",
+    "success": "#11633E",
+    "radiusPx": 6,
+    "headingFont": "Georgia, Batang, serif"
+  }
+}

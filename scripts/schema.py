@@ -1,0 +1,46 @@
+"""Run from the repo root. Generate both OpenAPI contracts and the shared schema."""
+
+import sys, json, os
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+sys.path[:0] = [
+    str(root),
+    str(root / "apps/control-api"),
+    str(root / "apps/runtime-api"),
+]
+os.environ["GRIGO_ROLE"] = "all"
+from main import app as control
+from runtime import app as runtime
+from packages.sitespec import Landing, A, B
+from packages.local import CANDIDATE_HASH
+
+for name, schema in [
+    ("control", control.openapi()),
+    ("runtime", runtime.openapi()),
+    ("landing", Landing.model_json_schema()),
+    (
+        "requests",
+        dict(
+            generate=dict(prompt=A["prompt"]),
+            publishA=dict(jobId=A["jobId"], revision=1, spec=A["spec"]),
+            publishB=dict(
+                proposalId=B["proposalId"],
+                baseRelease=B["baseRelease"],
+                candidateHash=CANDIDATE_HASH,
+            ),
+        ),
+    ),
+]:
+    p = (
+        root
+        / ("fixtures" if name == "requests" else "packages/contracts")
+        / (name + ".json")
+    )
+    p.parent.mkdir(exist_ok=True)
+    text = json.dumps(schema, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    if "--check" in sys.argv:
+        if p.read_text(encoding="utf8") != text:
+            raise SystemExit(f"Drift: {name}")
+    else:
+        p.write_text(text, encoding="utf8")

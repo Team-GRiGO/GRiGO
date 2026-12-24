@@ -1,0 +1,60 @@
+# GRiGO · 12/30 교육 랜딩페이지 MVP
+
+각자 개발 PC에서 같은 소스와 합성 데이터를 사용한다. 시작할 때 AWS 계정, 소셜 로그인 키, LLM 키, Docker가 필요 없다. 이 저장소의 인증·생성·보고·배포는 로컬 모의 구현이다. 실제 고객 데이터와 비밀 키를 넣거나 서버를 외부에 공개하지 않는다.
+
+## 시작하기
+
+Node.js 22.14 이상 22.x 권장 버전은 .nvmrc에 있다. Python 3.12와 uv를 준비한다. ZIP은 먼저 풀고 package.json이 있는 루트에서 아래 명령을 실행한다. Windows PowerShell 기준이며 macOS와 Linux에서는 npm.cmd를 npm으로 바꾼다.
+
+```powershell
+npm.cmd ci
+npm.cmd run setup
+npm.cmd run dev
+```
+
+첫 두 줄은 설치다. setup은 uv sync --frozen을 실행한다. FE 단독 개발은 첫 줄만 설치하면 된다. 통합 실행 대신 아래에서 자신의 명령 하나를 골라도 된다. 종료는 Ctrl+C다. 한 PC에서는 같은 포트를 쓰는 모드를 동시에 실행하지 않는다. Python 파일을 수정한 뒤에는 해당 명령을 재시작한다.
+
+| 담당 | 루트 명령 | 바로 확인할 것 | 첫 구현과 공동 AI 실험 |
+|---|---|---|---|
+| FE | npm.cmd run dev:fe | [제작·보고](http://127.0.0.1:3000) 및 [공개본](http://127.0.0.1:3001/?site=founder-b) | apps/studio, apps/runtime-web, packages/renderer에서 긴 한국어 제목과 드래그 후 링크 검증 |
+| BE1 | npm.cmd run dev:be1 | [관리 API](http://127.0.0.1:8000/docs)의 생성·상태·보고·시안 4개 | apps/control-api/jobs.py와 packages/sitespec에서 고정 응답을 작업 처리기로 연결하고 잘못된 출력·시간 초과 시험 |
+| BE2 | npm.cmd run dev:be2 | [게시](http://127.0.0.1:8000/docs)와 [공개·인증](http://127.0.0.1:8001/docs) | apps/control-api/releases.py 및 apps/runtime-api/runtime.py에서 OAuth·저장소 교체, 타 사이트와 부적합 편집 거절 시험 |
+| Infra | npm.cmd run dev:infra | [V1](http://127.0.0.1:8080/) 및 [V2](http://127.0.0.1:8080/v2.html) | infra/smoke 정적 파일로 동일 URL 전환·복원 환경 구축, 모델 지연과 비용 측정 준비 |
+| AI | npm.cmd run dev:ai | 터미널에 단일 랜딩 JSON 출력 후 정상 종료 | workers/ai/provider.py의 generate(prompt) 교체, 기본·긴·모호한 질문 비교 |
+
+**통합 확인** · npm.cmd run dev 실행 후 127.0.0.1의 3000에서 A 생성을 누른다. B 공개 사이트에서 모의 로그인 후 제작 창의 B 대시보드로 이동한다. 방문자 120→144명, 결제 8건, 오류 7·2·1건을 확인한다. 시안 비교 → 개선안 선택 → V2 적용 후 B의 같은 탭을 새로고침한다. AB-1234 예시와 로그인 유지 여부를 확인한다. A로 돌아가 제목과 순서를 수정하고 배포 링크를 연다. A는 교육 랜딩 한 장만 생성한다. B의 수강 신청과 결제는 실행되지 않는다.
+
+**상태 관리** · 통합·BE 모드는 .local-data/mock.sqlite를 공유한다. B를 V1부터 다시 시험하려면 프로세스를 종료한 뒤 PowerShell에서 `$env:GRIGO_DATA=".local-data/run-$([guid]::NewGuid())"`를 설정하고 재실행한다. 새 시크릿 창에서 시작한다. FE 단독은 URL로 미리보기를 전달하며 로그인 상태는 새로고침 시 사라진다. .env.example은 선택 사항이다. 별도 DB 실험에만 `docker compose up -d db`로 PostgreSQL 17을 5435에 띄운다. 로컬 API는 SQLite를 계속 사용한다.
+
+## API와 예제
+
+[관리 OpenAPI](packages/contracts/control.json) · [공개 OpenAPI](packages/contracts/runtime.json) · [A 출력 스키마](packages/contracts/landing.json) · [공통 데이터](fixtures/demo.json) · [요청 본문](fixtures/requests.json)
+
+관리 API의 경로 앞에는 `/v1/sites/{siteId}/`가 붙는다. Swagger의 Authorize에는 founder-a용 dev-a 또는 founder-b용 dev-b를 입력한다. HTTP 헤더 예시는 `Authorization: Bearer dev-a`다. 쓰기마다 Idempotency-Key를 보내며 같은 요청의 재전송에만 키를 재사용한다.
+
+| 요청 | 입력과 확인 |
+|---|---|
+| POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실패 입력은 mock:fail |
+| GET report → GET reports/report-b-01/proposal | B의 고정 집계와 사전 제작한 시안. 수치에서 이탈 원인을 단정하지 않는다 |
+| POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. B는 선택 후 적용할 때만 게시. 202 pending 후 조회하면 live |
+| GET /sites/{siteId} | 8001 공개 API에서 B의 v1 또는 v2 확인. A는 첫 게시 전 404 |
+| GET /auth/{provider}/start | 8001에서 kakao 또는 naver 선택. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |
+
+BE2 단독 실행 후 다른 PowerShell에서 아래 예제로 B를 전환할 수 있다.
+
+```powershell
+$sample = Get-Content fixtures/requests.json -Raw -Encoding UTF8 | ConvertFrom-Json
+$headers = @{Authorization='Bearer dev-b'; 'Idempotency-Key'='demo-b-01'}
+$url = 'http://127.0.0.1:8000/v1/sites/founder-b/releases'
+$result = Invoke-RestMethod -Method Post -Uri $url -Headers $headers -ContentType 'application/json' -Body ($sample.publishB | ConvertTo-Json)
+Invoke-RestMethod -Uri "$url/$($result.requestId)" -Headers $headers
+Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
+```
+
+401은 인증 누락, 403은 다른 소유자, 404는 없는 리소스, 409는 키 재사용 충돌 또는 오래된 시안, 422는 입력 오류다. 실제 OAuth, 모델 호출, 장애 복구, 무중단 배포는 팀이 구현·실측할 항목이다.
+
+## 합치기 전 점검
+
+- API 모델이나 예제를 바꾸면 `npm.cmd run contracts`로 명세와 요청 예제를 재생성한다. 소비자와 함께 변경하고 PR에서 한 명의 승인을 받는다.
+- `npm.cmd run check:contracts`, `npm.cmd test`, `npm.cmd run typecheck`, `npm.cmd run build` 순서로 확인한다.
+- 브라우저 시험은 개발 서버를 종료하고 빌드한 뒤 실행한다. 설치된 Edge는 PowerShell에서 `$env:BROWSER_CHANNEL='msedge'`를 설정한다. 기본 Chromium을 쓸 경우 `npx.cmd playwright install chromium`을 한 번 실행한다. 이후 `npm.cmd run e2e`가 독립 DB로 4개 서버를 실행한다.

@@ -1,0 +1,126 @@
+"use client";
+import { useEffect, useState } from "react";
+import { Landing, Brand, offline, Spec } from "@grigo/renderer";
+import demo from "../../../fixtures/demo.json";
+const api = "http://127.0.0.1:8001";
+export default function Runtime() {
+  const [site, set] = useState<{
+    spec: Spec;
+    releaseId: string;
+    siteId: string;
+  }>();
+  const [member, user] = useState(""),
+    [message, say] = useState("");
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const id = params.get("site") || "founder-b";
+    if (!["founder-a", "founder-b"].includes(id)) {
+      say("사이트를 찾을 수 없습니다.");
+      return;
+    }
+    if (params.has("denied")) say("로그인 동의를 취소했습니다.");
+    if (offline) {
+      const releaseId = params.get("preview") || "v1";
+      let spec =
+        id === "founder-b"
+          ? releaseId === "v2"
+            ? demo.b.candidate
+            : demo.b.current
+          : demo.a.spec;
+      if (id === "founder-a" && location.hash) {
+        try {
+          const parsed: Spec = JSON.parse(
+            decodeURIComponent(location.hash.slice(1)),
+          );
+          const blocks = parsed.blocks;
+          if (
+            blocks.length !== demo.a.spec.blocks.length ||
+            new Set(blocks.map((b) => b.id)).size !== blocks.length
+          )
+            throw Error();
+          spec = {
+            ...demo.a.spec,
+            blocks: blocks.map((b) => {
+              const orig = demo.a.spec.blocks.find((x) => x.id === b.id);
+              if (
+                !orig ||
+                typeof b.text !== "string" ||
+                !b.text.trim() ||
+                b.text.length > 400
+              )
+                throw Error();
+              return { ...orig, text: b.text };
+            }),
+          };
+        } catch {
+          say("편집본을 읽을 수 없습니다.");
+          return;
+        }
+      }
+      set({ siteId: id, releaseId, spec });
+      return;
+    }
+    fetch(api + "/sites/" + id, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then(set)
+      .catch(() => say("공개본이 없습니다."));
+    if (id === "founder-b")
+      fetch(api + "/auth/me", { credentials: "include" })
+        .then((r) => r.json())
+        .then((m) => user(m.provider || ""))
+        .catch(() => say("로그인 상태 확인 실패"));
+  }, []);
+  async function logout() {
+    if (!offline)
+      await fetch(api + "/auth/logout", {
+        method: "POST",
+        credentials: "include",
+      });
+    user("");
+  }
+  return (
+    <>
+      <nav>
+        <Brand />
+        <small>
+          {site?.siteId} / {site?.releaseId}
+        </small>
+      </nav>
+      <main>
+        <div className="center">
+          {site && (
+            <Landing
+              spec={site.spec}
+              label={site.releaseId}
+              onApply={() => say("신청 기능은 후속 범위입니다.")}
+            />
+          )}
+          {site?.siteId === "founder-b" && (
+            <section className="panel">
+              <h3>수강생 로그인 · Mock</h3>
+              {member ? (
+                <button onClick={logout}>{member} · 로그아웃</button>
+              ) : (
+                <div className="tabs">
+                  {["kakao", "naver"].map((k) => (
+                    <button
+                      key={k}
+                      onClick={() =>
+                        offline
+                          ? user(k)
+                          : location.assign(api + "/auth/" + k + "/start")
+                      }
+                    >
+                      {k === "kakao" ? "카카오" : "네이버"} 로그인
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+          {message && <p role="status">{message}</p>}
+        </div>
+      </main>
+    </>
+  );
+}
