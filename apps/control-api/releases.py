@@ -3,6 +3,7 @@ import json
 import os
 import time
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field
@@ -55,6 +56,27 @@ class HistoryEntry(Strict):
     specHash: str
     requestId: str | None
     restoredFrom: int | None
+
+
+def public_url(site):
+    origin = os.getenv("GRIGO_PUBLIC_ORIGIN", "http://127.0.0.1:3001").removesuffix("/")
+    try:
+        parsed = urlsplit(origin)
+        local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        valid = (
+            (parsed.scheme == "https" or (parsed.scheme == "http" and local))
+            and parsed.hostname
+            and parsed.port != 0
+            and parsed.username is None
+            and origin == f"{parsed.scheme}://{parsed.netloc}"
+            and not parsed.netloc.endswith(":")
+            and not any(c.isspace() or c in "\\\\%" for c in origin)
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        raise HTTPException(503, "Invalid GRIGO_PUBLIC_ORIGIN")
+    return f"{origin}/?site={site}"
 
 
 def spec_hash(spec):
@@ -183,7 +205,7 @@ def activate(conn, site, request_id, snapshot):
             "requestId": request_id,
             "status": "live",
             "releaseId": version,
-            "publicUrl": "http://127.0.0.1:3001/?site=" + site,
+            "publicUrl": public_url(site),
         },
     )
 
@@ -211,6 +233,7 @@ def publish(
     idempotency_key: str = Header(min_length=1),
 ):
     def create(request_id):
+        public_url(siteId)
         if pending_request(c, siteId):
             raise HTTPException(409, "release in progress")
         base = active_version(c, siteId)
@@ -295,4 +318,6 @@ def status(siteId: str, requestId: str):
         result = get(c, siteId, "release", requestId)
     if not result:
         raise HTTPException(404)
+    if result["status"] == "live":
+        result["publicUrl"] = public_url(siteId)
     return result

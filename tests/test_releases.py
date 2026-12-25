@@ -290,3 +290,46 @@ def test_legacy_b_restore_failure_preserves_generation(clients, monkeypatch, fai
     assert (
         control.post(path, headers=headers("retry", "b"), json=body).status_code == 409
     )
+
+
+def test_live_url_uses_current_origin(clients, monkeypatch):
+    control, _ = clients
+    path = "/v1/sites/founder-a/releases"
+    monkeypatch.delenv("GRIGO_PUBLIC_ORIGIN", raising=False)
+    receipt = control.post(
+        path, headers=headers("url"), json=draft(control, "url")
+    ).json()
+    status = path + "/" + receipt["requestId"]
+    assert (
+        control.get(status, headers=headers("read")).json()["publicUrl"]
+        == "http://127.0.0.1:3001/?site=founder-a"
+    )
+    for origin in ("https://class.example.com", "http://localhost:3010"):
+        monkeypatch.setenv("GRIGO_PUBLIC_ORIGIN", origin + "/")
+        assert (
+            control.get(status, headers=headers("read")).json()["publicUrl"]
+            == origin + "/?site=founder-a"
+        )
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "",
+        "http://example.com",
+        "https://a:b@example.com",
+        "https://example.com/site",
+        "https://example.com?site=x",
+        "https://example.com#x",
+        "https://localhost:65536",
+    ],
+)
+def test_invalid_origin_rejects_publish(clients, monkeypatch, origin):
+    control, public = clients
+    monkeypatch.setenv("GRIGO_PUBLIC_ORIGIN", origin)
+    body = json.loads((ROOT / "fixtures/requests.json").read_text("utf8"))["publishB"]
+    response = control.post(
+        "/v1/sites/founder-b/releases", headers=headers("url", "b"), json=body
+    )
+    assert response.status_code == 503
+    assert public.get("/sites/founder-b").json()["releaseId"] == "v1"

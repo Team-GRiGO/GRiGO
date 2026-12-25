@@ -13,8 +13,18 @@ export type Proposal = {
 };
 type Job = { status: string; jobId: string; spec?: Spec; revision: number };
 const b = demo.b;
+function publicOrigin() {
+  const value = process.env.NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN ?? "http://127.0.0.1:3001";
+  const url = new URL(value);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (
+    (url.protocol !== "https:" && !(local && url.protocol === "http:")) ||
+    url.username || url.password || url.pathname !== "/" || url.search || url.hash
+  ) throw new Error("Invalid NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN");
+  return url.origin;
+}
 export const publicSite = (site: string, version = "v1") =>
-  "http://127.0.0.1:3001/?site=founder-" +
+  publicOrigin() + "/?site=founder-" +
   site +
   (offline ? "&preview=" + version : "");
 async function call(site: string, path: string, body?: unknown, key?: string) {
