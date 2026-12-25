@@ -4,7 +4,15 @@ import time
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from packages.local import db, get, put, once, owner, CANDIDATE_HASH
-from packages.sitespec import A, B, ExistingPage, InvalidOutput, Landing, Strict
+from packages.sitespec import (
+    A,
+    B,
+    ExistingPage,
+    GenerationTimeout,
+    InvalidOutput,
+    Landing,
+    Strict,
+)
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 
@@ -81,6 +89,8 @@ def finish(site, job, prompt, base_release):
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
     except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
+    except GenerationTimeout:
+        result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
     except Exception:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
     with db() as c:
