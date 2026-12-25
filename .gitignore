@@ -19,7 +19,6 @@
 /.agents/
 /.cursor/
 /.github/copilot-instructions.md
-/.github/pull_request_template.md
 
 # 개인 보관 · 팀 스페이스에도 업로드 금지
 /local-only/
@@ -51,6 +50,7 @@ Thumbs.db
 !/AGENTS.md
 !/CLAUDE.md
 !/README.md
+!/.github/
 !/apps/
 !/packages/
 !/fixtures/
