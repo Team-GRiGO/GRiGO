@@ -43,6 +43,20 @@ class Approved(Strict):
     baseRelease: str
 
 
+class Restore(Strict):
+    expectedGeneration: int = Field(strict=True, ge=1)
+    targetGeneration: int = Field(strict=True, ge=1)
+    targetHash: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+class HistoryEntry(Strict):
+    generation: int
+    releaseId: str
+    specHash: str
+    requestId: str | None
+    restoredFrom: int | None
+
+
 def spec_hash(spec):
     return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
 
@@ -52,6 +66,52 @@ def active_version(conn, site):
     if active:
         return active["releaseId"]
     return B["baseRelease"] if site == B["siteId"] else None
+
+
+def archive(conn, site, generation, version, spec, request_id=None, restored_from=None):
+    entry = HistoryEntry(
+        generation=generation,
+        releaseId=version,
+        specHash=spec_hash(spec),
+        requestId=request_id,
+        restoredFrom=restored_from,
+    )
+    # INSERT only: never replace an earlier generation, even on a retry.
+    conn.execute(
+        "INSERT INTO records(site,kind,id,data) VALUES (?, 'release-history', ?, ?)",
+        (site, str(generation), json.dumps({**entry.model_dump(), "spec": spec})),
+    )
+    put(conn, site, "release-generation", "current", generation)
+
+
+def current_generation(conn, site):
+    generation = get(conn, site, "release-generation", "current")
+    if generation is not None:
+        return generation
+    # Adopt the local demo baseline and the active version of pre-history databases.
+    active = get(conn, site, "active", "current")
+    generation = 0
+    if site == B["siteId"]:
+        archive(conn, site, 1, B["baseRelease"], B["current"])
+        generation = 1
+    if active:
+        generation += 1
+        archive(conn, site, generation, active["releaseId"], active["spec"])
+    return generation
+
+
+@router.get("/releases", response_model=list[HistoryEntry])
+def history(siteId: str):
+    with db() as conn:
+        current_generation(conn, siteId)
+        rows = conn.execute(
+            "SELECT data FROM records WHERE site=? AND kind='release-history' "
+            "ORDER BY CAST(id AS INTEGER) DESC",
+            (siteId,),
+        )
+        return [
+            {k: v for k, v in json.loads(row[0]).items() if k != "spec"} for row in rows
+        ]
 
 
 def fail(conn, site, request_id, code):
@@ -88,9 +148,21 @@ def activate(conn, site, request_id, snapshot):
     if spec_hash(spec) != snapshot["specHash"]:
         fail(conn, site, request_id, "HASH_MISMATCH")
         return
-    if active_version(conn, site) != snapshot["baseRelease"]:
+    generation = current_generation(conn, site)
+    if active_version(conn, site) != snapshot[
+        "baseRelease"
+    ] or generation != snapshot.get("baseGeneration"):
         fail(conn, site, request_id, "STALE_BASE")
         return
+    archive(
+        conn,
+        site,
+        generation + 1,
+        version,
+        spec,
+        request_id,
+        snapshot["source"].get("targetGeneration"),
+    )
     put(
         conn,
         site,
@@ -134,7 +206,7 @@ def finish_publish(site, request_id):
 @router.post("/releases", status_code=202, response_model=Pending)
 def publish(
     siteId: str,
-    body: Edited | Approved,
+    body: Edited | Approved | Restore,
     background: BackgroundTasks,
     idempotency_key: str = Header(min_length=1),
 ):
@@ -142,7 +214,26 @@ def publish(
         if pending_request(c, siteId):
             raise HTTPException(409, "release in progress")
         base = active_version(c, siteId)
-        if isinstance(body, Edited):
+        generation = current_generation(c, siteId)
+        if isinstance(body, Restore):
+            if (
+                body.expectedGeneration != generation
+                or body.targetGeneration >= generation
+            ):
+                raise HTTPException(409, "stale generation or invalid target")
+            target = get(c, siteId, "release-history", str(body.targetGeneration))
+            if not target:
+                raise HTTPException(404, "unknown generation")
+            if (
+                target["specHash"] != body.targetHash
+                or spec_hash(target["spec"]) != body.targetHash
+            ):
+                raise HTTPException(409, "restore hash mismatch")
+            spec = target["spec"]
+            version = (
+                f"v{generation + 1}" if siteId == B["siteId"] else "a-" + request_id
+            )
+        elif isinstance(body, Edited):
             if siteId != A["siteId"]:
                 raise HTTPException(403)
             job = get(c, siteId, "job", body.jobId)
@@ -181,6 +272,7 @@ def publish(
             "spec": spec,
             "specHash": spec_hash(spec),
             "baseRelease": base,
+            "baseGeneration": generation,
             "releaseId": version,
             "deadline": time.time() + 30,
             "source": body.model_dump(exclude={"spec"}),

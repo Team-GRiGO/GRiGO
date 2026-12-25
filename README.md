@@ -55,7 +55,31 @@ $state
 Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
 ```
 
-401은 인증 누락, 403은 다른 소유자, 404는 없는 리소스, 409는 키 재사용 충돌 또는 오래된 시안, 422는 입력 오류다. 실제 OAuth, 모델 호출, 장애 복구, 무중단 배포는 팀이 구현·실측할 항목이다.
+401은 인증 누락, 403은 다른 소유자, 404는 없는 리소스, 409는 키 재사용 충돌 또는 오래된 시안, 422는 입력 오류다. 실제 OAuth, 모델 호출, 외부 저장소 복구, 무중단 배포는 팀이 구현·실측할 항목이다.
+
+## 이전 공개본 복원 · 로컬 관리 API
+
+위 예제로 B의 V2 게시가 완료된 뒤 같은 PowerShell 창에서 실행한다. GET releases는 소유자에게 성공한 세대를 최신순으로 반환한다. 첫 항목이 현재 공개본이다. 아래 예제는 V2 상태에서만 V1 내용을 V3로 복원한다.
+
+```powershell
+$versions = @(Invoke-RestMethod -Uri $url -Headers $headers | ForEach-Object { $_ })
+if ($versions[0].generation -ne 2 -or $versions[1].generation -ne 1) { throw 'Expected V2 and V1' }
+$restore = @{
+  expectedGeneration = $versions[0].generation
+  targetGeneration = $versions[1].generation
+  targetHash = $versions[1].specHash
+} | ConvertTo-Json
+$headers['Idempotency-Key'] = [guid]::NewGuid().ToString()
+$receipt = Invoke-RestMethod -Method Post -Uri $url -Headers $headers -ContentType 'application/json' -Body $restore
+do {
+  Start-Sleep -Milliseconds 300
+  $state = Invoke-RestMethod -Uri "$url/$($receipt.requestId)" -Headers $headers
+} while ($state.status -eq 'pending')
+$state
+Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
+```
+
+재전송 시에는 같은 키와 본문을 유지한다. 세대 또는 해시가 다르면 409를 반환한다. 복원은 사이트 콘텐츠에만 적용하며 수강생 세션은 유지한다. A도 같은 API로 이전 게시를 복원할 수 있다. 복원 후에는 새 기준으로 생성한 초안을 사용한다.
 
 ## 합치기 전 점검
 

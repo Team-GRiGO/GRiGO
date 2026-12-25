@@ -29,7 +29,9 @@ def headers(key, site="a"):
 
 def draft(control, key):
     path = "/v1/sites/founder-a/generations"
-    job = control.post(path, headers=headers(key.encode().hex()), json={"prompt": A["prompt"]}).json()
+    job = control.post(
+        path, headers=headers(key.encode().hex()), json={"prompt": A["prompt"]}
+    ).json()
     result = control.get(path + "/" + job["jobId"], headers=headers("read")).json()
     result.pop("status")
     result["spec"]["blocks"][0]["text"] = key
@@ -149,3 +151,142 @@ def test_failed_publish_preserves_live_version(clients, monkeypatch, failure):
     assert retry.status_code == 202
     assert public.get("/sites/founder-a").json()["spec"] == edited["spec"]
     assert public.get("/sites/founder-b").json()["releaseId"] == "v1"
+
+
+def test_restore_b_creates_new_generation_and_preserves_session(clients):
+    control, public = clients
+    path = "/v1/sites/founder-b/releases"
+    url = "/sites/founder-b"
+    start = public.get("/auth/google/start", follow_redirects=False)
+    public.get(start.headers["location"], follow_redirects=False)
+    member = public.get("/auth/me").json()
+    assert member["provider"] == "google"
+    initial = public.get(url).json()
+    owner = headers("publish", "b")
+    assert control.get(path, headers=headers("other")).status_code == 403
+    first = control.get(path, headers=owner).json()[0]
+    proposal = json.loads((ROOT / "fixtures/requests.json").read_text("utf8"))[
+        "publishB"
+    ]
+    assert control.post(path, headers=owner, json=proposal).status_code == 202
+    body = {
+        "expectedGeneration": 2,
+        "targetGeneration": 1,
+        "targetHash": first["specHash"],
+    }
+    key = headers("restore", "b")
+    assert control.post(path, headers=headers("other"), json=body).status_code == 403
+    for bad in [
+        {"targetGeneration": 2},
+        {"targetHash": "0" * 64},
+        {"expectedGeneration": 1},
+    ]:
+        assert control.post(path, headers=key, json={**body, **bad}).status_code == 409
+    result = control.post(path, headers=key, json=body)
+    assert result.status_code == 202
+    assert control.post(path, headers=key, json=body).json() == result.json()
+    assert control.post(path, headers=headers("old", "b"), json=body).status_code == 409
+    assert (
+        control.post(path, headers=headers("stale", "b"), json=proposal).status_code
+        == 409
+    )
+    assert public.get(url).json() == {**initial, "releaseId": "v3"}
+    assert public.get("/auth/me").json() == member
+    history = control.get(path, headers=owner).json()
+    assert [v["generation"] for v in history] == [3, 2, 1]
+    assert history[0]["restoredFrom"] == 1
+    assert history[0]["requestId"] == result.json()["requestId"]
+    assert all("spec" not in v for v in history)
+
+
+def test_restore_a_checks_history_and_rejects_stale_edits(clients, monkeypatch):
+    control, public = clients
+    path = "/v1/sites/founder-a/releases"
+    assert control.get(path, headers=headers("read")).json() == []
+    for key in ("first", "second"):
+        assert (
+            control.post(
+                path, headers=headers(key), json=draft(control, key)
+            ).status_code
+            == 202
+        )
+    stale = draft(control, "old draft")
+    before = public.get("/sites/founder-a").json()
+    first = control.get(path, headers=headers("read")).json()[1]
+    body = {
+        "expectedGeneration": 2,
+        "targetGeneration": 1,
+        "targetHash": first["specHash"],
+    }
+    scheduled = []
+    finish = releases.finish_publish
+    monkeypatch.setattr(
+        releases, "finish_publish", lambda *args: scheduled.append(args)
+    )
+    assert control.post(path, headers=headers("restore"), json=body).status_code == 202
+    assert control.post(path, headers=headers("edit"), json=stale).status_code == 409
+    assert public.get("/sites/founder-a").json() == before
+    finish(*scheduled[0])
+    after = public.get("/sites/founder-a").json()
+    assert after["spec"]["blocks"][0]["text"] == "first"
+    assert after["releaseId"] not in (before["releaseId"], first["releaseId"])
+    assert control.post(path, headers=headers("late"), json=stale).status_code == 409
+    assert public.get("/sites/founder-b").json()["releaseId"] == "v1"
+
+
+@pytest.mark.parametrize("failure", ["STALE_BASE", "PUBLISH_FAILED", "HASH_MISMATCH"])
+def test_legacy_b_restore_failure_preserves_generation(clients, monkeypatch, failure):
+    control, public = clients
+    site = "founder-b"
+    path = f"/v1/sites/{site}/releases"
+    key = headers("restore", "b")
+    with db() as conn:
+        put(
+            conn,
+            site,
+            "active",
+            "current",
+            {"siteId": site, "releaseId": "v2", "spec": releases.B["candidate"]},
+        )
+    before = public.get("/sites/" + site).json()
+    history = control.get(path, headers=key).json()
+    assert [v["releaseId"] for v in history] == ["v2", "v1"]
+    body = {
+        "expectedGeneration": 2,
+        "targetGeneration": 1,
+        "targetHash": history[1]["specHash"],
+    }
+    finish = releases.finish_publish
+    monkeypatch.setattr(releases, "finish_publish", lambda *args: None)
+    receipt = control.post(path, headers=key, json=body).json()
+    request_id = receipt["requestId"]
+    if failure == "PUBLISH_FAILED":
+        activate = releases.activate
+
+        def fail_after_activation(*args):
+            activate(*args)
+            raise RuntimeError("failure before commit")
+
+        monkeypatch.setattr(releases, "activate", fail_after_activation)
+    else:
+        with db() as conn:
+            snapshot = get(conn, site, "release-input", request_id)
+            if failure == "STALE_BASE":
+                snapshot["baseGeneration"] = 1
+            else:
+                snapshot["spec"]["blocks"][0]["text"] = "changed"
+            put(conn, site, "release-input", request_id, snapshot)
+    finish(site, request_id)
+    assert (
+        control.get(path + "/" + request_id, headers=key).json()["errorCode"] == failure
+    )
+    assert control.get(path, headers=key).json() == history
+    assert public.get("/sites/" + site).json() == before
+    with db() as conn:
+        assert releases.current_generation(conn, site) == 2
+        damaged = get(conn, site, "release-history", "1")
+        damaged["spec"]["blocks"][0]["text"] = "changed"
+        put(conn, site, "release-history", "1", damaged)
+    assert (
+        control.post(path, headers=headers("retry", "b"), json=body).status_code == 409
+    )

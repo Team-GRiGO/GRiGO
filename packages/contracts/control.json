@@ -161,6 +161,54 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HistoryEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "releaseId": {
+            "title": "Releaseid",
+            "type": "string"
+          },
+          "requestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requestid"
+          },
+          "restoredFrom": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restoredfrom"
+          },
+          "specHash": {
+            "title": "Spechash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "generation",
+          "releaseId",
+          "specHash",
+          "requestId",
+          "restoredFrom"
+        ],
+        "title": "HistoryEntry",
+        "type": "object"
+      },
       "Landing": {
         "additionalProperties": false,
         "properties": {
@@ -348,6 +396,33 @@
           "baseRelease"
         ],
         "title": "Report",
+        "type": "object"
+      },
+      "Restore": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedGeneration": {
+            "minimum": 1.0,
+            "title": "Expectedgeneration",
+            "type": "integer"
+          },
+          "targetGeneration": {
+            "minimum": 1.0,
+            "title": "Targetgeneration",
+            "type": "integer"
+          },
+          "targetHash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Targethash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedGeneration",
+          "targetGeneration",
+          "targetHash"
+        ],
+        "title": "Restore",
         "type": "object"
       },
       "Running": {
@@ -619,6 +694,52 @@
       }
     },
     "/v1/sites/{siteId}/releases": {
+      "get": {
+        "operationId": "history_v1_sites__siteId__releases_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HistoryEntry"
+                  },
+                  "title": "Response History V1 Sites  Siteid  Releases Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "History"
+      },
       "post": {
         "operationId": "publish_v1_sites__siteId__releases_post",
         "parameters": [
@@ -652,6 +773,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/Approved"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Restore"
                   }
                 ],
                 "title": "Body"
