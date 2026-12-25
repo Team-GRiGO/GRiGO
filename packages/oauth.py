@@ -1,4 +1,4 @@
-"""B student OAuth. Provider credentials and tokens stay on the runtime API."""
+"""Server-side OAuth for student and founder sessions."""
 
 import os
 from urllib.parse import urlencode, urlsplit
@@ -7,8 +7,10 @@ import httpx
 from fastapi import HTTPException
 
 
-def real_login():
-    mode = os.getenv("GRIGO_AUTH_MODE", "mock")
+def real_login(founder=False):
+    mode = os.getenv(
+        "GRIGO_FOUNDER_AUTH_MODE" if founder else "GRIGO_AUTH_MODE", "mock"
+    )
     if mode not in ("mock", "oauth"):
         raise HTTPException(503, "Invalid login mode")
     return mode == "oauth"
@@ -42,11 +44,13 @@ def credentials(provider):
     return client_id, secret
 
 
-def callback_url(provider):
+def callback_url(provider, founder):
+    if founder:
+        return origin("GRIGO_CONTROL_ORIGIN") + f"/v1/auth/{provider}/callback"
     return origin("GRIGO_RUNTIME_ORIGIN") + f"/auth/{provider}/callback"
 
 
-def authorize(provider, state):
+def authorize(provider, state, founder):
     client_id, _ = credentials(provider)
     endpoints = {
         "kakao": "https://kauth.kakao.com/oauth/authorize",
@@ -56,22 +60,47 @@ def authorize(provider, state):
     params = {
         "response_type": "code",
         "client_id": client_id,
-        "redirect_uri": callback_url(provider),
+        "redirect_uri": callback_url(provider, founder),
         "state": state,
     }
     if provider == "google":
-        params["scope"] = "openid"
+        params["scope"] = "openid profile" if founder else "openid"
     return endpoints[provider] + "?" + urlencode(params)
 
 
-def member_id(provider, code, state):
+def profile_fields(provider, profile):
+    if provider == "google":
+        name, photo = profile.get("name"), profile.get("picture")
+    else:
+        account = profile.get("kakao_account")
+        info = account.get("profile") if isinstance(account, dict) else None
+        if not isinstance(info, dict):
+            return None, None
+        name, photo = info.get("nickname"), info.get("profile_image_url")
+    name = name.strip() or None if isinstance(name, str) else None
+    if isinstance(photo, str):
+        try:
+            parsed = urlsplit(photo)
+            if (
+                parsed.scheme == "https"
+                and parsed.hostname
+                and parsed.username is None
+                and parsed.port != 0
+            ):
+                return name, photo
+        except ValueError:
+            pass
+    return name, None
+
+
+def exchange(provider, code, state, founder):
     client_id, secret = credentials(provider)
     params = {
         "grant_type": "authorization_code",
         "client_id": client_id,
         "client_secret": secret,
         "code": code,
-        "redirect_uri": callback_url(provider),
+        "redirect_uri": callback_url(provider, founder),
     }
     if provider == "kakao":
         token_url = "https://kauth.kakao.com/oauth/token"
@@ -106,6 +135,7 @@ def member_id(provider, code, state):
                 identity = profile["id"]
             if type(identity) not in (str, int) or not str(identity).strip():
                 raise ValueError()
-            return str(identity)
+            name, photo = profile_fields(provider, profile) if founder else (None, None)
+            return str(identity), name, photo
     except (httpx.HTTPError, KeyError, ValueError, TypeError, UnicodeError):
         raise HTTPException(502, "Login provider request failed") from None

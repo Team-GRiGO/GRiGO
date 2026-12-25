@@ -16,7 +16,7 @@ const server = (name, dir, port) =>
 const commands = {
   studio: "npm run dev -w @grigo/studio -- --hostname 127.0.0.1 --port 3000",
   web: "npm run dev -w @grigo/runtime-web -- --hostname 127.0.0.1 --port 3001",
-  control: server("main", "control-api", 8000),
+  control: server("main", "control-api", 8000) + " --no-access-log",
   runtime: server("runtime", "runtime-api", 8001) + " --no-access-log",
   ai: python + " -X utf8 -m workers.ai.provider",
   infra:

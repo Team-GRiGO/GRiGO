@@ -59,6 +59,18 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
 
 A 편집본은 블록 삭제·재정렬·문구 수정을 허용한다. 하나 이상 남기고, 연결 대상을 지우면 해당 버튼도 삭제한다. 블록 추가·종류 변경·버튼 대상 변경은 422로 거절한다.
 
+## Studio 창업자 로그인 시험
+
+npm.cmd run dev:be2 실행 후 같은 브라우저에서 http://127.0.0.1:8000/v1/auth/google/start 또는 /v1/auth/kakao/start로 이동한다. 기본 Mock은 Studio 루트(3000)로 돌아온다. BE2 단독 실행 시 8000의 GET /v1/auth/me에서 프로필을 확인하고 POST /v1/auth/logout으로 종료한다. 두 요청은 쿠키를 포함한다. 취소 시험에는 시작 주소에 ?deny=true를 붙인다.
+
+실제 연동 시험에는 관리 API에서 GRIGO_FOUNDER_AUTH_MODE=oauth, GRIGO_CONTROL_ORIGIN, GRIGO_STUDIO_ORIGIN과 제공자별 CLIENT_ID 및 CLIENT_SECRET을 설정한다. 콜백은 관리 API 원점의 /v1/auth/{provider}/callback이다. Studio 빌드에는 NEXT_PUBLIC_CONTROL_API와 NEXT_PUBLIC_FOUNDER_AUTH_MODE=oauth를 설정한다.
+
+1. 각 시연자가 별도 브라우저 프로필에서 인증한 뒤 GET /v1/auth/me의 내부 userId를 확인한다. 제공자와 제공자 회원 ID로 사용자를 구분한다.
+2. 서버 관리자가 두 계정을 확인하고 비공개 환경변수 GRIGO_FOUNDER_A_USER_ID와 GRIGO_FOUNDER_B_USER_ID에 각각 다른 내부 userId를 지정한 뒤 관리 API를 재시작한다. 계정 매핑이 저장된 DB를 계속 사용한다.
+3. GET /v1/auth/me의 siteId가 founder-a 또는 founder-b인지 확인한다. 미등록 또는 중복 지정은 null이다. 관리 API는 세션 누락 시 401, 소유권 불일치 시 403을 반환한다. 모의 모드에서는 Google을 A, 카카오를 B로 연결하고 기존 dev-a/dev-b 호출도 지원한다.
+
+FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 기본 이미지를 표시한다. 로그아웃 POST 성공 후 로그인 화면으로 이동한다. 쿠키 기반 관리 API 요청에는 credentials: include를 사용한다.
+
 ## 공개 화면 주소
 
 관리 API와 공개 API의 환경에 `GRIGO_PUBLIC_ORIGIN=https://class.example.com`을 설정한다. Studio 실행 또는 빌드 환경에는 같은 주소를 `NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN`으로 전달한다. 루트 .env는 Python에서 읽는다. Studio는 셸이나 앱별 빌드 환경을 사용한다.

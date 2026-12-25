@@ -28,13 +28,16 @@ export const publicSite = (site: string, version = "v1") =>
   site +
   (offline ? "&preview=" + version : "");
 async function call(site: string, path: string, body?: unknown, key?: string) {
+  const control = (process.env.NEXT_PUBLIC_CONTROL_API || "http://127.0.0.1:8000").replace(/\/$/, "");
+  const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
   const res = await fetch(
-    "http://127.0.0.1:8000/v1/sites/founder-" + site + "/" + path,
+    control + "/v1/sites/founder-" + site + "/" + path,
     {
       method: body ? "POST" : "GET",
+      credentials: "include",
       cache: "no-store",
       headers: {
-        Authorization: "Bearer dev-" + site,
+        ...(useSession ? {} : { Authorization: "Bearer dev-" + site }),
         ...(body
           ? {
               "Content-Type": "application/json",

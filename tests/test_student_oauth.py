@@ -1,10 +1,11 @@
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
-import oauth
 import pytest
 import runtime
 from fastapi.testclient import TestClient
+
+from packages import login, oauth
 
 
 @pytest.fixture
@@ -104,8 +105,8 @@ def test_state_and_cancel(browser, monkeypatch):
     )
     assert browser.get("/auth/me").json() == {}
     state = start(browser, "naver")
-    now = runtime.time()
-    monkeypatch.setattr(runtime, "time", lambda: now + runtime.STATE_TTL)
+    now = login.time()
+    monkeypatch.setattr(login, "time", lambda: now + login.STATE_TTL)
     assert (
         browser.get(
             "/auth/naver/callback", params={"state": state, "code": "test"}
