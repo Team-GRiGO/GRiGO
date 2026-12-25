@@ -549,3 +549,64 @@ def test_safe_traceback(real, prefix, invalid):
     assert len(calls) == expected_calls
     if invalid is not None:
         check_retry(calls)
+
+
+def check_failed_job(monkeypatch, tmp_path, calls, code):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.delenv("GRIGO_ROLE", raising=False)
+    monkeypatch.delenv("GRIGO_TIMEOUT", raising=False)
+
+    from fastapi.testclient import TestClient
+    from main import app
+
+    control = TestClient(app)
+    path = "/v1/sites/founder-a/generations"
+    headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "job"}
+    created = control.post(path, headers=headers, json={"prompt": PROMPT})
+    assert created.status_code == 202
+    result = control.get(path + "/" + created.json()["jobId"], headers=headers)
+    assert result.status_code == 200
+    job = result.json()
+    assert job["status"] == "failed"
+    assert len(calls) == 1
+    text = json.dumps(job, ensure_ascii=False)
+    assert KEY not in text and PROMPT not in text
+    assert job["errorCode"] == code
+
+
+@pytest.mark.parametrize(
+    "failure,code",
+    [
+        (TimeoutError(LEAK), "GENERATION_TIMEOUT"),
+        (URLError(TimeoutError(LEAK)), "GENERATION_TIMEOUT"),
+        (HTTPError("https://test.invalid", 408, LEAK, {}, None), "GENERATION_TIMEOUT"),
+        (HTTPError("https://test.invalid", 503, LEAK, {}, None), "GENERATION_FAILED"),
+        (URLError(LEAK), "GENERATION_FAILED"),
+    ],
+    ids=["timeout", "connect-timeout", "http-408", "http-503", "connection"],
+)
+def test_job_call_error(monkeypatch, tmp_path, real, failure, code):
+    # C9 C10 작업 조회 시 시간 초과와 일반 통신 오류를 구분
+    calls, replies = real
+    replies.append(failure)
+    check_failed_job(monkeypatch, tmp_path, calls, code)
+
+
+@pytest.mark.parametrize("repair", [False, True], ids=["hang", "before-repair"])
+def test_job_deadline(monkeypatch, tmp_path, real, blocked, repair):
+    # C9 C10 전체 제한 시간이 지나면 재요청 없이 시간 초과로 처리
+    calls, replies = real
+    if not repair:
+        monkeypatch.setattr(provider, "TIMEOUT", 0.6)
+
+    def hang():
+        blocked.wait(2)
+        return response(VALID)
+
+    def slow_invalid():
+        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + 121)
+        return response("invalid")
+
+    replies.append(slow_invalid if repair else hang)
+    check_failed_job(monkeypatch, tmp_path, calls, "GENERATION_TIMEOUT")
