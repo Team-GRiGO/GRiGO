@@ -1,0 +1,250 @@
+/* docs/public/GRIGO_디자인시스템.html의 CSS를 구역별로 그대로 옮겼다. 값은 원본에서 먼저 바꾼다.
+   원본의 @base는 전역 초기화라 기존 제작 화면을 깨뜨려 넣지 않았다. 새 화면은 자기 범위에서 초기화한다. */
+/* @tokens */
+:root{
+  /* 글자 */
+  --g-ink:#111216; --g-ink-hover:#2b2d33; --g-text-sub:#444; --g-mute:#6b6f7b; --g-weak:#8a8e98;
+  /* 라임: 면에만 사용(파일 올리기 점선과 고른 요소의 선만 예외). 위에 올리는 글자는 항상 --g-ink */
+  --g-lime:#CAF301; --g-lime-hover:#b9df00; --g-lime-tint:#eefbb0;
+  /* 배경 */
+  --g-bg:#fff; --g-fill:#f1f2f6; --g-fill-bubble:#f0f2f4; --g-fill-mark:#eef0f3; --g-fill-panel:#f5f8f9; --g-fill-disabled:#e6e8ec;
+  /* 선 */
+  --g-line:rgba(17,18,22,.08); --g-line-strong:rgba(17,18,22,.2); --g-line-step:#d3d6dc; --g-line-mark:#dfe3e8;
+  /* 상태 */
+  --g-focus:#1a8fd0; --g-draw:#1fa8f5; --g-progress:#1fcf9f; --g-error:#d03b3b; --g-error-text:#b52d2d; --g-icon-disabled:#a2a6af; --g-link:#1a4fb4; --g-link-sub:#4b4f59;
+  /* 차트 */
+  --g-chart:#1a8fd0; --g-chart-before:#a9b0ba;
+  /* 글꼴 */
+  --g-font:'Pretendard Variable',Pretendard,-apple-system,'Apple SD Gothic Neo',sans-serif;
+  --g-display:clamp(28px,max(6vw,min(38px,8.6vw)),68px);
+  --g-title:clamp(21px,2.3vw,28px);
+  /* 모서리 */
+  --g-r-tag:6px; --g-r-item:8px; --g-r-panel:10px; --g-r-field:12px; --g-r-ask:18px; --g-r-prompt:20px; --g-r-full:999px;
+  /* 그림자 */
+  --g-shadow-prompt:0 0 0 1px var(--g-line),0 24px 60px -20px rgba(20,90,110,.28),0 0 60px rgba(255,255,255,.6);
+  --g-shadow-ask:0 0 0 1px var(--g-line),0 12px 30px -16px rgba(20,90,110,.3);
+  /* 움직임 */
+  --g-ease:cubic-bezier(.4,0,.2,1); --g-ease-out:cubic-bezier(.2,.8,.2,1);
+}
+
+/* @logo */
+.g-logo{display:block;height:22px;width:auto}
+@media(max-width:860px){.g-nav--studio .g-logo{height:17px}}
+
+/* @hero */
+.g-hero-bg{background:
+  linear-gradient(180deg,rgba(255,255,255,.95) 0%,rgba(255,255,255,.8) 18%,rgba(255,255,255,.4) 42%,rgba(255,255,255,0) 70%),
+  radial-gradient(50% 46% at 50% 36%,rgba(255,255,255,.92) 0%,rgba(255,255,255,.62) 45%,rgba(255,255,255,0) 100%),
+  radial-gradient(55% 60% at 4% 0%,rgba(142,245,26,.60) 0%,rgba(142,245,26,.22) 50%,rgba(142,245,26,0) 100%),
+  radial-gradient(65% 70% at 96% 0%,rgba(255,238,40,.70) 0%,rgba(255,238,40,.28) 50%,rgba(255,238,40,0) 100%),
+  radial-gradient(60% 60% at 100% 100%,rgba(160,175,245,.75) 0%,rgba(160,175,245,.30) 50%,rgba(160,175,245,0) 100%),
+  radial-gradient(85% 75% at 8% 95%,rgba(69,232,248,.70) 0%,rgba(69,232,248,.32) 50%,rgba(69,232,248,0) 100%),
+  #fbfcfa}
+.g-display{font-size:var(--g-display);font-weight:700;letter-spacing:-.045em;line-height:1.12}
+.g-display em{font-style:normal;display:inline-block;color:transparent;
+  background:linear-gradient(100deg,var(--g-ink) 20%,#2f7bff 31%,#3ddc2e 40%,#1fcf9f 50%,#1fa8f5 60%,#3ddc2e 70%,var(--g-ink) 80%) 50% 0/500% 100% no-repeat;
+  -webkit-background-clip:text;background-clip:text;animation:g-sweep 6s infinite}
+@keyframes g-sweep{
+  0%,8%{background-position:100% 0;animation-timing-function:cubic-bezier(.45,.05,.3,1)}
+  38%,66%{background-position:50% 0;animation-timing-function:cubic-bezier(.45,.05,.3,1)}
+  96%,100%{background-position:0% 0}}
+
+/* @button */
+.g-btn{height:34px;padding:0 13px;border-radius:var(--g-r-full);font-size:13px;color:var(--g-text-sub);background:rgba(255,255,255,.8);box-shadow:0 0 0 1px var(--g-line);white-space:nowrap}
+.g-btn:hover{background:var(--g-lime-tint)}
+.g-btn[aria-pressed=true]{background:var(--g-ink);color:#fff}
+.g-btn:disabled{opacity:.4;cursor:default;background:rgba(255,255,255,.8)}
+.g-btn[aria-pressed=true]:disabled{background:var(--g-ink);color:#fff;opacity:1}
+.g-row .g-btn:disabled{opacity:1}
+.g-btn--primary{padding:0 18px;background:var(--g-lime);color:var(--g-ink);font-weight:700;box-shadow:none}
+.g-btn--primary:hover:not(:disabled){background:var(--g-lime-hover)}
+.g-btn--primary:disabled{background:var(--g-fill-disabled);color:var(--g-weak);opacity:1}
+.g-btn--live,.g-btn--live:disabled{padding:0 18px;background:var(--g-ink);color:#fff;font-weight:700;box-shadow:none;opacity:1}
+.g-btn--live:hover:not(:disabled){background:var(--g-ink-hover)}
+.g-btn--md{height:38px;padding:0 16px;font-size:14px}
+.g-btn--lg{height:42px;padding:0 24px;font-size:15px}
+.g-btn--xl{height:46px;padding:0 26px;font-size:15px}
+.g-btn:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
+
+/* @icon-button */
+.g-send,.g-plus{border-radius:50%;display:grid;place-items:center;flex:none}
+.g-send{width:36px;height:36px;background:var(--g-lime);color:var(--g-ink);transition:.2s}
+.g-send:hover{transform:scale(1.08)}
+.g-send:disabled{background:var(--g-fill-disabled);color:var(--g-icon-disabled);cursor:default;transform:none}
+.g-plus{width:32px;height:32px;background:var(--g-fill);color:var(--g-text-sub);transition:.15s}
+.g-plus:hover{background:var(--g-lime-tint);color:var(--g-ink)}
+.g-send:focus-visible,.g-plus:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
+
+/* @chip */
+.g-chips{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.g-chip{font-size:13px;padding:6px 12px;border-radius:var(--g-r-full);background:var(--g-fill);color:var(--g-text-sub);transition:.15s}
+.g-chip:hover{background:var(--g-lime-tint);color:var(--g-ink)}
+.g-chip--do{background:var(--g-lime);color:var(--g-ink);font-weight:700}
+.g-chip--do:hover{background:var(--g-lime-hover)}
+.g-chip:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
+
+/* @touch */
+/* 보이는 크기는 그대로 두고 누를 수 있는 범위만 44px로 넓힘 */
+@media(max-width:860px),(pointer:coarse){
+  .g-btn,.g-chip,.g-send,.g-plus{position:relative}
+  .g-btn::after,.g-chip::after,.g-send::after,.g-plus::after{content:"";position:absolute;top:50%;left:50%;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%)}
+}
+
+/* @layout */
+.g-nav--fixed{position:fixed;top:0;left:0;right:0;z-index:50}
+.g-studio{display:grid;grid-template-columns:minmax(320px,390px) minmax(0,1fr);height:100vh;height:100svh;padding-top:58px;animation:g-enter .5s ease both} /* 58px = 고정된 상단 바 */
+.g-side{display:flex;flex-direction:column;min-height:0;overflow:hidden;background:var(--g-bg);border-right:1px solid var(--g-line)}
+.g-side .g-log{flex:1;min-height:0;overflow:auto}
+.g-side .g-prompt{width:calc(100% - 28px);margin:0 auto 14px}
+.g-view{min-width:0;min-height:0;overflow:auto;background:var(--g-bg)}
+.g-paper{width:100%;max-width:900px;margin:0 auto;padding:44px 28px 40px}
+.g-sheet{max-width:100%;margin:0 auto;transition:max-width .5s var(--g-ease)}
+.g-sheet--phone{max-width:380px;box-shadow:0 0 0 1px var(--g-line)}
+@media(max-width:860px){
+  /* 대화가 기본이고 화면은 따로 연다. */
+  .g-studio{grid-template-columns:minmax(0,1fr)}
+  .g-studio[data-pane=chat] .g-view,.g-studio[data-pane=view] .g-side{display:none}
+  .g-side{border-right:0}
+  .g-side .g-log{padding:14px 16px}
+  .g-paper{padding:26px 18px 24px}
+}
+
+/* @nav */
+.g-nav{display:flex;align-items:center;justify-content:space-between;padding:14px 28px}
+.g-nav--studio{height:58px;padding:0 20px 0 28px;justify-content:flex-start;gap:40px;background:var(--g-bg);border-bottom:1px solid var(--g-line)}
+.g-nav--studio .g-back,.g-nav--studio .g-open{display:none}
+.g-account{display:flex;align-items:center;gap:12px;flex:none}
+.g-avatar{width:30px;height:30px;border-radius:50%;object-fit:cover;box-shadow:0 0 0 1px var(--g-line)}
+.g-tabs{display:flex;gap:26px;height:100%}
+.g-tab{position:relative;height:100%;font-size:15px;color:var(--g-mute);white-space:nowrap}
+.g-tab--me{display:flex;align-items:center;gap:8px;margin-left:8px}
+.g-tab:hover:not(:disabled){color:var(--g-ink)}
+.g-tab[aria-current]{color:var(--g-ink);font-weight:700}
+.g-tab[aria-current]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:var(--g-ink)}
+.g-tab:disabled{cursor:default}
+.g-tab:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
+.g-nav-right{display:flex;align-items:center;gap:8px;height:100%;margin-left:auto}
+.g-nav-right .g-btn--primary,.g-nav-right .g-btn--live{margin-left:8px}
+.g-state{display:flex;align-items:center;gap:8px;margin-right:12px;white-space:nowrap;font-size:14px;font-weight:600}
+.g-state::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--g-progress);flex:none;animation:g-blink 1s steps(1) infinite}
+@media(max-width:860px){
+  .g-nav--studio{padding:0 14px;gap:18px}.g-account{gap:8px}.g-avatar{width:26px;height:26px}.g-tabs{gap:16px}.g-tab{font-size:14px}
+  .g-nav-right .g-state,.g-nav--studio>.g-tabs{display:none}
+  .g-nav--studio[data-pane=chat] .g-open{display:block}
+  .g-nav--studio[data-pane=chat] .g-publish{display:none}
+  .g-nav--studio[data-pane=view] .g-home-link,.g-nav--studio[data-pane=view] .g-tab--me{display:none}
+  .g-nav--studio[data-pane=view] .g-back{display:flex;align-items:center;gap:4px;height:44px;margin-left:-6px;padding-right:10px;font-size:15px;font-weight:600}
+  .g-back:focus-visible{outline:2px solid var(--g-focus)}
+  .g-nav-right .g-btn--primary,.g-nav-right .g-btn--live{margin-left:0;padding:0 13px}
+}
+@media(max-width:560px){.g-nav:not(.g-nav--studio){padding:12px 16px}}
+
+/* @pages */
+/* 미리보기 위의 바. 사이트 이름을 누르면 페이지 목록이 열린다. */
+.g-pages{position:sticky;top:0;z-index:10;display:flex;align-items:center;height:46px;padding:0 20px;background:var(--g-bg);border-bottom:1px solid var(--g-line)}
+.g-pages-box{position:relative}
+.g-pages-btn{display:flex;align-items:center;gap:8px;height:32px;margin-left:-10px;padding:0 10px;border-radius:var(--g-r-full);font-size:14px}
+.g-pages-btn:hover,.g-pages-btn[aria-expanded=true]{background:var(--g-fill)}
+.g-pages-btn span{color:var(--g-mute)}
+.g-pages-btn svg{transition:transform .15s}
+.g-pages-btn[aria-expanded=true] svg{transform:rotate(180deg)}
+.g-pages-list{position:absolute;top:38px;left:-10px;display:grid;gap:2px;min-width:200px;padding:6px;border-radius:var(--g-r-field);background:var(--g-bg);box-shadow:var(--g-shadow-ask);list-style:none}
+.g-pages-list button{width:100%;height:38px;padding:0 12px;border-radius:var(--g-r-item);font-size:14px;text-align:left;color:var(--g-text-sub)}
+.g-pages-list button:hover{background:var(--g-lime-tint);color:var(--g-ink)}
+.g-pages-list [aria-current]{background:var(--g-fill);color:var(--g-ink);font-weight:700}
+.g-pages-btn:focus-visible,.g-pages-list button:focus-visible{outline:2px solid var(--g-focus);outline-offset:-2px}
+
+.g-pages>.g-tabs,.g-pages--tabs{display:none}
+@media(max-width:860px){
+  .g-pages{flex:none;padding:0 14px}
+  .g-pages--tabs,.g-pages>.g-tabs{display:flex}
+  .g-pages-box{margin-left:auto}
+  .g-pages-btn{margin:0 -10px 0 0}
+  .g-pages-list{right:-6px;left:auto}
+}
+
+/* @card */
+/* 860px 이하의 대화에 나오는 완성된 화면. 카드 전체를 누를 수 있다. */
+.g-card{position:relative;overflow:hidden;max-width:340px;margin-top:12px;border-radius:var(--g-r-field);box-shadow:0 0 0 1px var(--g-line)}
+.g-card-shot{height:190px;overflow:hidden;background:var(--g-fill)}
+.g-card-shot>*{width:200%;transform:scale(.5);transform-origin:0 0}
+.g-card .g-btn{position:static;display:block;width:100%;border-radius:0;box-shadow:0 -1px 0 var(--g-line);font-weight:600;color:var(--g-ink)}
+.g-card .g-btn::after{content:"";position:absolute;inset:0;width:auto;height:auto;transform:none}
+.g-card .g-btn:focus-visible{outline-offset:-2px}
+
+/* @edit */
+/* 미리보기 아래에 떠 있는 편집 막대. 내용이 짧아도 아래에 붙도록 미리보기를 세로로 쌓는다. */
+.g-view{display:flex;flex-direction:column}
+.g-view>main{flex:1 0 auto}
+.g-edit{position:sticky;bottom:20px;z-index:9;display:flex;flex:none;align-items:center;gap:4px;width:max-content;margin:0 auto 20px;padding:6px;border-radius:var(--g-r-full);background:var(--g-bg);box-shadow:var(--g-shadow-ask)}
+.g-edit button{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;color:var(--g-text-sub);transition:.15s}
+.g-edit button:hover:not(:disabled){background:var(--g-lime-tint);color:var(--g-ink)}
+.g-edit button[aria-pressed=true]{background:var(--g-ink);color:#fff}
+.g-edit button:disabled{color:var(--g-icon-disabled);cursor:default}
+.g-edit button:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
+.g-edit i{width:1px;height:20px;margin:0 4px;background:var(--g-line-strong)}
+/* PC는 채팅이 바로 옆에 있어 채팅으로 가는 버튼이 필요 없다. */
+@media(min-width:860.02px){.g-edit .g-edit-ask{display:none}}
+/* 막대 오른쪽 끝의 PC·모바일 전환. 860px 이하는 이미 좁은 화면이라 숨긴다. */
+.g-seg{display:flex;margin-left:8px;padding:3px;border-radius:var(--g-r-full);background:var(--g-fill)}
+.g-edit--view .g-seg{margin-left:0}
+.g-edit .g-seg button{width:auto;height:32px;padding:0 14px;border-radius:var(--g-r-full);font-size:13px;color:var(--g-mute)}
+.g-edit .g-seg button:hover{background:none;color:var(--g-ink)}
+.g-edit .g-seg button[aria-pressed=true]{background:var(--g-bg);box-shadow:0 0 0 1px var(--g-line);color:var(--g-ink);font-weight:600}
+@media(max-width:860px){.g-seg,.g-edit--view{display:none}}
+/* 고른 부분 */
+.g-sheet [data-block]{cursor:pointer}
+.g-sheet[data-tool=text] [data-block]{cursor:text}
+.g-sheet [data-block]:hover{outline:1px solid var(--g-line-strong)}
+/* 흰 바탕에서도 라임 선이 보이도록 바깥에 옅은 선을 덧댄다. */
+.g-sheet [data-block].picked,.g-sheet [data-block]:focus-visible{outline:2px solid var(--g-lime);box-shadow:0 0 0 3px var(--g-line-strong)}
+/* 글을 고치는 중에는 글 둘레에만 얇은 선을 둔다. */
+.g-sheet [data-block].picked:has(.edit-text){outline:0;box-shadow:none}
+.g-sheet .edit-text{outline:2px solid var(--g-lime);outline-offset:3px;box-shadow:0 0 0 5px var(--g-bg),0 0 0 6px var(--g-line-strong)}
+
+/* @prompt */
+.g-prompt{position:relative;width:100%;max-width:680px;margin:0 auto;padding:16px 16px 14px;border-radius:var(--g-r-prompt);background:rgba(255,255,255,.92);text-align:left;box-shadow:var(--g-shadow-prompt)}
+.g-prompt textarea{width:100%;min-height:56px;border:0;outline:0;resize:none;background:transparent;font:inherit;font-size:16px;color:var(--g-ink)}
+.g-input-bar{display:flex;align-items:center;justify-content:space-between}
+.g-prompt .g-input-bar{margin-top:6px}
+@media(max-width:560px){.g-prompt .g-input-bar{align-items:flex-end;gap:8px}}
+
+/* @attach */
+/* 첨부한 파일. 많아져도 입력창이 높아지지 않게 한 줄로 두고 옆으로 스크롤한다. 스크롤바는 막대만 보인다. */
+.g-files{display:flex;gap:8px;margin:0 0 6px;padding:0 0 8px;overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--g-line-strong) transparent;list-style:none}
+.g-file{display:flex;flex:none;align-items:center;gap:6px;max-width:220px}
+.g-file:hover{background:var(--g-fill);color:var(--g-text-sub)}
+.g-file span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.g-file button{position:relative;display:grid;flex:none;place-items:center;width:16px;height:16px;border-radius:50%}
+.g-file button:hover{color:var(--g-ink)}
+.g-file button:focus-visible{outline:2px solid var(--g-focus)}
+/* 보이는 크기는 그대로 두고 삭제 버튼의 누르는 범위만 넓힌다. 칩에 넓혀 둔 범위는 삭제 버튼을 가리므로 뺀다. */
+.g-file button::after{content:"";position:absolute;inset:-7px}
+.g-file::after{content:none}
+/* 미리보기에서 고른 요소 */
+.g-file--pick,.g-file--pick:hover{padding:4px 8px;border-radius:var(--g-r-tag);background:var(--g-lime);color:var(--g-ink);font-weight:600}
+.g-file--pick button:focus-visible{outline-color:var(--g-ink)}
+/* 파일을 끌어왔을 때 입력창을 덮는다. 라임을 선에 쓰는 예외 */
+.g-drop{position:absolute;inset:0;z-index:1;display:grid;place-content:center;justify-items:center;gap:8px;border:2px dashed var(--g-lime);border-radius:var(--g-r-prompt);background:color-mix(in srgb,var(--g-fill) 65%,transparent);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);font-size:15px;color:var(--g-ink)}
+.g-drop>*{pointer-events:none}
+
+/* @chat */
+.g-log{display:flex;flex-direction:column;gap:16px;padding:18px 20px;font-size:15px}
+.g-log>*{animation:g-rise .35s ease both}
+.g-me{align-self:flex-end;max-width:88%;padding:10px 14px;border-radius:18px 18px 5px 18px;background:var(--g-fill-bubble);white-space:pre-wrap}
+.g-ai{max-width:96%}
+/* 미리보기에서 골라 함께 보낸 요소 */
+.g-about{display:block;overflow:hidden;margin-bottom:4px;font-size:13px;color:var(--g-mute);text-overflow:ellipsis;white-space:nowrap}
+.g-steps{list-style:none;display:grid;gap:9px;margin-top:12px;font-size:14px;color:var(--g-mute)}
+.g-steps li{display:flex;align-items:center;gap:9px;transition:color .3s}
+.g-steps li::before{content:"";width:16px;height:16px;flex:none;border-radius:50%;border:1.5px solid var(--g-line-step)}
+.g-steps .run{color:var(--g-ink);font-weight:600}
+.g-steps .run::before{border-color:var(--g-progress);border-top-color:transparent;animation:g-turn .8s linear infinite}
+.g-steps .ok{color:var(--g-ink)}
+.g-steps .ok::before{border-color:var(--g-lime);background:var(--g-lime) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23111216' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E") center/12px no-repeat}
+
+/* @base에서 필요한 움직임만 */
+@keyframes g-blink{50%{opacity:0}}
+@keyframes g-turn{to{transform:rotate(360deg)}}
+@keyframes g-rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes g-enter{from{opacity:0}to{opacity:1}}
