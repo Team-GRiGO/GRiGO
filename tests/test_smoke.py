@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from jobs import finish
 from main import app
 from runtime import app as runtime
-from packages.local import db, put
+from packages.local import db, get, put
 from workers.ai.provider import SETTINGS
 from packages.sitespec import A, B, Landing
 from workers.ai.provider import generate
@@ -99,6 +99,20 @@ def test_interrupted_job_times_out():
     assert control.get(path, headers=ha).json() == failed
     finish("founder-a", "interrupted", A["prompt"], None)
     assert control.get(path, headers=ha).json() == failed
+
+
+def test_expired_job_does_not_call_the_model(monkeypatch):
+    calls = []
+    monkeypatch.setattr("workers.ai.provider.generate", calls.append)
+    expired = dict(jobId="expired", status="running", startedAt=time.time() - 131)
+    with db() as c:
+        put(c, "founder-a", "job", "expired", expired)
+    finish("founder-a", "expired", A["prompt"], None)
+    assert calls == []
+    # Read the row itself: a GET would also mark the job as expired.
+    with db() as c:
+        job = get(c, "founder-a", "job", "expired")
+    assert job["errorCode"] == "GENERATION_TIMEOUT"
 
 
 def test_late_result_is_discarded(monkeypatch):

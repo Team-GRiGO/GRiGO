@@ -65,6 +65,10 @@ def current(c, site, job):
 def finish(site, job, prompt, base_release):
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
+        with db() as c:
+            # Do not pay for a model call whose result would be discarded.
+            if current(c, site, job)["status"] != "running":
+                return
         if os.getenv("GRIGO_ROLE") == "be1":
             if prompt == "mock:fail":
                 raise ValueError()
