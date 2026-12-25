@@ -2,9 +2,9 @@
 
 GRIGO 제품 화면을 만들 때 지키는 규칙입니다. 사람과 코딩 에이전트가 함께 읽도록 썼습니다.
 
-- 원본: [`docs/public/GRIGO_디자인시스템.html`](docs/public/GRIGO_디자인시스템.html) (미리보기와 전체 CSS가 있습니다)
+- 원본: [`docs/design/GRIGO_디자인시스템.html`](docs/design/GRIGO_디자인시스템.html) (미리보기와 전체 CSS가 있습니다)
 - 토큰 파일: [`docs/public/design-tokens.json`](docs/public/design-tokens.json)의 `studio`. 원본 HTML과 같은 값이며 `cssVariables`에 `--g-` 토큰 42개가 있습니다. `docs/grigo/design-tokens.json`도 같은 내용으로 유지합니다.
-- 로고: [`docs/public/logo_black.svg`](docs/public/logo_black.svg)(밝은 배경용), [`docs/public/logo-white.svg`](docs/public/logo-white.svg)(검정 배경용)
+- 로고: [`docs/design/logo_black.svg`](docs/design/logo_black.svg)(밝은 배경용), [`docs/design/logo-white.svg`](docs/design/logo-white.svg)(검정 배경용)
 - AI 빌더의 섹션과 배치 규칙은 [컴포넌트 카탈로그](design/GRiGO-AI-components/README.md)와 [작성 지침](design/GRiGO-AI-components/catalog/instructions.md)을 따릅니다. 이 폴더는 별도 저장소 `Team-GRiGO/GRiGO-components`입니다.
 - 교육 사이트와 랜딩 페이지 참고 이미지는 `design/design-asset/`에 있습니다. 로컬 전용으로 Git에서 제외합니다.
 - 루트 `design/` 아래의 카탈로그와 참고 이미지는 이 저장소에 포함되지 않습니다. 각자 받아서 같은 이름으로 넣습니다. 토큰 파일의 `catalog`·`schedule`과 `design-preview.html`·`design-variants.json`은 이전 2W 교육 시안 기록이며 이 문서의 기준이 아닙니다.
@@ -191,7 +191,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 - 사방 여백은 로고 높이의 절반 이상 **제안**
 - 누르면 첫 화면으로 이동, `aria-label="GRIGO 첫 화면"`
 - 상단 바에는 `viewBox="97 90 418 77"`로 바깥 여백을 뺀 인라인 SVG를 씁니다(코드는 원본 HTML의 ‘로고’ 구역). 파일을 그대로 22px로 넣으면 글자가 약 7px로 작아집니다.
-- 파비콘과 앱 아이콘은 로고의 i만 쓰는 `docs/public/icon.svg`입니다(2026-12-25 사용자 제공). 검정 배경, 흰 막대, 라임 별이며 배경을 투명하게 바꾸지 않습니다. 앱은 `apps/studio/app`의 `icon.svg`, `favicon.ico`(16·32·48px), `apple-icon.png`(180px)를 씁니다. 브라우저 탭용 두 파일은 그림만 1.44배 키운 `docs/public/icon-tab.svg`, 아이폰용은 원본 그대로입니다(2026-12-25 사용자 확정)
+- 파비콘과 앱 아이콘은 로고의 i만 쓰는 `docs/design/icon.svg`입니다(2026-12-25 사용자 제공). 검정 배경, 흰 막대, 라임 별이며 배경을 투명하게 바꾸지 않습니다. 앱은 `apps/studio/app`의 `icon.svg`, `favicon.ico`(16·32·48px), `apple-icon.png`(180px)를 씁니다. 브라우저 탭용 두 파일은 그림만 1.44배 키운 `docs/design/icon-tab.svg`, 아이폰용은 원본 그대로입니다(2026-12-25 사용자 확정)
 - 하지 말 것: 글자 전체를 라임 등 다른 색으로 칠하기, 검정 배경에서 별을 흰색으로 바꾸기, 별만 떼어 쓰기, 늘이기·기울이기·그림자·외곽선
 
 ---
