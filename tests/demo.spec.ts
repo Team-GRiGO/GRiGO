@@ -1,14 +1,41 @@
 import { test, expect } from "@playwright/test";
+import { readFileSync } from "node:fs";
+const demo = JSON.parse(readFileSync("fixtures/demo.json", "utf8"));
 test("M01–06 · integrated mock", async ({ page, context }) => {
   await page.goto("http://127.0.0.1:3000");
-  await page.getByText("페이지 생성 →").click();
-  const popup = context.waitForEvent("page");
-  await page.getByText(/B · 공개 사이트/).click();
-  const b = await popup;
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  const avatar = page.getByAltText("내 프로필");
+  await expect(prompt).toBeVisible();
+  await expect(avatar).toBeHidden();
+  await page.getByRole("button", { name: "로그인", exact: true }).click();
+  await expect(page).toHaveURL(/#login$/);
+  await page.getByRole("button", { name: "Google로 로그인" }).click();
+  await expect(avatar).toBeVisible();
+  await page.getByRole("button", { name: "로그아웃" }).click();
+  await expect(avatar).toBeHidden();
+  await prompt.click();
+  await expect(page).toHaveURL(/#login$/);
+  await page.getByRole("button", { name: "카카오 로그인" }).click();
+  await expect(page.getByRole("button", { name: "로그아웃" })).toBeVisible();
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  await expect(page).toHaveURL(/#make$/);
+  await expect(avatar).toBeVisible();
+  const me = page.getByRole("button", { name: "송하우" });
+  await me.click();
+  await expect(me).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: "송하우" })).toBeVisible();
+  await page.getByRole("button", { name: "사이트", exact: true }).click();
+  const chat = page.getByRole("region", { name: "채팅" });
+  const ship = page.getByRole("button", { name: "공개하기", exact: true });
+  await expect(chat.getByText(demo.a.prompt)).toBeVisible();
+  await expect(ship).toBeDisabled();
+  const b = await context.newPage();
+  await b.goto("http://127.0.0.1:3001/?site=founder-b");
   await expect(b.getByText("신청 코드 안내")).toBeVisible();
   await b.getByText("카카오 로그인").click();
   await expect(b.getByText(/kakao · 로그아웃/)).toBeVisible();
-  await page.getByText("B · 대시보드").click();
+  await page.getByRole("button", { name: "분석", exact: true }).click();
   await expect(page.getByText(/144명/)).toBeVisible();
   await page.getByText(/개선 시안 보기/).click();
   await page.getByText("개선안 선택").click();
@@ -17,12 +44,287 @@ test("M01–06 · integrated mock", async ({ page, context }) => {
   await b.reload();
   await expect(b.getByText(/AB-1234/)).toBeVisible();
   await expect(b.getByText(/kakao · 로그아웃/)).toBeVisible();
-  await page.getByText(/A · 제작/).click();
-  await page.getByLabel("제목").fill("토요 클래스");
+  await page.getByRole("button", { name: "사이트", exact: true }).click();
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  // 채팅 요청은 대화에만 쌓이고 초안을 바꾸지 않는다. 빈 글은 보내지 않는다.
+  const ask = chat.getByLabel("바꾸고 싶은 점");
+  await ask.press("Enter");
+  await expect(chat.locator(".g-me")).toHaveCount(1);
+  await ask.fill("배경을 바꿔줘");
+  await ask.press("Enter");
+  await expect(chat.locator(".g-me")).toHaveCount(2);
+  await expect(ask).toHaveValue("");
+  await expect(chat.getByText(/준비하고 있어요/)).toBeVisible();
+  const title = page.locator('[data-block="title"]');
+  const field = page.getByLabel("제목", { exact: true });
+  const tools = page.getByRole("toolbar", { name: "편집 도구" });
+  // 미리보기 위의 사이트 이름으로 페이지를 옮기고, 돌아와도 수정한 내용이 남는다.
+  await title.click();
+  await expect(field).toBeHidden();
+  await tools.getByRole("button", { name: "글 고치기" }).click();
+  await field.fill("토요 클래스");
+  await field.press("Enter");
+  await expect(title).toContainText("토요 클래스");
+  const pages = page.getByRole("navigation", { name: "페이지 이동" });
+  const site = pages.getByRole("button", { name: /^weekend/ });
+  await site.click();
+  await page.keyboard.press("Escape");
+  await expect(site).toHaveAttribute("aria-expanded", "false");
+  await site.click();
+  await pages.getByRole("button", { name: "상세페이지 2" }).click();
+  await expect(
+    page.getByRole("heading", { name: "상세페이지 2" }),
+  ).toBeVisible();
+  await expect(title).toBeHidden();
+  // 고칠 내용이 없어 PC·모바일 전환만 남는다.
+  await expect(tools.getByRole("button")).toHaveText(["PC", "모바일"]);
+  await site.click();
+  await pages.getByRole("button", { name: "메인 페이지" }).click();
+  await expect(title).toContainText("토요 클래스");
   await page.locator(".handle").first().click();
-  await page.getByText("배포", { exact: true }).click();
+  await ship.click();
   await expect(page.getByRole("status")).toContainText("live");
+  await expect(page.getByRole("button", { name: "공개 완료" })).toBeVisible();
   const a = await context.newPage();
   await a.goto("http://127.0.0.1:3001/?site=founder-a");
   await expect(a.getByText("토요 클래스")).toBeVisible();
+  // 공개한 뒤 고치면 다시 공개할 수 있게 돌아온다.
+  await title.click();
+  await field.fill("일요 클래스");
+  await field.press("Enter");
+  await expect(ship).toBeEnabled();
+});
+
+test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem("grigo-login", "mock"));
+  await page.route("**/generations", (route) => route.abort());
+  await page.goto("http://127.0.0.1:3000");
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  const ask = page.getByLabel("바꾸고 싶은 점");
+  await expect(page.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  await expect(ask).toHaveValue(demo.a.prompt);
+  await page.unroute("**/generations");
+  // 분석을 보는 중에도 실패한 요청을 다시 보낼 수 있다.
+  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await ask.press("Enter");
+  await expect(page.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  // 분석에서 공개하기를 누르면 바로 공개하지 않고 사이트를 먼저 보여준다.
+  await page.getByRole("button", { name: "공개하기", exact: true }).click();
+  const block = (id: string) => page.locator(`[data-block="${id}"]`);
+  await expect(block("title")).toBeVisible();
+  await expect(page.getByRole("status")).toBeHidden();
+
+  // 고르고 지우고 되돌린다. 버튼이 가리키는 부분은 먼저 지울 수 없다.
+  const tool = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await expect(tool("지우기")).toBeDisabled();
+  await expect(tool("되돌리기")).toBeDisabled();
+  await block("course").click();
+  await tool("지우기").click();
+  await expect(page.getByRole("status")).toContainText("버튼을 먼저");
+  await expect(block("course")).toBeVisible();
+  await block("details").click();
+  await page.keyboard.press("Delete");
+  await expect(block("details")).toBeHidden();
+  await tool("되돌리기").click();
+  await expect(block("details")).toBeVisible();
+  await tool("다시 하기").click();
+  await expect(block("details")).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(block("details")).toBeVisible();
+  // 두 번 누르면 바로 고치고, Esc와 빈 글은 원래 글을 남긴다.
+  // 고치는 동안에도 글의 크기와 자리, 글꼴이 그대로다.
+  const looks = (id: string, inside: string) =>
+    block(id).evaluate((el, inside) => {
+      const at = el.querySelector(inside)!,
+        box = at.getBoundingClientRect(),
+        css = getComputedStyle(at);
+      return [box.x, box.y, box.width, box.height]
+        .map(Math.round)
+        .concat([css.fontSize, css.fontWeight, css.color] as never[]);
+    }, inside);
+  for (const [id, shown] of [
+    ["title", "h2"],
+    ["details", ".primary"],
+    ["course", "p"],
+  ]) {
+    await tool("선택").click();
+    const still = await looks(id, shown);
+    await block(id).dblclick();
+    await expect(block(id).locator("textarea")).toBeFocused();
+    expect(await looks(id, ".edit-text")).toEqual(still);
+    await page.keyboard.press("Escape");
+  }
+  await tool("선택").click();
+  await block("course").dblclick();
+  const words = page.getByLabel("글", { exact: true });
+  const before = await words.inputValue();
+  await words.fill("다른 글");
+  await words.press("Escape");
+  await expect(block("course")).toContainText(before);
+  await tool("글 고치기").click();
+  await words.fill(" ");
+  await words.press("Enter");
+  await expect(block("course")).toContainText(before);
+  // 막대 오른쪽에서 미리보기 너비를 바꾼다. 상세페이지에서는 이 전환만 남는다.
+  const sheet = page.locator(".g-sheet");
+  await expect(tool("PC")).toHaveAttribute("aria-pressed", "true");
+  await tool("모바일").click();
+  await expect(sheet).toHaveCSS("max-width", "380px");
+  await page.getByRole("button", { name: /^weekend/ }).click();
+  await tool("상세페이지 1").click();
+  await expect(tool("선택")).toBeHidden();
+  await tool("PC").click();
+  await expect(sheet).not.toHaveCSS("max-width", "380px");
+  await page.getByRole("button", { name: /^weekend/ }).click();
+  await tool("메인 페이지").click();
+  // 요소를 누르면 채팅에 담기고, 다른 요소를 누르면 바뀐다.
+  const about = page.getByRole("list", { name: "요청할 부분" });
+  await tool("선택").click();
+  await block("details").click();
+  await expect(about).toHaveText("버튼");
+  await block("course").click();
+  await expect(about).toHaveText("글");
+  // PC는 채팅이 옆에 있어 채팅으로 가는 버튼이 없다.
+  await expect(tool("AI에게 요청")).toBeHidden();
+  await about.getByRole("button").click();
+  await expect(about).toBeHidden();
+  await expect(page.locator(".picked")).toHaveCount(0);
+  await block("title").click();
+  await expect(about).toHaveText("제목");
+  await ask.fill("더 짧게");
+  await ask.press("Enter");
+  await expect(about).toBeHidden();
+  await expect(page.locator(".g-me .g-about")).toHaveText(/^제목 · /);
+
+  // 첫 화면과 같은 입력창이다. 빈 글로는 첨부가 남고, 보내면 비운다.
+  const box = page.locator(".g-side .g-prompt");
+  const files = page.getByRole("list", { name: "첨부한 파일" });
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "파일 첨부" }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "menu.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("x"),
+  });
+  const data = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["x"], "logo.png"));
+    return data;
+  });
+  await box.dispatchEvent("dragenter", { dataTransfer: data });
+  await expect(page.getByText("파일을 여기에 올려주세요")).toBeVisible();
+  await page.locator(".g-drop").dispatchEvent("drop", { dataTransfer: data });
+  await expect(files.getByRole("listitem")).toHaveCount(2);
+  await ask.press("Enter");
+  await expect(files.getByRole("listitem")).toHaveCount(2);
+  await ask.fill("로고를 넣어줘");
+  await ask.press("Enter");
+  await expect(files).toBeHidden();
+});
+
+test("첫 화면 · 파일 첨부", async ({ page }) => {
+  await page.goto("http://127.0.0.1:3000");
+  const box = page.locator(".g-prompt");
+  const drop = page.getByText("파일을 여기에 올려주세요");
+  const plus = page.getByRole("button", { name: "파일 첨부" });
+  const list = page.getByRole("list", { name: "첨부한 파일" });
+  const dragged = (name: string) =>
+    page.evaluateHandle((name) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["x"], name, { lastModified: 1 }));
+      return data;
+    }, name);
+  const login = async () => {
+    await page.getByRole("button", { name: "카카오 로그인" }).click();
+    await expect(page.getByRole("button", { name: "로그아웃" })).toBeVisible();
+  };
+
+  // 로그인 전에는 +와 끌어다 놓기 모두 로그인으로 보낸다.
+  await plus.click();
+  await expect(page).toHaveURL(/#login$/);
+  await page.goBack();
+  const early = await dragged("early.txt");
+  await box.dispatchEvent("dragenter", { dataTransfer: early });
+  await expect(drop).toBeHidden();
+  await box.dispatchEvent("drop", { dataTransfer: early });
+  await expect(page).toHaveURL(/#login$/);
+  await login();
+  await expect(list).toBeHidden();
+
+  // 삭제한 파일을 다시 고를 수 있다.
+  const file = {
+    name: "menu.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("x"),
+  };
+  for (let i = 0; i < 2; i++) {
+    const chooser = page.waitForEvent("filechooser");
+    await plus.click();
+    await (await chooser).setFiles(file);
+    await expect(list.getByText("menu.pdf")).toBeVisible();
+    if (!i) await page.getByRole("button", { name: "menu.pdf 삭제" }).click();
+    if (!i) await expect(list).toBeHidden();
+  }
+
+  const data = await dragged("logo.png");
+  await box.dispatchEvent("dragenter", { dataTransfer: data });
+  await expect(drop).toBeVisible();
+  await page.locator(".g-drop").dispatchEvent("dragleave");
+  await expect(drop).toBeHidden();
+  await box.dispatchEvent("dragenter", { dataTransfer: data });
+  await page.locator(".g-drop").dispatchEvent("drop", { dataTransfer: data });
+  await expect(drop).toBeHidden();
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+});
+
+test("모바일 · 채팅과 화면 따로 보기", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => sessionStorage.setItem("grigo-login", "mock"));
+  await page.goto("http://127.0.0.1:3000");
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  const chat = page.getByRole("region", { name: "채팅" });
+  const view = page.getByRole("region", { name: "미리보기" });
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const title = view.locator('[data-block="title"]');
+  // 완성돼도 채팅에 머물고, 카드로 화면을 연다.
+  await expect(button("완성된 화면 보기")).toBeVisible();
+  await expect(chat).toBeVisible();
+  await expect(view).toBeHidden();
+  await expect(button("공개하기")).toBeHidden();
+  await button("완성된 화면 보기").click();
+  await expect(title).toBeVisible();
+  await expect(chat).toBeHidden();
+  await expect(button("공개하기")).toBeEnabled();
+  // 뒤로 가기와 < 채팅 모두 채팅으로 돌아온다.
+  await page.goBack();
+  await expect(chat).toBeVisible();
+  await button("화면 보기").click();
+  await expect(title).toBeVisible();
+  await button("채팅").click();
+  await expect(chat).toBeVisible();
+  await expect(page).toHaveURL(/#make$/);
+  // 고른 부분을 담아 채팅으로 돌아온다.
+  await button("화면 보기").click();
+  await button("AI에게 요청").click();
+  await title.click();
+  await expect(chat).toBeVisible();
+  await expect(page.getByLabel("바꾸고 싶은 점")).toBeFocused();
+  await expect(page.getByRole("list", { name: "요청할 부분" })).toBeVisible();
+  // 프로필은 화면 쪽에 열리고 새로고침해도 화면에 머문다.
+  await page.getByRole("button", { name: "송하우" }).click();
+  await expect(page.getByRole("heading", { name: "송하우" })).toBeVisible();
+  await button("분석").click();
+  await expect(page.getByText(/144명/)).toBeVisible();
+  await page.reload();
+  await expect(title).toBeVisible();
+  await button("채팅").click();
+  await expect(chat).toBeVisible();
 });

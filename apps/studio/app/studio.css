@@ -1,0 +1,91 @@
+/* 제작 화면의 상단 바, 왼쪽 채팅, 페이지 바, 편집 막대. packages/renderer/style.css의 전역 태그 스타일을 이 화면의 새 부분에서만 지운다.
+   오른쪽 .g-view는 아직 기존 스타일을 쓰므로 넣지 않는다. */
+:where(.g-nav--studio, .g-side, .g-pages, .g-edit),
+:where(.g-nav--studio, .g-side, .g-pages, .g-edit) * {
+  box-sizing: border-box;
+}
+:where(.g-nav--studio, .g-side, .g-pages, .g-edit) a,
+:where(.g-nav--studio, .g-side, .g-pages, .g-edit) button,
+:where(.g-nav--studio, .g-side, .g-pages, .g-edit) textarea,
+:where(.g-nav--studio, .g-side, .g-pages, .g-edit) ul {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.g-nav--studio,
+.g-side,
+.g-pages,
+.g-edit {
+  font-family: var(--g-font);
+  color: var(--g-ink);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.g-nav--studio .g-home-link:focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+.g-nav--studio .g-tab:disabled,
+.g-side .g-send:disabled,
+.g-side .g-chip:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.g-account-page,
+.g-page-empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 80px 0;
+  text-align: center;
+  font-family: var(--g-font);
+  color: var(--g-ink);
+}
+.g-account-page .g-avatar {
+  width: 72px;
+  height: 72px;
+}
+.g-account-page h1,
+.g-account-page p,
+.g-page-empty h1,
+.g-page-empty p {
+  margin: 0;
+}
+.g-account-page h1,
+.g-page-empty h1 {
+  font-size: var(--g-title);
+  letter-spacing: normal;
+}
+.g-account-page p,
+.g-page-empty p {
+  font-size: 15px;
+  color: var(--g-mute);
+}
+/* 카드 속 미리보기에는 위의 초기화 대신 packages/renderer/style.css의 버튼 모양을 쓴다. */
+.g-card-shot .primary {
+  padding: 10px 17px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.g-edit button:disabled {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .g-studio,
+  .g-nav--studio *,
+  .g-nav--studio *::before,
+  .g-side *,
+  .g-side *::before,
+  .g-sheet {
+    transition: none !important;
+    animation: none !important;
+  }
+}

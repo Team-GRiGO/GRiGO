@@ -1,0 +1,111 @@
+/* 로그인 화면. home.css와 같은 방식으로 전역 태그 스타일을 이 화면에서만 지운다. */
+:where(.g-login) h1,
+:where(.g-login) p,
+:where(.g-login) a,
+:where(.g-login) button,
+:where(.g-login) main {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.g-login {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 100vh;
+  min-height: 100svh;
+  background: var(--g-bg);
+  font-family: var(--g-font);
+  color: var(--g-ink);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.g-login-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+}
+/* 인트로는 이 칸을 가득 채운다. 내용이 칸 높이를 늘리지 않게 겹쳐 놓는다. */
+.g-login-intro {
+  position: relative;
+  background: #000;
+}
+.g-login-intro > * {
+  position: absolute;
+  inset: 0;
+}
+/* 첫 화면 상단 바와 높이를 맞춰 로고가 움직이지 않게 한다. */
+.g-login .g-nav {
+  min-height: 62px;
+}
+.g-login .g-home-link:focus-visible,
+.g-login .g-social:focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+.g-login .g-login-body {
+  align-self: center;
+  width: 100%;
+  max-width: 368px;
+  margin: 0 auto;
+  padding: 24px 24px 82px;
+  text-align: center;
+}
+.g-login-body h1 {
+  font-size: var(--g-title);
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.035em;
+}
+.g-login-body p {
+  margin-top: 4px;
+  font-size: 15px;
+  color: var(--g-mute);
+}
+.g-login-options {
+  display: grid;
+  gap: 12px;
+  margin-top: 32px;
+}
+/* 아래 색은 구글·카카오 버튼 가이드가 정한 값이다. 이 두 버튼에만 쓴다.
+   카카오 가이드가 모서리를 12px로 정해 알약 모양 대신 두 버튼 모두 12px로 맞췄다.
+   구글 테두리만 사용자 확정으로 첫 화면 입력창과 같은 --g-line을 쓴다(가이드 값은 #747775). */
+.g-login .g-social {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 46px;
+  border-radius: var(--g-r-field);
+  font-size: 15px;
+  font-weight: 500;
+}
+.g-login .g-social--google {
+  background: #fff;
+  color: #1f1f1f;
+  box-shadow: inset 0 0 0 1px var(--g-line);
+}
+.g-login .g-social--kakao {
+  background: #fee500;
+  color: rgba(0, 0, 0, 0.85);
+}
+/* 좁은 화면에서는 로그인만 보여준다. 숨기면 인트로도 재생하지 않는다. */
+@media (max-width: 860px) {
+  .g-login {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .g-login-intro {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  .g-login .g-nav {
+    min-height: 58px;
+  }
+}

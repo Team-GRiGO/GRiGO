@@ -10,6 +10,15 @@
 !/docs/public/design-preview.html
 !/docs/public/design-tokens.json
 !/docs/public/design-variants.json
+!/docs/design/
+/docs/design/*
+!/docs/design/GRIGO_디자인시스템.html
+!/docs/design/GrigoIntro.tsx
+!/docs/design/icon.svg
+!/docs/design/icon-tab.svg
+!/docs/design/logo-white.svg
+!/docs/design/logo_black.svg
+!/DESIGN.md
 
 # 팀 스페이스로 전달 · 팀 전용 KB와 4인 조사 자료
 /team-space/
@@ -19,7 +28,6 @@
 /.agents/
 /.cursor/
 /.github/copilot-instructions.md
-/.github/pull_request_template.md
 
 # 개인 보관 · 팀 스페이스에도 업로드 금지
 /local-only/
@@ -51,6 +59,7 @@ Thumbs.db
 !/AGENTS.md
 !/CLAUDE.md
 !/README.md
+!/.github/
 !/apps/
 !/packages/
 !/fixtures/

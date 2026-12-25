@@ -22,6 +22,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     monkeypatch.setenv("GRIGO_DELAY", "0")
     monkeypatch.delenv("GRIGO_TIMEOUT", raising=False)
+    monkeypatch.delenv("GRIGO_AI_MODE", raising=False)
     public.cookies.clear()
 
 
