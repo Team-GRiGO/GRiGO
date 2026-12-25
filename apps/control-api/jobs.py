@@ -56,7 +56,7 @@ def current(c, site, job):
     result = get(c, site, "job", job)
     if result and result["status"] == "running":
         started = result.pop("startedAt", 0)
-        if time.time() - started >= float(os.getenv("GRIGO_TIMEOUT", "60")):
+        if time.time() - started >= float(os.getenv("GRIGO_TIMEOUT", "130")):
             result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
             put(c, site, "job", job, result)
     return result

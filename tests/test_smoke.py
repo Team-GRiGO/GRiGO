@@ -71,10 +71,15 @@ def test_interrupted_job_times_out():
     path = a + "generations/interrupted"
     job = dict(jobId="interrupted", status="running")
     with db() as c:
-        put(c, "founder-a", "job", "interrupted", dict(job, startedAt=time.time()))
+        # The AI provider may use its full 120 seconds.
+        put(
+            c, "founder-a", "job", "interrupted", dict(job, startedAt=time.time() - 122)
+        )
     assert control.get(path, headers=ha).json() == job
     with db() as c:
-        put(c, "founder-a", "job", "interrupted", dict(job, startedAt=time.time() - 61))
+        put(
+            c, "founder-a", "job", "interrupted", dict(job, startedAt=time.time() - 131)
+        )
     failed = dict(jobId="interrupted", status="failed", errorCode="GENERATION_TIMEOUT")
     assert control.get(path, headers=ha).json() == failed
     finish("founder-a", "interrupted", A["prompt"])
