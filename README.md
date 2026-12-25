@@ -36,9 +36,9 @@ npm.cmd run dev
 |---|---|
 | POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(접수 후 기본 130초 초과. 서버 중단으로 남은 작업도 130초가 지난 뒤 조회하면 해당) |
 | GET report → GET reports/report-b-01/proposal | B의 고정 집계와 사전 제작한 시안. 수치에서 이탈 원인을 단정하지 않는다 |
-| POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. B는 선택 후 적용할 때만 게시. 202 pending 후 조회하면 live |
+| POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. B는 선택 후 적용할 때만 게시. 202 pending 후 live 또는 failed까지 조회 |
 | GET /sites/{siteId} | 8001 공개 API에서 B의 v1 또는 v2 확인. A는 첫 게시 전 404 |
-| GET /auth/{provider}/start | 8001에서 kakao 또는 naver 선택. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |
+| GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |
 
 BE2 단독 실행 후 다른 PowerShell에서 아래 예제로 B를 전환할 수 있다.
 
@@ -47,11 +47,59 @@ $sample = Get-Content fixtures/requests.json -Raw -Encoding UTF8 | ConvertFrom-J
 $headers = @{Authorization='Bearer dev-b'; 'Idempotency-Key'='demo-b-01'}
 $url = 'http://127.0.0.1:8000/v1/sites/founder-b/releases'
 $result = Invoke-RestMethod -Method Post -Uri $url -Headers $headers -ContentType 'application/json' -Body ($sample.publishB | ConvertTo-Json)
-Invoke-RestMethod -Uri "$url/$($result.requestId)" -Headers $headers
+do {
+  Start-Sleep -Milliseconds 300
+  $state = Invoke-RestMethod -Uri "$url/$($result.requestId)" -Headers $headers
+} while ($state.status -eq 'pending')
+$state
 Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
 ```
 
-401은 인증 누락, 403은 다른 소유자, 404는 없는 리소스, 409는 키 재사용 충돌 또는 오래된 시안, 422는 입력 오류다. 실제 OAuth, 모델 호출, 장애 복구, 무중단 배포는 팀이 구현·실측할 항목이다.
+401은 인증 누락, 403은 다른 소유자, 404는 없는 리소스, 409는 키 재사용 충돌 또는 오래된 시안, 422는 입력 오류다. 실제 OAuth, 모델 호출, 외부 저장소 복구, 무중단 배포는 팀이 구현·실측할 항목이다.
+
+A 편집본은 블록 삭제·재정렬·문구 수정을 허용한다. 하나 이상 남기고, 연결 대상을 지우면 해당 버튼도 삭제한다. 블록 추가·종류 변경·버튼 대상 변경은 422로 거절한다.
+
+## Studio 창업자 로그인 시험
+
+npm.cmd run dev:be2 실행 후 같은 브라우저에서 http://127.0.0.1:8000/v1/auth/google/start 또는 /v1/auth/kakao/start로 이동한다. 기본 Mock은 Studio 루트(3000)로 돌아온다. BE2 단독 실행 시 8000의 GET /v1/auth/me에서 프로필을 확인하고 POST /v1/auth/logout으로 종료한다. 두 요청은 쿠키를 포함한다. 취소 시험에는 시작 주소에 ?deny=true를 붙인다.
+
+실제 연동 시험에는 관리 API에서 GRIGO_FOUNDER_AUTH_MODE=oauth, GRIGO_CONTROL_ORIGIN, GRIGO_STUDIO_ORIGIN과 제공자별 CLIENT_ID 및 CLIENT_SECRET을 설정한다. 콜백은 관리 API 원점의 /v1/auth/{provider}/callback이다. Studio 빌드에는 NEXT_PUBLIC_CONTROL_API와 NEXT_PUBLIC_FOUNDER_AUTH_MODE=oauth를 설정한다.
+
+1. 각 시연자가 별도 브라우저 프로필에서 인증한 뒤 GET /v1/auth/me의 내부 userId를 확인한다. 제공자와 제공자 회원 ID로 사용자를 구분한다.
+2. 서버 관리자가 두 계정을 확인하고 비공개 환경변수 GRIGO_FOUNDER_A_USER_ID와 GRIGO_FOUNDER_B_USER_ID에 각각 다른 내부 userId를 지정한 뒤 관리 API를 재시작한다. 계정 매핑이 저장된 DB를 계속 사용한다.
+3. GET /v1/auth/me의 siteId가 founder-a 또는 founder-b인지 확인한다. 미등록 또는 중복 지정은 null이다. 관리 API는 세션 누락 시 401, 소유권 불일치 시 403을 반환한다. 모의 모드에서는 Google을 A, 카카오를 B로 연결하고 기존 dev-a/dev-b 호출도 지원한다.
+
+FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 기본 이미지를 표시한다. 로그아웃 POST 성공 후 로그인 화면으로 이동한다. 쿠키 기반 관리 API 요청에는 credentials: include를 사용한다.
+
+## 공개 화면 주소
+
+관리 API와 공개 API의 환경에 `GRIGO_PUBLIC_ORIGIN=https://class.example.com`을 설정한다. Studio 실행 또는 빌드 환경에는 같은 주소를 `NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN`으로 전달한다. 루트 .env는 Python에서 읽는다. Studio는 셸이나 앱별 빌드 환경을 사용한다.
+
+기본값은 http://127.0.0.1:3001이다. 주소는 경로 없는 HTTPS 원점으로 지정한다. 개발용 HTTP는 localhost, 127.0.0.1, [::1]만 허용한다. 실제 OAuth는 HTTPS가 필요하다. 게시 완료 조회 시 현재 설정으로 A/B 링크를 구성한다. 관리 API 주소 설정은 별도다.
+
+## 이전 공개본 복원 · 로컬 관리 API
+
+위 예제로 B의 V2 게시가 완료된 뒤 같은 PowerShell 창에서 실행한다. GET releases는 소유자에게 성공한 세대를 최신순으로 반환한다. 첫 항목이 현재 공개본이다. 아래 예제는 V2 상태에서만 V1 내용을 V3로 복원한다.
+
+```powershell
+$versions = @(Invoke-RestMethod -Uri $url -Headers $headers | ForEach-Object { $_ })
+if ($versions[0].generation -ne 2 -or $versions[1].generation -ne 1) { throw 'Expected V2 and V1' }
+$restore = @{
+  expectedGeneration = $versions[0].generation
+  targetGeneration = $versions[1].generation
+  targetHash = $versions[1].specHash
+} | ConvertTo-Json
+$headers['Idempotency-Key'] = [guid]::NewGuid().ToString()
+$receipt = Invoke-RestMethod -Method Post -Uri $url -Headers $headers -ContentType 'application/json' -Body $restore
+do {
+  Start-Sleep -Milliseconds 300
+  $state = Invoke-RestMethod -Uri "$url/$($receipt.requestId)" -Headers $headers
+} while ($state.status -eq 'pending')
+$state
+Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
+```
+
+재전송 시에는 같은 키와 본문을 유지한다. 세대 또는 해시가 다르면 409를 반환한다. 복원은 사이트 콘텐츠에만 적용하며 수강생 세션은 유지한다. A도 같은 API로 이전 게시를 복원할 수 있다. 복원 후에는 새 기준으로 생성한 초안을 사용한다.
 
 ## 합치기 전 점검
 

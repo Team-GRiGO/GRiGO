@@ -62,7 +62,7 @@ def current(c, site, job):
     return result
 
 
-def finish(site, job, prompt):
+def finish(site, job, prompt, base_release):
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
         if os.getenv("GRIGO_ROLE") == "be1":
@@ -82,7 +82,7 @@ def finish(site, job, prompt):
     with db() as c:
         # Late results must not replace a job already reported as timed out.
         if current(c, site, job)["status"] == "running":
-            put(c, site, "job", job, result)
+            put(c, site, "job", job, {**result, "baseRelease": base_release})
 
 
 @router.post("/generations", status_code=202, response_model=Running)
@@ -98,7 +98,9 @@ def generate(
     def create(job):
         result = dict(jobId=job, status="running")
         put(c, siteId, "job", job, dict(result, startedAt=time.time()))
-        background.add_task(finish, siteId, job, body.prompt)
+        active = get(c, siteId, "active", "current")
+        base_release = active["releaseId"] if active else None
+        background.add_task(finish, siteId, job, body.prompt, base_release)
         return result
 
     with db() as c:
@@ -115,7 +117,7 @@ def status(siteId: str, jobId: str):
         result = current(c, siteId, jobId)
     if not result:
         raise HTTPException(404)
-    return result
+    return {key: value for key, value in result.items() if key != "baseRelease"}
 
 
 @router.get("/report", response_model=Report)

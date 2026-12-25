@@ -1,9 +1,15 @@
-from typing import Literal
+import hashlib
+import json
 import os
-from fastapi import APIRouter, Depends, Header, HTTPException
+import time
+from typing import Literal
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field
-from packages.sitespec import A, B, Strict, Landing
-from packages.local import owner, get, put, once, db, CANDIDATE_HASH
+
+from packages.local import CANDIDATE_HASH, db, get, once, owner, put
+from packages.sitespec import A, B, Landing, Strict
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 
@@ -11,6 +17,12 @@ router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 class Pending(Strict):
     requestId: str
     status: Literal["pending"]
+
+
+class Failed(Strict):
+    requestId: str
+    status: Literal["failed"]
+    errorCode: str
 
 
 class Live(Strict):
@@ -32,35 +44,250 @@ class Approved(Strict):
     baseRelease: str
 
 
+class Restore(Strict):
+    expectedGeneration: int = Field(strict=True, ge=1)
+    targetGeneration: int = Field(strict=True, ge=1)
+    targetHash: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+class HistoryEntry(Strict):
+    generation: int
+    releaseId: str
+    specHash: str
+    requestId: str | None
+    restoredFrom: int | None
+
+
+def public_url(site):
+    origin = os.getenv("GRIGO_PUBLIC_ORIGIN", "http://127.0.0.1:3001").removesuffix("/")
+    try:
+        parsed = urlsplit(origin)
+        local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        valid = (
+            (parsed.scheme == "https" or (parsed.scheme == "http" and local))
+            and parsed.hostname
+            and parsed.port != 0
+            and parsed.username is None
+            and origin == f"{parsed.scheme}://{parsed.netloc}"
+            and not parsed.netloc.endswith(":")
+            and not any(c.isspace() or c in "\\\\%" for c in origin)
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        raise HTTPException(503, "Invalid GRIGO_PUBLIC_ORIGIN")
+    return f"{origin}/?site={site}"
+
+
+def spec_hash(spec):
+    return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+
+
+def active_version(conn, site):
+    active = get(conn, site, "active", "current")
+    if active:
+        return active["releaseId"]
+    return B["baseRelease"] if site == B["siteId"] else None
+
+
+def archive(conn, site, generation, version, spec, request_id=None, restored_from=None):
+    entry = HistoryEntry(
+        generation=generation,
+        releaseId=version,
+        specHash=spec_hash(spec),
+        requestId=request_id,
+        restoredFrom=restored_from,
+    )
+    # INSERT only: never replace an earlier generation, even on a retry.
+    conn.execute(
+        "INSERT INTO records(site,kind,id,data) VALUES (?, 'release-history', ?, ?)",
+        (site, str(generation), json.dumps({**entry.model_dump(), "spec": spec})),
+    )
+    put(conn, site, "release-generation", "current", generation)
+
+
+def current_generation(conn, site):
+    generation = get(conn, site, "release-generation", "current")
+    if generation is not None:
+        return generation
+    # Adopt the local demo baseline and the active version of pre-history databases.
+    active = get(conn, site, "active", "current")
+    generation = 0
+    if site == B["siteId"]:
+        archive(conn, site, 1, B["baseRelease"], B["current"])
+        generation = 1
+    if active:
+        generation += 1
+        archive(conn, site, generation, active["releaseId"], active["spec"])
+    return generation
+
+
+@router.get("/releases", response_model=list[HistoryEntry])
+def history(siteId: str):
+    with db() as conn:
+        current_generation(conn, siteId)
+        rows = conn.execute(
+            "SELECT data FROM records WHERE site=? AND kind='release-history' "
+            "ORDER BY CAST(id AS INTEGER) DESC",
+            (siteId,),
+        )
+        return [
+            {k: v for k, v in json.loads(row[0]).items() if k != "spec"} for row in rows
+        ]
+
+
+def fail(conn, site, request_id, code):
+    put(
+        conn,
+        site,
+        "release",
+        request_id,
+        {
+            "requestId": request_id,
+            "status": "failed",
+            "errorCode": code,
+        },
+    )
+
+
+def pending_request(conn, site):
+    request_id = get(conn, site, "release-pending", "current")
+    if not request_id:
+        return None
+    result = get(conn, site, "release", request_id)
+    if result["status"] != "pending":
+        return None
+    snapshot = get(conn, site, "release-input", request_id)
+    if time.time() >= snapshot["deadline"]:
+        fail(conn, site, request_id, "PUBLISH_TIMEOUT")
+        return None
+    return request_id
+
+
+def activate(conn, site, request_id, snapshot):
+    spec = snapshot["spec"]
+    version = snapshot["releaseId"]
+    if spec_hash(spec) != snapshot["specHash"]:
+        fail(conn, site, request_id, "HASH_MISMATCH")
+        return
+    generation = current_generation(conn, site)
+    if active_version(conn, site) != snapshot[
+        "baseRelease"
+    ] or generation != snapshot.get("baseGeneration"):
+        fail(conn, site, request_id, "STALE_BASE")
+        return
+    archive(
+        conn,
+        site,
+        generation + 1,
+        version,
+        spec,
+        request_id,
+        snapshot["source"].get("targetGeneration"),
+    )
+    put(
+        conn,
+        site,
+        "active",
+        "current",
+        {
+            "siteId": site,
+            "releaseId": version,
+            "spec": spec,
+        },
+    )
+    put(
+        conn,
+        site,
+        "release",
+        request_id,
+        {
+            "requestId": request_id,
+            "status": "live",
+            "releaseId": version,
+            "publicUrl": public_url(site),
+        },
+    )
+
+
+def finish_publish(site, request_id):
+    try:
+        time.sleep(float(os.getenv("GRIGO_PUBLISH_DELAY", "0.3")))
+        with db() as conn:
+            if pending_request(conn, site) != request_id:
+                return
+            snapshot = get(conn, site, "release-input", request_id)
+            activate(conn, site, request_id, snapshot)
+    except Exception:  # noqa: BLE001 - background task boundary, record unexpected failures too
+        # The activation transaction has rolled back before marking the request failed.
+        with db() as conn:
+            if pending_request(conn, site) == request_id:
+                fail(conn, site, request_id, "PUBLISH_FAILED")
+
+
 @router.post("/releases", status_code=202, response_model=Pending)
 def publish(
-    siteId: str, body: Edited | Approved, idempotency_key: str = Header(min_length=1)
+    siteId: str,
+    body: Edited | Approved | Restore,
+    background: BackgroundTasks,
+    idempotency_key: str = Header(min_length=1),
 ):
     def create(request_id):
-        active = get(c, siteId, "active", "current")
-        if isinstance(body, Edited):
+        public_url(siteId)
+        if pending_request(c, siteId):
+            raise HTTPException(409, "release in progress")
+        base = active_version(c, siteId)
+        generation = current_generation(c, siteId)
+        if isinstance(body, Restore):
+            if (
+                body.expectedGeneration != generation
+                or body.targetGeneration >= generation
+            ):
+                raise HTTPException(409, "stale generation or invalid target")
+            target = get(c, siteId, "release-history", str(body.targetGeneration))
+            if not target:
+                raise HTTPException(404, "unknown generation")
+            if (
+                target["specHash"] != body.targetHash
+                or spec_hash(target["spec"]) != body.targetHash
+            ):
+                raise HTTPException(409, "restore hash mismatch")
+            spec = target["spec"]
+            version = (
+                f"v{generation + 1}" if siteId == B["siteId"] else "a-" + request_id
+            )
+        elif isinstance(body, Edited):
             if siteId != A["siteId"]:
                 raise HTTPException(403)
             job = get(c, siteId, "job", body.jobId)
             if os.getenv("GRIGO_ROLE") == "be2" and body.jobId == A["jobId"]:
-                job = dict(revision=1, status="succeeded", spec=A["spec"])
+                job = {"revision": 1, "status": "succeeded", "spec": A["spec"]}
             if (
                 not job
                 or job["status"] != "succeeded"
                 or body.revision != job["revision"]
+                or job.get("baseRelease") != base
             ):
                 raise HTTPException(409, "invalid job or revision")
             spec = body.spec.model_dump(exclude_none=True)
-            shape = lambda s: sorted(
-                (b["id"], b["type"], b.get("targetId")) for b in s["blocks"]
-            )
-            if shape(spec) != shape(job["spec"]):
+            original = {
+                block["id"]: (block["type"], block.get("targetId"))
+                for block in job["spec"]["blocks"]
+            }
+            if any(
+                original.get(block["id"]) != (block["type"], block.get("targetId"))
+                for block in spec["blocks"]
+            ):
                 raise HTTPException(422, "unexpected edit")
             version = "a-" + request_id
         else:
             if siteId != B["siteId"]:
                 raise HTTPException(403)
-            if active or (body.proposalId, body.baseRelease, body.candidateHash) != (
+            if base != B["baseRelease"] or (
+                body.proposalId,
+                body.baseRelease,
+                body.candidateHash,
+            ) != (
                 B["proposalId"],
                 B["baseRelease"],
                 CANDIDATE_HASH,
@@ -68,30 +295,33 @@ def publish(
                 raise HTTPException(409, "stale or unapproved proposal")
             spec = B["candidate"]
             version = B["expectedRelease"]
-        result = dict(
-            requestId=request_id,
-            status="live",
-            releaseId=version,
-            publicUrl="http://127.0.0.1:3001/?site=" + siteId,
-        )
-        put(
-            c,
-            siteId,
-            "active",
-            "current",
-            dict(siteId=siteId, releaseId=version, spec=spec),
-        )
+        snapshot = {
+            "spec": spec,
+            "specHash": spec_hash(spec),
+            "baseRelease": base,
+            "baseGeneration": generation,
+            "releaseId": version,
+            "deadline": time.time() + 30,
+            "source": body.model_dump(exclude={"spec"}),
+        }
+        result = {"requestId": request_id, "status": "pending"}
+        put(c, siteId, "release-input", request_id, snapshot)
         put(c, siteId, "release", request_id, result)
-        return dict(requestId=request_id, status="pending")
+        put(c, siteId, "release-pending", "current", request_id)
+        background.add_task(finish_publish, siteId, request_id)
+        return result
 
     with db() as c:
         return once(c, siteId, "release", idempotency_key, body.model_dump(), create)
 
 
-@router.get("/releases/{requestId}", response_model=Pending | Live)
+@router.get("/releases/{requestId}", response_model=Pending | Live | Failed)
 def status(siteId: str, requestId: str):
     with db() as c:
+        pending_request(c, siteId)
         result = get(c, siteId, "release", requestId)
     if not result:
         raise HTTPException(404)
+    if result["status"] == "live":
+        result["publicUrl"] = public_url(siteId)
     return result

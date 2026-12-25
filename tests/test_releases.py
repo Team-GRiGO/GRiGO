@@ -1,0 +1,356 @@
+import hashlib
+import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+import pytest
+import releases
+from fastapi.testclient import TestClient
+from main import app
+from runtime import app as runtime
+
+from packages.local import db, get, put
+from packages.sitespec import ROOT, A
+
+
+@pytest.fixture
+def clients(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    with TestClient(app) as control, TestClient(runtime) as public:
+        yield control, public
+
+
+def headers(key, site="a"):
+    return {"Authorization": "Bearer dev-" + site, "Idempotency-Key": key}
+
+
+def draft(control, key):
+    path = "/v1/sites/founder-a/generations"
+    job = control.post(
+        path, headers=headers(key.encode().hex()), json={"prompt": A["prompt"]}
+    ).json()
+    result = control.get(path + "/" + job["jobId"], headers=headers("read")).json()
+    result.pop("status")
+    result["spec"]["blocks"][0]["text"] = key
+    return result
+
+
+def test_edited_hash_and_stale_draft(clients):
+    control, public = clients
+    path = "/v1/sites/founder-a/releases"
+    first = draft(control, "첫 초안")
+    stale = draft(control, "다른 탭")
+    first["spec"]["blocks"].reverse()
+    receipt = control.post(path, headers=headers("publish"), json=first).json()
+    assert receipt["status"] == "pending"
+    assert control.post(path, headers=headers("publish"), json=first).json() == receipt
+    assert control.post(path, headers=headers("publish"), json=stale).status_code == 409
+    assert control.post(path, headers=headers("new"), json=stale).status_code == 409
+    with db() as conn:
+        saved = get(conn, A["siteId"], "release-input", receipt["requestId"])
+    expected = hashlib.sha256(
+        json.dumps(first["spec"], sort_keys=True).encode()
+    ).hexdigest()
+    assert saved["specHash"] == expected
+    assert saved["spec"] == public.get("/sites/founder-a").json()["spec"]
+    assert saved["source"]["jobId"] == first["jobId"]
+    assert saved["baseRelease"] is None
+
+
+@pytest.mark.parametrize("same_key", [True, False])
+def test_concurrent_requests(clients, monkeypatch, same_key):
+    control, public = clients
+    path = "/v1/sites/founder-b/releases"
+    body = json.loads((ROOT / "fixtures/requests.json").read_text("utf8"))["publishB"]
+    finish = releases.finish_publish
+    scheduled = []
+    monkeypatch.setattr(
+        releases, "finish_publish", lambda *args: scheduled.append(args)
+    )
+    barrier = Barrier(2)
+
+    def submit(key):
+        barrier.wait(timeout=5)
+        return control.post(path, headers=headers(key, "b"), json=body)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(submit, ["one", "one" if same_key else "two"]))
+    assert sorted(r.status_code for r in results) == (
+        [202, 202] if same_key else [202, 409]
+    )
+    if same_key:
+        assert results[0].json() == results[1].json()
+    assert len(scheduled) == 1
+    request_id = scheduled[0][1]
+    assert (
+        control.get(path + "/" + request_id, headers=headers("read", "b")).json()[
+            "status"
+        ]
+        == "pending"
+    )
+    assert public.get("/sites/founder-b").json()["releaseId"] == "v1"
+    finish(*scheduled[0])
+    assert public.get("/sites/founder-b").json()["releaseId"] == "v2"
+    assert (
+        control.get(path + "/" + request_id, headers=headers("read", "b")).json()[
+            "status"
+        ]
+        == "live"
+    )
+
+
+@pytest.mark.parametrize(
+    "failure", ["HASH_MISMATCH", "PUBLISH_FAILED", "PUBLISH_TIMEOUT"]
+)
+def test_failed_publish_preserves_live_version(clients, monkeypatch, failure):
+    control, public = clients
+    path = "/v1/sites/founder-a/releases"
+    assert (
+        control.post(
+            path, headers=headers("first"), json=draft(control, "기존")
+        ).status_code
+        == 202
+    )
+    before = public.get("/sites/founder-a").json()
+    edited = draft(control, "수정")
+    finish = releases.finish_publish
+    monkeypatch.setattr(releases, "finish_publish", lambda *args: None)
+    receipt = control.post(path, headers=headers("second"), json=edited).json()
+    request_id = receipt["requestId"]
+    with db() as conn:
+        snapshot = get(conn, A["siteId"], "release-input", request_id)
+        assert snapshot["baseRelease"] == before["releaseId"]
+        if failure == "HASH_MISMATCH":
+            snapshot["spec"]["blocks"][0]["text"] = "변조"
+        elif failure == "PUBLISH_TIMEOUT":
+            snapshot["deadline"] = 0
+        put(conn, A["siteId"], "release-input", request_id, snapshot)
+    if failure == "PUBLISH_FAILED":
+        original = releases.activate
+
+        def fail_after_write(*args):
+            original(*args)
+            raise RuntimeError("simulated failure before commit")
+
+        monkeypatch.setattr(releases, "activate", fail_after_write)
+    if failure != "PUBLISH_TIMEOUT":
+        finish(A["siteId"], request_id)
+    result = control.get(path + "/" + request_id, headers=headers("read")).json()
+    assert result == {"requestId": request_id, "status": "failed", "errorCode": failure}
+    assert public.get("/sites/founder-a").json() == before
+    assert control.post(path, headers=headers("second"), json=edited).json() == receipt
+    if failure == "PUBLISH_FAILED":
+        monkeypatch.setattr(releases, "activate", original)
+    monkeypatch.setattr(releases, "finish_publish", finish)
+    finish(A["siteId"], request_id)
+    assert public.get("/sites/founder-a").json() == before
+    retry = control.post(path, headers=headers("retry"), json=edited)
+    assert retry.status_code == 202
+    assert public.get("/sites/founder-a").json()["spec"] == edited["spec"]
+    assert public.get("/sites/founder-b").json()["releaseId"] == "v1"
+
+
+def test_restore_b_creates_new_generation_and_preserves_session(clients):
+    control, public = clients
+    path = "/v1/sites/founder-b/releases"
+    url = "/sites/founder-b"
+    start = public.get("/auth/google/start", follow_redirects=False)
+    public.get(start.headers["location"], follow_redirects=False)
+    member = public.get("/auth/me").json()
+    assert member["provider"] == "google"
+    initial = public.get(url).json()
+    owner = headers("publish", "b")
+    assert control.get(path, headers=headers("other")).status_code == 403
+    first = control.get(path, headers=owner).json()[0]
+    proposal = json.loads((ROOT / "fixtures/requests.json").read_text("utf8"))[
+        "publishB"
+    ]
+    assert control.post(path, headers=owner, json=proposal).status_code == 202
+    body = {
+        "expectedGeneration": 2,
+        "targetGeneration": 1,
+        "targetHash": first["specHash"],
+    }
+    key = headers("restore", "b")
+    assert control.post(path, headers=headers("other"), json=body).status_code == 403
+    for bad in [
+        {"targetGeneration": 2},
+        {"targetHash": "0" * 64},
+        {"expectedGeneration": 1},
+    ]:
+        assert control.post(path, headers=key, json={**body, **bad}).status_code == 409
+    result = control.post(path, headers=key, json=body)
+    assert result.status_code == 202
+    assert control.post(path, headers=key, json=body).json() == result.json()
+    assert control.post(path, headers=headers("old", "b"), json=body).status_code == 409
+    assert (
+        control.post(path, headers=headers("stale", "b"), json=proposal).status_code
+        == 409
+    )
+    assert public.get(url).json() == {**initial, "releaseId": "v3"}
+    assert public.get("/auth/me").json() == member
+    history = control.get(path, headers=owner).json()
+    assert [v["generation"] for v in history] == [3, 2, 1]
+    assert history[0]["restoredFrom"] == 1
+    assert history[0]["requestId"] == result.json()["requestId"]
+    assert all("spec" not in v for v in history)
+
+
+def test_restore_a_checks_history_and_rejects_stale_edits(clients, monkeypatch):
+    control, public = clients
+    path = "/v1/sites/founder-a/releases"
+    assert control.get(path, headers=headers("read")).json() == []
+    for key in ("first", "second"):
+        assert (
+            control.post(
+                path, headers=headers(key), json=draft(control, key)
+            ).status_code
+            == 202
+        )
+    stale = draft(control, "old draft")
+    before = public.get("/sites/founder-a").json()
+    first = control.get(path, headers=headers("read")).json()[1]
+    body = {
+        "expectedGeneration": 2,
+        "targetGeneration": 1,
+        "targetHash": first["specHash"],
+    }
+    scheduled = []
+    finish = releases.finish_publish
+    monkeypatch.setattr(
+        releases, "finish_publish", lambda *args: scheduled.append(args)
+    )
+    assert control.post(path, headers=headers("restore"), json=body).status_code == 202
+    assert control.post(path, headers=headers("edit"), json=stale).status_code == 409
+    assert public.get("/sites/founder-a").json() == before
+    finish(*scheduled[0])
+    after = public.get("/sites/founder-a").json()
+    assert after["spec"]["blocks"][0]["text"] == "first"
+    assert after["releaseId"] not in (before["releaseId"], first["releaseId"])
+    assert control.post(path, headers=headers("late"), json=stale).status_code == 409
+    assert public.get("/sites/founder-b").json()["releaseId"] == "v1"
+
+
+@pytest.mark.parametrize("failure", ["STALE_BASE", "PUBLISH_FAILED", "HASH_MISMATCH"])
+def test_legacy_b_restore_failure_preserves_generation(clients, monkeypatch, failure):
+    control, public = clients
+    site = "founder-b"
+    path = f"/v1/sites/{site}/releases"
+    key = headers("restore", "b")
+    with db() as conn:
+        put(
+            conn,
+            site,
+            "active",
+            "current",
+            {"siteId": site, "releaseId": "v2", "spec": releases.B["candidate"]},
+        )
+    before = public.get("/sites/" + site).json()
+    history = control.get(path, headers=key).json()
+    assert [v["releaseId"] for v in history] == ["v2", "v1"]
+    body = {
+        "expectedGeneration": 2,
+        "targetGeneration": 1,
+        "targetHash": history[1]["specHash"],
+    }
+    finish = releases.finish_publish
+    monkeypatch.setattr(releases, "finish_publish", lambda *args: None)
+    receipt = control.post(path, headers=key, json=body).json()
+    request_id = receipt["requestId"]
+    if failure == "PUBLISH_FAILED":
+        activate = releases.activate
+
+        def fail_after_activation(*args):
+            activate(*args)
+            raise RuntimeError("failure before commit")
+
+        monkeypatch.setattr(releases, "activate", fail_after_activation)
+    else:
+        with db() as conn:
+            snapshot = get(conn, site, "release-input", request_id)
+            if failure == "STALE_BASE":
+                snapshot["baseGeneration"] = 1
+            else:
+                snapshot["spec"]["blocks"][0]["text"] = "changed"
+            put(conn, site, "release-input", request_id, snapshot)
+    finish(site, request_id)
+    assert (
+        control.get(path + "/" + request_id, headers=key).json()["errorCode"] == failure
+    )
+    assert control.get(path, headers=key).json() == history
+    assert public.get("/sites/" + site).json() == before
+    with db() as conn:
+        assert releases.current_generation(conn, site) == 2
+        damaged = get(conn, site, "release-history", "1")
+        damaged["spec"]["blocks"][0]["text"] = "changed"
+        put(conn, site, "release-history", "1", damaged)
+    assert (
+        control.post(path, headers=headers("retry", "b"), json=body).status_code == 409
+    )
+
+
+def test_live_url_uses_current_origin(clients, monkeypatch):
+    control, _ = clients
+    path = "/v1/sites/founder-a/releases"
+    monkeypatch.delenv("GRIGO_PUBLIC_ORIGIN", raising=False)
+    receipt = control.post(
+        path, headers=headers("url"), json=draft(control, "url")
+    ).json()
+    status = path + "/" + receipt["requestId"]
+    assert (
+        control.get(status, headers=headers("read")).json()["publicUrl"]
+        == "http://127.0.0.1:3001/?site=founder-a"
+    )
+    for origin in ("https://class.example.com", "http://localhost:3010"):
+        monkeypatch.setenv("GRIGO_PUBLIC_ORIGIN", origin + "/")
+        assert (
+            control.get(status, headers=headers("read")).json()["publicUrl"]
+            == origin + "/?site=founder-a"
+        )
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "",
+        "http://example.com",
+        "https://a:b@example.com",
+        "https://example.com/site",
+        "https://example.com?site=x",
+        "https://example.com#x",
+        "https://localhost:65536",
+    ],
+)
+def test_invalid_origin_rejects_publish(clients, monkeypatch, origin):
+    control, public = clients
+    monkeypatch.setenv("GRIGO_PUBLIC_ORIGIN", origin)
+    body = json.loads((ROOT / "fixtures/requests.json").read_text("utf8"))["publishB"]
+    response = control.post(
+        "/v1/sites/founder-b/releases", headers=headers("url", "b"), json=body
+    )
+    assert response.status_code == 503
+    assert public.get("/sites/founder-b").json()["releaseId"] == "v1"
+
+
+def test_edit_allows_deletion_but_preserves_block_identity(clients):
+    control, public = clients
+    path = "/v1/sites/founder-a/releases"
+    body = draft(control, "delete")
+    blocks = body["spec"]["blocks"]
+    for invalid in [
+        [],
+        [*blocks, {"id": "extra", "type": "text", "text": "extra"}],
+        [{**blocks[0], "type": "text"}, *blocks[1:]],
+        [b for b in blocks if b["id"] != "course"],
+        [{**b, "targetId": "title"} if b["type"] == "button" else b for b in blocks],
+    ]:
+        payload = {**body, "spec": {**body["spec"], "blocks": invalid}}
+        assert (
+            control.post(path, headers=headers("edit"), json=payload).status_code == 422
+        )
+    body["spec"]["blocks"] = [b for b in blocks if b["id"] != "title"]
+    assert control.post(path, headers=headers("edit"), json=body).status_code == 202
+    assert public.get("/sites/founder-a").json()["spec"] == body["spec"]

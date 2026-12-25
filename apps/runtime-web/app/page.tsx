@@ -2,7 +2,8 @@
 import { useEffect, useState } from "react";
 import { Landing, Brand, offline, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
-const api = "http://127.0.0.1:8001";
+const api = (process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001").replace(/\/$/, "");
+const realLogin = !offline && process.env.NEXT_PUBLIC_AUTH_MODE === "oauth";
 export default function Runtime() {
   const [site, set] = useState<{
     spec: Spec;
@@ -97,12 +98,15 @@ export default function Runtime() {
           )}
           {site?.siteId === "founder-b" && (
             <section className="panel">
-              <h3>수강생 로그인 · Mock</h3>
+              <h3>수강생 로그인{realLogin ? "" : " · Mock"}</h3>
               {member ? (
                 <button onClick={logout}>{member} · 로그아웃</button>
               ) : (
                 <div className="tabs">
-                  {["kakao", "naver"].map((k) => (
+                  {(process.env.NEXT_PUBLIC_ENABLE_NAVER === "1"
+                    ? ["kakao", "google", "naver"]
+                    : ["kakao", "google"]
+                  ).map((k) => (
                     <button
                       key={k}
                       onClick={() =>
@@ -111,7 +115,7 @@ export default function Runtime() {
                           : location.assign(api + "/auth/" + k + "/start")
                       }
                     >
-                      {k === "kakao" ? "카카오" : "네이버"} 로그인
+                      {k === "kakao" ? "카카오" : k === "google" ? "Google" : "네이버"} 로그인
                     </button>
                   ))}
                 </div>
