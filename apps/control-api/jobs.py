@@ -2,7 +2,7 @@ from typing import Literal
 import os
 import time
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
-from pydantic import Field
+from pydantic import Field, ValidationError
 from packages.local import db, get, put, once, owner, CANDIDATE_HASH
 from packages.sitespec import ExistingPage, A, B, Strict, Landing
 
@@ -24,7 +24,7 @@ class Done(Strict):
 class Failed(Strict):
     jobId: str
     status: Literal["failed"]
-    errorCode: str
+    errorCode: Literal["GENERATION_FAILED", "INVALID_OUTPUT", "GENERATION_TIMEOUT"]
 
 
 class Report(Strict):
@@ -51,6 +51,17 @@ class Prompt(Strict):
     prompt: str = Field(min_length=1, max_length=2000)
 
 
+def current(c, site, job):
+    """Fail an overdue job on read, so a stopped server cannot leave it running."""
+    result = get(c, site, "job", job)
+    if result and result["status"] == "running":
+        started = result.pop("startedAt", 0)
+        if time.time() - started >= float(os.getenv("GRIGO_TIMEOUT", "130")):
+            result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
+            put(c, site, "job", job, result)
+    return result
+
+
 def finish(site, job, prompt):
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
@@ -64,10 +75,14 @@ def finish(site, job, prompt):
             raw = generate(prompt)
         spec = Landing.model_validate(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
+    except ValidationError:
+        result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
     except Exception:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
     with db() as c:
-        put(c, site, "job", job, result)
+        # Late results must not replace a job already reported as timed out.
+        if current(c, site, job)["status"] == "running":
+            put(c, site, "job", job, result)
 
 
 @router.post("/generations", status_code=202, response_model=Running)
@@ -82,7 +97,7 @@ def generate(
 
     def create(job):
         result = dict(jobId=job, status="running")
-        put(c, siteId, "job", job, result)
+        put(c, siteId, "job", job, dict(result, startedAt=time.time()))
         background.add_task(finish, siteId, job, body.prompt)
         return result
 
@@ -97,7 +112,7 @@ def generate(
 )
 def status(siteId: str, jobId: str):
     with db() as c:
-        result = get(c, siteId, "job", jobId)
+        result = current(c, siteId, jobId)
     if not result:
         raise HTTPException(404)
     return result

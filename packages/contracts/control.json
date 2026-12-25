@@ -152,6 +152,11 @@
         "additionalProperties": false,
         "properties": {
           "errorCode": {
+            "enum": [
+              "GENERATION_FAILED",
+              "INVALID_OUTPUT",
+              "GENERATION_TIMEOUT"
+            ],
             "title": "Errorcode",
             "type": "string"
           },
