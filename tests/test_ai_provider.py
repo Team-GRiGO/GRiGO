@@ -146,7 +146,7 @@ def test_converse(real):
     )
     assert request.get_header("Authorization") == f"Bearer {KEY}"
     assert {"messages", "system", "inferenceConfig"} <= json.loads(request.data).keys()
-    assert 0 < timeout <= provider.TIMEOUT
+    assert 0 < timeout <= provider.TIMEOUT + 1e-6  # float rounding
 
 
 def test_full_prompt(real):
