@@ -1,5 +1,9 @@
 import "../../../packages/renderer/style.css";
-export const metadata = { title: "GRiGO · 스튜디오" };
+import "./design-system.css";
+import "./home.css";
+import "./login.css";
+import "./studio.css";
+export const metadata = { title: "GRiGO" };
 export default function RootLayout({
   children,
 }: {
@@ -7,6 +11,12 @@ export default function RootLayout({
 }) {
   return (
     <html lang="ko">
+      <head>
+        <link
+          rel="stylesheet"
+          href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
+        />
+      </head>
       <body>{children}</body>
     </html>
   );

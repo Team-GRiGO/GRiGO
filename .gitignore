@@ -10,6 +10,15 @@
 !/docs/public/design-preview.html
 !/docs/public/design-tokens.json
 !/docs/public/design-variants.json
+!/docs/design/
+/docs/design/*
+!/docs/design/GRIGO_디자인시스템.html
+!/docs/design/GrigoIntro.tsx
+!/docs/design/icon.svg
+!/docs/design/icon-tab.svg
+!/docs/design/logo-white.svg
+!/docs/design/logo_black.svg
+!/DESIGN.md
 
 # 팀 스페이스로 전달 · 팀 전용 KB와 4인 조사 자료
 /team-space/

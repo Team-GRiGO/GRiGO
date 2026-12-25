@@ -1,21 +1,45 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
-import { Brand, Landing, Spec } from "@grigo/renderer";
+import { Landing, offline, Spec } from "@grigo/renderer";
 import {
   start,
   poll,
   report,
   proposal,
   publish,
-  publicSite,
   Report,
   Proposal,
 } from "./api";
-import demo from "../../../fixtures/demo.json";
+import { Home } from "./home";
+import { Device, EditBar, useEditor } from "./editor";
+import { Login } from "./login";
+import {
+  Account,
+  Chat,
+  Message,
+  PAGES,
+  StudioNav,
+  Tab,
+  STEPS,
+  ViewBar,
+} from "./studio";
+
+const opening = (text: string): Message[] => [
+  ...(text ? [{ who: "me" as const, text }] : []),
+  { who: "ai", text: "좋아요, 사이트를 그려볼게요.", steps: true },
+];
 
 export default function Studio() {
+  const [screen, show] = useState(""),
+    [signedIn, sign] = useState(false);
   const [view, setView] = useState("a"),
-    [prompt, setPrompt] = useState(demo.a.prompt);
+    [device, setDevice] = useState<Device>("pc"),
+    [page, setPage] = useState(0);
+  // 채팅 화면의 자리. API 명세가 정해지면 대화와 진행 단계를 응답 값으로 바꾼다.
+  const [messages, setMessages] = useState<Message[]>([]),
+    [draft, setDraft] = useState(""),
+    [phase, setPhase] = useState<"idle" | "making" | "done" | "failed">("idle"),
+    [step, setStep] = useState(0);
   const [id, setId] = useState(""),
     [waiting, wait] = useState(false),
     [spec, edit] = useState<Spec>();
@@ -26,8 +50,47 @@ export default function Studio() {
     [notice, say] = useState(""),
     [busy, lock] = useState(false);
   const [url, link] = useState(""),
-    [version, active] = useState("v1");
+    [published, setPublished] = useState<Spec>();
+  // 좁은 화면은 채팅(#make)과 화면(#view)을 따로 보여준다. 넓은 화면은 둘 다 나란히 보인다.
+  const [narrow, setNarrow] = useState(false);
+  const opened = useRef(false),
+    focusChat = useRef(false);
+  const pane = screen === "#view" ? "view" : "chat";
+  const chat = useRef<HTMLTextAreaElement>(null);
+  const editing = useEditor({
+    spec,
+    setSpec: edit,
+    say,
+    onAsk: () => {
+      if (narrow && pane === "view") {
+        focusChat.current = true;
+        openChat();
+      } else chat.current?.focus();
+    },
+  });
+  // 미리보기에서 고른 요소는 채팅에도 담긴다. 메인 페이지를 보고 있을 때만 고른 것으로 본다.
+  const picked =
+    view === "a" && page === 0
+      ? spec?.blocks.find((b) => b.id === editing.editor.selected)
+      : undefined;
+  const kind =
+    picked &&
+    (picked.type === "heading"
+      ? "제목"
+      : picked.type === "button"
+        ? "버튼"
+        : "글");
   const writes = useRef(new Map<string, string>());
+  function openView() {
+    if (!narrow || pane === "view") return;
+    opened.current = true;
+    location.hash = "view";
+  }
+  // 채팅에서 열었으면 뒤로 가서 기록이 쌓이지 않게 한다.
+  function openChat() {
+    if (opened.current) history.back();
+    else location.replace("#make");
+  }
   function go(next: string) {
     setView(next);
     say("");
@@ -36,11 +99,47 @@ export default function Studio() {
   function error(e: unknown) {
     say(String(e));
   }
+  function add(...next: Message[]) {
+    setMessages((now) => [...now, ...next]);
+  }
+  function failed(text: string) {
+    setPhase("failed");
+    // 다시 보낼 수 있게 요청 문장을 입력창에 돌려놓는다.
+    setDraft((now) => now || text);
+    add({
+      who: "ai",
+      text: "사이트를 만들지 못했어요. 내용을 확인하고 다시 보내주세요.",
+    });
+  }
+  useEffect(() => {
+    const query = matchMedia("(max-width:860px)");
+    const sync = () => setNarrow(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
+  // 채팅이 화면에 나온 뒤에 입력창으로 옮긴다. 숨어 있을 때는 포커스가 가지 않는다.
+  useEffect(() => {
+    if (screen !== "#view") opened.current = false;
+    if (screen === "#make" && focusChat.current) chat.current?.focus();
+    focusChat.current = false;
+  }, [screen]);
+  // 주소의 #login, #make, #view로 첫 화면과 로그인, 제작 화면을 나눠 브라우저 뒤로 가기가 동작하게 한다.
+  useEffect(() => {
+    const route = () => show(location.hash);
+    route();
+    addEventListener("hashchange", route);
+    return () => removeEventListener("hashchange", route);
+  }, []);
+  // 모의 로그인 상태. 탭을 닫으면 지워진다. 권한 검사에는 쓰지 않는다.
+  useEffect(() => sign(!!sessionStorage.getItem("grigo-login")), []);
   useEffect(() => {
     const last = sessionStorage.getItem("grigo-job");
     if (last) {
       setId(last);
       wait(true);
+      setPhase("making");
+      setMessages(opening(sessionStorage.getItem("grigo-prompt") || ""));
     }
   }, []);
   useEffect(() => {
@@ -55,14 +154,19 @@ export default function Studio() {
           edit(j.spec);
           rev(j.revision);
           wait(false);
-        } else if (j.status === "failed")
-          throw Error("생성 실패 · 입력을 확인하고 다시 시도하세요.");
+          setPhase("done");
+          add({
+            who: "ai",
+            card: true,
+            text: "첫 화면이 완성됐어요. 바꾸고 싶은 점이 있으면 편하게 말해주세요.",
+          });
+        } else if (j.status === "failed") throw Error("생성 실패");
         else timer = setTimeout(refresh, 500);
-      } catch (e) {
+      } catch {
         if (!stopped) {
           wait(false);
           sessionStorage.removeItem("grigo-job");
-          error(e);
+          failed(sessionStorage.getItem("grigo-prompt") || "");
         }
       }
     }
@@ -72,20 +176,47 @@ export default function Studio() {
       clearTimeout(timer);
     };
   }, [id, waiting]);
-  async function generate() {
+  // 모의 화면에서만 단계를 시간에 맞춰 넘긴다. 실제 API에는 아직 단계 정보가 없어 첫 단계에 머문다.
+  useEffect(() => {
+    if (!offline || !waiting) return;
+    const timer = setInterval(
+      () => setStep((now) => Math.min(now + 1, STEPS.length - 1)),
+      450,
+    );
+    return () => clearInterval(timer);
+  }, [id, waiting]);
+  async function generate(text: string, fresh = false) {
     lock(true);
+    wait(false);
     say("");
     link("");
+    setPublished(undefined);
+    setPage(0);
+    editing.reset();
+    setPhase("making");
+    setStep(0);
+    if (fresh) setMessages(opening(text));
+    else add(...opening(text));
     try {
-      const j = await start(prompt, crypto.randomUUID());
+      const j = await start(text, crypto.randomUUID());
       setId(j.jobId);
       wait(true);
       sessionStorage.setItem("grigo-job", j.jobId);
-    } catch (e) {
-      error(e);
+      sessionStorage.setItem("grigo-prompt", text);
+    } catch {
+      failed(text);
     } finally {
       lock(false);
     }
+  }
+  function ask(text: string) {
+    if (phase === "failed" || (view === "a" && !spec)) return generate(text);
+    // 채팅으로 고치는 API가 정해지면 여기서 요청을 보낸다.
+    add(
+      { who: "me", text, about: picked && kind + " · " + picked.text },
+      { who: "ai", text: "채팅으로 요청하는 기능은 준비하고 있어요." },
+    );
+    editing.clear();
   }
   async function send(site: string, body: object) {
     lock(true);
@@ -96,10 +227,10 @@ export default function Studio() {
     writes.current.set(hash, key);
     try {
       const result = await publish(site, body, key);
-      say("배포 요청 " + result.requestId + " · " + result.status);
+      say("공개 요청 " + result.requestId + " · " + result.status);
       if (result.status === "live") {
         link(result.publicUrl);
-        if (site === "b") active("v2");
+        if (site === "a") setPublished(spec);
       }
     } catch (e) {
       error(e);
@@ -110,204 +241,277 @@ export default function Studio() {
   const series = r?.dailyVisitors || [],
     today = series.at(-1) ?? 0,
     prev = series.at(-2) ?? 0;
+  if (screen === "#login")
+    return (
+      <Login
+        onLogin={() => {
+          sessionStorage.setItem("grigo-login", "mock");
+          sign(true);
+          // 뒤로 가기로 로그인 화면에 다시 들어가지 않게 기록을 바꿔 쓴다.
+          location.replace("#");
+        }}
+      />
+    );
+  if (screen !== "#make" && screen !== "#view")
+    return (
+      <Home
+        busy={busy}
+        signedIn={signedIn}
+        onLogin={() => {
+          location.hash = "login";
+        }}
+        onLogout={() => {
+          sessionStorage.removeItem("grigo-login");
+          sign(false);
+        }}
+        onStart={(text) => {
+          setView("a");
+          setDraft("");
+          location.hash = "make";
+          generate(text, true);
+        }}
+      />
+    );
+  const tab = view === "a" ? "site" : view === "me" ? "me" : "data";
+  function onTab(next: Tab) {
+    openView();
+    if (next === "site") return go("a");
+    if (next === "me") return go("me");
+    go("b");
+    report().then(stats).catch(error);
+  }
+  function showView() {
+    if (view === "me") go("a");
+    openView();
+  }
   return (
     <>
-      <nav>
-        <Brand />
-        <div className="tabs">
-          <button
-            disabled={busy}
-            className={view === "a" ? "active" : ""}
-            onClick={() => go("a")}
-          >
-            A · 제작 {waiting ? "…" : ""}
-          </button>
-          <a href={publicSite("b", version)} target="_blank" rel="noreferrer">
-            B · 공개 사이트 ↗
-          </a>
-          <button
-            disabled={busy}
-            className={view !== "a" ? "active" : ""}
-            onClick={() => {
-              go("b");
-              report().then(stats).catch(error);
-            }}
-          >
-            B · 대시보드
-          </button>
-        </div>
-      </nav>
-      <main>
-        {view === "a" ? (
-          <>
-            <small>01 / STUDIO　·　창업자 A</small>
-            <h1>어떤 수업을 소개할까요?</h1>
-            <div className="grid">
-              <section className="panel">
-                <b>랜딩페이지 한 장 만들기</b>
-                <textarea
-                  aria-label="생성 요청"
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                />
-                <button
-                  className="primary"
-                  disabled={busy || waiting || !prompt.trim()}
-                  onClick={generate}
-                >
-                  {waiting ? "생성 중…" : "페이지 생성 →"}
-                </button>
-                <p>
-                  로컬 예제 응답을 사용합니다. 생성 중에 B 사이트를 둘러보세요.
-                </p>
-                {id && <small>JOB　{id.slice(0, 12)}</small>}
-                {spec && (
-                  <>
-                    <p>
-                      제목을 편집하고 카드를 드래그하거나 ↕ 버튼으로 옮기세요.
-                    </p>
-                    <button
-                      className="primary"
-                      disabled={busy || waiting}
-                      onClick={() => send("a", { jobId: id, revision, spec })}
-                    >
-                      배포
-                    </button>
-                  </>
-                )}
-              </section>
-              <div>
-                {spec ? (
-                  <Landing spec={spec} edit={edit} label="A / 편집 중" />
+      <StudioNav
+        pane={pane}
+        onView={showView}
+        onChat={openChat}
+        ready={!!spec}
+        signedIn={signedIn}
+        tab={tab}
+        onTab={onTab}
+        locked={busy}
+        state={phase === "making" ? STEPS[step][1] : ""}
+        live={!!spec && published === spec}
+        canPublish={!!spec && !busy && phase !== "making"}
+        onPublish={() => {
+          // 분석 탭에는 B의 내용이 보인다. 공개할 A 사이트를 먼저 보여준다.
+          if (view !== "a") return go("a");
+          if (spec) send("a", { jobId: id, revision, spec });
+        }}
+      />
+      <div className="g-studio" data-pane={pane}>
+        <Chat
+          messages={messages}
+          step={
+            phase === "making" ? step : phase === "done" ? STEPS.length : -1
+          }
+          suggest={phase === "done" && (view === "a" || view === "me")}
+          busy={busy || phase === "making"}
+          placeholder={
+            view === "a" || view === "me"
+              ? "바꾸고 싶은 점을 말해보세요"
+              : "궁금한 점이나 적용할 방법을 말해보세요"
+          }
+          value={draft}
+          onChange={setDraft}
+          onSend={ask}
+          input={chat}
+          about={kind}
+          onAboutClear={editing.clear}
+          shown={pane === "chat"}
+          preview={
+            narrow && spec ? (
+              <Landing spec={spec} label="미리보기" />
+            ) : undefined
+          }
+          onView={() => {
+            go("a");
+            setPage(0);
+            openView();
+          }}
+        />
+        <section className="g-view" aria-label="미리보기">
+          <ViewBar
+            tab={tab}
+            onTab={onTab}
+            locked={busy}
+            pages={view === "a" && !!spec}
+            page={page}
+            onPage={setPage}
+          />
+          <main>
+            {/* 오른쪽 내용은 AI 생성 화면이 정해질 때까지 기존 것을 그대로 쓴다. */}
+            {view === "a" ? (
+              <div
+                className={
+                  "g-sheet" + (device === "phone" ? " g-sheet--phone" : "")
+                }
+                data-tool={editing.tool}
+                onClick={(e) => {
+                  if (!(e.target as HTMLElement).closest("[data-block]"))
+                    editing.clear();
+                }}
+              >
+                {spec && page > 0 ? (
+                  // 하위 페이지는 아직 생성하지 않는다. 이동만 확인하는 자리다.
+                  <div className="g-page-empty">
+                    <h1>{PAGES[page]}</h1>
+                    <p>이 페이지의 내용은 아직 없어요.</p>
+                  </div>
+                ) : spec ? (
+                  <Landing
+                    spec={spec}
+                    editor={editing.editor}
+                    label="A / 편집 중"
+                  />
                 ) : (
                   <div className="hero">
                     <small>PREVIEW</small>
-                    <h2>{waiting ? "초안을 만들고 있어요" : "미리보기"}</h2>
+                    <h2>
+                      {phase === "making" ? "초안을 만들고 있어요" : "미리보기"}
+                    </h2>
                     <p>생성이 끝나면 이곳에서 바로 수정할 수 있어요.</p>
                   </div>
                 )}
               </div>
-            </div>
-          </>
-        ) : view === "b" ? (
-          r && (
-            <>
-              <small>
-                02 / DASHBOARD　·　창업자 B　·　합성 데이터 {r.asOf}
-              </small>
-              <h1>주말 코딩 클래스</h1>
-              <div className="hero">
-                <small>GRiGO ASSISTANT</small>
-                <h2>반갑습니다. 오늘 방문자는 {today}명입니다.</h2>
-                <p>
-                  전일 {prev}명 대비{" "}
-                  {prev
-                    ? (((today - prev) / prev) * 100).toFixed(0) + "%"
-                    : "비교 불가"}{" "}
-                  · 결제 {r.payments}건입니다. 가장 많이 기록된 신청 코드 오류를
-                  살펴볼까요?
-                </p>
-                <button
-                  className="primary"
-                  onClick={() =>
-                    proposal(r.reportId)
-                      .then((value) => {
-                        compare(value);
-                        select(false);
-                        go("review");
-                      })
-                      .catch(error)
-                  }
-                >
-                  개선 시안 보기 →
-                </button>
-              </div>
-              <div className="grid">
-                <section className="panel">
-                  <b>최근 7일 방문자 · 명</b>
-                  <div className="chart">
-                    {series.map((v, i) => (
-                      <div
-                        key={i}
-                        style={{
-                          height:
-                            Math.max(18, (100 * v) / Math.max(...series, 1)) +
-                            "%",
-                        }}
-                      >
-                        {v}
-                      </div>
-                    ))}
-                  </div>
-                </section>
-                <section className="panel">
-                  <b>유형별 발생 건수</b>
-                  {Object.entries(r.incidents).map(([k, v]) => (
-                    <p className="row" key={k}>
-                      {
-                        (
-                          {
-                            CODE_FORMAT_INVALID: "신청 코드 형식 오류",
-                            PAGE_TIMEOUT: "페이지 응답 지연",
-                            PAYMENT_FAILED: "결제 실패",
-                          } as Record<string, string>
-                        )[k]
-                      }
-                      <b>{v}건</b>
+            ) : view === "me" ? (
+              <Account />
+            ) : view === "b" ? (
+              r && (
+                <>
+                  <small>
+                    02 / DASHBOARD　·　창업자 B　·　합성 데이터 {r.asOf}
+                  </small>
+                  <h1>주말 코딩 클래스</h1>
+                  <div className="hero">
+                    <small>GRiGO ASSISTANT</small>
+                    <h2>반갑습니다. 오늘 방문자는 {today}명입니다.</h2>
+                    <p>
+                      전일 {prev}명 대비{" "}
+                      {prev
+                        ? (((today - prev) / prev) * 100).toFixed(0) + "%"
+                        : "비교 불가"}{" "}
+                      · 결제 {r.payments}건입니다. 가장 많이 기록된 신청 코드
+                      오류를 살펴볼까요?
                     </p>
-                  ))}
-                </section>
-              </div>
-            </>
-          )
-        ) : (
-          p && (
-            <>
-              <small>03 / REVIEW　·　B　·　사전 준비 후보</small>
-              <h1>신청 전에 코드 형식을 알려주세요</h1>
-              <p>
-                형식 오류 {r?.incidents.CODE_FORMAT_INVALID}건이 기록됐어요.
-                버튼 앞에 예시를 보여주는 안입니다. 실제 효과는 적용 후 확인해야
-                합니다.
-              </p>
-              <div className="grid">
-                <Landing spec={p.current} label="V1 / 기존" />
-                <div className={selected ? "selected" : ""}>
-                  <Landing spec={p.candidate} label="V2 / 후보" />
-                </div>
-              </div>
-              <div className="row">
-                <button onClick={() => go("b")}>← 보고서</button>
-                <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() =>
-                    selected
-                      ? send("b", {
-                          proposalId: p.proposalId,
-                          candidateHash: p.candidateHash,
-                          baseRelease: p.baseRelease,
-                        })
-                      : select(true)
-                  }
-                >
-                  {selected ? "V2 적용" : "개선안 선택"}
-                </button>
-              </div>
-            </>
-          )
-        )}
-        {notice && (
-          <div className="notice" role="status">
-            {notice}{" "}
-            {url && (
-              <a href={url} target="_blank" rel="noreferrer">
-                공개 페이지 확인 ↗
-              </a>
+                    <button
+                      className="primary"
+                      onClick={() =>
+                        proposal(r.reportId)
+                          .then((value) => {
+                            compare(value);
+                            select(false);
+                            go("review");
+                          })
+                          .catch(error)
+                      }
+                    >
+                      개선 시안 보기 →
+                    </button>
+                  </div>
+                  <div className="grid">
+                    <section className="panel">
+                      <b>최근 7일 방문자 · 명</b>
+                      <div className="chart">
+                        {series.map((v, i) => (
+                          <div
+                            key={i}
+                            style={{
+                              height:
+                                Math.max(
+                                  18,
+                                  (100 * v) / Math.max(...series, 1),
+                                ) + "%",
+                            }}
+                          >
+                            {v}
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                    <section className="panel">
+                      <b>유형별 발생 건수</b>
+                      {Object.entries(r.incidents).map(([k, v]) => (
+                        <p className="row" key={k}>
+                          {
+                            (
+                              {
+                                CODE_FORMAT_INVALID: "신청 코드 형식 오류",
+                                PAGE_TIMEOUT: "페이지 응답 지연",
+                                PAYMENT_FAILED: "결제 실패",
+                              } as Record<string, string>
+                            )[k]
+                          }
+                          <b>{v}건</b>
+                        </p>
+                      ))}
+                    </section>
+                  </div>
+                </>
+              )
+            ) : (
+              p && (
+                <>
+                  <small>03 / REVIEW　·　B　·　사전 준비 후보</small>
+                  <h1>신청 전에 코드 형식을 알려주세요</h1>
+                  <p>
+                    형식 오류 {r?.incidents.CODE_FORMAT_INVALID}건이 기록됐어요.
+                    버튼 앞에 예시를 보여주는 안입니다. 실제 효과는 적용 후
+                    확인해야 합니다.
+                  </p>
+                  <div className="grid">
+                    <Landing spec={p.current} label="V1 / 기존" />
+                    <div className={selected ? "selected" : ""}>
+                      <Landing spec={p.candidate} label="V2 / 후보" />
+                    </div>
+                  </div>
+                  <div className="row">
+                    <button onClick={() => go("b")}>← 보고서</button>
+                    <button
+                      className="primary"
+                      disabled={busy}
+                      onClick={() =>
+                        selected
+                          ? send("b", {
+                              proposalId: p.proposalId,
+                              candidateHash: p.candidateHash,
+                              baseRelease: p.baseRelease,
+                            })
+                          : select(true)
+                      }
+                    >
+                      {selected ? "V2 적용" : "개선안 선택"}
+                    </button>
+                  </div>
+                </>
+              )
             )}
-          </div>
-        )}
-      </main>
+            {notice && (
+              <div className="notice" role="status">
+                {notice}{" "}
+                {url && (
+                  <a href={url} target="_blank" rel="noreferrer">
+                    공개 페이지 확인 ↗
+                  </a>
+                )}
+              </div>
+            )}
+          </main>
+          {view === "a" && spec && (
+            <EditBar
+              on={editing}
+              tools={page === 0}
+              device={device}
+              onDevice={setDevice}
+            />
+          )}
+        </section>
+      </div>
     </>
   );
 }

@@ -1,5 +1,5 @@
 "use client";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 export type Block = {
   id: string;
   type: string;
@@ -19,25 +19,106 @@ export function Brand() {
     </div>
   );
 }
+// 제작 화면에서만 넘긴다. 없으면 공개 화면처럼 보여주기만 한다.
+export type Editor = {
+  selected: string;
+  editing: string;
+  change: (spec: Spec) => void;
+  onPick: (id: string) => void;
+  onEdit: (id: string) => void;
+  // 취소했거나 비었으면 빈 문자열
+  onText: (id: string, text: string) => void;
+};
+// 누른 자리의 글자 번호. 글자가 아닌 곳을 눌렀으면 undefined
+function letterAt(x: number, y: number, text: string) {
+  const at = document.caretPositionFromPoint?.(x, y);
+  const range = at ? undefined : document.caretRangeFromPoint?.(x, y);
+  const node = at?.offsetNode ?? range?.startContainer;
+  return node?.nodeValue === text
+    ? (at?.offset ?? range?.startOffset)
+    : undefined;
+}
+// 보이던 글과 같은 요소 안에서 고친다. 숨긴 글이 크기를 잡고 입력칸이 그 위에 겹친다.
+function TextEdit({
+  block,
+  caret = 400,
+  onDone,
+}: {
+  block: Block;
+  caret?: number;
+  onDone: (text: string) => void;
+}) {
+  const [text, setText] = useState(block.text);
+  const input = useRef<HTMLTextAreaElement>(null),
+    done = useRef(false);
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.setSelectionRange(caret, caret);
+    // 열 때 한 번만 커서를 놓는다.
+  }, []);
+  function finish(value: string) {
+    if (done.current) return;
+    done.current = true;
+    onDone(value.trim());
+  }
+  const Tag =
+    block.type === "heading" ? "h2" : block.type === "button" ? "span" : "p";
+  return (
+    <Tag className={"edit-text " + block.type}>
+      <span className="edit-area">
+        {/* 끝에 빈칸을 쳐도 줄이 맞도록 폭 없는 글자를 붙인다. */}
+        <span aria-hidden="true">{text + "\u200b"}</span>
+        <textarea
+          ref={input}
+          aria-label={
+            block.type === "heading"
+              ? "제목"
+              : block.type === "button"
+                ? "버튼 글"
+                : "글"
+          }
+          rows={1}
+          maxLength={400}
+          value={text}
+          // 출력 규격은 꺾쇠를 거절하고 화면은 줄바꿈을 보여주지 않는다.
+          onChange={(e) =>
+            setText(e.target.value.replace(/[<>]/g, "").replace(/\n/g, " "))
+          }
+          onBlur={() => finish(text)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === "Escape") finish("");
+            if (e.key === "Enter") {
+              e.preventDefault();
+              finish(text);
+            }
+          }}
+        />
+      </span>
+      {block.type === "button" && " ↗"}
+    </Tag>
+  );
+}
 export function Landing({
   spec,
-  edit,
+  editor,
   label = "INTRO",
   onApply,
 }: {
   spec: Spec;
-  edit?: (s: Spec) => void;
+  editor?: Editor;
   label?: string;
   onApply?: () => void;
 }) {
-  const from = useRef(-1);
+  const from = useRef(-1),
+    caret = useRef<number | undefined>(undefined);
   const container = useRef<HTMLElement>(null);
   function move(to: number) {
-    if (!edit || from.current < 0) return;
+    if (!editor || from.current < 0) return;
     const blocks = [...spec.blocks];
     blocks.splice(to, 0, blocks.splice(from.current, 1)[0]);
     from.current = -1;
-    edit({ ...spec, blocks });
+    editor.change({ ...spec, blocks });
   }
   return (
     <section className="landing" ref={container}>
@@ -54,8 +135,28 @@ export function Landing({
         <div
           key={b.id}
           data-block={b.id}
-          className={edit ? "editable" : ""}
-          draggable={!!edit}
+          className={
+            editor
+              ? "editable" + (editor.selected === b.id ? " picked" : "")
+              : ""
+          }
+          draggable={!!editor && editor.editing !== b.id}
+          tabIndex={editor ? 0 : undefined}
+          onClick={(e) => {
+            if (!editor || editor.editing === b.id) return;
+            caret.current = letterAt(e.clientX, e.clientY, b.text);
+            editor.onPick(b.id);
+          }}
+          onDoubleClick={() => {
+            if (editor && editor.editing !== b.id) editor.onEdit(b.id);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && e.target === e.currentTarget) {
+              e.preventDefault();
+              caret.current = undefined;
+              editor?.onPick(b.id);
+            }
+          }}
           onDragStart={() => (from.current = i)}
           onDragEnd={() => (from.current = -1)}
           onDragOver={(e) => e.preventDefault()}
@@ -64,11 +165,12 @@ export function Landing({
             move(i);
           }}
         >
-          {edit && (
+          {editor && (
             <button
               className="handle"
               title="아래로 이동"
-              onClick={() => {
+              onClick={(e) => {
+                e.stopPropagation();
                 from.current = i;
                 move((i + 1) % spec.blocks.length);
               }}
@@ -76,37 +178,30 @@ export function Landing({
               ↕
             </button>
           )}
-          {b.type === "heading" ? (
-            edit ? (
-              <input
-                aria-label="제목"
-                value={b.text}
-                maxLength={400}
-                onChange={(e) =>
-                  edit({
-                    ...spec,
-                    blocks: spec.blocks.map((x) =>
-                      x.id === b.id ? { ...x, text: e.target.value } : x,
-                    ),
-                  })
-                }
-              />
-            ) : (
-              <h2>{b.text}</h2>
-            )
+          {editor?.editing === b.id ? (
+            <TextEdit
+              block={b}
+              caret={caret.current}
+              onDone={(text) => editor.onText(b.id, text)}
+            />
+          ) : b.type === "heading" ? (
+            <h2>{b.text}</h2>
           ) : b.type === "button" ? (
             <button
               className="primary"
+              tabIndex={editor ? -1 : undefined}
               onClick={() =>
-                b.targetId
-                  ? Array.from(
-                      container.current!.querySelectorAll<HTMLElement>(
-                        "[data-block]",
-                      ),
-                    )
-                      .find((x) => x.dataset.block === b.targetId)
-                      ?.scrollIntoView({ behavior: "smooth" })
-                  : onApply?.()
+                editor
+                  ? undefined
+                  : b.targetId
+                    ? Array.from(
+                        container.current!.querySelectorAll<HTMLElement>(
+                          "[data-block]",
+                        ),
+                      )
+                        .find((x) => x.dataset.block === b.targetId)
+                        ?.scrollIntoView({ behavior: "smooth" })
+                    : onApply?.()
               }
             >
               {b.text} ↗
