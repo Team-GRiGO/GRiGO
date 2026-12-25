@@ -4,7 +4,7 @@ import time
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from packages.local import db, get, put, once, owner, CANDIDATE_HASH
-from packages.sitespec import ExistingPage, A, B, Strict, Landing
+from packages.sitespec import A, B, ExistingPage, InvalidOutput, Landing, Strict
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 
@@ -62,7 +62,7 @@ def current(c, site, job):
     return result
 
 
-def finish(site, job, prompt):
+def finish(site, job, prompt, base_release):
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
         if os.getenv("GRIGO_ROLE") == "be1":
@@ -75,14 +75,14 @@ def finish(site, job, prompt):
             raw = generate(prompt)
         spec = Landing.model_validate(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
-    except ValidationError:
+    except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
     except Exception:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
     with db() as c:
         # Late results must not replace a job already reported as timed out.
         if current(c, site, job)["status"] == "running":
-            put(c, site, "job", job, result)
+            put(c, site, "job", job, {**result, "baseRelease": base_release})
 
 
 @router.post("/generations", status_code=202, response_model=Running)
@@ -98,7 +98,9 @@ def generate(
     def create(job):
         result = dict(jobId=job, status="running")
         put(c, siteId, "job", job, dict(result, startedAt=time.time()))
-        background.add_task(finish, siteId, job, body.prompt)
+        active = get(c, siteId, "active", "current")
+        base_release = active["releaseId"] if active else None
+        background.add_task(finish, siteId, job, body.prompt, base_release)
         return result
 
     with db() as c:
@@ -115,6 +117,10 @@ def status(siteId: str, jobId: str):
         result = current(c, siteId, jobId)
     if not result:
         raise HTTPException(404)
+    result.pop("baseRelease", None)
+    # A reloaded screen continues from the last published edit.
+    if published := result.pop("published", None):
+        result["spec"] = published
     return result
 
 

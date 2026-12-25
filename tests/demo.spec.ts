@@ -92,7 +92,20 @@ test("M01–06 · integrated mock", async ({ page, context }) => {
   await title.click();
   await field.fill("일요 클래스");
   await field.press("Enter");
-  await expect(ship).toBeEnabled();
+  const done = page.getByRole("button", { name: "공개 완료" });
+  await ship.click();
+  await expect(done).toBeVisible();
+  await a.reload();
+  await expect(a.getByText("일요 클래스")).toBeVisible();
+  // 되돌린 내용도 새로 공개된다.
+  await tools.getByRole("button", { name: "되돌리기" }).click();
+  await ship.click();
+  await expect(done).toBeVisible();
+  await a.reload();
+  await expect(a.getByText("토요 클래스")).toBeVisible();
+  // 새로고침해도 공개한 편집본에서 이어서 고친다.
+  await page.reload();
+  await expect(title).toContainText("토요 클래스");
 });
 
 test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => {
@@ -225,6 +238,35 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await ask.fill("로고를 넣어줘");
   await ask.press("Enter");
   await expect(files).toBeHidden();
+});
+
+test("제작 화면 · 다시 만들기가 실패해도 이전 초안을 공개한다", async ({
+  page,
+}) => {
+  await page.addInitScript(() => sessionStorage.setItem("grigo-login", "mock"));
+  await page.goto("http://127.0.0.1:3000");
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const title = page.locator('[data-block="title"]');
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  await title.dblclick();
+  await page.getByLabel("제목", { exact: true }).fill("이전 초안");
+  await page.keyboard.press("Enter");
+  await expect(button("되돌리기")).toBeEnabled();
+  await page.evaluate(() => (location.hash = ""));
+  await prompt.fill("mock:fail");
+  await prompt.press("Enter");
+  // 만드는 동안에는 이전 초안을 고치거나 공개할 수 없다.
+  await expect(title).toContainText("이전 초안");
+  await expect(button("되돌리기")).toBeHidden();
+  await expect(button("공개하기")).toBeDisabled();
+  await expect(page.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  await button("공개하기").click();
+  await expect(button("공개 완료")).toBeDisabled();
+  await page.goto("http://127.0.0.1:3001/?site=founder-a");
+  await expect(page.getByText("이전 초안")).toBeVisible();
 });
 
 test("첫 화면 · 파일 첨부", async ({ page }) => {

@@ -148,34 +148,68 @@
         "title": "ExistingPage",
         "type": "object"
       },
-      "Failed": {
+      "Founder": {
         "additionalProperties": false,
         "properties": {
-          "errorCode": {
-            "enum": [
-              "GENERATION_FAILED",
-              "INVALID_OUTPUT",
-              "GENERATION_TIMEOUT"
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Errorcode",
+            "title": "Name"
+          },
+          "profileImageUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profileimageurl"
+          },
+          "provider": {
+            "enum": [
+              "kakao",
+              "google"
+            ],
+            "title": "Provider",
             "type": "string"
           },
-          "jobId": {
-            "title": "Jobid",
-            "type": "string"
+          "siteId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Siteid"
           },
-          "status": {
-            "const": "failed",
-            "title": "Status",
+          "userId": {
+            "title": "Userid",
             "type": "string"
           }
         },
         "required": [
-          "jobId",
-          "status",
-          "errorCode"
+          "userId",
+          "provider",
+          "name",
+          "profileImageUrl"
         ],
-        "title": "Failed",
+        "title": "Founder",
+        "type": "object"
+      },
+      "Guest": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "Guest",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -189,6 +223,54 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HistoryEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "releaseId": {
+            "title": "Releaseid",
+            "type": "string"
+          },
+          "requestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requestid"
+          },
+          "restoredFrom": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restoredfrom"
+          },
+          "specHash": {
+            "title": "Spechash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "generation",
+          "releaseId",
+          "specHash",
+          "requestId",
+          "restoredFrom"
+        ],
+        "title": "HistoryEntry",
         "type": "object"
       },
       "Landing": {
@@ -380,6 +462,33 @@
         "title": "Report",
         "type": "object"
       },
+      "Restore": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedGeneration": {
+            "minimum": 1.0,
+            "title": "Expectedgeneration",
+            "type": "integer"
+          },
+          "targetGeneration": {
+            "minimum": 1.0,
+            "title": "Targetgeneration",
+            "type": "integer"
+          },
+          "targetHash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Targethash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedGeneration",
+          "targetGeneration",
+          "targetHash"
+        ],
+        "title": "Restore",
+        "type": "object"
+      },
       "Running": {
         "additionalProperties": false,
         "properties": {
@@ -439,6 +548,61 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "jobs__Failed": {
+        "additionalProperties": false,
+        "properties": {
+          "errorCode": {
+            "enum": [
+              "GENERATION_FAILED",
+              "INVALID_OUTPUT",
+              "GENERATION_TIMEOUT"
+            ],
+            "title": "Errorcode",
+            "type": "string"
+          },
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "status": {
+            "const": "failed",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "status",
+          "errorCode"
+        ],
+        "title": "Failed",
+        "type": "object"
+      },
+      "releases__Failed": {
+        "additionalProperties": false,
+        "properties": {
+          "errorCode": {
+            "title": "Errorcode",
+            "type": "string"
+          },
+          "requestId": {
+            "title": "Requestid",
+            "type": "string"
+          },
+          "status": {
+            "const": "failed",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "status",
+          "errorCode"
+        ],
+        "title": "Failed",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -468,6 +632,175 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "operationId": "logout_v1_auth_logout_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Logout V1 Auth Logout Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Logout"
+      }
+    },
+    "/v1/auth/me": {
+      "get": {
+        "operationId": "me_v1_auth_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Founder"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Guest"
+                    }
+                  ],
+                  "title": "Response Me V1 Auth Me Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Me"
+      }
+    },
+    "/v1/auth/{provider}/callback": {
+      "get": {
+        "operationId": "callback_v1_auth__provider__callback_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "kakao",
+                "google"
+              ],
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": true,
+            "schema": {
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Error",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "deny",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Deny",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Callback"
+      }
+    },
+    "/v1/auth/{provider}/start": {
+      "get": {
+        "operationId": "start_v1_auth__provider__start_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "kakao",
+                "google"
+              ],
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "deny",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Deny",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start"
       }
     },
     "/v1/sites/{siteId}/generations": {
@@ -570,7 +903,7 @@
                       "$ref": "#/components/schemas/Done"
                     },
                     {
-                      "$ref": "#/components/schemas/Failed"
+                      "$ref": "#/components/schemas/jobs__Failed"
                     }
                   ],
                   "title": "Response Status V1 Sites  Siteid  Generations  Jobid  Get"
@@ -599,6 +932,52 @@
       }
     },
     "/v1/sites/{siteId}/releases": {
+      "get": {
+        "operationId": "history_v1_sites__siteId__releases_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HistoryEntry"
+                  },
+                  "title": "Response History V1 Sites  Siteid  Releases Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "History"
+      },
       "post": {
         "operationId": "publish_v1_sites__siteId__releases_post",
         "parameters": [
@@ -632,6 +1011,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/Approved"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Restore"
                   }
                 ],
                 "title": "Body"
@@ -704,6 +1086,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/Live"
+                    },
+                    {
+                      "$ref": "#/components/schemas/releases__Failed"
                     }
                   ],
                   "title": "Response Status V1 Sites  Siteid  Releases  Requestid  Get"

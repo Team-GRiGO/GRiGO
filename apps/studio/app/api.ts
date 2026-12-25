@@ -13,18 +13,31 @@ export type Proposal = {
 };
 type Job = { status: string; jobId: string; spec?: Spec; revision: number };
 const b = demo.b;
+function publicOrigin() {
+  const value = process.env.NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN ?? "http://127.0.0.1:3001";
+  const url = new URL(value);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (
+    (url.protocol !== "https:" && !(local && url.protocol === "http:")) ||
+    url.username || url.password || url.pathname !== "/" || url.search || url.hash
+  ) throw new Error("Invalid NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN");
+  return url.origin;
+}
 export const publicSite = (site: string, version = "v1") =>
-  "http://127.0.0.1:3001/?site=founder-" +
+  publicOrigin() + "/?site=founder-" +
   site +
   (offline ? "&preview=" + version : "");
 async function call(site: string, path: string, body?: unknown, key?: string) {
+  const control = (process.env.NEXT_PUBLIC_CONTROL_API || "http://127.0.0.1:8000").replace(/\/$/, "");
+  const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
   const res = await fetch(
-    "http://127.0.0.1:8000/v1/sites/founder-" + site + "/" + path,
+    control + "/v1/sites/founder-" + site + "/" + path,
     {
       method: body ? "POST" : "GET",
+      credentials: "include",
       cache: "no-store",
       headers: {
-        Authorization: "Bearer dev-" + site,
+        ...(useSession ? {} : { Authorization: "Bearer dev-" + site }),
         ...(body
           ? {
               "Content-Type": "application/json",
@@ -78,6 +91,11 @@ export async function publish(site: string, body: object, key: string) {
             encodeURIComponent(JSON.stringify((body as { spec: Spec }).spec))
           : ""),
     };
-  const result = await call(site, "releases", body, key);
-  return call(site, "releases/" + result.requestId);
+  let result = await call(site, "releases", body, key);
+  const deadline = Date.now() + 35_000;
+  while (result.status === "pending" && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    result = await call(site, "releases/" + result.requestId);
+  }
+  return result;
 }

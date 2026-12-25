@@ -1,0 +1,241 @@
+from contextlib import contextmanager
+from hashlib import sha256
+from os import getenv
+from secrets import compare_digest, token_urlsafe
+from time import time
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
+
+from packages import oauth
+from packages.local import db, get, put
+from packages.sitespec import B, Strict
+
+StudentProvider = Literal["kakao", "google", "naver"]
+FounderProvider = Literal["kakao", "google"]
+
+
+class Founder(Strict):
+    userId: str
+    provider: FounderProvider
+    name: str | None
+    profileImageUrl: str | None
+    siteId: str | None = None
+
+
+class Member(Strict):
+    memberId: str
+    provider: StudentProvider
+    siteId: str
+
+
+class Guest(Strict):
+    pass
+
+
+STATE_TTL = 300
+SESSION_TTL = 8 * 3600
+
+
+def digest(value):
+    return sha256(value.encode()).hexdigest()
+
+
+@contextmanager
+def login_store():
+    with db() as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS logins (
+                site TEXT, kind TEXT, id TEXT, provider TEXT, value TEXT, expires INTEGER,
+                PRIMARY KEY(site, kind, id)
+            )"""
+        )
+        conn.execute("DELETE FROM logins WHERE expires <= ?", (int(time()),))
+        yield conn
+
+
+def founder_session(request: Request):
+    sid = request.cookies.get("grigo_founder")
+    if not sid:
+        return None
+    real = oauth.real_login(True)
+    key = digest(("oauth:" if real else "mock:") + sid)
+    with login_store() as conn:
+        row = conn.execute(
+            "SELECT value FROM logins WHERE site='studio' AND kind='session' AND id=?",
+            (key,),
+        ).fetchone()
+    if not row:
+        return None
+    profile = Founder.model_validate_json(row[0])
+    owners = {
+        "founder-a": getenv("GRIGO_FOUNDER_A_USER_ID") if real else "mock-google",
+        "founder-b": getenv("GRIGO_FOUNDER_B_USER_ID") if real else "mock-kakao",
+    }
+    # Resolve on every request so revocation also applies to existing sessions.
+    matches = [site for site, user in owners.items() if user == profile.userId]
+    profile.siteId = matches[0] if len(matches) == 1 else None
+    return profile
+
+
+def login_router(*, founder: bool):
+    prefix = "/v1/auth" if founder else "/auth"
+    router = APIRouter(prefix=prefix)
+    Provider = FounderProvider if founder else StudentProvider
+    site = "studio" if founder else B["siteId"]
+    login_cookie = "grigo_founder_login" if founder else "grigo_login"
+    session_cookie = "grigo_founder" if founder else "grigo_student"
+    web_origin = "GRIGO_STUDIO_ORIGIN" if founder else "GRIGO_PUBLIC_ORIGIN"
+
+    def real_login():
+        return oauth.real_login(founder)
+
+    def destination():
+        if real_login():
+            return oauth.origin(web_origin)
+        return "http://127.0.0.1:3000" if founder else "http://127.0.0.1:3001"
+
+    def login_key(value):
+        mode = "oauth" if real_login() else "mock"
+        return digest(mode + ":" + value)
+
+    def provider_enabled(provider: Provider):
+        return provider != "naver" or getenv("GRIGO_ENABLE_NAVER") == "1"
+
+    def set_cookie(response, name, value, ttl):
+        response.set_cookie(
+            name,
+            value,
+            httponly=True,
+            secure=real_login(),
+            samesite="lax",
+            max_age=ttl,
+        )
+
+    @router.get("/{provider}/start", response_class=RedirectResponse, status_code=307)
+    def start(provider: Provider, deny: bool = False):
+        if not provider_enabled(provider):
+            raise HTTPException(404, "Login provider disabled")
+        state = token_urlsafe()
+        browser = token_urlsafe()
+        if real_login():
+            destination()
+            url = oauth.authorize(provider, state, founder)
+        else:
+            url = f"{prefix}/{provider}/callback?state={state}&deny={int(deny)}"
+        with login_store() as conn:
+            conn.execute(
+                "INSERT INTO logins VALUES (?, 'state', ?, ?, ?, ?)",
+                (
+                    site,
+                    login_key(state),
+                    provider,
+                    digest(browser),
+                    int(time()) + STATE_TTL,
+                ),
+            )
+        res = RedirectResponse(
+            url, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+        )
+        set_cookie(res, login_cookie, browser, STATE_TTL)
+        return res
+
+    @router.get(
+        "/{provider}/callback", response_class=RedirectResponse, status_code=307
+    )
+    def callback(
+        provider: Provider,
+        request: Request,
+        state: str,
+        code: str = "",
+        error: str = "",
+        deny: bool = False,
+    ):
+        if not provider_enabled(provider):
+            raise HTTPException(404, "Login provider disabled")
+        real = real_login()
+        with login_store() as conn:
+            row = conn.execute(
+                "SELECT value FROM logins WHERE site=? AND kind='state' AND id=? AND provider=?",
+                (site, login_key(state), provider),
+            ).fetchone()
+            if not row or not compare_digest(
+                row[0], digest(request.cookies.get(login_cookie, ""))
+            ):
+                raise HTTPException(400, "invalid state")
+            conn.execute(
+                "DELETE FROM logins WHERE site=? AND kind='state' AND id=?",
+                (site, login_key(state)),
+            )
+        base = destination()
+        denied = error == "access_denied" if real else deny
+        target = base + "/" if founder else base + "/?site=" + site
+        if denied:
+            target += "?denied=1" if founder else "&denied=1"
+        res = RedirectResponse(
+            target,
+            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        )
+        res.delete_cookie(login_cookie, secure=real, httponly=True)
+        if denied:
+            return res
+        if real and (error or not code):
+            raise HTTPException(400, "Login was not completed")
+        if real:
+            identity, name, photo = oauth.exchange(provider, code, state, founder)
+        else:
+            name, photo = "Demo Founder", None
+        sid = token_urlsafe()
+        with login_store() as conn:
+            member = "mock-" + provider
+            if real:
+                key = digest(provider + ":" + identity)
+                member = get(conn, site, "member", key)
+                if not member:
+                    member = uuid4().hex
+                    put(conn, site, "member", key, member)
+            if founder:
+                member = Founder(
+                    userId=member, provider=provider, name=name, profileImageUrl=photo
+                ).model_dump_json()
+            conn.execute(
+                "DELETE FROM logins WHERE site=? AND kind='session' AND id=?",
+                (site, login_key(request.cookies.get(session_cookie, ""))),
+            )
+            conn.execute(
+                "INSERT INTO logins VALUES (?, 'session', ?, ?, ?, ?)",
+                (site, login_key(sid), provider, member, int(time()) + SESSION_TTL),
+            )
+        set_cookie(res, session_cookie, sid, SESSION_TTL)
+        return res
+
+    @router.get("/me", response_model=(Founder if founder else Member) | Guest)
+    def me(request: Request, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        if founder:
+            return founder_session(request) or {}
+        sid = request.cookies.get(session_cookie)
+        if not sid:
+            return {}
+        with login_store() as conn:
+            row = conn.execute(
+                "SELECT provider, value FROM logins WHERE site=? AND kind='session' AND id=?",
+                (site, login_key(sid)),
+            ).fetchone()
+        if not row or not provider_enabled(row[0]):
+            return {}
+        return {"memberId": row[1], "provider": row[0], "siteId": site}
+
+    @router.post("/logout", response_model=dict[str, bool])
+    def logout(request: Request, response: Response):
+        with login_store() as conn:
+            conn.execute(
+                "DELETE FROM logins WHERE site=? AND kind='session' AND id=?",
+                (site, login_key(request.cookies.get(session_cookie, ""))),
+            )
+        response.delete_cookie(session_cookie, secure=real_login(), httponly=True)
+        return {"ok": True}
+
+    return router

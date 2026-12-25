@@ -12,7 +12,7 @@ from unicodedata import normalize
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
-from packages.sitespec import A, Landing
+from packages.sitespec import A, InvalidOutput, Landing
 
 log = logging.getLogger(__name__)
 TIMEOUT = 120  # seconds for one generate() call, repair included
@@ -87,7 +87,7 @@ def generate_real(prompt: str) -> dict:
             reason = type(error).__name__
             hint = f"이전 응답은 다음 오류로 거절됐다. 고쳐서 다시 작성한다.\n{error}"
             body["messages"][0]["content"] = [{"text": prompt}, {"text": hint}]
-    raise RuntimeError(f"invalid provider response: {reason}")
+    raise InvalidOutput(f"invalid provider response: {reason}")
 
 
 def send(request: Request, seconds: float) -> bytes:

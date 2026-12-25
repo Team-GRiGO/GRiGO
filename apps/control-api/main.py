@@ -1,4 +1,5 @@
 import os
+
 from packages.local import app_for
 
 app = app_for("control")
@@ -9,5 +10,9 @@ if role in ("all", "be1"):
     app.include_router(jobs)
 if role in ("all", "be2"):
     from releases import router as releases
+
+    from packages.login import login_router
+
+    app.include_router(login_router(founder=True))
 
     app.include_router(releases)

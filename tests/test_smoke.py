@@ -6,6 +6,7 @@ from jobs import finish
 from main import app
 from runtime import app as runtime
 from packages.local import db, put
+from workers.ai.provider import SETTINGS
 from packages.sitespec import A, B, Landing
 from workers.ai.provider import generate
 
@@ -21,8 +22,9 @@ hb = {"Authorization": "Bearer dev-b", "Idempotency-Key": "request"}
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     monkeypatch.setenv("GRIGO_DELAY", "0")
-    monkeypatch.delenv("GRIGO_TIMEOUT", raising=False)
     monkeypatch.delenv("GRIGO_AI_MODE", raising=False)
+    monkeypatch.delenv("GRIGO_TIMEOUT", raising=False)
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
     public.cookies.clear()
 
 
@@ -68,6 +70,18 @@ def test_error_codes(monkeypatch):
     assert generation("output")["errorCode"] == "INVALID_OUTPUT"
 
 
+def test_rejected_model_output_is_invalid_output(monkeypatch):
+    monkeypatch.setenv("GRIGO_AI_MODE", "real")
+    for name in SETTINGS:
+        monkeypatch.setenv(name, "test")
+    calls = []
+    monkeypatch.setattr(
+        "workers.ai.provider.send", lambda *args: calls.append(args) or b"{}"
+    )
+    assert generation("rejected")["errorCode"] == "INVALID_OUTPUT"
+    assert len(calls) == 2
+
+
 def test_interrupted_job_times_out():
     path = a + "generations/interrupted"
     job = dict(jobId="interrupted", status="running")
@@ -83,7 +97,7 @@ def test_interrupted_job_times_out():
         )
     failed = dict(jobId="interrupted", status="failed", errorCode="GENERATION_TIMEOUT")
     assert control.get(path, headers=ha).json() == failed
-    finish("founder-a", "interrupted", A["prompt"])
+    finish("founder-a", "interrupted", A["prompt"], None)
     assert control.get(path, headers=ha).json() == failed
 
 
@@ -130,8 +144,9 @@ def test_proposal():
     assert public.get("/sites/founder-b").json()["spec"] == B["candidate"]
 
 
-@pytest.mark.parametrize("provider", ["kakao", "naver"])
-def test_auth(provider):
+@pytest.mark.parametrize("provider", ["kakao", "google", "naver"])
+def test_auth(provider, monkeypatch):
+    monkeypatch.setenv("GRIGO_ENABLE_NAVER", "1" if provider == "naver" else "0")
     path = "/auth/" + provider + "/start"
     redirect = public.get(path, follow_redirects=False).headers["location"]
     assert public.get(redirect, follow_redirects=False).status_code == 307

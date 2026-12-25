@@ -131,6 +131,7 @@
           "provider": {
             "enum": [
               "kakao",
+              "google",
               "naver"
             ],
             "title": "Provider",
@@ -287,6 +288,7 @@
             "schema": {
               "enum": [
                 "kakao",
+                "google",
                 "naver"
               ],
               "title": "Provider",
@@ -299,6 +301,26 @@
             "required": true,
             "schema": {
               "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Error",
               "type": "string"
             }
           },
@@ -342,6 +364,7 @@
             "schema": {
               "enum": [
                 "kakao",
+                "google",
                 "naver"
               ],
               "title": "Provider",
