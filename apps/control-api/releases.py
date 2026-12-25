@@ -196,6 +196,24 @@ def activate(conn, site, request_id, snapshot):
             "spec": spec,
         },
     )
+    # The published draft can be edited and published again, but only by a screen
+    # that saw this result: other tabs still hold the old revision.
+    job_id = snapshot["source"].get("jobId")
+    job = get(conn, site, "job", job_id) if job_id else None
+    if job:
+        put(
+            conn,
+            site,
+            "job",
+            job_id,
+            {
+                **job,
+                "baseRelease": version,
+                "revision": job["revision"] + 1,
+                # Kept beside the generated spec, which still limits allowed edits.
+                "published": spec,
+            },
+        )
     put(
         conn,
         site,

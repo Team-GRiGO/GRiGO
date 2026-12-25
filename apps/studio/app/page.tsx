@@ -43,7 +43,9 @@ export default function Studio() {
   const [id, setId] = useState(""),
     [waiting, wait] = useState(false),
     [spec, edit] = useState<Spec>();
-  const [revision, rev] = useState(1),
+  // 공개할 수 있는 마지막 초안의 작업. 다시 만드는 중이거나 실패하면 id와 다르다.
+  const [draftId, setDraftId] = useState(""),
+    [revision, rev] = useState(1),
     [r, stats] = useState<Report>(),
     [p, compare] = useState<Proposal>();
   const [selected, select] = useState(false),
@@ -152,7 +154,9 @@ export default function Studio() {
         if (stopped) return;
         if (j.status === "succeeded") {
           edit(j.spec);
+          setDraftId(id);
           rev(j.revision);
+          editing.reset();
           wait(false);
           setPhase("done");
           add({
@@ -190,7 +194,6 @@ export default function Studio() {
     wait(false);
     say("");
     link("");
-    setPublished(undefined);
     setPage(0);
     editing.reset();
     setPhase("making");
@@ -239,7 +242,11 @@ export default function Studio() {
       say("공개 요청 " + result.requestId + " · " + result.status);
       if (result.status === "live") {
         link(result.publicUrl);
-        if (site === "a") setPublished(spec);
+        if (site === "a") {
+          setPublished(spec);
+          // 서버는 공개할 때마다 초안의 revision을 올린다. 다음 공개는 새 번호로 요청한다.
+          rev(revision + 1);
+        }
       }
     } catch (e) {
       error(e);
@@ -310,7 +317,7 @@ export default function Studio() {
         onPublish={() => {
           // 분석 탭에는 B의 내용이 보인다. 공개할 A 사이트를 먼저 보여준다.
           if (view !== "a") return go("a");
-          if (spec) send("a", { jobId: id, revision, spec });
+          if (spec) send("a", { jobId: draftId, revision, spec });
         }}
       />
       <div className="g-studio" data-pane={pane}>
@@ -375,7 +382,7 @@ export default function Studio() {
                 ) : spec ? (
                   <Landing
                     spec={spec}
-                    editor={editing.editor}
+                    editor={phase === "making" ? undefined : editing.editor}
                     label="A / 편집 중"
                   />
                 ) : (
@@ -514,7 +521,7 @@ export default function Studio() {
           {view === "a" && spec && (
             <EditBar
               on={editing}
-              tools={page === 0}
+              tools={page === 0 && phase !== "making"}
               device={device}
               onDevice={setDevice}
             />

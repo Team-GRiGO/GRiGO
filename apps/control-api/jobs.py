@@ -4,7 +4,7 @@ import time
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from packages.local import db, get, put, once, owner, CANDIDATE_HASH
-from packages.sitespec import ExistingPage, A, B, Strict, Landing
+from packages.sitespec import A, B, ExistingPage, InvalidOutput, Landing, Strict
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 
@@ -75,7 +75,7 @@ def finish(site, job, prompt, base_release):
             raw = generate(prompt)
         spec = Landing.model_validate(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
-    except ValidationError:
+    except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
     except Exception:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
@@ -117,7 +117,11 @@ def status(siteId: str, jobId: str):
         result = current(c, siteId, jobId)
     if not result:
         raise HTTPException(404)
-    return {key: value for key, value in result.items() if key != "baseRelease"}
+    result.pop("baseRelease", None)
+    # A reloaded screen continues from the last published edit.
+    if published := result.pop("published", None):
+        result["spec"] = published
+    return result
 
 
 @router.get("/report", response_model=Report)

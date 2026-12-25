@@ -354,3 +354,26 @@ def test_edit_allows_deletion_but_preserves_block_identity(clients):
     body["spec"]["blocks"] = [b for b in blocks if b["id"] != "title"]
     assert control.post(path, headers=headers("edit"), json=body).status_code == 202
     assert public.get("/sites/founder-a").json()["spec"] == body["spec"]
+
+
+def test_published_draft_can_be_edited_and_published_again(clients):
+    control, public = clients
+    path = "/v1/sites/founder-a/releases"
+    body = draft(control, "first")
+    second_tab = json.loads(json.dumps(body))
+    other = draft(control, "other tab")
+    for key in ("first", "second", "third"):
+        body["spec"]["blocks"][0]["text"] = key
+        assert control.post(path, headers=headers(key), json=body).status_code == 202
+        spec = public.get("/sites/founder-a").json()["spec"]
+        assert spec["blocks"][0]["text"] == key
+        job = "/v1/sites/founder-a/generations/" + body["jobId"]
+        reloaded = control.get(job, headers=headers("read")).json()
+        assert reloaded.pop("status") == "succeeded"
+        body["revision"] += 1
+        assert reloaded == body
+    for stale in (second_tab, other):
+        assert (
+            control.post(path, headers=headers("stale"), json=stale).status_code == 409
+        )
+    assert public.get("/sites/founder-a").json()["spec"] == spec

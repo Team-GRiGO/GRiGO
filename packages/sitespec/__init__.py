@@ -9,6 +9,10 @@ A, B = DEMO["a"], DEMO["b"]
 ID = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")]
 
 
+class InvalidOutput(RuntimeError):
+    """The model answered, but no answer matched Landing."""
+
+
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 

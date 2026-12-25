@@ -6,6 +6,7 @@ from jobs import finish
 from main import app
 from runtime import app as runtime
 from packages.local import db, put
+from workers.ai.provider import SETTINGS
 from packages.sitespec import A, B, Landing
 from workers.ai.provider import generate
 
@@ -67,6 +68,18 @@ def test_error_codes(monkeypatch):
     assert generation("model", "mock:fail")["errorCode"] == "GENERATION_FAILED"
     monkeypatch.setattr("workers.ai.provider.generate", lambda prompt: {"blocks": []})
     assert generation("output")["errorCode"] == "INVALID_OUTPUT"
+
+
+def test_rejected_model_output_is_invalid_output(monkeypatch):
+    monkeypatch.setenv("GRIGO_AI_MODE", "real")
+    for name in SETTINGS:
+        monkeypatch.setenv(name, "test")
+    calls = []
+    monkeypatch.setattr(
+        "workers.ai.provider.send", lambda *args: calls.append(args) or b"{}"
+    )
+    assert generation("rejected")["errorCode"] == "INVALID_OUTPUT"
+    assert len(calls) == 2
 
 
 def test_interrupted_job_times_out():

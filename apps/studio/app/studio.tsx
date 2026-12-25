@@ -132,7 +132,7 @@ export function StudioNav({
             "g-btn g-publish " + (live ? "g-btn--live" : "g-btn--primary")
           }
           type="button"
-          disabled={!canPublish}
+          disabled={!canPublish || live}
           onClick={onPublish}
         >
           {live ? "공개 완료" : "공개하기"}
