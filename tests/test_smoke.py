@@ -1,4 +1,5 @@
 import time
+from urllib.error import HTTPError
 
 import pytest
 from fastapi.testclient import TestClient
@@ -80,6 +81,24 @@ def test_rejected_model_output_is_invalid_output(monkeypatch):
     )
     assert generation("rejected")["errorCode"] == "INVALID_OUTPUT"
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "status,code", [(408, "GENERATION_TIMEOUT"), (503, "GENERATION_FAILED")]
+)
+def test_model_timeout_is_generation_timeout(monkeypatch, status, code):
+    monkeypatch.setenv("GRIGO_AI_MODE", "real")
+    for name in SETTINGS:
+        monkeypatch.setenv(name, "test")
+    calls = []
+
+    def fail(request, *, timeout):
+        calls.append(request)
+        raise HTTPError("https://test.invalid", status, "", {}, None)
+
+    monkeypatch.setattr("workers.ai.provider.urlopen", fail)
+    assert generation("model")["errorCode"] == code
+    assert len(calls) == 1
 
 
 def test_interrupted_job_times_out():

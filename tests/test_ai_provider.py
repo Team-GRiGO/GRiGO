@@ -13,7 +13,7 @@ from urllib.request import Request
 
 import pytest
 
-from packages.sitespec import A, Landing
+from packages.sitespec import A, Landing, ProviderTimeout
 from workers.ai import provider
 
 KEY = "test-key"
@@ -81,6 +81,7 @@ def real(monkeypatch, network):
 def check_error(prefix, prompt=PROMPT):
     with pytest.raises(RuntimeError, match="^" + prefix) as error:
         provider.generate(prompt)
+    assert (error.type is ProviderTimeout) == (prefix == "provider timeout")
     assert KEY not in str(error.value)
     assert PROMPT not in str(error.value)
     assert prompt not in str(error.value)

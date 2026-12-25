@@ -13,6 +13,10 @@ class InvalidOutput(RuntimeError):
     """The model answered, but no answer matched Landing."""
 
 
+class ProviderTimeout(RuntimeError):
+    """The model did not answer within the provider limit."""
+
+
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 

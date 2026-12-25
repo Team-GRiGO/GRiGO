@@ -12,7 +12,7 @@ from unicodedata import normalize
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
-from packages.sitespec import A, InvalidOutput, Landing
+from packages.sitespec import A, InvalidOutput, Landing, ProviderTimeout
 
 log = logging.getLogger(__name__)
 TIMEOUT = 120  # seconds for one generate() call, repair included
@@ -93,7 +93,7 @@ def generate_real(prompt: str) -> dict:
 def send(request: Request, seconds: float) -> bytes:
     """urlopen limits each socket step, so a thread enforces the total time."""
     if seconds <= 0:
-        raise RuntimeError("provider timeout")
+        raise ProviderTimeout("provider timeout")
     future = Future()
 
     def run():
@@ -109,11 +109,11 @@ def send(request: Request, seconds: float) -> bytes:
         return future.result(seconds)
     except HTTPError as error:
         if error.code == 408:  # Bedrock ModelTimeoutException
-            raise RuntimeError("provider timeout") from None
+            raise ProviderTimeout("provider timeout") from None
         raise RuntimeError(f"provider call failed: HTTP {error.code}") from None
     except Exception as error:
         if isinstance(getattr(error, "reason", error), TimeoutError):
-            raise RuntimeError("provider timeout") from None
+            raise ProviderTimeout("provider timeout") from None
         raise RuntimeError(f"provider call failed: {type(error).__name__}") from None
 
 
