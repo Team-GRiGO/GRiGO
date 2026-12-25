@@ -333,3 +333,24 @@ def test_invalid_origin_rejects_publish(clients, monkeypatch, origin):
     )
     assert response.status_code == 503
     assert public.get("/sites/founder-b").json()["releaseId"] == "v1"
+
+
+def test_edit_allows_deletion_but_preserves_block_identity(clients):
+    control, public = clients
+    path = "/v1/sites/founder-a/releases"
+    body = draft(control, "delete")
+    blocks = body["spec"]["blocks"]
+    for invalid in [
+        [],
+        [*blocks, {"id": "extra", "type": "text", "text": "extra"}],
+        [{**blocks[0], "type": "text"}, *blocks[1:]],
+        [b for b in blocks if b["id"] != "course"],
+        [{**b, "targetId": "title"} if b["type"] == "button" else b for b in blocks],
+    ]:
+        payload = {**body, "spec": {**body["spec"], "blocks": invalid}}
+        assert (
+            control.post(path, headers=headers("edit"), json=payload).status_code == 422
+        )
+    body["spec"]["blocks"] = [b for b in blocks if b["id"] != "title"]
+    assert control.post(path, headers=headers("edit"), json=body).status_code == 202
+    assert public.get("/sites/founder-a").json()["spec"] == body["spec"]

@@ -270,10 +270,14 @@ def publish(
             ):
                 raise HTTPException(409, "invalid job or revision")
             spec = body.spec.model_dump(exclude_none=True)
-            shape = lambda s: sorted(
-                (b["id"], b["type"], b.get("targetId")) for b in s["blocks"]
-            )
-            if shape(spec) != shape(job["spec"]):
+            original = {
+                block["id"]: (block["type"], block.get("targetId"))
+                for block in job["spec"]["blocks"]
+            }
+            if any(
+                original.get(block["id"]) != (block["type"], block.get("targetId"))
+                for block in spec["blocks"]
+            ):
                 raise HTTPException(422, "unexpected edit")
             version = "a-" + request_id
         else:
