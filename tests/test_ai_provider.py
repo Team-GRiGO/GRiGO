@@ -2,6 +2,7 @@ import json
 import logging
 import multiprocessing
 import re
+import socket
 import traceback
 from http.client import IncompleteRead
 from io import BytesIO
@@ -483,6 +484,89 @@ def test_usage_log(real, caplog):
         and re.search(r"\b[12]\b", message)
         for name, level, message in caplog.record_tuples
     )
+
+
+def check_warning(caplog, expected):
+    warnings = [row for row in caplog.record_tuples if row[1] >= logging.WARNING]
+    assert warnings == [("workers.ai.provider", logging.WARNING, expected)]
+    for secret in (KEY, PROMPT, "private body", "private message", "forged line"):
+        assert secret not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "status,headers,kind",
+    [
+        (
+            403,
+            {"x-amzn-ErrorType": "AccessDeniedException:" + LEAK},
+            "AccessDeniedException",
+        ),
+        (400, {"x-amzn-ErrorType": "Bad\r\nforged line"}, "Bad"),
+        (408, {"x-amzn-ErrorType": "ModelTimeoutException"}, "ModelTimeoutException"),
+        (400, {"x-amzn-ErrorType": "A_2éforged line"}, "A_2"),
+        (400, {"x-amzn-ErrorType": "-Bad"}, "unknown"),
+        (400, {"x-amzn-ErrorType": ""}, "unknown"),
+        (403, {}, "unknown"),
+        (403, None, "unknown"),
+    ],
+)
+def test_http_warning(real, caplog, status, headers, kind):
+    real[1].append(
+        HTTPError(
+            "https://test.invalid",
+            status,
+            "private message",
+            headers,
+            BytesIO(b"private body"),
+        )
+    )
+    message = f"provider call failed: HTTP {status}"
+    if status == 408:
+        with pytest.raises(provider.GenerationTimeout, match="^provider timeout$"):
+            provider.generate(PROMPT)
+    else:
+        check_error(message + "$")
+    assert len(real[0]) == 1
+    check_warning(caplog, f"{message} {kind}")
+
+
+@pytest.mark.parametrize(
+    "failure,kind",
+    [
+        (URLError(socket.gaierror(LEAK)), "gaierror"),
+        (ConnectionResetError("private message"), "ConnectionResetError"),
+    ],
+)
+def test_call_warning(real, caplog, failure, kind):
+    real[1].append(failure)
+    check_error(f"provider call failed: {type(failure).__name__}$")
+    assert len(real[0]) == 1
+    check_warning(caplog, f"provider call failed: {kind}")
+
+
+def test_edit_warning(real, caplog, draft):
+    real[1].append(ConnectionResetError(LEAK))
+    message = "provider call failed: ConnectionResetError"
+    with pytest.raises(RuntimeError, match=f"^{message}$"):
+        editing.edit(draft, PROMPT)
+    assert len(real[0]) == 1
+    check_warning(caplog, message)
+
+
+@pytest.mark.parametrize("missing", [("GRIGO_AI_MODEL",), tuple(SETTINGS)])
+def test_missing_warning(monkeypatch, real, caplog, missing):
+    for name in missing:
+        monkeypatch.delenv(name)
+    message = "provider not configured: " + ", ".join(missing)
+    check_error(message + "$")
+    assert not real[0]
+    check_warning(caplog, message)
+
+
+def test_success_no_warning(real, caplog):
+    real[1].append(VALID)
+    assert provider.generate(PROMPT) == PAGE
+    assert not any(record.levelno >= logging.WARNING for record in caplog.records)
 
 
 def test_connect_timeout(real):

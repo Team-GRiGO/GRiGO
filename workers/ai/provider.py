@@ -64,7 +64,9 @@ def ask(rules: str, message: str, check: Callable[[bytes], dict]) -> dict:
     settings = [os.getenv(name, "").strip() for name in SETTINGS]
     missing = [name for name, value in zip(SETTINGS, settings) if not value]
     if missing:
-        raise RuntimeError("provider not configured: " + ", ".join(missing))
+        names = ", ".join(missing)
+        log.warning("provider not configured: %s", names)
+        raise RuntimeError(f"provider not configured: {names}")
     model, region, key = settings
     url = (
         f"https://bedrock-runtime.{region}.amazonaws.com"
@@ -114,12 +116,23 @@ def send(request: Request, seconds: float) -> bytes:
     try:
         return future.result(seconds)
     except HTTPError as error:
+        # Log only the leading name: the rest of the header is not ours to trust.
+        header = (error.headers or {}).get("x-amzn-ErrorType") or ""
+        kind = re.match(r"\w+", header, re.ASCII)
+        log.warning(
+            "provider call failed: HTTP %s %s",
+            error.code,
+            kind[0] if kind else "unknown",
+        )
         if error.code == 408:  # Bedrock ModelTimeoutException
             raise GenerationTimeout("provider timeout") from None
         raise RuntimeError(f"provider call failed: HTTP {error.code}") from None
     except Exception as error:
-        if isinstance(getattr(error, "reason", error), TimeoutError):
+        cause = getattr(error, "reason", error)
+        if isinstance(cause, TimeoutError):
             raise GenerationTimeout("provider timeout") from None
+        cause = cause if isinstance(cause, Exception) else error  # reason can be text
+        log.warning("provider call failed: %s", type(cause).__name__)
         raise RuntimeError(f"provider call failed: {type(error).__name__}") from None
 
 
