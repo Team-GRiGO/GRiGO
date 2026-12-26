@@ -70,12 +70,25 @@ def founder_session(request: Request):
     if not row:
         return None
     profile = Founder.model_validate_json(row[0])
-    owners = {
-        "founder-a": getenv("GRIGO_FOUNDER_A_USER_ID") if real else "mock-google",
-        "founder-b": getenv("GRIGO_FOUNDER_B_USER_ID") if real else "mock-kakao",
-    }
+    if real:
+        owners = {
+            "founder-a": getenv("GRIGO_FOUNDER_A_USER_ID", ""),
+            "founder-b": getenv("GRIGO_FOUNDER_B_USER_ID", ""),
+        }
+    else:
+        target = getenv("GRIGO_MOCK_FOUNDER_SITE", "").strip()
+        owners = {
+            "founder-a": "mock-google",
+            "founder-b": "mock-kakao",
+        }
+        if target:
+            owners = {target: "mock-google,mock-kakao"} if target in owners else {}
     # Resolve on every request so revocation also applies to existing sessions.
-    matches = [site for site, user in owners.items() if user == profile.userId]
+    matches = [
+        site
+        for site, users in owners.items()
+        if profile.userId in {user.strip() for user in users.split(",") if user.strip()}
+    ]
     profile.siteId = matches[0] if len(matches) == 1 else None
     return profile
 
