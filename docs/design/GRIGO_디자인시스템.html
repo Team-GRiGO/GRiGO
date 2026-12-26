@@ -301,6 +301,10 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .g-empty h2{font-size:var(--g-title);font-weight:700;line-height:1.35;letter-spacing:-.035em;max-width:24em}
 .g-empty p{margin-top:8px;font-size:13px;color:var(--g-mute)}
 .g-empty .g-btn{margin-top:20px}
+/* @wait */
+/* 화면을 열기 전 확인하는 중. 금방 끝나면 번쩍이지 않게 0.5초 뒤에 보인다. 도는 원은 대화의 진행 단계와 같다. */
+.g-empty .g-wait{display:flex;align-items:center;gap:9px;margin:0;font-size:15px;color:var(--g-text-sub);animation:g-enter .2s .5s both}
+.g-wait::before{content:"";flex:none;width:16px;height:16px;border:1.5px solid var(--g-progress);border-top-color:transparent;border-radius:50%;animation:g-turn .8s linear infinite}
 /* @draw */
 .g-frame{position:absolute;left:0;top:0;width:100%;height:100%;border:1.5px solid var(--g-draw);border-radius:8px;pointer-events:none;transition:width .34s var(--g-ease),height .34s var(--g-ease),opacity .25s}
 .g-frame b{position:absolute;left:-1.5px;top:-1.5px;padding:1px 7px;border-radius:7px 0 7px 0;background:var(--g-draw);color:#fff;font-size:11px;font-weight:600;white-space:nowrap}
@@ -831,7 +835,19 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
     <button class="g-btn g-btn--primary g-btn--lg" type="button">공개하기</button>
   </div>
 </div>
-</div><ul class="d-ul"><li>제목 한 줄, 설명 한 줄, 버튼 하나로 만듭니다. 그림은 넣지 않습니다.</li><li>제목은 ‘데이터가 없습니다’ 대신 무엇을 볼 수 있는지로 씁니다.</li></ul></section>
+</div><ul class="d-ul"><li>제목 한 줄, 설명 한 줄, 버튼 하나로 만듭니다. 그림은 넣지 않습니다.</li><li>제목은 ‘데이터가 없습니다’ 대신 무엇을 볼 수 있는지로 씁니다.</li></ul><h3 class="d-h3">로그인 상태를 확인하지 못했을 때</h3><p class="d-p">제작 화면을 열거나 새로고침할 때 로그인 확인에 실패하면, 상단 바 아래 가운데에 같은 모양으로 보여줍니다. <b class="tag m">수정</b></p><div class="demo w" data-code="empty">
+<div class="g-empty">
+  <div role="alert">
+    <h2>로그인 상태를 확인하지 못했어요</h2>
+    <p>잠시 후 다시 시도해 주세요.</p>
+    <button class="g-btn g-btn--primary g-btn--lg" type="button">다시 시도</button>
+  </div>
+</div>
+</div><h3 class="d-h3">로그인 상태를 확인하는 중</h3><p class="d-p">0.5초 안에 끝나면 상단 바만 보이고, 더 걸릴 때만 문구가 나옵니다. <b class="tag m">수정</b></p><div class="demo w" data-code="wait">
+<div class="g-empty">
+  <p class="g-wait" role="status">로그인 상태를 확인하고 있어요</p>
+</div>
+</div><ul class="d-ul"><li>‘다시 시도’를 누르면 버튼을 비활성으로 바꾸고 ‘확인하는 중…’으로 씁니다.</li><li>확인에 실패해도 만들던 작업 정보는 지우지 않습니다. 로그인하지 않은 것이 확인되면 로그인 화면으로 보냅니다.</li></ul></section>
 <section id="draw"><h2 class="d-h">그리기 표시</h2><p class="d-p">GRIGO가 사이트를 만드는 과정을 커서와 틀로 보여줍니다.</p><div class="demo w" data-code="draw">
 <div style="position:relative;height:150px;margin:6px 80px 34px 6px;border-radius:10px;background:#f3f4f7">
   <div class="g-frame"><b>메인 배너</b></div>
