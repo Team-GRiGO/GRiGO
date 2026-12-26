@@ -67,8 +67,13 @@ npm.cmd run dev:be2 실행 후 같은 브라우저에서 http://127.0.0.1:8000/v
 실제 연동 시험에는 관리 API에서 GRIGO_FOUNDER_AUTH_MODE=oauth, GRIGO_CONTROL_ORIGIN, GRIGO_STUDIO_ORIGIN과 제공자별 CLIENT_ID 및 CLIENT_SECRET을 설정한다. 콜백은 관리 API 원점의 /v1/auth/{provider}/callback이다. Studio 빌드에는 NEXT_PUBLIC_CONTROL_API와 NEXT_PUBLIC_FOUNDER_AUTH_MODE=oauth를 설정한다.
 
 1. 각 시연자가 별도 브라우저 프로필에서 인증한 뒤 GET /v1/auth/me의 내부 userId를 확인한다. 제공자와 제공자 회원 ID로 사용자를 구분한다.
-2. 서버 관리자가 두 계정을 확인하고 비공개 환경변수 GRIGO_FOUNDER_A_USER_ID와 GRIGO_FOUNDER_B_USER_ID에 각각 다른 내부 userId를 지정한 뒤 관리 API를 재시작한다. 계정 매핑이 저장된 DB를 계속 사용한다.
-3. GET /v1/auth/me의 siteId가 founder-a 또는 founder-b인지 확인한다. 미등록 또는 중복 지정은 null이다. 관리 API는 세션 누락 시 401, 소유권 불일치 시 403을 반환한다. 모의 모드에서는 Google을 A, 카카오를 B로 연결하고 기존 dev-a/dev-b 호출도 지원한다.
+2. 서버 관리자는 사이트별로 확인한 내부 userId를 비공개 환경변수에 지정한다. 단일 값 또는 쉼표로 구분한 여러 값을 허용한다. 예를 들어 A의 구글·카카오 계정은 `GRIGO_FOUNDER_A_USER_ID=googleAId,kakaoAId`, B는 `GRIGO_FOUNDER_B_USER_ID=googleBId,kakaoBId`로 설정한다. 실제 /me 값으로 바꾼 뒤 기존 계정 DB를 유지하고 관리 API를 재시작한다.
+3. GET /v1/auth/me의 siteId가 founder-a 또는 founder-b인지 확인한다. 미등록 또는 양쪽에 등록된 ID는 null이다. 관리 API는 세션 누락 시 401, 소유권 불일치 시 403을 반환한다.
+
+Mock 시연에서는 기본적으로 Google은 A, 카카오는 B로 로그인한다. 두 창업자를 동시에 시연할 때는 쿠키가 분리된 브라우저 프로필 두 개(또는 일반 창과 시크릿 창)를 쓴다. 같은 프로필의 새 창은 마지막 로그인 세션을 공유한다.
+
+- 다른 조합은 로그인 시작 주소에서 한 번씩 지정한다. 카카오 A는 `/v1/auth/kakao/start?mock_site=founder-a`, Google B는 `/v1/auth/google/start?mock_site=founder-b`를 사용한다. 실제 OAuth에서는 이 옵션을 거절한다.
+- 기존 시험용 GRIGO_MOCK_FOUNDER_SITE는 무시한다. 세션 시험 시 dev-a/dev-b 헤더를 생략하고 쿠키를 포함한다. 모의 개발 토큰은 별도 API 시험용이다.
 
 FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 기본 이미지를 표시한다. 로그아웃 POST 성공 후 로그인 화면으로 이동한다. 쿠키 기반 관리 API 요청에는 credentials: include를 사용한다.
 

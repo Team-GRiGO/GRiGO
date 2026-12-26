@@ -832,6 +832,28 @@
               "title": "Deny",
               "type": "boolean"
             }
+          },
+          {
+            "description": "Founder mock login only",
+            "in": "query",
+            "name": "mock_site",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "founder-a",
+                    "founder-b"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Founder mock login only",
+              "title": "Mock Site"
+            }
           }
         ],
         "responses": {

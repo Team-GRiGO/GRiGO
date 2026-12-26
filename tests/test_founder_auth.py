@@ -43,6 +43,10 @@ def test_founder_profile_and_logout(tmp_path, monkeypatch, provider):
             "Client",
             lambda **kw: client(transport=httpx.MockTransport(respond), **kw),
         )
+        assert (
+            browser.get(f"/v1/auth/{provider}/start?mock_site=founder-a").status_code
+            == 400
+        )
         start = browser.get(f"/v1/auth/{provider}/start")
         query = parse_qs(urlsplit(start.headers["location"]).query)
         if provider == "google":
@@ -145,19 +149,37 @@ def test_two_oauth_accounts_share_one_site(tmp_path, monkeypatch):
 @pytest.mark.parametrize("provider", ["google", "kakao"])
 def test_founder_mock_site_selection(tmp_path, monkeypatch, provider):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
-    monkeypatch.delenv("GRIGO_MOCK_FOUNDER_SITE", raising=False)
     with TestClient(app, follow_redirects=False) as browser:
-        start = browser.get(f"/v1/auth/{provider}/start")
-        assert browser.get(start.headers["location"]).status_code == 307
-        default = "founder-a" if provider == "google" else "founder-b"
-        assert browser.get("/v1/auth/me").json()["siteId"] == default
         for site, other in (("founder-a", "founder-b"), ("founder-b", "founder-a")):
-            monkeypatch.setenv("GRIGO_MOCK_FOUNDER_SITE", site)
+            start = browser.get(f"/v1/auth/{provider}/start?mock_site={site}")
+            callback = start.headers["location"]
+            assert browser.get(callback.replace(site, other)).status_code == 400
+            assert browser.get(callback).status_code == 307
             assert browser.get("/v1/auth/me").json()["siteId"] == site
             assert browser.get(f"/v1/sites/{site}/releases").status_code == 200
             assert browser.get(f"/v1/sites/{other}/releases").status_code == 403
-        monkeypatch.setenv("GRIGO_MOCK_FOUNDER_SITE", "unknown")
-        assert browser.get("/v1/auth/me").json()["siteId"] is None
+        assert (
+            browser.get(f"/v1/auth/{provider}/start?mock_site=unknown").status_code
+            == 422
+        )
+
+
+def test_founder_mock_independent_browsers(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.setenv("GRIGO_MOCK_FOUNDER_SITE", "founder-a")
+    with (
+        TestClient(app, follow_redirects=False) as a,
+        TestClient(app, follow_redirects=False) as b,
+    ):
+        for client, provider in ((a, "google"), (b, "kakao")):
+            start = client.get(f"/v1/auth/{provider}/start")
+            assert client.get(start.headers["location"]).status_code == 307
+        assert a.get("/v1/auth/me").json()["siteId"] == "founder-a"
+        assert b.get("/v1/auth/me").json()["siteId"] == "founder-b"
+        assert a.get("/v1/sites/founder-a/releases").status_code == 200
+        assert b.get("/v1/sites/founder-b/report").status_code == 200
+        assert a.get("/v1/sites/founder-b/report").status_code == 403
+        assert b.get("/v1/sites/founder-a/releases").status_code == 403
 
 
 def test_founder_mock_isolated_from_student(tmp_path, monkeypatch):
