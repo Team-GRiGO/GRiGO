@@ -10,6 +10,7 @@ import {
   me,
   login,
   logout,
+  statusOf,
   Founder,
   Report,
   Proposal,
@@ -29,6 +30,9 @@ import {
   ViewBar,
 } from "./studio";
 
+// 진행 상황을 확인하지 못하면 이 간격으로 다시 확인하고, 이 시간을 넘으면 멈추고 알린다.
+const RETRY_MS = 2000,
+  GIVE_UP_MS = 30_000;
 const opening = (text: string): Message[] => [
   ...(text ? [{ who: "me" as const, text }] : []),
   { who: "ai", text: "좋아요, 사이트를 그려볼게요.", steps: true },
@@ -72,6 +76,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     [published, setPublished] = useState<Spec>();
   // 좁은 화면은 채팅(#make)과 화면(#view)을 따로 보여준다. 넓은 화면은 둘 다 나란히 보인다.
   const [narrow, setNarrow] = useState(false);
+  // 만드는 중에 진행 상황을 확인하지 못한 상태. lost는 멈추고 다시 시도를 기다리는 것, checking은 다시 확인하는 것이다.
+  const [signal, setSignal] = useState<"" | "lost" | "checking">("");
+  const lost = signal === "lost";
+  // 마지막으로 보낸 요청 문장과 그 순번. 멈춘 요청의 늦은 응답은 순번이 달라 버려진다.
+  const asked = useRef(""),
+    run = useRef(0);
   const opened = useRef(false),
     focusChat = useRef(false);
   const making = screen === "#make" || screen === "#view";
@@ -122,14 +132,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   function add(...next: Message[]) {
     setMessages((now) => [...now, ...next]);
   }
-  function failed(text: string) {
+  function failed(
+    text: string,
+    reason = "사이트를 만들지 못했어요. 내용을 확인하고 다시 보내주세요.",
+  ) {
     setPhase("failed");
     // 다시 보낼 수 있게 요청 문장을 입력창에 돌려놓는다.
     setDraft((now) => now || text);
-    add({
-      who: "ai",
-      text: "사이트를 만들지 못했어요. 내용을 확인하고 다시 보내주세요.",
-    });
+    add({ who: "ai", text: reason });
   }
   useEffect(() => {
     const query = matchMedia("(max-width:860px)");
@@ -182,7 +192,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       setId(last);
       wait(true);
       setPhase("making");
-      setMessages(opening(sessionStorage.getItem("grigo-prompt") || ""));
+      asked.current = sessionStorage.getItem("grigo-prompt") || "";
+      setMessages(opening(asked.current));
     }
   }
   // 서버에서 로그아웃이 끝난 뒤에만 화면을 비우고 첫 화면(메인 홈)으로 보낸다. 실패하면 로그인 상태를 유지한다.
@@ -198,13 +209,20 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       sessionStorage.removeItem(key);
   }
   useEffect(() => {
-    if (!id || !waiting) return;
+    if (!id || !waiting || lost) return;
+    // 사용자가 다시 시도한 첫 확인은 실패하면 기다리지 않고 바로 알린다.
+    const manual = signal === "checking";
     let stopped = false,
-      timer: ReturnType<typeof setTimeout>;
+      timer: ReturnType<typeof setTimeout>,
+      // 확인에 실패하기 시작한 시각. 성공하면 비운다.
+      since: number | undefined = manual ? -Infinity : undefined;
     async function refresh() {
+      const now = Date.now();
       try {
         const j = await poll(site, id);
         if (stopped) return;
+        since = undefined;
+        setSignal("");
         if (j.status === "succeeded") {
           edit(j.spec);
           setDraftId(id);
@@ -217,22 +235,38 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             card: true,
             text: "첫 화면이 완성됐어요. 바꾸고 싶은 점이 있으면 편하게 말해주세요.",
           });
-        } else if (j.status === "failed") throw Error("생성 실패");
+        } else if (j.status === "failed") giveUp();
         else timer = setTimeout(refresh, 500);
-      } catch {
-        if (!stopped) {
-          wait(false);
-          sessionStorage.removeItem("grigo-job");
-          failed(sessionStorage.getItem("grigo-prompt") || "");
+      } catch (e) {
+        if (stopped) return;
+        const status = statusOf(e);
+        // 로그인이 풀렸으면 로그인 화면으로, 볼 수 없는 작업이면 실패로 끝낸다.
+        if (status === 401) {
+          forget();
+          onSignedOut();
+        } else if (status && status < 500) giveUp();
+        else {
+          // 연결이 끊겼거나 서버가 잠깐 답하지 못한 것은 생성 실패가 아니다. 작업을 남기고 다시 확인한다.
+          since ??= now;
+          if (Date.now() - since >= GIVE_UP_MS) setSignal("lost");
+          else timer = setTimeout(refresh, RETRY_MS);
         }
       }
     }
-    refresh();
+    function giveUp() {
+      wait(false);
+      setSignal("");
+      sessionStorage.removeItem("grigo-job");
+      failed(asked.current);
+    }
+    // 바로 실패해도 다시 확인한 것이 보이도록 잠깐 둔다.
+    if (manual) timer = setTimeout(refresh, 600);
+    else refresh();
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [id, waiting, site]);
+  }, [id, waiting, site, lost]);
   // 모의 화면에서만 단계를 시간에 맞춰 넘긴다. 실제 API에는 아직 단계 정보가 없어 첫 단계에 머문다.
   useEffect(() => {
     if (!offline || !waiting) return;
@@ -243,8 +277,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     return () => clearInterval(timer);
   }, [id, waiting]);
   async function generate(text: string, fresh = false) {
+    const turn = ++run.current;
+    asked.current = text;
     lock(true);
     wait(false);
+    setSignal("");
     say("");
     link("");
     setPage(0);
@@ -255,15 +292,27 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     else add(...opening(text));
     try {
       const j = await start(site, text, crypto.randomUUID());
+      if (turn !== run.current) return;
       setId(j.jobId);
       wait(true);
       sessionStorage.setItem("grigo-job", j.jobId);
       sessionStorage.setItem("grigo-prompt", text);
     } catch {
-      failed(text);
+      if (turn === run.current) failed(text);
     } finally {
-      lock(false);
+      if (turn === run.current) lock(false);
     }
+  }
+  // 화면에서만 멈춘다. 관리 API에 취소가 없어 서버는 끝까지 만들고 결과는 보여주지 않는다.
+  function stop() {
+    run.current++;
+    // 아직 접수 응답을 기다리는 중이면 이 탭에 남은 작업은 이전 초안의 것이다.
+    if (waiting) sessionStorage.removeItem("grigo-job");
+    else lock(false);
+    wait(false);
+    setSignal("");
+    failed(asked.current, "만들기를 멈췄어요. 내용을 고쳐서 다시 보내주세요.");
+    chat.current?.focus();
   }
   function ask(text: string) {
     if (phase === "failed" || (view === "a" && !spec)) return generate(text);
@@ -374,7 +423,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         tab={tab}
         onTab={onTab}
         locked={busy}
-        state={phase === "making" ? STEPS[step][1] : ""}
+        state={phase === "making" && !signal ? STEPS[step][1] : ""}
         live={!!spec && published === spec}
         canPublish={!!spec && !busy && phase !== "making"}
         onPublish={() => {
@@ -387,10 +436,17 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         <Chat
           messages={messages}
           step={
-            phase === "making" ? step : phase === "done" ? STEPS.length : -1
+            phase === "making" && !signal
+              ? step
+              : phase === "done"
+                ? STEPS.length
+                : -1
           }
           suggest={phase === "done" && (view === "a" || view === "me")}
           busy={busy || phase === "making"}
+          onStop={phase === "making" ? stop : undefined}
+          signal={signal}
+          onRetry={() => setSignal("checking")}
           placeholder={
             view === "a" || view === "me"
               ? "바꾸고 싶은 점을 말해보세요"

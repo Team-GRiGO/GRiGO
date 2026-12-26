@@ -71,6 +71,7 @@
 .g-send{width:36px;height:36px;background:var(--g-lime);color:var(--g-ink);transition:.2s}
 .g-send:hover{transform:scale(1.08)}
 .g-send:disabled{background:var(--g-fill-disabled);color:var(--g-icon-disabled);cursor:default;transform:none}
+.g-send--stop{background:var(--g-ink);color:var(--g-bg)} /* 만드는 중에는 보내기 자리에서 멈추기가 된다 */
 .g-plus{width:32px;height:32px;background:var(--g-fill);color:var(--g-text-sub);transition:.15s}
 .g-plus:hover{background:var(--g-lime-tint);color:var(--g-ink)}
 .g-send:focus-visible,.g-plus:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
@@ -242,6 +243,19 @@
 .g-steps .run::before{border-color:var(--g-progress);border-top-color:transparent;animation:g-turn .8s linear infinite}
 .g-steps .ok{color:var(--g-ink)}
 .g-steps .ok::before{border-color:var(--g-lime);background:var(--g-lime) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23111216' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E") center/12px no-repeat}
+
+/* @retry */
+/* 다시 시도. 확인하는 중에는 돋보기가 살펴보듯 움직이고 점이 하나씩 늘어난다. */
+.g-retry{display:inline-flex;align-items:center;gap:6px}
+.g-ai .g-retry{display:flex;width:max-content;margin-top:12px}
+.g-retry:disabled svg{animation:g-look 1.4s ease-in-out infinite}
+.g-dots i{font-style:normal;animation:g-dot1 1.6s step-end infinite}
+.g-dots i:nth-child(2){animation-name:g-dot2}
+.g-dots i:nth-child(3){animation-name:g-dot3}
+@keyframes g-look{0%,100%{transform:translate(-1px,0)}25%{transform:translate(0,-1.5px)}50%{transform:translate(1.5px,0)}75%{transform:translate(0,1.5px)}}
+@keyframes g-dot1{0%{opacity:0}25%,100%{opacity:1}}
+@keyframes g-dot2{0%{opacity:0}50%,100%{opacity:1}}
+@keyframes g-dot3{0%{opacity:0}75%,100%{opacity:1}}
 
 /* @empty */
 .g-empty{display:grid;place-items:center;min-height:360px;text-align:center}
