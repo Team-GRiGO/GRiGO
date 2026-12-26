@@ -88,3 +88,88 @@
     animation: none !important;
   }
 }
+
+/* 첫 화면 상단의 계정 메뉴. 사진·이름은 제작 화면의 프로필 탭(.g-tab--me)과 같은 크기와 색이고,
+   목록은 페이지 바 목록(.g-pages-list)과 같은 모양이다. */
+.g-me {
+  position: relative;
+}
+.g-me-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 10px 0 4px;
+  border: 0;
+  border-radius: var(--g-r-full);
+  font-family: inherit;
+  font-size: 15px;
+  white-space: nowrap;
+  color: var(--g-mute);
+  background: none;
+  cursor: pointer;
+}
+.g-me-btn:hover,
+.g-me-btn[aria-expanded="true"] {
+  background: var(--g-fill);
+}
+.g-me-btn svg {
+  transition: transform 0.15s;
+}
+.g-me-btn[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.g-me-btn:focus-visible,
+.g-me-list button:focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+.g-me-list {
+  position: absolute;
+  top: 46px;
+  right: 0;
+  z-index: 20;
+  display: grid;
+  gap: 2px;
+  min-width: 180px;
+  margin: 0;
+  padding: 6px;
+  border-radius: var(--g-r-field);
+  list-style: none;
+  background: var(--g-bg);
+  box-shadow: var(--g-shadow-ask);
+}
+.g-me-list button {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--g-r-item);
+  font-family: inherit;
+  font-size: 14px;
+  text-align: left;
+  color: var(--g-text-sub);
+  background: none;
+  cursor: pointer;
+}
+.g-me-list button:hover {
+  color: var(--g-ink);
+  background: var(--g-lime-tint);
+}
+.g-me-list .g-me-go {
+  font-weight: 700;
+  color: var(--g-ink);
+}
+.g-me-line {
+  margin: 4px 6px;
+  border-top: 1px solid var(--g-line);
+}
+@media (max-width: 860px) {
+  .g-me-btn {
+    font-size: 14px;
+  }
+  .g-me-btn .g-avatar {
+    width: 26px;
+    height: 26px;
+  }
+}

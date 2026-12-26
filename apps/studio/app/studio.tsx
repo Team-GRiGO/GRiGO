@@ -250,14 +250,129 @@ function PagePicker({
   );
 }
 
-// 이름 탭의 페이지. 들어갈 내용이 정해지면 여기에 채운다.
-export function Account({ founder }: { founder: Founder | null }) {
+const PROVIDERS: Record<Founder["provider"], string> = {
+  google: "구글",
+  kakao: "카카오",
+  naver: "네이버",
+};
+// 관리 API에 회원탈퇴가 생기면 true로 바꾸고 탈퇴 요청을 연결한다. 그 전에는 탈퇴하기 버튼을 막아 둔다.
+const LEAVE_READY = false;
+
+// 프로필 탭의 계정 페이지. 로그인 정보와 로그아웃, 회원탈퇴를 둔다.
+export function Account({
+  founder,
+  onLogout,
+}: {
+  founder: Founder | null;
+  onLogout: () => Promise<void>;
+}) {
+  const [failed, fail] = useState(false),
+    [agreed, agree] = useState(false);
+  const pop = useRef<HTMLDialogElement>(null);
   if (!founder) return null;
+  const via = PROVIDERS[founder.provider];
+  // 사이트 ID(founder-a)를 화면 이름(창업자 A)으로 바꾼다. 등록되지 않은 계정은 null이다.
+  const site = founder.siteId
+    ? "창업자 " + founder.siteId.replace(/^founder-/, "").toUpperCase()
+    : "아직 없어요";
   return (
     <div className="g-account-page">
-      <Avatar founder={founder} />
-      <h1>{nameOf(founder)}</h1>
-      <p>계정 페이지를 준비하고 있어요.</p>
+      <h1>계정</h1>
+      <div className="g-account-card">
+        <Avatar founder={founder} />
+        <div>
+          <strong>{nameOf(founder)}</strong>
+          <small>{via}로 로그인했어요</small>
+        </div>
+        <button
+          type="button"
+          className="g-btn g-logout"
+          onClick={() => {
+            fail(false);
+            onLogout().catch(() => fail(true));
+          }}
+        >
+          로그아웃
+        </button>
+      </div>
+      {failed && (
+        <p className="g-account-error" role="alert">
+          로그아웃하지 못했어요. 잠시 후 다시 눌러 주세요.
+        </p>
+      )}
+      <h2>로그인 정보</h2>
+      <dl className="g-account-list">
+        <div>
+          <dt>로그인 방법</dt>
+          <dd>{via}</dd>
+        </div>
+        <div>
+          <dt>내 사이트</dt>
+          <dd>{site}</dd>
+        </div>
+      </dl>
+      {/* 회원탈퇴는 로그아웃과 떨어뜨려 잘못 누르지 않게 한다. */}
+      <div className="g-account-acts">
+        <button
+          type="button"
+          className="g-leave"
+          onClick={() => {
+            agree(false);
+            pop.current?.showModal();
+          }}
+        >
+          회원탈퇴
+        </button>
+      </div>
+      <dialog
+        ref={pop}
+        className="g-dialog"
+        role="alertdialog"
+        aria-labelledby="g-leave-title"
+      >
+        <h2 id="g-leave-title">정말 탈퇴할까요?</h2>
+        <p>
+          탈퇴하면 아래 내용이 함께 삭제돼요.
+          <br />
+          신중하게 결정해 주세요.
+        </p>
+        <ul>
+          <li>
+            지금까지 <b>만든 사이트와 편집 내용</b>이 모두 삭제돼요.
+          </li>
+          <li>
+            <b>공개된 페이지</b>도 내려가서 공개 주소로 들어와도 보이지 않아요.
+          </li>
+          <li>
+            탈퇴 신청 후 <b>14일이 지나면 계정이 완전히 삭제</b>되고 되돌릴 수
+            없어요.
+          </li>
+        </ul>
+        <label>
+          <input
+            type="checkbox"
+            checked={agreed}
+            onChange={(e) => agree(e.target.checked)}
+          />
+          위 내용을 모두 확인했어요
+        </label>
+        <div className="g-dialog-btns">
+          <button
+            type="button"
+            className="g-dialog-cancel"
+            onClick={() => pop.current?.close()}
+          >
+            취소
+          </button>
+          <button
+            type="button"
+            className="g-dialog-danger"
+            disabled={!LEAVE_READY || !agreed}
+          >
+            탈퇴하기
+          </button>
+        </div>
+      </dialog>
     </div>
   );
 }

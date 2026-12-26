@@ -35,7 +35,9 @@ const opening = (text: string): Message[] => [
 
 export default function Studio() {
   const [screen, show] = useState(""),
-    [founder, sign] = useState<Founder | null>(null);
+    [founder, sign] = useState<Founder | null>(null),
+    // 관리 API에서 로그인 상태를 한 번이라도 확인했는지. 확인 전의 null은 비로그인이 아니다.
+    [checked, check] = useState(false);
   // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
   const site = founder?.siteId?.replace(/^founder-/, "") || "";
   const [view, setView] = useState("a"),
@@ -132,6 +134,10 @@ export default function Studio() {
     if (screen === "#make" && focusChat.current) chat.current?.focus();
     focusChat.current = false;
   }, [screen]);
+  // 로그인하지 않은 채 계정 페이지에 있으면 로그인 화면으로 보낸다.
+  useEffect(() => {
+    if (checked && !founder && view === "me") location.hash = "login";
+  }, [checked, founder, view]);
   // 주소의 #login, #make, #view로 첫 화면과 로그인, 제작 화면을 나눠 브라우저 뒤로 가기가 동작하게 한다.
   useEffect(() => {
     const route = () => show(location.hash);
@@ -149,6 +155,7 @@ export default function Studio() {
       .catch(() => null)
       .then((who) => {
         sign(who);
+        check(true);
         // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었거나 로그인하지 않았으면 버린다.
         if (!who || sessionStorage.getItem("grigo-user") !== who.userId)
           forget();
@@ -162,6 +169,15 @@ export default function Studio() {
         }
       });
   }, []);
+  // 서버에서 로그아웃이 끝난 뒤에만 첫 화면(메인 홈)으로 보낸다. 실패하면 로그인 상태를 유지한다.
+  function signOut() {
+    return logout().then(() => {
+      sign(null);
+      forget();
+      setView("a");
+      location.hash = "";
+    });
+  }
   function forget() {
     for (const key of ["grigo-user", "grigo-job", "grigo-prompt"])
       sessionStorage.removeItem(key);
@@ -298,16 +314,17 @@ export default function Studio() {
         onLogin={() => {
           location.hash = "login";
         }}
-        onLogout={() =>
-          // 서버에서 로그아웃이 끝난 뒤에만 로그인 화면으로 보낸다. 실패하면 로그인 상태를 유지한다.
-          logout()
-            .then(() => {
-              sign(null);
-              forget();
-              location.hash = "login";
-            })
-            .catch(() => {})
-        }
+        onLogout={() => signOut().catch(() => {})}
+        hasDraft={!!spec || phase === "making"}
+        onMySite={() => {
+          go("a");
+          location.hash = "make";
+        }}
+        onAccount={() => {
+          go("me");
+          // 좁은 화면에서는 계정 페이지가 화면 쪽에 열린다.
+          location.hash = narrow ? "view" : "make";
+        }}
         onStart={(text) => {
           setView("a");
           setDraft("");
@@ -424,7 +441,7 @@ export default function Studio() {
                 )}
               </div>
             ) : view === "me" ? (
-              <Account founder={founder} />
+              <Account founder={founder} onLogout={signOut} />
             ) : view === "b" ? (
               r && (
                 <>

@@ -38,7 +38,6 @@
   opacity: 1;
   cursor: default;
 }
-.g-account-page,
 .g-page-empty {
   display: grid;
   justify-items: center;
@@ -48,25 +47,118 @@
   font-family: var(--g-font);
   color: var(--g-ink);
 }
-.g-account-page .g-avatar {
-  width: 72px;
-  height: 72px;
-}
-.g-account-page h1,
-.g-account-page p,
 .g-page-empty h1,
 .g-page-empty p {
   margin: 0;
 }
-.g-account-page h1,
 .g-page-empty h1 {
   font-size: var(--g-title);
   letter-spacing: normal;
 }
-.g-account-page p,
 .g-page-empty p {
   font-size: 15px;
   color: var(--g-mute);
+}
+/* 계정 페이지. 이메일은 받지 않으므로 보여주지 않는다(contracts.md 창업자 인증). */
+.g-account-page {
+  max-width: 460px;
+  margin: 0 auto;
+  padding: 56px 0;
+  font-family: var(--g-font);
+  color: var(--g-ink);
+}
+.g-account-page h1 {
+  margin: 0 0 20px;
+  font-size: var(--g-title);
+  letter-spacing: normal;
+}
+.g-account-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px;
+  border-radius: var(--g-r-panel);
+  box-shadow: 0 0 0 1px var(--g-line);
+}
+/* 첫 화면의 로그아웃(.g-btn)과 같은 모양. 기본 버튼 테두리와 굵기를 지운다. */
+.g-account-card .g-logout {
+  margin-left: auto;
+  border: 0;
+  font-family: inherit;
+  font-weight: 400;
+  cursor: pointer;
+}
+.g-account-card .g-avatar {
+  width: 52px;
+  height: 52px;
+}
+.g-account-card strong {
+  display: block;
+  font-size: 17px;
+}
+.g-account-card small {
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: normal;
+  color: var(--g-weak);
+}
+.g-account-page > h2 {
+  margin: 26px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--g-mute);
+}
+.g-account-list {
+  margin: 0;
+  border-radius: var(--g-r-panel);
+  box-shadow: 0 0 0 1px var(--g-line);
+}
+.g-account-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  font-size: 14px;
+}
+.g-account-list > div + div {
+  border-top: 1px solid var(--g-line);
+}
+.g-account-list dt {
+  color: var(--g-mute);
+}
+.g-account-list dd {
+  margin: 0;
+  font-weight: 600;
+}
+.g-account-acts {
+  display: flex;
+  margin-top: 40px;
+  font-size: 14px;
+}
+.g-account-acts button {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+.g-account-acts button {
+  padding: 0;
+  font-size: 14px;
+  background: none;
+}
+.g-account-acts button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.g-account-acts button:focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+.g-account-acts .g-leave {
+  color: var(--g-weak);
+}
+.g-account-error {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--g-error-text);
 }
 /* 카드 속 미리보기에는 위의 초기화 대신 packages/renderer/style.css의 버튼 모양을 쓴다. */
 .g-card-shot .primary {
