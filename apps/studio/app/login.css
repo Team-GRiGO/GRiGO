@@ -95,6 +95,10 @@
   background: #fee500;
   color: rgba(0, 0, 0, 0.85);
 }
+.g-login .g-social--naver {
+  background: #03c75a;
+  color: #fff;
+}
 /* 좁은 화면에서는 로그인만 보여준다. 숨기면 인트로도 재생하지 않는다. */
 @media (max-width: 860px) {
   .g-login {

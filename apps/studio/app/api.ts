@@ -31,7 +31,9 @@ const control = () =>
   (process.env.NEXT_PUBLIC_CONTROL_API || "http://127.0.0.1:8000").replace(/\/$/, "");
 
 // 창업자 로그인. 관리 API의 GET /v1/auth/me 응답과 같은 모양이다.
-export type Provider = "google" | "kakao";
+export type Provider = "google" | "kakao" | "naver";
+// 서버의 GRIGO_ENABLE_NAVER와 짝을 맞춘다. 꺼져 있으면 네이버 버튼을 숨긴다.
+export const naverEnabled = process.env.NEXT_PUBLIC_ENABLE_NAVER === "1";
 export type Founder = {
   userId: string;
   provider: Provider;
@@ -60,7 +62,7 @@ export async function me(): Promise<Founder | null> {
           provider,
           name: "송하우",
           profileImageUrl: null,
-          siteId: provider === "google" ? "founder-a" : "founder-b",
+          siteId: provider === "kakao" ? "founder-b" : "founder-a",
         }
       : null;
   }
