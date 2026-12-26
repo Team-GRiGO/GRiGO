@@ -22,6 +22,7 @@ import {
   Chat,
   Message,
   PAGES,
+  SessionCheck,
   StudioNav,
   Tab,
   STEPS,
@@ -33,11 +34,19 @@ const opening = (text: string): Message[] => [
   { who: "ai", text: "좋아요, 사이트를 그려볼게요.", steps: true },
 ];
 
-export default function Studio() {
+// 로그아웃하면 key를 바꿔 화면을 새로 만든다. 이전 계정의 초안, 대화, 보고서가 메모리에 남지 않는다.
+export default function Page() {
+  const [turn, next] = useState(0);
+  return <Studio key={turn} onSignedOut={() => next((now) => now + 1)} />;
+}
+
+function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [screen, show] = useState(""),
     [founder, sign] = useState<Founder | null>(null),
-    // 관리 API에서 로그인 상태를 한 번이라도 확인했는지. 확인 전의 null은 비로그인이 아니다.
-    [checked, check] = useState(false);
+    // 관리 API에서 로그인 상태를 확인했는지. ready가 아닐 때 founder의 null은 비로그인이 아니라 아직 모르는 것이다.
+    [session, setSession] = useState<"checking" | "failed" | "ready">(
+      "checking",
+    );
   // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
   const site = founder?.siteId?.replace(/^founder-/, "") || "";
   const [view, setView] = useState("a"),
@@ -65,6 +74,7 @@ export default function Studio() {
   const [narrow, setNarrow] = useState(false);
   const opened = useRef(false),
     focusChat = useRef(false);
+  const making = screen === "#make" || screen === "#view";
   const pane = screen === "#view" ? "view" : "chat";
   const chat = useRef<HTMLTextAreaElement>(null);
   const editing = useEditor({
@@ -134,10 +144,10 @@ export default function Studio() {
     if (screen === "#make" && focusChat.current) chat.current?.focus();
     focusChat.current = false;
   }, [screen]);
-  // 로그인하지 않은 채 계정 페이지에 있으면 로그인 화면으로 보낸다.
+  // 로그인하지 않은 채 제작 화면에 있으면 로그인 화면으로 보낸다. 뒤로 가기로 다시 걸리지 않게 주소를 바꿔 넣는다.
   useEffect(() => {
-    if (checked && !founder && view === "me") location.hash = "login";
-  }, [checked, founder, view]);
+    if (session === "ready" && !founder && making) location.replace("#login");
+  }, [session, founder, making]);
   // 주소의 #login, #make, #view로 첫 화면과 로그인, 제작 화면을 나눠 브라우저 뒤로 가기가 동작하게 한다.
   useEffect(() => {
     const route = () => show(location.hash);
@@ -151,31 +161,36 @@ export default function Studio() {
     // 동의를 취소하고 돌아온 주소(/?denied=1)는 로그인 전 상태로 두고 주소만 정리한다.
     if (params.has("denied"))
       history.replaceState(null, "", location.pathname + location.hash);
-    me()
-      .catch(() => null)
-      .then((who) => {
-        sign(who);
-        check(true);
-        // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었거나 로그인하지 않았으면 버린다.
-        if (!who || sessionStorage.getItem("grigo-user") !== who.userId)
-          forget();
-        if (who) sessionStorage.setItem("grigo-user", who.userId);
-        const last = sessionStorage.getItem("grigo-job");
-        if (last) {
-          setId(last);
-          wait(true);
-          setPhase("making");
-          setMessages(opening(sessionStorage.getItem("grigo-prompt") || ""));
-        }
-      });
+    verify();
   }, []);
-  // 서버에서 로그아웃이 끝난 뒤에만 첫 화면(메인 홈)으로 보낸다. 실패하면 로그인 상태를 유지한다.
+  async function verify() {
+    let who: Founder | null;
+    try {
+      who = await me();
+    } catch {
+      // 확인하지 못한 것은 비로그인이 아니다. 이어서 볼 작업을 남겨 두고 다시 시도하게 한다.
+      setSession("failed");
+      return;
+    }
+    sign(who);
+    setSession("ready");
+    // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었거나 로그인하지 않았으면 버린다.
+    if (!who || sessionStorage.getItem("grigo-user") !== who.userId) forget();
+    if (who) sessionStorage.setItem("grigo-user", who.userId);
+    const last = sessionStorage.getItem("grigo-job");
+    if (last) {
+      setId(last);
+      wait(true);
+      setPhase("making");
+      setMessages(opening(sessionStorage.getItem("grigo-prompt") || ""));
+    }
+  }
+  // 서버에서 로그아웃이 끝난 뒤에만 화면을 비우고 첫 화면(메인 홈)으로 보낸다. 실패하면 로그인 상태를 유지한다.
   function signOut() {
     return logout().then(() => {
-      sign(null);
       forget();
-      setView("a");
       location.hash = "";
+      onSignedOut();
     });
   }
   function forget() {
@@ -306,7 +321,7 @@ export default function Studio() {
         }}
       />
     );
-  if (screen !== "#make" && screen !== "#view")
+  if (!making)
     return (
       <Home
         busy={busy}
@@ -333,6 +348,9 @@ export default function Studio() {
         }}
       />
     );
+  // 로그인한 계정을 알기 전에는 제작 화면을 보여주지 않는다.
+  if (!founder)
+    return <SessionCheck failed={session === "failed"} onRetry={verify} />;
   const tab = view === "a" ? "site" : view === "me" ? "me" : "data";
   function onTab(next: Tab) {
     openView();

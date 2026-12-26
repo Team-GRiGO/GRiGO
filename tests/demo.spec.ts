@@ -435,3 +435,81 @@ test("로그인 · 새로고침 유지와 동의 취소", async ({ page }) => {
   await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
   expect(await job()).toBeNull();
 });
+
+test("로그아웃 · 뒤로 가도 이전 계정의 내용이 보이지 않는다", async ({ page }) => {
+  await signIn(page);
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  await expect(page).toHaveURL(/#make$/);
+  const chat = page.getByRole("region", { name: "채팅" });
+  const view = page.getByRole("region", { name: "미리보기" });
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  await expect(view.getByText(demo.a.spec.blocks[0].text)).toBeVisible();
+  // 제작 화면의 계정 페이지에서 로그아웃한다.
+  await page.getByRole("button", { name: "Demo Founder" }).click();
+  await page.getByRole("button", { name: "로그아웃" }).click();
+  await expect(page.getByRole("button", { name: "로그인", exact: true })).toBeVisible();
+  await expect(prompt).toHaveValue("");
+  // 제작 화면 대신 로그인 화면이 나오고, 다시 뒤로 가면 첫 화면이다.
+  await page.goBack();
+  await expect(page).toHaveURL(/#login$/);
+  await expect(page.getByRole("button", { name: "Google로 로그인" })).toBeVisible();
+  await expect(chat).toHaveCount(0);
+  await expect(page.getByText(demo.a.prompt)).toHaveCount(0);
+  await expect(page.getByText(demo.a.spec.blocks[0].text)).toHaveCount(0);
+  await page.goBack();
+  await expect(prompt).toBeVisible();
+});
+
+test("로그인 확인 · 확인하기 전과 비로그인에는 제작 화면을 보여주지 않는다", async ({ page }) => {
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route("**/v1/auth/me", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const chat = page.getByRole("region", { name: "채팅" });
+  await page.goto("http://127.0.0.1:3000/#make");
+  await expect(page.getByText("로그인 상태를 확인하고 있어요")).toBeVisible();
+  await expect(chat).toHaveCount(0);
+  answer();
+  await expect(page).toHaveURL(/#login$/);
+  await expect(page.getByRole("button", { name: "Google로 로그인" })).toBeVisible();
+  await expect(chat).toHaveCount(0);
+});
+
+test("로그인 확인 · 잠깐 실패해도 만들던 작업을 이어 간다", async ({ page }) => {
+  await signIn(page);
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  const saved = () =>
+    page.evaluate(() => ["grigo-user", "grigo-job", "grigo-prompt"].map((k) => sessionStorage.getItem(k)));
+  await expect.poll(async () => (await saved())[1]).not.toBeNull();
+  const before = await saved();
+  const chat = page.getByRole("region", { name: "채팅" });
+  const failed = page.getByRole("heading", { name: "로그인 상태를 확인하지 못했어요" });
+  const retry = page.getByRole("button", { name: "다시 시도" });
+  // 서버 오류와 연결 끊김 모두 비로그인으로 보지 않는다.
+  let down: "error" | "offline" = "error";
+  await page.route("**/v1/auth/me", (route) =>
+    down === "error" ? route.fulfill({ status: 500 }) : route.abort(),
+  );
+  await page.reload();
+  await expect(failed).toBeVisible();
+  await expect(chat).toHaveCount(0);
+  expect(await saved()).toEqual(before);
+  down = "offline";
+  const asked = page.waitForEvent("requestfailed");
+  await retry.click();
+  await asked;
+  await expect(retry).toBeEnabled();
+  expect(await saved()).toEqual(before);
+  await page.unroute("**/v1/auth/me");
+  await retry.click();
+  await expect(page).toHaveURL(/#make$/);
+  await expect(chat.getByText(demo.a.prompt)).toBeVisible();
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  expect(await saved()).toEqual(before);
+});

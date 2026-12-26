@@ -243,6 +243,12 @@
 .g-steps .ok{color:var(--g-ink)}
 .g-steps .ok::before{border-color:var(--g-lime);background:var(--g-lime) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23111216' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E") center/12px no-repeat}
 
+/* @empty */
+.g-empty{display:grid;place-items:center;min-height:360px;text-align:center}
+.g-empty h2{font-size:var(--g-title);font-weight:700;line-height:1.35;letter-spacing:-.035em;max-width:24em}
+.g-empty p{margin-top:8px;font-size:13px;color:var(--g-mute)}
+.g-empty .g-btn{margin-top:20px}
+
 /* @base에서 필요한 움직임만 */
 @keyframes g-blink{50%{opacity:0}}
 @keyframes g-turn{to{transform:rotate(360deg)}}

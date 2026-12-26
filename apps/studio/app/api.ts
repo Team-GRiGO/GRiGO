@@ -69,6 +69,8 @@ export async function me(): Promise<Founder | null> {
   const res = await fetch(control() + "/v1/auth/me", {
     credentials: "include",
     cache: "no-store",
+    // 응답이 없으면 계속 기다리지 않고 확인 실패로 알린다.
+    signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok) throw Error(res.status + " · 로그인 상태를 확인하지 못했습니다.");
   const body = await res.json();

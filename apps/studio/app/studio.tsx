@@ -130,6 +130,47 @@ export function StudioNav({
   );
 }
 
+// 제작 화면을 열기 전에 로그인 상태를 확인하는 화면. 확인하지 못하면 다시 시도하게 한다.
+export function SessionCheck({
+  failed,
+  onRetry,
+}: {
+  failed: boolean;
+  onRetry: () => Promise<void>;
+}) {
+  const [busy, lock] = useState(false);
+  return (
+    <>
+      <header className="g-nav g-nav--studio g-nav--fixed">
+        <HomeLink />
+      </header>
+      <main className="g-empty g-session">
+        {failed ? (
+          <div role="alert">
+            <h2>로그인 상태를 확인하지 못했어요</h2>
+            <p>잠시 후 다시 시도해 주세요.</p>
+            <button
+              className="g-btn g-btn--primary g-btn--lg"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                lock(true);
+                onRetry().finally(() => lock(false));
+              }}
+            >
+              {busy ? "확인하는 중…" : "다시 시도"}
+            </button>
+          </div>
+        ) : (
+          <p className="g-wait" role="status">
+            로그인 상태를 확인하고 있어요
+          </p>
+        )}
+      </main>
+    </>
+  );
+}
+
 // 모의 사이트 이름과 페이지. 생성 결과에 페이지 목록이 생기면 응답 값으로 바꾼다.
 const SITE = "weekend";
 export const PAGES = ["메인 페이지", "상세페이지 1", "상세페이지 2"];

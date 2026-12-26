@@ -1,13 +1,15 @@
 /* 제작 화면의 상단 바, 왼쪽 채팅, 페이지 바, 편집 막대. packages/renderer/style.css의 전역 태그 스타일을 이 화면의 새 부분에서만 지운다.
    오른쪽 .g-view는 아직 기존 스타일을 쓰므로 넣지 않는다. */
-:where(.g-nav--studio, .g-side, .g-pages, .g-edit),
-:where(.g-nav--studio, .g-side, .g-pages, .g-edit) * {
+:where(.g-nav--studio, .g-side, .g-pages, .g-edit, .g-session),
+:where(.g-nav--studio, .g-side, .g-pages, .g-edit, .g-session) * {
   box-sizing: border-box;
 }
-:where(.g-nav--studio, .g-side, .g-pages, .g-edit) a,
-:where(.g-nav--studio, .g-side, .g-pages, .g-edit) button,
-:where(.g-nav--studio, .g-side, .g-pages, .g-edit) textarea,
-:where(.g-nav--studio, .g-side, .g-pages, .g-edit) ul {
+:where(.g-session) h2,
+:where(.g-session) p,
+:where(.g-nav--studio, .g-side, .g-pages, .g-edit, .g-session) a,
+:where(.g-nav--studio, .g-side, .g-pages, .g-edit, .g-session) button,
+:where(.g-nav--studio, .g-side, .g-pages, .g-edit, .g-session) textarea,
+:where(.g-nav--studio, .g-side, .g-pages, .g-edit, .g-session) ul {
   min-height: 0;
   margin: 0;
   padding: 0;
@@ -20,7 +22,8 @@
 .g-nav--studio,
 .g-side,
 .g-pages,
-.g-edit {
+.g-edit,
+.g-session {
   font-family: var(--g-font);
   color: var(--g-ink);
   line-height: 1.5;
@@ -38,6 +41,35 @@
 .g-side .g-chip:disabled {
   opacity: 1;
   cursor: default;
+}
+/* 제작 화면을 열기 전 로그인 확인. 상단 바(58px) 아래 가운데에 둔다. */
+.g-session {
+  width: auto;
+  min-height: 100vh;
+  min-height: 100svh;
+  margin: 0;
+  padding: 58px 24px 0;
+  background: var(--g-bg);
+}
+/* 금방 끝나면 문구가 번쩍이지 않게 0.5초 뒤에 보여준다. 도는 원은 대화의 진행 단계와 같은 모양이다. */
+.g-session .g-wait {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  font-size: 15px;
+  color: var(--g-text-sub);
+  animation: g-enter 0.2s 0.5s both;
+}
+.g-wait::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--g-progress);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: g-turn 0.8s linear infinite;
 }
 .g-page-empty {
   display: grid;
@@ -175,6 +207,7 @@
   .g-nav--studio *::before,
   .g-side *,
   .g-side *::before,
+  .g-wait::before,
   .g-sheet {
     transition: none !important;
     animation: none !important;
