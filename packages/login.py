@@ -6,7 +6,7 @@ from time import time
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 
 from packages import oauth
@@ -70,12 +70,23 @@ def founder_session(request: Request):
     if not row:
         return None
     profile = Founder.model_validate_json(row[0])
+    if not real:
+        # Sessions created before mock site selection used provider defaults.
+        if profile.siteId is None:
+            profile.siteId = (
+                "founder-a" if profile.provider == "google" else "founder-b"
+            )
+        return profile
     owners = {
-        "founder-a": getenv("GRIGO_FOUNDER_A_USER_ID") if real else "mock-google",
-        "founder-b": getenv("GRIGO_FOUNDER_B_USER_ID") if real else "mock-kakao",
+        "founder-a": getenv("GRIGO_FOUNDER_A_USER_ID", ""),
+        "founder-b": getenv("GRIGO_FOUNDER_B_USER_ID", ""),
     }
     # Resolve on every request so revocation also applies to existing sessions.
-    matches = [site for site, user in owners.items() if user == profile.userId]
+    matches = [
+        site
+        for site, users in owners.items()
+        if profile.userId in {user.strip() for user in users.split(",") if user.strip()}
+    ]
     profile.siteId = matches[0] if len(matches) == 1 else None
     return profile
 
@@ -115,10 +126,21 @@ def login_router(*, founder: bool):
         )
 
     @router.get("/{provider}/start", response_class=RedirectResponse, status_code=307)
-    def start(provider: Provider, deny: bool = False):
+    def start(
+        provider: Provider,
+        deny: bool = False,
+        mock_site: Literal["founder-a", "founder-b"] | None = Query(
+            None, include_in_schema=founder, description="Founder mock login only"
+        ),
+    ):
         if not provider_enabled(provider):
             raise HTTPException(404, "Login provider disabled")
+        if mock_site and (not founder or real_login()):
+            raise HTTPException(400, "Site selection requires founder mock login")
         state = token_urlsafe()
+        if mock_site:
+            # Bind the selection to the exact single-use state stored below.
+            state = f"{mock_site}.{state}"
         browser = token_urlsafe()
         if real_login():
             destination()
@@ -197,8 +219,18 @@ def login_router(*, founder: bool):
                     member = uuid4().hex
                     put(conn, site, "member", key, member)
             if founder:
+                mock_site = None
+                if not real:
+                    default = "founder-a" if provider == "google" else "founder-b"
+                    mock_site = state.split(".", 1)[0] if "." in state else default
+                    if mock_site != default:
+                        member = f"{member}-{mock_site}"
                 member = Founder(
-                    userId=member, provider=provider, name=name, profileImageUrl=photo
+                    userId=member,
+                    provider=provider,
+                    name=name,
+                    profileImageUrl=photo,
+                    siteId=mock_site,
                 ).model_dump_json()
             conn.execute(
                 "DELETE FROM logins WHERE site=? AND kind='session' AND id=?",
