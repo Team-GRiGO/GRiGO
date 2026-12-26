@@ -14,7 +14,7 @@ from urllib.request import Request
 import pytest
 
 from packages.sitespec import A, Landing
-from workers.ai import provider
+from workers.ai import edit as editing, provider
 
 KEY = "test-key"
 PROMPT = "비공개 꽃집 소개"
@@ -610,3 +610,250 @@ def test_job_deadline(monkeypatch, tmp_path, real, blocked, repair):
 
     replies.append(slow_invalid if repair else hang)
     check_failed_job(monkeypatch, tmp_path, calls, "GENERATION_TIMEOUT")
+
+
+COURSE = {"id": "course", "type": "card", "text": "정원 12명"}
+GO = {"id": "go", "type": "button", "text": "보기", "targetId": "course"}
+NOTE = {"id": "note", "type": "text", "text": "안내"}
+BLOCKS = [BLOCK, COURSE, GO, NOTE]
+NEW = {**NOTE, "id": "fresh", "text": "준비물"}
+TEXT = {"op": "text", "id": "title", "text": "꽃 수업"}
+MOVE = {"op": "move", "id": "note", "after": "title"}
+DROP = [{"op": "remove", "id": b["id"]} for b in BLOCKS]
+PRIVATE = f"{LEAK} {BLOCK['text']}"
+
+
+@pytest.fixture
+def draft():
+    original = {**PAGE, "blocks": BLOCKS}
+    spec = json.loads(json.dumps(original))
+    yield spec
+    assert spec == original
+
+
+def add(*blocks, after=None):
+    return {"op": "add", "after": after, "blocks": blocks}
+
+
+def reply(*changes, reason=None):
+    return json.dumps({"changes": changes, "reason": reason}, ensure_ascii=False)
+
+
+def expected(blocks, reason=None):
+    return {"spec": {**PAGE, "blocks": blocks}, "reason": reason}
+
+
+def safe_error(error):
+    for secret in (KEY, PROMPT, *(b["text"] for b in BLOCKS)):
+        assert secret not in str(error.value)
+
+
+@pytest.mark.parametrize("after", [None, "title"])
+def test_edit_order(real, draft, after):
+    # E1 E2 E5 E8 순차 편집과 원문·숫자·사유 보존
+    calls, replies = real
+    text = "정원 12명, 총 8회, 30분"
+    move = {**MOVE, "after": after}
+    replies.append(reply(TEXT, move, DROP[2], {**TEXT, "text": text}, reason="완료"))
+    result = editing.edit(draft, "30분 추가", "title", "총 8회")
+    title = {**BLOCK, "text": text}
+    first = [title, NOTE] if after else [NOTE, title]
+    assert result == expected([*first, COURSE], "완료")
+    [(request, timeout)] = calls
+    assert 0 < timeout <= 120
+    [message] = json.loads(body_text(request))["messages"]
+    assert message["role"] == "user"
+    [part] = message["content"]
+    assert json.loads(part["text"]) == {
+        "firstRequest": "총 8회",
+        "page": BLOCKS,
+        "selected": "title",
+        "request": "30분 추가",
+    }
+
+
+@pytest.mark.parametrize("after,index", [(None, 0), ("course", 2)])
+def test_edit_add(real, draft, after, index):
+    # E1 E2 E3 E4 추가 순서와 새 식별자 및 앞뒤 참조 검증
+    link = {**GO, "id": "link", "targetId": "fresh"}
+    old = {**GO, "id": "old"}
+    real[1].append(reply(add(link, NEW, old, after=after)))
+    result = editing.edit(draft, PROMPT)
+    Landing.model_validate(result["spec"])
+    added = result["spec"]["blocks"][index : index + 3]
+    a, b, c = [block["id"] for block in added]
+    assert {a, b, c}.isdisjoint(x["id"] for x in BLOCKS)
+    assert a != "link" and b != "fresh" and c != "old"
+    inserted = [{**link, "id": a, "targetId": b}, {**NEW, "id": b}, {**old, "id": c}]
+    assert result == expected([*BLOCKS[:index], *inserted, *BLOCKS[index:]])
+
+
+def test_edit_chain(real, draft):
+    link = {**GO, "id": "link", "targetId": "fresh"}
+    real[1].append(
+        reply(
+            add(NEW),
+            {**TEXT, "id": "fresh"},
+            {**MOVE, "id": "fresh", "after": "course"},
+            add(link, after="fresh"),
+            add({**NOTE, "id": "temp"}),
+            {"op": "remove", "id": "temp"},
+        )
+    )
+    result = editing.edit(draft, PROMPT)
+    fresh, button = result["spec"]["blocks"][2:4]
+    assert fresh["id"] != "fresh" and button["id"] != "link"
+    updated = {**NEW, "id": fresh["id"], "text": TEXT["text"]}
+    linked = {**link, "id": button["id"], "targetId": fresh["id"]}
+    assert result == expected([BLOCK, COURSE, updated, linked, GO, NOTE])
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_edit_remove_pair(real, draft, reverse):
+    # E1 E4 버튼과 대상은 어느 순서로든 함께 삭제 가능
+    pair = DROP[1:3]
+    real[1].append(reply(*(pair[::-1] if reverse else pair)))
+    assert editing.edit(draft, PROMPT) == expected([BLOCK, NOTE])
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        PRIVATE,
+        reply(add(COURSE)),
+        reply(DROP[1], add(COURSE)),
+        reply(add(NEW, NEW)),
+        reply(add(NEW), add(NEW)),
+        reply(add({**GO, "id": "link", "targetId": "missing"})),
+        reply(DROP[1]),
+        reply(*DROP),
+        reply(add(*[{**NEW, "id": f"n{i}"} for i in range(17)])),
+        reply({**TEXT, "text": "꽃<"}),
+        reply(add({**NEW, "text": "꽃>"})),
+        reply(TEXT, {**MOVE, "after": "missing"}),
+        reply(add(NEW, after="missing")),
+        reply({**MOVE, "after": "note"}),
+        reply({**MOVE, "id": "missing"}),
+        reply({**TEXT, "id": "missing"}),
+        reply({"op": "remove", "id": "missing"}),
+        reply({**TEXT, "op": "rewrite"}),
+        reply({**TEXT, "color": "red"}),
+        reply(add({**NEW, "color": "red"})),
+        json.dumps(
+            {"changes": [TEXT], "reason": None, PRIVATE: True}, ensure_ascii=False
+        ),
+        reply({**TEXT, "text": "99원"}),
+        reply(add({**NEW, "text": "99원"})),
+        reply(),
+        reply(reason="  "),
+    ],
+)
+def test_edit_invalid(real, draft, bad):
+    # E2 E3 E4 E5 E6 E7 E8 잘못된 응답 두 번이면 원본과 비밀을 보호하고 실패
+    calls, replies = real
+    replies.extend([bad, bad])
+    with pytest.raises(
+        provider.InvalidOutput, match="^invalid provider response"
+    ) as error:
+        editing.edit(draft, PROMPT)
+    safe_error(error)
+    check_retry(calls)
+
+
+def test_edit_repair(real, draft):
+    # E2 E5 E6 첫 변경을 버리고 사용자 메시지에만 숫자 오류 안내
+    calls, replies = real
+    replies.extend([reply(DROP[3], {**TEXT, "text": "99원"}), reply(TEXT)])
+    title = {**BLOCK, "text": TEXT["text"]}
+    assert editing.edit(draft, PROMPT) == expected([title, COURSE, GO, NOTE])
+    first, second = map(json.loads, check_retry(calls))
+    assert first["system"] == second["system"]
+    hints = r"숫자|수치|금액|가격|number|numeric|digit|price|amount|99"
+    users = [m for m in second["messages"] if m["role"] == "user"]
+    assert re.search(hints, json.dumps(users, ensure_ascii=False), re.I)
+
+
+@pytest.mark.parametrize(
+    "failure,kind,prefix",
+    [
+        (TimeoutError(PRIVATE), provider.GenerationTimeout, "provider timeout"),
+        (URLError(PRIVATE), RuntimeError, "provider call failed"),
+    ],
+)
+def test_edit_call_error(real, draft, failure, kind, prefix):
+    # E6 E7 통신 오류는 민감 정보 노출과 재시도 없이 전달
+    real[1].append(failure)
+    with pytest.raises(kind, match="^" + prefix) as error:
+        editing.edit(draft, PROMPT)
+    safe_error(error)
+    assert len(real[0]) == 1
+
+
+def test_edit_deadline(monkeypatch, real, draft):
+    # E6 재요청도 최초 호출부터 120초 제한 적용
+    def expired():
+        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + 121)
+        return response("invalid")
+
+    real[1].append(expired)
+    with pytest.raises(provider.GenerationTimeout) as error:
+        editing.edit(draft, PROMPT)
+    safe_error(error)
+    assert len(real[0]) == 1
+
+
+def test_edit_reason(real, draft):
+    # E8 변경 없이 사유만 있으면 원본 반환
+    real[1].append(reply(reason="이미 반영됨"))
+    assert editing.edit(draft, PROMPT) == expected(BLOCKS, "이미 반영됨")
+
+
+@pytest.mark.parametrize("mode", [None, "mock", "REAL", " real", "real ", "true"])
+@pytest.mark.parametrize("selected,index", [(None, 0), ("go", 2)])
+def test_edit_mock(monkeypatch, real, draft, mode, selected, index):
+    # E2 모의 편집은 선택 또는 첫 블록의 문구만 변경
+    if mode is None:
+        monkeypatch.delenv("GRIGO_AI_MODE")
+    else:
+        monkeypatch.setenv("GRIGO_AI_MODE", mode)
+    blocks = BLOCKS.copy()
+    blocks[index] = {**blocks[index], "text": "꽃" * 60}
+    assert editing.edit(draft, "  " + "꽃" * 62, selected) == expected(blocks)
+    request = "private-request<"
+    with pytest.raises(ValueError, match="^invalid request$") as error:
+        editing.edit(draft, request, selected)
+    assert request not in str(error.value)
+    safe_error(error)
+    assert not real[0]
+
+
+@pytest.mark.parametrize("mode", ["mock", "real"])
+def test_edit_local(monkeypatch, real, draft, mode):
+    # E4 E7 두 모드 모두 호출 전에 입력 검증과 모의 실패 처리
+    monkeypatch.setenv("GRIGO_AI_MODE", mode)
+    invalid = {**BLOCK, "text": "private-page<"}
+    with pytest.raises(ValueError, match="^invalid page$") as error:
+        editing.edit({**draft, "blocks": [invalid]}, PROMPT)
+    assert invalid["text"] not in str(error.value)
+    safe_error(error)
+    for spec, request, selected in [
+        (draft, " \t", None),
+        ({**draft, "blocks": [GO]}, PROMPT, None),
+        (draft, PROMPT, "missing"),
+    ]:
+        with pytest.raises(ValueError) as error:
+            editing.edit(spec, request, selected)
+        safe_error(error)
+    with pytest.raises(RuntimeError, match="^simulated provider failure$"):
+        editing.edit(draft, "mock:fail")
+    assert not real[0]
+
+
+@pytest.mark.parametrize("missing", SETTINGS)
+def test_edit_missing_setting(monkeypatch, real, draft, missing):
+    # E6 E7 필수 설정 누락 시 호출 없이 안전하게 실패
+    monkeypatch.delenv(missing)
+    with pytest.raises(RuntimeError, match="^provider not configured") as error:
+        editing.edit(draft, PROMPT)
+    safe_error(error)
+    assert not real[0]
