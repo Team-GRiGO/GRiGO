@@ -10,6 +10,7 @@ from time import monotonic, sleep
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
+from uuid import UUID
 
 import pytest
 
@@ -688,6 +689,38 @@ def test_edit_add(real, draft, after, index):
     assert result == expected([*BLOCKS[:index], *inserted, *BLOCKS[index:]])
 
 
+@pytest.mark.parametrize("with_button", [True, False])
+def test_edit_removed_id_collision(real, draft, with_button):
+    calls, replies = real
+    first, second = UUID("a" * 32), UUID("b" * 32)
+    old = {**NOTE, "id": "b-aaaaaaaaaaaa"}
+    blocks = [BLOCK, old]
+    if with_button:
+        blocks.append({**GO, "targetId": old["id"]})
+    replies.extend([reply({"op": "remove", "id": old["id"]}, add(NEW)), reply(TEXT)])
+    with patch.object(editing, "uuid4", side_effect=[first, second]) as draw:
+        result = editing.edit({**draft, "blocks": blocks}, PROMPT)
+    if with_button:
+        check_retry(calls)
+        assert result == expected([{**BLOCK, "text": TEXT["text"]}, *blocks[1:]])
+    else:
+        assert len(calls) == 1
+        assert result == expected([{**NEW, "id": "b-bbbbbbbbbbbb"}, BLOCK])
+    assert draw.call_count == 2
+
+
+def test_edit_added_id_collision(real, draft):
+    first, second = UUID("a" * 32), UUID("b" * 32)
+    link = {**GO, "id": "link", "targetId": "fresh"}
+    real[1].extend([reply(add(NEW, link)), reply(TEXT)])
+    with patch.object(editing, "uuid4", side_effect=[first, first, second]):
+        result = editing.edit(draft, PROMPT)
+    assert len(real[0]) == 1
+    fresh = {**NEW, "id": "b-aaaaaaaaaaaa"}
+    button = {**link, "id": "b-bbbbbbbbbbbb", "targetId": fresh["id"]}
+    assert result == expected([fresh, button, *BLOCKS])
+
+
 def test_edit_chain(real, draft):
     link = {**GO, "id": "link", "targetId": "fresh"}
     real[1].append(
@@ -825,6 +858,17 @@ def test_edit_mock(monkeypatch, real, draft, mode, selected, index):
     assert request not in str(error.value)
     safe_error(error)
     assert not real[0]
+
+
+def test_edit_mock_surrogate(network, draft):
+    marker = "private-test"
+    request = marker + chr(0xD800)
+    with pytest.raises(ValueError) as error:
+        editing.edit(draft, request)
+    assert str(error.value) == "invalid request"
+    assert marker not in "".join(traceback.format_exception(error.value))
+    safe_error(error)
+    assert not network[0]
 
 
 @pytest.mark.parametrize("mode", ["mock", "real"])
