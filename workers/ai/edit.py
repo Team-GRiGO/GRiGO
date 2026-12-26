@@ -84,8 +84,8 @@ def edit(
         raise RuntimeError("simulated provider failure")
     if os.getenv("GRIGO_AI_MODE") != "real":
         block = selected or page.blocks[0].id
-        change = Text(op="text", id=block, text=request.strip()[:60])
         try:
+            change = Text(op="text", id=block, text=request.strip()[:60])
             return result(apply(page, [change]), None)
         except ValidationError:
             raise ValueError("invalid request") from None  # same: it quotes the text
@@ -141,7 +141,10 @@ def apply(page: Landing, changes: list) -> Landing:
                 if block.id in used:
                     raise ValueError(f"이미 쓴 블록 id: {block.id}")
                 used.add(block.id)
-                issued[block.id] = f"b-{uuid4().hex[:12]}"
+                while (new := f"b-{uuid4().hex[:12]}") in used:
+                    pass  # a removed block's id would revive buttons pointing to it
+                used.add(new)
+                issued[block.id] = new
             at = below(change.after)
             blocks[at:at] = [b.model_dump() for b in change.blocks]
     for block in blocks:
