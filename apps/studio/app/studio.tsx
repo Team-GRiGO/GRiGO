@@ -130,6 +130,48 @@ export function StudioNav({
   );
 }
 
+// 확인에 실패했을 때 다시 해 보는 버튼. 누르면 확인하는 중으로 바뀐다.
+function RetryButton({
+  checking,
+  large,
+  onClick,
+}: {
+  checking: boolean;
+  large?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      className={
+        "g-btn g-btn--primary g-retry " + (large ? "g-btn--lg" : "g-btn--md")
+      }
+      type="button"
+      disabled={checking}
+      onClick={onClick}
+    >
+      <Icon
+        d={
+          checking
+            ? "M18 11a7 7 0 1 1-14 0a7 7 0 0 1 14 0M16 16l5 5"
+            : "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"
+        }
+      />
+      {checking ? (
+        <span>
+          확인하는 중
+          <span className="g-dots" aria-hidden="true">
+            <i>.</i>
+            <i>.</i>
+            <i>.</i>
+          </span>
+        </span>
+      ) : (
+        "다시 시도"
+      )}
+    </button>
+  );
+}
+
 // 제작 화면을 열기 전에 로그인 상태를 확인하는 화면. 확인하지 못하면 다시 시도하게 한다.
 export function SessionCheck({
   failed,
@@ -149,17 +191,14 @@ export function SessionCheck({
           <div role="alert">
             <h2>로그인 상태를 확인하지 못했어요</h2>
             <p>잠시 후 다시 시도해 주세요.</p>
-            <button
-              className="g-btn g-btn--primary g-btn--lg"
-              type="button"
-              disabled={busy}
+            <RetryButton
+              large
+              checking={busy}
               onClick={() => {
                 lock(true);
                 onRetry().finally(() => lock(false));
               }}
-            >
-              {busy ? "확인하는 중…" : "다시 시도"}
-            </button>
+            />
           </div>
         ) : (
           <p className="g-wait" role="status">
@@ -379,6 +418,9 @@ export function Chat({
   step,
   suggest,
   busy,
+  onStop,
+  signal,
+  onRetry,
   placeholder,
   value,
   onChange,
@@ -394,6 +436,11 @@ export function Chat({
   step: number;
   suggest: boolean;
   busy: boolean;
+  // 만드는 중에만 넘긴다.
+  onStop?: () => void;
+  // 진행 상황을 확인하지 못했으면 lost, 다시 확인하는 중이면 checking
+  signal: "" | "lost" | "checking";
+  onRetry: () => void;
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
@@ -409,7 +456,7 @@ export function Chat({
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => {
     log.current?.scrollTo({ top: log.current.scrollHeight });
-  }, [messages, suggest, shown, !preview]);
+  }, [messages, suggest, shown, !preview, !!signal]);
   // 다시 만들면 단계 목록이 여러 개가 된다. 마지막 것만 진행 상태를 따른다.
   const current = messages.findLastIndex((m) => m.steps);
   const card = messages.findLastIndex((m) => m.card);
@@ -458,6 +505,13 @@ export function Chat({
             )}
           </div>
         ))}
+        {signal && (
+          <div className="g-ai">
+            진행 상황을 확인하지 못했어요. 만들던 작업은 남아 있으니 다시 시도해
+            주세요.
+            <RetryButton checking={signal === "checking"} onClick={onRetry} />
+          </div>
+        )}
         {suggest && (
           <div className="g-chips">
             {CHIPS.map((text) => (
@@ -484,6 +538,7 @@ export function Chat({
         about={about}
         onAboutClear={onAboutClear}
         busy={busy}
+        onStop={onStop}
       />
     </section>
   );

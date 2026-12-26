@@ -46,6 +46,7 @@ export function PromptBox({
   onChange,
   onSend,
   busy,
+  onStop,
   onBlocked,
   typer,
   onFocusChange,
@@ -61,6 +62,8 @@ export function PromptBox({
   // 보내지 않았으면 false를 돌려준다. 그때는 첨부를 남긴다.
   onSend: () => boolean;
   busy: boolean;
+  // 있으면 보내기 자리에 멈추기를 보여준다.
+  onStop?: () => void;
   // 있으면 입력을 막고 대신 부른다. 로그인 전 첫 화면에서 쓴다.
   onBlocked?: () => void;
   typer?: ReactNode;
@@ -199,13 +202,24 @@ export function PromptBox({
           {children}
         </div>
         <button
-          className="g-send"
+          className={"g-send" + (onStop ? " g-send--stop" : "")}
           type="button"
-          aria-label="보내기"
-          disabled={busy}
-          onClick={send}
+          aria-label={onStop ? "만들기 멈추기" : "보내기"}
+          disabled={busy && !onStop}
+          onClick={(e) => {
+            // 보내기와 멈추기가 같은 자리에서 바뀐다. 두 번 눌러도 처음 누른 것만 따른다.
+            if (e.detail > 1) return;
+            if (onStop) onStop();
+            else send();
+          }}
         >
-          <Icon size={16} weight={2.6} d="M12 19V5M5 12l7-7 7 7" />
+          {onStop ? (
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <rect width="12" height="12" rx="2.5" fill="currentColor" />
+            </svg>
+          ) : (
+            <Icon size={16} weight={2.6} d="M12 19V5M5 12l7-7 7 7" />
+          )}
         </button>
       </div>
       {dragging && (
