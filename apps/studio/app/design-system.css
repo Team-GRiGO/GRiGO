@@ -141,7 +141,7 @@
 
 /* @pages */
 /* 미리보기 위의 바. 사이트 이름을 누르면 페이지 목록이 열린다. */
-.g-pages{position:sticky;top:0;z-index:10;display:flex;align-items:center;height:46px;padding:0 20px;background:var(--g-bg);border-bottom:1px solid var(--g-line)}
+.g-pages{position:sticky;top:0;z-index:10;display:flex;align-items:center;height:56px;padding:0 20px;background:var(--g-bg);border-bottom:1px solid var(--g-line)}
 .g-pages-box{position:relative}
 .g-pages-btn{display:flex;align-items:center;gap:8px;height:32px;margin-left:-10px;padding:0 10px;border-radius:var(--g-r-full);font-size:14px}
 .g-pages-btn:hover,.g-pages-btn[aria-expanded=true]{background:var(--g-fill)}
@@ -243,8 +243,30 @@
 .g-steps .ok{color:var(--g-ink)}
 .g-steps .ok::before{border-color:var(--g-lime);background:var(--g-lime) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23111216' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E") center/12px no-repeat}
 
+/* @empty */
+.g-empty{display:grid;place-items:center;min-height:360px;text-align:center}
+.g-empty h2{font-size:var(--g-title);font-weight:700;line-height:1.35;letter-spacing:-.035em;max-width:24em}
+.g-empty p{margin-top:8px;font-size:13px;color:var(--g-mute)}
+.g-empty .g-btn{margin-top:20px}
+
 /* @base에서 필요한 움직임만 */
 @keyframes g-blink{50%{opacity:0}}
 @keyframes g-turn{to{transform:rotate(360deg)}}
 @keyframes g-rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes g-enter{from{opacity:0}to{opacity:1}}
+/* @dialog */
+/* 되돌릴 수 없는 행동 전에 한 번 더 묻는 팝업. <dialog>를 showModal()로 연다. */
+.g-dialog{width:calc(100% - 40px);max-width:400px;padding:26px 24px 20px;border:0;border-radius:var(--g-r-ask);font-family:var(--g-font);color:var(--g-ink);background:#fff;box-shadow:var(--g-shadow-ask)}
+.g-dialog::backdrop{background:rgba(17,18,22,.42)}
+.g-dialog h2{margin:0 0 8px;font-size:19px;font-weight:700}
+.g-dialog p{margin:0 0 16px;font-size:14px;line-height:1.6;color:var(--g-text-sub)}
+.g-dialog ul{margin:0 0 16px;padding:14px 16px 14px 32px;border-radius:var(--g-r-item);font-size:14px;line-height:1.7;background:var(--g-fill-panel)}
+.g-dialog ul b{color:var(--g-error-text)}
+.g-dialog label{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}
+.g-dialog input{width:16px;height:16px;margin:0;accent-color:var(--g-ink)}
+.g-dialog-btns{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+.g-dialog-btns button{height:40px;padding:0 18px;border:0;border-radius:var(--g-r-full);font-family:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.g-dialog-btns button:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
+.g-dialog-cancel{color:var(--g-text-sub);background:#fff;box-shadow:0 0 0 1px var(--g-line)}
+.g-dialog-danger{color:#fff;background:var(--g-error)}
+.g-dialog-danger:disabled{color:var(--g-icon-disabled);background:var(--g-fill-disabled);cursor:default}

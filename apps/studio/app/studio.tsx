@@ -2,6 +2,8 @@
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
 import type { Founder } from "./api";
+import { Icon } from "./icons";
+import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
 
 export type Tab = "me" | "site" | "data";
@@ -14,8 +16,6 @@ export type Message = {
   // 미리보기에서 고른 요소의 종류와 글
   about?: string;
 };
-
-// 모의 이름. 실제 로그인을 연결하면 계정 이름으로 바꾼다.
 
 // [대화에 보이는 단계, 상단 바에 보이는 작업 상태]
 export const STEPS = [
@@ -57,7 +57,7 @@ function Tabs({ tab, onTab, locked }: TabProps) {
 }
 
 // 860px 이하에서는 채팅과 화면을 하나씩 보여준다. 어느 쪽인지는 pane이 정한다.
-export type Pane = "chat" | "view";
+type Pane = "chat" | "view";
 
 export function StudioNav({
   pane,
@@ -88,19 +88,7 @@ export function StudioNav({
     <header className="g-nav g-nav--studio g-nav--fixed" data-pane={pane}>
       <HomeLink />
       <button className="g-back" type="button" onClick={onChat}>
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="m15 18-6-6 6-6" />
-        </svg>
+        <Icon size={18} d="m15 18-6-6 6-6" />
         채팅
       </button>
       <div className="g-tabs">
@@ -142,6 +130,47 @@ export function StudioNav({
   );
 }
 
+// 제작 화면을 열기 전에 로그인 상태를 확인하는 화면. 확인하지 못하면 다시 시도하게 한다.
+export function SessionCheck({
+  failed,
+  onRetry,
+}: {
+  failed: boolean;
+  onRetry: () => Promise<void>;
+}) {
+  const [busy, lock] = useState(false);
+  return (
+    <>
+      <header className="g-nav g-nav--studio g-nav--fixed">
+        <HomeLink />
+      </header>
+      <main className="g-empty g-session">
+        {failed ? (
+          <div role="alert">
+            <h2>로그인 상태를 확인하지 못했어요</h2>
+            <p>잠시 후 다시 시도해 주세요.</p>
+            <button
+              className="g-btn g-btn--primary g-btn--lg"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                lock(true);
+                onRetry().finally(() => lock(false));
+              }}
+            >
+              {busy ? "확인하는 중…" : "다시 시도"}
+            </button>
+          </div>
+        ) : (
+          <p className="g-wait" role="status">
+            로그인 상태를 확인하고 있어요
+          </p>
+        )}
+      </main>
+    </>
+  );
+}
+
 // 모의 사이트 이름과 페이지. 생성 결과에 페이지 목록이 생기면 응답 값으로 바꾼다.
 const SITE = "weekend";
 export const PAGES = ["메인 페이지", "상세페이지 1", "상세페이지 2"];
@@ -175,28 +204,7 @@ function PagePicker({
   page: number;
   onPage: (page: number) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null),
-    button = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: Event) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      button.current?.focus();
-    };
-    addEventListener("pointerdown", outside);
-    addEventListener("focusin", outside);
-    addEventListener("keydown", escape);
-    return () => {
-      removeEventListener("pointerdown", outside);
-      removeEventListener("focusin", outside);
-      removeEventListener("keydown", escape);
-    };
-  }, [open]);
+  const { open, setOpen, box, button } = usePopup();
   return (
     <div
       ref={box}
@@ -213,19 +221,7 @@ function PagePicker({
       >
         <b>{SITE}</b>
         {page > 0 && <span>{PAGES[page]}</span>}
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="m6 9 6 6 6-6" />
-        </svg>
+        <Icon d="m6 9 6 6 6-6" />
       </button>
       {open && (
         <ul className="g-pages-list">
@@ -250,14 +246,129 @@ function PagePicker({
   );
 }
 
-// 이름 탭의 페이지. 들어갈 내용이 정해지면 여기에 채운다.
-export function Account({ founder }: { founder: Founder | null }) {
+const PROVIDERS: Record<Founder["provider"], string> = {
+  google: "구글",
+  kakao: "카카오",
+  naver: "네이버",
+};
+// 관리 API에 회원탈퇴가 생기면 true로 바꾸고 탈퇴 요청을 연결한다. 그 전에는 탈퇴하기 버튼을 막아 둔다.
+const LEAVE_READY = false;
+
+// 프로필 탭의 계정 페이지. 로그인 정보와 로그아웃, 회원탈퇴를 둔다.
+export function Account({
+  founder,
+  onLogout,
+}: {
+  founder: Founder | null;
+  onLogout: () => Promise<void>;
+}) {
+  const [failed, fail] = useState(false),
+    [agreed, agree] = useState(false);
+  const pop = useRef<HTMLDialogElement>(null);
   if (!founder) return null;
+  const via = PROVIDERS[founder.provider];
+  // 사이트 ID(founder-a)를 화면 이름(창업자 A)으로 바꾼다. 등록되지 않은 계정은 null이다.
+  const site = founder.siteId
+    ? "창업자 " + founder.siteId.replace(/^founder-/, "").toUpperCase()
+    : "아직 없어요";
   return (
     <div className="g-account-page">
-      <Avatar founder={founder} />
-      <h1>{nameOf(founder)}</h1>
-      <p>계정 페이지를 준비하고 있어요.</p>
+      <h1>계정</h1>
+      <div className="g-account-card">
+        <Avatar founder={founder} />
+        <div>
+          <strong>{nameOf(founder)}</strong>
+          <small>{via}로 로그인했어요</small>
+        </div>
+        <button
+          type="button"
+          className="g-btn g-logout"
+          onClick={() => {
+            fail(false);
+            onLogout().catch(() => fail(true));
+          }}
+        >
+          로그아웃
+        </button>
+      </div>
+      {failed && (
+        <p className="g-account-error" role="alert">
+          로그아웃하지 못했어요. 잠시 후 다시 눌러 주세요.
+        </p>
+      )}
+      <h2>로그인 정보</h2>
+      <dl className="g-account-list">
+        <div>
+          <dt>로그인 방법</dt>
+          <dd>{via}</dd>
+        </div>
+        <div>
+          <dt>내 사이트</dt>
+          <dd>{site}</dd>
+        </div>
+      </dl>
+      {/* 회원탈퇴는 로그아웃과 떨어뜨려 잘못 누르지 않게 한다. */}
+      <div className="g-account-acts">
+        <button
+          type="button"
+          className="g-leave"
+          onClick={() => {
+            agree(false);
+            pop.current?.showModal();
+          }}
+        >
+          회원탈퇴
+        </button>
+      </div>
+      <dialog
+        ref={pop}
+        className="g-dialog"
+        role="alertdialog"
+        aria-labelledby="g-leave-title"
+      >
+        <h2 id="g-leave-title">정말 탈퇴할까요?</h2>
+        <p>
+          탈퇴하면 아래 내용이 함께 삭제돼요.
+          <br />
+          신중하게 결정해 주세요.
+        </p>
+        <ul>
+          <li>
+            지금까지 <b>만든 사이트와 편집 내용</b>이 모두 삭제돼요.
+          </li>
+          <li>
+            <b>공개된 페이지</b>도 내려가서 공개 주소로 들어와도 보이지 않아요.
+          </li>
+          <li>
+            탈퇴 신청 후 <b>14일이 지나면 계정이 완전히 삭제</b>되고 되돌릴 수
+            없어요.
+          </li>
+        </ul>
+        <label>
+          <input
+            type="checkbox"
+            checked={agreed}
+            onChange={(e) => agree(e.target.checked)}
+          />
+          위 내용을 모두 확인했어요
+        </label>
+        <div className="g-dialog-btns">
+          <button
+            type="button"
+            className="g-dialog-cancel"
+            onClick={() => pop.current?.close()}
+          >
+            취소
+          </button>
+          <button
+            type="button"
+            className="g-dialog-danger"
+            disabled={!LEAVE_READY || !agreed}
+          >
+            탈퇴하기
+          </button>
+        </div>
+      </dialog>
     </div>
   );
 }

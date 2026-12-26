@@ -1,6 +1,6 @@
 import dynamic from "next/dynamic";
-import { Logo } from "./logo";
-import type { Provider } from "./api";
+import { HomeLink } from "./logo";
+import { naverEnabled, type Provider } from "./api";
 
 // 이미지가 들어 있어 무겁다. 첫 화면이 느려지지 않게 로그인 화면에서만 불러온다.
 const GrigoIntro = dynamic(() => import("./GrigoIntro"), { ssr: false });
@@ -11,9 +11,7 @@ export function Login({ onLogin }: { onLogin: (provider: Provider) => void }) {
     <div className="g-login">
       <div className="g-login-side">
         <header className="g-nav">
-          <a className="g-home-link" href="#" aria-label="GRIGO 첫 화면">
-            <Logo />
-          </a>
+          <HomeLink />
         </header>
         <main className="g-login-body">
           <h1>로그인</h1>
@@ -67,6 +65,23 @@ export function Login({ onLogin }: { onLogin: (provider: Provider) => void }) {
               </svg>
               카카오 로그인
             </button>
+            {naverEnabled && (
+              <button
+                className="g-social g-social--naver"
+                type="button"
+                onClick={() => onLogin("naver")}
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  aria-hidden="true"
+                >
+                  <path fill="#fff" d="M10.85 8.56 4.97 0H0v16h5.15V7.44L11.03 16H16V0h-5.15z" />
+                </svg>
+                네이버 로그인
+              </button>
+            )}
           </div>
         </main>
       </div>

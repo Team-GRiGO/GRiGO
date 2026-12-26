@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Avatar, HomeLink } from "./logo";
+import { Avatar, nameOf, HomeLink } from "./logo";
 import type { Founder } from "./api";
+import { Icon } from "./icons";
+import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
 
 const EXAMPLE = "온라인으로 옷을 파는 쇼핑몰을 만들어줘";
@@ -71,23 +73,96 @@ function Typer() {
   );
 }
 
+// 로그인한 계정의 메뉴. 사진·이름·∨를 누르면 펼쳐진다.
+function AccountMenu({
+  founder,
+  hasDraft,
+  onMySite,
+  onAccount,
+  onLogout,
+}: {
+  founder: Founder;
+  hasDraft: boolean;
+  onMySite: () => void;
+  onAccount: () => void;
+  onLogout: () => void;
+}) {
+  const { open, setOpen, box, button } = usePopup();
+  const pick = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
+  return (
+    <div ref={box} className="g-user">
+      <button
+        ref={button}
+        className="g-user-btn"
+        type="button"
+        aria-expanded={open}
+        aria-label={nameOf(founder) + " 계정 메뉴"}
+        onClick={() => setOpen(!open)}
+      >
+        <Avatar founder={founder} />
+        <span>{nameOf(founder)}</span>
+        <Icon d="m6 9 6 6 6-6" />
+      </button>
+      {open && (
+        <ul className="g-user-list">
+          {/* 이 탭에 만들던 초안이 있을 때만 보인다. */}
+          {hasDraft && (
+            <li>
+              <button
+                type="button"
+                className="g-user-go"
+                onClick={pick(onMySite)}
+              >
+                내 사이트 가기
+              </button>
+            </li>
+          )}
+          <li>
+            <button type="button" onClick={pick(onAccount)}>
+              계정
+            </button>
+          </li>
+          <li className="g-user-line" aria-hidden="true" />
+          <li>
+            <button type="button" onClick={pick(onLogout)}>
+              로그아웃
+            </button>
+          </li>
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function Home({
   busy,
   founder,
+  hasDraft,
   onLogin,
   onLogout,
+  onMySite,
+  onAccount,
   onStart,
 }: {
   busy: boolean;
   founder: Founder | null;
+  hasDraft: boolean;
   onLogin: () => void;
   onLogout: () => void;
+  onMySite: () => void;
+  onAccount: () => void;
   onStart: (prompt: string) => void;
 }) {
   const [value, setValue] = useState(""),
     [focused, setFocused] = useState(false),
     [motion, setMotion] = useState(false);
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null),
+    // 새로 만들기 전에 묻는 팝업과, 그동안 기다리는 요청 문장
+    ask = useRef<HTMLDialogElement>(null),
+    pending = useRef("");
   useEffect(() => {
     const calm = matchMedia("(prefers-reduced-motion: reduce)");
     const sync = () => setMotion(!calm.matches);
@@ -102,14 +177,23 @@ export function Home({
       <header className="g-nav">
         <HomeLink />
         <div className="g-account">
-          {founder && <Avatar founder={founder} />}
-          <button
-            className={signedIn ? "g-btn" : "g-btn g-btn--live"}
-            type="button"
-            onClick={signedIn ? onLogout : onLogin}
-          >
-            {signedIn ? "로그아웃" : "로그인"}
-          </button>
+          {founder ? (
+            <AccountMenu
+              founder={founder}
+              hasDraft={hasDraft}
+              onMySite={onMySite}
+              onAccount={onAccount}
+              onLogout={onLogout}
+            />
+          ) : (
+            <button
+              className="g-btn g-btn--live"
+              type="button"
+              onClick={onLogin}
+            >
+              로그인
+            </button>
+          )}
         </div>
       </header>
       <div className="g-home-intro">
@@ -130,7 +214,14 @@ export function Home({
         value={value}
         onChange={setValue}
         onSend={() => {
-          onStart(value.trim() || EXAMPLE);
+          const text = value.trim() || EXAMPLE;
+          // 만들던 초안이 있으면 덮어쓰기 전에 한 번 묻는다. 입력한 문장은 그대로 둔다.
+          if (hasDraft) {
+            pending.current = text;
+            ask.current?.showModal();
+            return false;
+          }
+          onStart(text);
           return true;
         }}
         busy={busy}
@@ -153,6 +244,42 @@ export function Home({
           </button>
         ))}
       </PromptBox>
+      <dialog
+        ref={ask}
+        className="g-dialog"
+        role="alertdialog"
+        aria-labelledby="g-renew-title"
+      >
+        <h2 id="g-renew-title">새로 만들까요?</h2>
+        <p>
+          지금 만들던 사이트가 새 사이트로 바뀌어요.
+          <br />
+          이어서 고치려면 ‘내 사이트 가기’를 눌러 주세요.
+        </p>
+        <div className="g-dialog-btns">
+          <button
+            type="button"
+            className="g-dialog-cancel"
+            onClick={() => {
+              ask.current?.close();
+              onMySite();
+            }}
+          >
+            내 사이트 가기
+          </button>
+          <button
+            type="button"
+            className="g-dialog-danger"
+            onClick={() => {
+              ask.current?.close();
+              setValue("");
+              onStart(pending.current);
+            }}
+          >
+            새로 만들기
+          </button>
+        </div>
+      </dialog>
     </div>
   );
 }

@@ -45,8 +45,7 @@ main {
   color: #1d795a;
 }
 .brand small,
-small,
-.eyebrow {
+small {
   font: bold 12px/1.5 monospace;
   letter-spacing: 1px;
   color: #45735e;
@@ -93,8 +92,7 @@ button:disabled {
   opacity: 0.55;
   cursor: wait;
 }
-.primary,
-.active {
+.primary {
   background: #133e32;
   color: white;
   border-color: #133e32;
