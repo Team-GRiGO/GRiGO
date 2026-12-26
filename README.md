@@ -17,7 +17,7 @@ npm.cmd run dev
 | 담당 | 루트 명령 | 바로 확인할 것 | 첫 구현과 공동 AI 실험 |
 |---|---|---|---|
 | FE | npm.cmd run dev:fe | [제작·보고](http://127.0.0.1:3000) 및 [공개본](http://127.0.0.1:3001/?site=founder-b) | apps/studio, apps/runtime-web, packages/renderer에서 긴 한국어 제목과 드래그 후 링크 검증 |
-| BE1 | npm.cmd run dev:be1 | [관리 API](http://127.0.0.1:8000/docs)의 생성·상태·보고·시안 4개 | apps/control-api/jobs.py와 packages/sitespec에서 고정 응답을 작업 처리기로 연결하고 잘못된 출력·시간 초과 시험 |
+| BE1 | npm.cmd run dev:be1 | [관리 API](http://127.0.0.1:8000/docs)의 생성·AI 수정·상태·보고·시안 5개 | apps/control-api/jobs.py와 packages/sitespec에서 고정 응답을 작업 처리기로 연결하고 잘못된 출력·시간 초과 시험 |
 | BE2 | npm.cmd run dev:be2 | [게시](http://127.0.0.1:8000/docs)와 [공개·인증](http://127.0.0.1:8001/docs) | apps/control-api/releases.py 및 apps/runtime-api/runtime.py에서 OAuth·저장소 교체, 타 사이트와 부적합 편집 거절 시험 |
 | Infra | npm.cmd run dev:infra | [V1](http://127.0.0.1:8080/) 및 [V2](http://127.0.0.1:8080/v2.html) | infra/smoke 정적 파일로 동일 URL 전환·복원 환경 구축, 모델 지연과 비용 측정 준비 |
 | AI | npm.cmd run dev:ai | 터미널에 단일 랜딩 JSON 출력 후 정상 종료 | workers/ai/provider.py의 generate(prompt) 교체, 기본·긴·모호한 질문 비교 |
@@ -34,7 +34,8 @@ npm.cmd run dev
 
 | 요청 | 입력과 확인 |
 |---|---|
-| POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(접수 후 기본 130초 초과. 서버 중단으로 남은 작업도 130초가 지난 뒤 조회하면 해당) |
+| POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(모델 호출 120초 초과 또는 접수 후 기본 130초 초과. 서버 중단으로 남은 작업도 130초가 지난 뒤 조회하면 해당) |
+| POST generations/{jobId}/edits → GET generations/{새 jobId} | A의 완성된 jobId와 edit 예제 → 202 running과 새 jobId → succeeded의 spec과 revision 1. 처리하지 못한 내용이 있으면 reason 포함. spec은 화면의 현재 페이지 전체, selected는 고른 블록 id(선택). 오래된 revision이나 완성되지 않은 작업은 409, 원본에 없는 블록은 422. 실패해도 원본 작업은 그대로이며 errorCode와 mock:fail은 생성과 같다 |
 | GET report → GET reports/report-b-01/proposal | B의 고정 집계와 사전 제작한 시안. 수치에서 이탈 원인을 단정하지 않는다 |
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 202 pending 후 live 또는 failed까지 조회 |
 | GET /sites/{siteId} | 8001 공개 API에서 B의 v1 또는 v2 확인. A는 첫 게시 전 404 |

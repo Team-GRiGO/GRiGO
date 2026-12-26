@@ -9,7 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field
 
 from packages.local import CANDIDATE_HASH, db, get, once, owner, put
-from packages.sitespec import A, B, Landing, Strict
+from packages.sitespec import A, B, Landing, Strict, within_edits
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 
@@ -288,14 +288,7 @@ def publish(
             ):
                 raise HTTPException(409, "invalid job or revision")
             spec = body.spec.model_dump(exclude_none=True)
-            original = {
-                block["id"]: (block["type"], block.get("targetId"))
-                for block in job["spec"]["blocks"]
-            }
-            if any(
-                original.get(block["id"]) != (block["type"], block.get("targetId"))
-                for block in spec["blocks"]
-            ):
+            if not within_edits(job["spec"], spec):
                 raise HTTPException(422, "unexpected edit")
             version = "a-" + request_id
         else:
