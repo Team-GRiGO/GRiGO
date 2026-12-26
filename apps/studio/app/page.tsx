@@ -76,6 +76,12 @@ const same = (a: Spec, b: Spec) => {
     JSON.stringify(s.blocks.map((x) => [x.id, x.type, x.text, x.targetId]));
   return flat(a) === flat(b);
 };
+// 그대로 다시 보내도 또 거절되는 경우에는 할 일을 알려준다.
+const FIX_REFUSED: Record<number, string> = {
+  403: "로그인한 계정이 바뀌어서 고치지 못했어요. 새로고침한 뒤 계정을 확인해주세요.",
+  409: "이 페이지는 최신 상태가 아니에요. 새로고침한 뒤 다시 보내주세요.",
+  422: "지금 페이지에 고칠 수 없는 내용이 있어요. 되돌리기를 누른 뒤 다시 보내주세요.",
+};
 const FIX_FAILED = "고치지 못했어요. 페이지는 그대로예요. 다시 보내주세요.";
 // 고치던 요청과 고치기 전 초안을 탭에 남기는 이름. 새로고침하면 여기서 이어 간다.
 const FIX_KEY = "grigo-edit";
@@ -157,6 +163,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         ? "버튼"
         : "글");
   const writes = useRef(new Map<string, string>());
+  // 같은 내용을 다시 보내면 같은 키를 쓴다. 끝난 요청은 writes에서 지운다.
+  function keyFor(hash: string) {
+    const key = writes.current.get(hash) || crypto.randomUUID();
+    writes.current.set(hash, key);
+    return key;
+  }
   function openView() {
     if (!narrow || pane === "view") return;
     opened.current = true;
@@ -296,6 +308,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     for (const key of ["grigo-user", "grigo-job", "grigo-prompt", FIX_KEY])
       sessionStorage.removeItem(key);
   }
+  // 로그인이 풀렸으면 화면을 비우고 로그인 화면으로 보낸다.
+  function expire() {
+    forget();
+    onSignedOut();
+  }
+  // 결과를 더 기다리지 않는다.
+  function settle() {
+    wait(false);
+    setSignal("");
+  }
   // 새로고침하면 지금 초안의 작업을 다시 연다. AI가 고치거나 되돌리면 작업이 바뀐다.
   const madeId = made?.jobId;
   useEffect(() => {
@@ -332,9 +354,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         const status = statusOf(e);
         // 로그인이 풀렸으면 로그인 화면으로, 볼 수 없는 작업이면 실패로 끝낸다.
         if (status === 401) {
-          forget();
-          onSignedOut();
-        } else if (status && status < 500) giveUp();
+          expire();
+        } else if (status && status < 500) giveUp(undefined, status);
         else {
           // 연결이 끊겼거나 서버가 잠깐 답하지 못한 것은 생성 실패가 아니다. 작업을 남기고 다시 확인한다.
           since ??= now;
@@ -343,15 +364,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         }
       }
     }
-    function giveUp(code?: string) {
-      wait(false);
-      setSignal("");
+    function giveUp(code?: string, status = 0) {
+      settle();
       if (phase === "fixing" && fix)
         return unfixed(
           fix,
           code === "GENERATION_TIMEOUT"
             ? "시간이 너무 오래 걸려서 고치지 못했어요. 페이지는 그대로예요. 한 번에 한 가지씩 나눠서 보내주세요."
-            : undefined,
+            : FIX_REFUSED[status],
         );
       sessionStorage.removeItem("grigo-job");
       failed(asked.current);
@@ -380,8 +400,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     asked.current = text;
     sessionStorage.removeItem(FIX_KEY);
     lock(true);
-    wait(false);
-    setSignal("");
+    settle();
     say("");
     link("");
     setPage(0);
@@ -422,8 +441,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const body = { revision, spec, request: next.text, selected: next.id };
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = JSON.stringify({ jobId, ...body });
-    const key = writes.current.get(hash) || crypto.randomUUID();
-    writes.current.set(hash, key);
+    const key = keyFor(hash);
     try {
       const j = await edit(site, jobId, body, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.
@@ -443,15 +461,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status && status < 500) writes.current.delete(hash);
       if (turn !== run.current) return;
       if (status === 401) {
-        forget();
-        onSignedOut();
-      } else
-        unfixed(
-          next,
-          status === 409
-            ? "다른 창에서 먼저 공개한 내용이 있어 고치지 못했어요. 새로고침한 뒤 다시 보내주세요."
-            : undefined,
-        );
+        expire();
+      } else unfixed(next, FIX_REFUSED[status ?? 0]);
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -459,21 +470,20 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 화면을 바로 멈추고 서버에도 취소를 요청한다. 접수 전이면 번호를 받은 뒤에 취소한다.
   function stop() {
     run.current++;
+    // 아직 접수 응답을 기다리는 중이면 보내면서 잠근 것을 푼다.
     if (waiting) cancel(site, id);
-    if (phase === "fixing" && fix) {
-      lock(false);
-      wait(false);
-      setSignal("");
-      unfixed(fix, "고치기를 멈췄어요. 페이지는 그대로예요.");
-      chat.current?.focus();
-      return;
-    }
-    // 아직 접수 응답을 기다리는 중이면 이 탭에 남은 작업은 이전 초안의 것이다.
-    if (waiting) sessionStorage.removeItem("grigo-job");
     else lock(false);
-    wait(false);
-    setSignal("");
-    failed(asked.current, "만들기를 멈췄어요. 내용을 고쳐서 다시 보내주세요.");
+    settle();
+    if (phase === "fixing" && fix)
+      unfixed(fix, "고치기를 멈췄어요. 페이지는 그대로예요.");
+    else {
+      // 접수 전이면 이 탭에 남은 작업은 이전 초안의 것이다.
+      if (waiting) sessionStorage.removeItem("grigo-job");
+      failed(
+        asked.current,
+        "만들기를 멈췄어요. 내용을 고쳐서 다시 보내주세요.",
+      );
+    }
     chat.current?.focus();
   }
   function ask(text: string) {
@@ -496,8 +506,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     say("공개 요청 처리 중…");
     link("");
     const hash = JSON.stringify(body);
-    const key = writes.current.get(hash) || crypto.randomUUID();
-    writes.current.set(hash, key);
+    const key = keyFor(hash);
     try {
       const result = await publish(site, body, key);
       if (result.status === "failed") {

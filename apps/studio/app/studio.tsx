@@ -29,6 +29,8 @@ export const STEPS = [
   ["버튼 연결하기", "버튼 연결하는 중"],
 ];
 // 색은 아직 바꿀 수 없어 권하지 않는다.
+// 채팅 답변은 문장이 끝날 때마다 줄을 바꾼다.
+const lines = (text: string) => text.replace(/([.?!]) /g, "$1\n");
 const CHIPS = ["고객 후기를 추가해줘", "배너 문구를 바꿔줘"];
 
 type TabProps = { tab: Tab; onTab: (tab: Tab) => void; locked: boolean };
@@ -476,7 +478,11 @@ export function Chat({
         {messages.map((m, i) => (
           <div className={m.who === "me" ? "g-me" : "g-ai"} key={i}>
             {m.about && <span className="g-about">{m.about}</span>}
-            {m.text}
+            {m.who === "me" ? (
+              m.text
+            ) : (
+              <span className="g-lines">{lines(m.text)}</span>
+            )}
             {m.reason && (
               <div className="g-reason">
                 <b>하지 못한 부분</b>
@@ -516,8 +522,11 @@ export function Chat({
         ))}
         {signal && (
           <div className="g-ai">
-            진행 상황을 확인하지 못했어요. 만들던 작업은 남아 있으니 다시 시도해
-            주세요.
+            <span className="g-lines">
+              {lines(
+                "진행 상황을 확인하지 못했어요. 만들던 작업은 남아 있으니 다시 시도해 주세요.",
+              )}
+            </span>
             <RetryButton checking={signal === "checking"} onClick={onRetry} />
           </div>
         )}

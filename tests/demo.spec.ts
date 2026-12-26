@@ -812,9 +812,23 @@ test("채팅 수정 · 거절, 시간 초과, 하지 못한 이유를 알린다"
   const shown = (text: string | RegExp) => expect(chat.getByText(text)).toBeVisible();
   await page.route(EDITS, (route) => route.fulfill(answer({ detail: "stale" }, 409)));
   await send("새 제목");
-  await shown(/다른 창에서 먼저 공개한 내용이 있어/);
+  await shown("이 페이지는 최신 상태가 아니에요. 새로고침한 뒤 다시 보내주세요.");
   await expect(ask).toHaveValue("새 제목");
   await page.unroute(EDITS);
+  // 다시 보내도 거절되는 경우에는 할 일을 알린다. 페이지와 보낸 문장은 그대로 둔다.
+  for (const [status, text] of [
+    [403, "로그인한 계정이 바뀌어서 고치지 못했어요. 새로고침한 뒤 계정을 확인해주세요."],
+    [422, "지금 페이지에 고칠 수 없는 내용이 있어요. 되돌리기를 누른 뒤 다시 보내주세요."],
+  ] as const) {
+    await page.route(EDITS, (route) => route.fulfill(answer({ detail: "refused" }, status)));
+    await send("새 제목");
+    await shown(text);
+    // 문장이 끝나면 줄을 바꾼다.
+    expect(await chat.getByText(text).innerText()).toBe(text.replace(". ", ".\n"));
+    await expect(title).toContainText(demo.a.spec.blocks[0].text);
+    await expect(ask).toHaveValue("새 제목");
+    await page.unroute(EDITS);
+  }
 
   let result: object = { status: "failed", errorCode: "GENERATION_TIMEOUT" };
   await page.unroute(POLL);
