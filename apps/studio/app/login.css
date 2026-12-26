@@ -43,7 +43,6 @@
 .g-login .g-nav {
   min-height: 62px;
 }
-.g-login .g-home-link:focus-visible,
 .g-login .g-social:focus-visible {
   outline: 2px solid var(--g-focus);
   outline-offset: 2px;
@@ -72,8 +71,8 @@
   gap: 12px;
   margin-top: 32px;
 }
-/* 아래 색은 구글·카카오 버튼 가이드가 정한 값이다. 이 두 버튼에만 쓴다.
-   카카오 가이드가 모서리를 12px로 정해 알약 모양 대신 두 버튼 모두 12px로 맞췄다.
+/* 아래 색은 소셜 로그인 버튼에만 쓴다. 구글·카카오 색은 각 버튼 가이드가 정한 값이다.
+   카카오 가이드가 모서리를 12px로 정해 알약 모양 대신 버튼 모두 12px로 맞췄다.
    구글 테두리만 사용자 확정으로 첫 화면 입력창과 같은 --g-line을 쓴다(가이드 값은 #747775). */
 .g-login .g-social {
   display: flex;

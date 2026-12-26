@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Avatar, nameOf, HomeLink } from "./logo";
 import type { Founder } from "./api";
+import { Icon } from "./icons";
+import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
 
 const EXAMPLE = "온라인으로 옷을 파는 쇼핑몰을 만들어줘";
@@ -85,28 +87,7 @@ function AccountMenu({
   onAccount: () => void;
   onLogout: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null),
-    button = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: Event) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      button.current?.focus();
-    };
-    addEventListener("pointerdown", outside);
-    addEventListener("focusin", outside);
-    addEventListener("keydown", escape);
-    return () => {
-      removeEventListener("pointerdown", outside);
-      removeEventListener("focusin", outside);
-      removeEventListener("keydown", escape);
-    };
-  }, [open]);
+  const { open, setOpen, box, button } = usePopup();
   const pick = (action: () => void) => () => {
     setOpen(false);
     action();
@@ -123,19 +104,7 @@ function AccountMenu({
       >
         <Avatar founder={founder} />
         <span>{nameOf(founder)}</span>
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="m6 9 6 6 6-6" />
-        </svg>
+        <Icon d="m6 9 6 6 6-6" />
       </button>
       {open && (
         <ul className="g-user-list">

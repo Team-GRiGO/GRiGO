@@ -2,6 +2,8 @@
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
 import type { Founder } from "./api";
+import { Icon } from "./icons";
+import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
 
 export type Tab = "me" | "site" | "data";
@@ -14,8 +16,6 @@ export type Message = {
   // 미리보기에서 고른 요소의 종류와 글
   about?: string;
 };
-
-// 모의 이름. 실제 로그인을 연결하면 계정 이름으로 바꾼다.
 
 // [대화에 보이는 단계, 상단 바에 보이는 작업 상태]
 export const STEPS = [
@@ -57,7 +57,7 @@ function Tabs({ tab, onTab, locked }: TabProps) {
 }
 
 // 860px 이하에서는 채팅과 화면을 하나씩 보여준다. 어느 쪽인지는 pane이 정한다.
-export type Pane = "chat" | "view";
+type Pane = "chat" | "view";
 
 export function StudioNav({
   pane,
@@ -88,19 +88,7 @@ export function StudioNav({
     <header className="g-nav g-nav--studio g-nav--fixed" data-pane={pane}>
       <HomeLink />
       <button className="g-back" type="button" onClick={onChat}>
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="m15 18-6-6 6-6" />
-        </svg>
+        <Icon size={18} d="m15 18-6-6 6-6" />
         채팅
       </button>
       <div className="g-tabs">
@@ -175,28 +163,7 @@ function PagePicker({
   page: number;
   onPage: (page: number) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null),
-    button = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: Event) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      button.current?.focus();
-    };
-    addEventListener("pointerdown", outside);
-    addEventListener("focusin", outside);
-    addEventListener("keydown", escape);
-    return () => {
-      removeEventListener("pointerdown", outside);
-      removeEventListener("focusin", outside);
-      removeEventListener("keydown", escape);
-    };
-  }, [open]);
+  const { open, setOpen, box, button } = usePopup();
   return (
     <div
       ref={box}
@@ -213,19 +180,7 @@ function PagePicker({
       >
         <b>{SITE}</b>
         {page > 0 && <span>{PAGES[page]}</span>}
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="m6 9 6 6 6-6" />
-        </svg>
+        <Icon d="m6 9 6 6 6-6" />
       </button>
       {open && (
         <ul className="g-pages-list">

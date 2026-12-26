@@ -23,7 +23,7 @@ function publicOrigin() {
   ) throw new Error("Invalid NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN");
   return url.origin;
 }
-export const publicSite = (site: string, version = "v1") =>
+const publicSite = (site: string, version = "v1") =>
   publicOrigin() + "/?site=founder-" +
   site +
   (offline ? "&preview=" + version : "");

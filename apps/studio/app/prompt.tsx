@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Icon } from "./icons";
 
 const hasFiles = (data: DataTransfer | null) =>
   !!data && Array.from(data.types).includes("Files");
@@ -31,18 +32,7 @@ function Chip({
         aria-label={name + (picked ? " 선택 해제" : " 삭제")}
         onClick={onRemove}
       >
-        <svg
-          width="12"
-          height="12"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          aria-hidden="true"
-        >
-          <path d="M18 6 6 18M6 6l12 12" />
-        </svg>
+        <Icon size={12} d="M18 6 6 18M6 6l12 12" />
       </button>
     </li>
   );
@@ -204,18 +194,7 @@ export function PromptBox({
             aria-label="파일 첨부"
             onClick={() => picker.current?.click()}
           >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.4"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M12 5v14M5 12h14" />
-            </svg>
+            <Icon d="M12 5v14M5 12h14" />
           </button>
           {children}
         </div>
@@ -226,36 +205,16 @@ export function PromptBox({
           disabled={busy}
           onClick={send}
         >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 19V5M5 12l7-7 7 7" />
-          </svg>
+          <Icon size={16} weight={2.6} d="M12 19V5M5 12l7-7 7 7" />
         </button>
       </div>
       {dragging && (
         <div className="g-drop" onDragLeave={() => setDragging(false)}>
-          <svg
-            width="24"
-            height="24"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551" />
-          </svg>
+          <Icon
+            size={24}
+            weight={2}
+            d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"
+          />
           <span>파일을 여기에 올려주세요</span>
         </div>
       )}
