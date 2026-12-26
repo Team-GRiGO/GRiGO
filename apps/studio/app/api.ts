@@ -86,7 +86,25 @@ export async function logout() {
   if (!res.ok) throw Error(res.status + " · 로그아웃하지 못했습니다.");
 }
 
-async function call(site: string, path: string, body?: unknown, key?: string) {
+// 서버가 오류로 답했을 때의 상태 코드를 함께 알린다. 연결이 끊기면 fetch의 오류가 그대로 온다.
+class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+export const statusOf = (e: unknown) =>
+  e instanceof ApiError ? e.status : undefined;
+
+async function call(
+  site: string,
+  path: string,
+  body?: unknown,
+  key?: string,
+  signal?: AbortSignal,
+) {
   const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
   const res = await fetch(
     control() + "/v1/sites/founder-" + site + "/" + path,
@@ -104,10 +122,12 @@ async function call(site: string, path: string, body?: unknown, key?: string) {
           : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
+      signal,
     },
   );
   if (!res.ok)
-    throw Error(
+    throw new ApiError(
+      res.status,
       res.status === 409
         ? "409 · 이미 적용됐거나 기준 버전이 달라졌습니다."
         : res.status + " · 요청을 확인하세요.",
@@ -131,7 +151,13 @@ export const poll = (site: string, id: string): Promise<Job> =>
         revision: 1,
         spec: demo.a.spec,
       })
-    : call(site, "generations/" + id);
+    : call(
+        site,
+        "generations/" + id,
+        undefined,
+        undefined,
+        AbortSignal.timeout(10_000),
+      );
 export const report = (site: string): Promise<Report> =>
   offline ? Promise.resolve(b) : call(site, "report");
 export const proposal = (site: string, id: string): Promise<Proposal> =>

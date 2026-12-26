@@ -513,3 +513,144 @@ test("로그인 확인 · 잠깐 실패해도 만들던 작업을 이어 간다"
   await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
   expect(await saved()).toEqual(before);
 });
+
+// 첫 화면에서 요청을 보내 제작 화면을 연다.
+async function make(page: Page) {
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  await expect(page).toHaveURL(/#make$/);
+  return page.getByRole("region", { name: "채팅" });
+}
+const job = (page: Page) => page.evaluate(() => sessionStorage.getItem("grigo-job"));
+const POLL = /\/generations\/[^/]+$/;
+
+test("만드는 중 · 잠깐 끊겨도 이어서 확인하고 새로 만들지 않는다", async ({ page }) => {
+  await signIn(page);
+  let polls = 0,
+    starts = 0;
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/generations")) starts++;
+  });
+  await page.route(POLL, (route) => {
+    polls++;
+    if (polls === 1) return route.fulfill({ status: 503 });
+    if (polls === 2) return route.abort();
+    return route.continue();
+  });
+  const chat = await make(page);
+  await expect.poll(() => polls).toBe(2);
+  await expect(chat.getByRole("button", { name: "다시 시도" })).toHaveCount(0);
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toHaveCount(0);
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  expect(starts).toBe(1);
+});
+
+test("만드는 중 · 오래 끊기면 다시 시도로 이어 간다", async ({ page }) => {
+  await page.clock.install();
+  await signIn(page);
+  let down = true;
+  await page.route(POLL, (route) => (down ? route.abort() : route.continue()));
+  const failedOnce = page.waitForEvent("requestfailed");
+  const chat = await make(page);
+  await failedOnce;
+  const notice = chat.getByText(/진행 상황을 확인하지 못했어요/);
+  const retry = chat.getByRole("button", { name: "다시 시도" });
+  await page.clock.runFor(20_000);
+  await expect(notice).toHaveCount(0);
+  await expect(async () => {
+    await page.clock.runFor(2_000);
+    await expect(retry).toBeVisible({ timeout: 200 });
+  }).toPass();
+  const before = await job(page);
+  expect(before).not.toBeNull();
+  // 다시 눌러도 끊겨 있으면 같은 안내로 돌아온다.
+  await retry.click();
+  await expect(chat.getByRole("button", { name: "확인하는 중" })).toBeDisabled();
+  await page.clock.runFor(1_000);
+  await expect(retry).toBeEnabled();
+  expect(await job(page)).toBe(before);
+  down = false;
+  await retry.click();
+  await expect(async () => {
+    await page.clock.runFor(1_000);
+    await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible({ timeout: 200 });
+  }).toPass();
+  await expect(notice).toHaveCount(0);
+  expect(await job(page)).toBe(before);
+});
+
+test("만드는 중 · 서버가 실패라고 하거나 로그인이 풀리면 다시 확인하지 않는다", async ({ page }) => {
+  await signIn(page);
+  await page.route(POLL, (route) =>
+    route.fulfill({
+      json: { jobId: "x", status: "failed", errorCode: "GENERATION_FAILED" },
+      headers: {
+        "access-control-allow-origin": "http://127.0.0.1:3000",
+        "access-control-allow-credentials": "true",
+      },
+    }),
+  );
+  const chat = await make(page);
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  await expect(chat.getByLabel("바꾸고 싶은 점")).toHaveValue(demo.a.prompt);
+  expect(await job(page)).toBeNull();
+  // 만드는 중에 세션이 끝나면 로그인 화면으로 보내고 이전 내용을 남기지 않는다.
+  await page.unroute(POLL);
+  await page.route(POLL, async (route) => {
+    await page.context().clearCookies();
+    await route.fulfill({
+      status: 401,
+      headers: {
+        "access-control-allow-origin": "http://127.0.0.1:3000",
+        "access-control-allow-credentials": "true",
+      },
+    });
+  });
+  await chat.getByRole("button", { name: "보내기" }).click();
+  await expect(page).toHaveURL(/#login$/);
+  await expect(page.getByText(demo.a.prompt)).toHaveCount(0);
+  expect(await job(page)).toBeNull();
+});
+
+test("만드는 중 · 멈추고 고쳐서 다시 보낸다", async ({ page }) => {
+  await signIn(page);
+  let starts = 0;
+  // 접수 응답이 늦을 때 멈춰도 뒤늦게 온 작업을 이어 가지 않는다.
+  let accept = () => {};
+  const held = new Promise<void>((done) => (accept = done));
+  await page.route("**/generations", async (route) => {
+    if (route.request().method() === "POST" && ++starts === 1) await held;
+    await route.continue();
+  });
+  const chat = await make(page);
+  const stop = chat.getByRole("button", { name: "만들기 멈추기" });
+  const send = chat.getByRole("button", { name: "보내기" });
+  const input = chat.getByLabel("바꾸고 싶은 점");
+  // 두 번 눌러도 멈추기만 하고 다시 보내지 않는다.
+  await stop.dblclick();
+  await expect(chat.getByText(/만들기를 멈췄어요/)).toBeVisible();
+  await expect(input).toHaveValue(demo.a.prompt);
+  await expect(send).toBeEnabled();
+  const late = page.waitForResponse((r) => r.url().endsWith("/generations") && r.request().method() === "POST");
+  accept();
+  await late;
+  await page.waitForTimeout(2500);
+  expect(starts).toBe(1);
+  expect(await job(page)).toBeNull();
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toHaveCount(0);
+  // 접수된 뒤에 멈추면 새로고침해도 그 작업을 이어 가지 않는다.
+  await input.fill("도자기 공방 사이트를 만들어줘");
+  await send.dblclick();
+  await expect(stop).toBeVisible();
+  await expect.poll(() => job(page)).not.toBeNull();
+  await stop.click();
+  expect(await job(page)).toBeNull();
+  await expect(input).toHaveValue("도자기 공방 사이트를 만들어줘");
+  // 바로 고쳐 쓸 수 있게 입력창으로 옮긴다.
+  await expect(input).toBeFocused();
+  await input.press("Enter");
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  await expect(send).toBeVisible();
+  expect(starts).toBe(3);
+});
