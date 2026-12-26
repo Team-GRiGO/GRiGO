@@ -66,7 +66,7 @@ def generation(key, prompt="new page"):
 
 def test_error_codes(monkeypatch):
     assert generation("model", "mock:fail")["errorCode"] == "GENERATION_FAILED"
-    monkeypatch.setattr("workers.ai.provider.generate", lambda prompt: {"blocks": []})
+    monkeypatch.setattr("workers.ai.provider.generate", lambda *_, **__: {"blocks": []})
     assert generation("output")["errorCode"] == "INVALID_OUTPUT"
 
 
@@ -103,7 +103,9 @@ def test_interrupted_job_times_out():
 
 def test_expired_job_does_not_call_the_model(monkeypatch):
     calls = []
-    monkeypatch.setattr("workers.ai.provider.generate", calls.append)
+    monkeypatch.setattr(
+        "workers.ai.provider.generate", lambda prompt, **_: calls.append(prompt)
+    )
     expired = dict(jobId="expired", status="running", startedAt=time.time() - 131)
     with db() as c:
         put(c, "founder-a", "job", "expired", expired)
@@ -118,7 +120,7 @@ def test_expired_job_does_not_call_the_model(monkeypatch):
 def test_late_result_is_discarded(monkeypatch):
     calls = []
 
-    def slow(prompt):
+    def slow(prompt, **_):
         calls.append(prompt)
         monkeypatch.setenv("GRIGO_TIMEOUT", "0")
         return A["spec"]

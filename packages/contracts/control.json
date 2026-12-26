@@ -605,7 +605,8 @@
             "enum": [
               "GENERATION_FAILED",
               "INVALID_OUTPUT",
-              "GENERATION_TIMEOUT"
+              "GENERATION_TIMEOUT",
+              "CANCELLED"
             ],
             "title": "Errorcode",
             "type": "string"
@@ -1000,6 +1001,68 @@
           }
         ],
         "summary": "Status"
+      }
+    },
+    "/v1/sites/{siteId}/generations/{jobId}/cancel": {
+      "post": {
+        "description": "Stop a running generation or edit. A finished job is returned unchanged.",
+        "operationId": "cancel_v1_sites__siteId__generations__jobId__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "jobId",
+            "required": true,
+            "schema": {
+              "title": "Jobid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Done"
+                    },
+                    {
+                      "$ref": "#/components/schemas/jobs__Failed"
+                    }
+                  ],
+                  "title": "Response Cancel V1 Sites  Siteid  Generations  Jobid  Cancel Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel"
       }
     },
     "/v1/sites/{siteId}/generations/{jobId}/edits": {
