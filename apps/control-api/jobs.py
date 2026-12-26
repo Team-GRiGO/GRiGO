@@ -36,7 +36,9 @@ class Done(Strict):
 class Failed(Strict):
     jobId: str
     status: Literal["failed"]
-    errorCode: Literal["GENERATION_FAILED", "INVALID_OUTPUT", "GENERATION_TIMEOUT"]
+    errorCode: Literal[
+        "GENERATION_FAILED", "INVALID_OUTPUT", "GENERATION_TIMEOUT", "CANCELLED"
+    ]
 
 
 class Report(Strict):
@@ -81,13 +83,27 @@ def current(c, site, job):
     return result
 
 
+def view(result):
+    """The API response for a stored job."""
+    if not result:
+        raise HTTPException(404)
+    result.pop("baseRelease", None)
+    # A reloaded screen continues from the last published edit.
+    if published := result.pop("published", None):
+        result["spec"] = published
+    return result
+
+
 def finish(site, job, prompt, base_release, edit=None):
+    def stopped():
+        with db() as c:
+            return current(c, site, job)["status"] != "running"
+
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
-        with db() as c:
-            # Do not pay for a model call whose result would be discarded.
-            if current(c, site, job)["status"] != "running":
-                return
+        # Do not pay for a model call whose result would be discarded.
+        if stopped():
+            return
         if os.getenv("GRIGO_ROLE") == "be1":
             if (edit["request"] if edit else prompt) == "mock:fail":
                 raise ValueError()
@@ -96,12 +112,12 @@ def finish(site, job, prompt, base_release, edit=None):
         elif edit:
             from workers.ai.edit import edit as edit_page
 
-            edited = edit_page(**edit, prompt=prompt)
+            edited = edit_page(**edit, prompt=prompt, stopped=stopped)
             raw, reason = edited["spec"], edited["reason"]
         else:
             from workers.ai.provider import generate
 
-            raw, reason = generate(prompt), None
+            raw, reason = generate(prompt, stopped=stopped), None
         spec = Landing.model_validate(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         if reason:
@@ -113,7 +129,7 @@ def finish(site, job, prompt, base_release, edit=None):
     except Exception:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
     with db() as c:
-        # Late results must not replace a job already reported as timed out.
+        # Late results must not replace a job that timed out or was cancelled.
         if current(c, site, job)["status"] == "running":
             put(c, site, "job", job, {**result, "baseRelease": base_release})
 
@@ -192,14 +208,24 @@ def edit(
 )
 def status(siteId: str, jobId: str):
     with db() as c:
-        result = current(c, siteId, jobId)
-    if not result:
-        raise HTTPException(404)
-    result.pop("baseRelease", None)
-    # A reloaded screen continues from the last published edit.
-    if published := result.pop("published", None):
-        result["spec"] = published
-    return result
+        return view(current(c, siteId, jobId))
+
+
+@router.post(
+    "/generations/{jobId}/cancel",
+    response_model=Done | Failed,
+    response_model_exclude_none=True,
+)
+def cancel(siteId: str, jobId: str):
+    """Stop a running generation or edit. A finished job is returned unchanged."""
+    with db() as c:
+        job = current(c, siteId, jobId)
+        if job and job["status"] == "running":
+            # shortcut: a model call already sent is not aborted, only its result is
+            # dropped. Abort it if real calls show that this lowers the cost.
+            job = dict(jobId=jobId, status="failed", errorCode="CANCELLED")
+            put(c, siteId, "job", jobId, job)
+        return view(job)
 
 
 @router.get("/report", response_model=Report)

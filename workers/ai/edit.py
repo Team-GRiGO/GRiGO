@@ -2,6 +2,7 @@
 
 import json
 import os
+from collections.abc import Callable
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -69,7 +70,11 @@ class Reply(Strict):
 
 
 def edit(
-    spec: dict, request: str, selected: str | None = None, prompt: str = ""
+    spec: dict,
+    request: str,
+    selected: str | None = None,
+    prompt: str = "",
+    stopped: Callable[[], bool] = lambda: False,
 ) -> dict:
     """Return {"spec", "reason"}. reason says what could not be done, or is None."""
     if not request.strip():
@@ -107,7 +112,7 @@ def edit(
             raise ValueError("바뀐 내용이 없음. 고치거나 못 하는 이유를 reason에 쓴다")
         return result(after, reply.reason)
 
-    return ask(RULES, json.dumps(message, ensure_ascii=False), check)
+    return ask(RULES, json.dumps(message, ensure_ascii=False), check, stopped)
 
 
 def result(page: Landing, reason: str | None) -> dict:
