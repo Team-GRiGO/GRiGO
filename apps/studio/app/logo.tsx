@@ -1,3 +1,4 @@
+import type { Founder } from "./api";
 import user from "./user.jpg";
 
 // docs/design/logo_black.svg(밝은 배경용)의 도형. 배경 상자와 바깥 여백은 뺐다.
@@ -33,7 +34,17 @@ export function HomeLink() {
   );
 }
 
-// 로그인한 계정의 프로필. 실제 로그인을 연결하면 계정 사진으로 바꾼다.
-export function Avatar() {
-  return <img className="g-avatar" src={user.src} alt="내 프로필" />;
+// 제공자가 이름을 주지 않으면 쓰는 이름
+export const nameOf = (founder: Founder) => founder.name || "내 계정";
+
+// 로그인한 계정의 프로필. 제공자가 사진을 주지 않으면 기본 그림을 쓴다.
+export function Avatar({ founder }: { founder: Founder }) {
+  return (
+    <img
+      className="g-avatar"
+      src={founder.profileImageUrl || user.src}
+      alt="내 프로필"
+      referrerPolicy="no-referrer"
+    />
+  );
 }

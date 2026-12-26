@@ -7,6 +7,10 @@ import {
   report,
   proposal,
   publish,
+  me,
+  login,
+  logout,
+  Founder,
   Report,
   Proposal,
 } from "./api";
@@ -31,7 +35,9 @@ const opening = (text: string): Message[] => [
 
 export default function Studio() {
   const [screen, show] = useState(""),
-    [signedIn, sign] = useState(false);
+    [founder, sign] = useState<Founder | null>(null);
+  // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
+  const site = founder?.siteId?.replace(/^founder-/, "") || "";
   const [view, setView] = useState("a"),
     [device, setDevice] = useState<Device>("pc"),
     [page, setPage] = useState(0);
@@ -133,24 +139,40 @@ export default function Studio() {
     addEventListener("hashchange", route);
     return () => removeEventListener("hashchange", route);
   }, []);
-  // 모의 로그인 상태. 탭을 닫으면 지워진다. 권한 검사에는 쓰지 않는다.
-  useEffect(() => sign(!!sessionStorage.getItem("grigo-login")), []);
+  // 처음 열 때와 로그인하고 돌아왔을 때, 새로고침할 때 관리 API에서 로그인 상태를 확인한다.
   useEffect(() => {
-    const last = sessionStorage.getItem("grigo-job");
-    if (last) {
-      setId(last);
-      wait(true);
-      setPhase("making");
-      setMessages(opening(sessionStorage.getItem("grigo-prompt") || ""));
-    }
+    const params = new URLSearchParams(location.search);
+    // 동의를 취소하고 돌아온 주소(/?denied=1)는 로그인 전 상태로 두고 주소만 정리한다.
+    if (params.has("denied"))
+      history.replaceState(null, "", location.pathname + location.hash);
+    me()
+      .catch(() => null)
+      .then((who) => {
+        sign(who);
+        // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었거나 로그인하지 않았으면 버린다.
+        if (!who || sessionStorage.getItem("grigo-user") !== who.userId)
+          forget();
+        if (who) sessionStorage.setItem("grigo-user", who.userId);
+        const last = sessionStorage.getItem("grigo-job");
+        if (last) {
+          setId(last);
+          wait(true);
+          setPhase("making");
+          setMessages(opening(sessionStorage.getItem("grigo-prompt") || ""));
+        }
+      });
   }, []);
+  function forget() {
+    for (const key of ["grigo-user", "grigo-job", "grigo-prompt"])
+      sessionStorage.removeItem(key);
+  }
   useEffect(() => {
     if (!id || !waiting) return;
     let stopped = false,
       timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const j = await poll(id);
+        const j = await poll(site, id);
         if (stopped) return;
         if (j.status === "succeeded") {
           edit(j.spec);
@@ -179,7 +201,7 @@ export default function Studio() {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [id, waiting]);
+  }, [id, waiting, site]);
   // 모의 화면에서만 단계를 시간에 맞춰 넘긴다. 실제 API에는 아직 단계 정보가 없어 첫 단계에 머문다.
   useEffect(() => {
     if (!offline || !waiting) return;
@@ -201,7 +223,7 @@ export default function Studio() {
     if (fresh) setMessages(opening(text));
     else add(...opening(text));
     try {
-      const j = await start(text, crypto.randomUUID());
+      const j = await start(site, text, crypto.randomUUID());
       setId(j.jobId);
       wait(true);
       sessionStorage.setItem("grigo-job", j.jobId);
@@ -242,7 +264,8 @@ export default function Studio() {
       say("공개 요청 " + result.requestId + " · " + result.status);
       if (result.status === "live") {
         link(result.publicUrl);
-        if (site === "a") {
+        // 초안 공개(jobId가 있음)일 때만 공개본을 기록한다. 개선안 적용은 초안과 상관없다.
+        if ("jobId" in body) {
           setPublished(spec);
           // 서버는 공개할 때마다 초안의 revision을 올린다. 다음 공개는 새 번호로 요청한다.
           rev(revision + 1);
@@ -260,11 +283,10 @@ export default function Studio() {
   if (screen === "#login")
     return (
       <Login
-        onLogin={() => {
-          sessionStorage.setItem("grigo-login", "mock");
-          sign(true);
-          // 뒤로 가기로 로그인 화면에 다시 들어가지 않게 기록을 바꿔 쓴다.
-          location.replace("#");
+        onLogin={(provider) => {
+          login(provider);
+          // FE 모의 실행은 페이지를 떠나지 않으니 여기서 상태를 다시 읽는다.
+          if (offline) me().then(sign);
         }}
       />
     );
@@ -272,14 +294,20 @@ export default function Studio() {
     return (
       <Home
         busy={busy}
-        signedIn={signedIn}
+        founder={founder}
         onLogin={() => {
           location.hash = "login";
         }}
-        onLogout={() => {
-          sessionStorage.removeItem("grigo-login");
-          sign(false);
-        }}
+        onLogout={() =>
+          // 서버에서 로그아웃이 끝난 뒤에만 로그인 화면으로 보낸다. 실패하면 로그인 상태를 유지한다.
+          logout()
+            .then(() => {
+              sign(null);
+              forget();
+              location.hash = "login";
+            })
+            .catch(() => {})
+        }
         onStart={(text) => {
           setView("a");
           setDraft("");
@@ -294,7 +322,7 @@ export default function Studio() {
     if (next === "site") return go("a");
     if (next === "me") return go("me");
     go("b");
-    report().then(stats).catch(error);
+    report(site).then(stats).catch(error);
   }
   function showView() {
     if (view === "me") go("a");
@@ -307,7 +335,7 @@ export default function Studio() {
         onView={showView}
         onChat={openChat}
         ready={!!spec}
-        signedIn={signedIn}
+        founder={founder}
         tab={tab}
         onTab={onTab}
         locked={busy}
@@ -317,7 +345,7 @@ export default function Studio() {
         onPublish={() => {
           // 분석 탭에는 B의 내용이 보인다. 공개할 A 사이트를 먼저 보여준다.
           if (view !== "a") return go("a");
-          if (spec) send("a", { jobId: draftId, revision, spec });
+          if (spec) send(site, { jobId: draftId, revision, spec });
         }}
       />
       <div className="g-studio" data-pane={pane}>
@@ -396,7 +424,7 @@ export default function Studio() {
                 )}
               </div>
             ) : view === "me" ? (
-              <Account />
+              <Account founder={founder} />
             ) : view === "b" ? (
               r && (
                 <>
@@ -418,7 +446,7 @@ export default function Studio() {
                     <button
                       className="primary"
                       onClick={() =>
-                        proposal(r.reportId)
+                        proposal(site, r.reportId)
                           .then((value) => {
                             compare(value);
                             select(false);
@@ -493,7 +521,7 @@ export default function Studio() {
                       disabled={busy}
                       onClick={() =>
                         selected
-                          ? send("b", {
+                          ? send(site, {
                               proposalId: p.proposalId,
                               candidateHash: p.candidateHash,
                               baseRelease: p.baseRelease,

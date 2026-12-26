@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink } from "./logo";
+import type { Founder } from "./api";
 import { PromptBox } from "./prompt";
 
 const EXAMPLE = "온라인으로 옷을 파는 쇼핑몰을 만들어줘";
@@ -72,13 +73,13 @@ function Typer() {
 
 export function Home({
   busy,
-  signedIn,
+  founder,
   onLogin,
   onLogout,
   onStart,
 }: {
   busy: boolean;
-  signedIn: boolean;
+  founder: Founder | null;
   onLogin: () => void;
   onLogout: () => void;
   onStart: (prompt: string) => void;
@@ -94,13 +95,14 @@ export function Home({
     calm.addEventListener("change", sync);
     return () => calm.removeEventListener("change", sync);
   }, []);
+  const signedIn = !!founder;
   const auto = motion && !focused && !value;
   return (
     <div className="g-home g-hero-bg">
       <header className="g-nav">
         <HomeLink />
         <div className="g-account">
-          {signedIn && <Avatar />}
+          {founder && <Avatar founder={founder} />}
           <button
             className={signedIn ? "g-btn" : "g-btn g-btn--live"}
             type="button"

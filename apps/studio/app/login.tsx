@@ -1,11 +1,12 @@
 import dynamic from "next/dynamic";
 import { Logo } from "./logo";
+import type { Provider } from "./api";
 
 // 이미지가 들어 있어 무겁다. 첫 화면이 느려지지 않게 로그인 화면에서만 불러온다.
 const GrigoIntro = dynamic(() => import("./GrigoIntro"), { ssr: false });
 
-// 모의 로그인이다. 실제 인증이 연결되면 onLogin 자리에서 제공자 주소로 보낸다.
-export function Login({ onLogin }: { onLogin: () => void }) {
+// 버튼마다 해당 제공자의 로그인으로 보낸다.
+export function Login({ onLogin }: { onLogin: (provider: Provider) => void }) {
   return (
     <div className="g-login">
       <div className="g-login-side">
@@ -21,7 +22,7 @@ export function Login({ onLogin }: { onLogin: () => void }) {
             <button
               className="g-social g-social--google"
               type="button"
-              onClick={onLogin}
+              onClick={() => onLogin("google")}
             >
               <svg
                 width="18"
@@ -51,7 +52,7 @@ export function Login({ onLogin }: { onLogin: () => void }) {
             <button
               className="g-social g-social--kakao"
               type="button"
-              onClick={onLogin}
+              onClick={() => onLogin("kakao")}
             >
               <svg
                 width="18"
