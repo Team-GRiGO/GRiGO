@@ -7,11 +7,13 @@ from packages.local import db, get, put, once, owner, CANDIDATE_HASH
 from packages.sitespec import (
     A,
     B,
+    ID,
     ExistingPage,
     GenerationTimeout,
     InvalidOutput,
     Landing,
     Strict,
+    within_edits,
 )
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
@@ -27,6 +29,8 @@ class Done(Strict):
     status: Literal["succeeded"]
     spec: Landing
     revision: int
+    # Only for edits: what the model could not do, in its own words.
+    reason: str | None = None
 
 
 class Failed(Strict):
@@ -59,6 +63,13 @@ class Prompt(Strict):
     prompt: str = Field(min_length=1, max_length=2000)
 
 
+class Edit(Strict):
+    revision: int = Field(ge=1)
+    spec: Landing
+    request: str = Field(min_length=1, max_length=2000)
+    selected: ID | None = None
+
+
 def current(c, site, job):
     """Fail an overdue job on read, so a stopped server cannot leave it running."""
     result = get(c, site, "job", job)
@@ -70,7 +81,7 @@ def current(c, site, job):
     return result
 
 
-def finish(site, job, prompt, base_release):
+def finish(site, job, prompt, base_release, edit=None):
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
         with db() as c:
@@ -78,15 +89,23 @@ def finish(site, job, prompt, base_release):
             if current(c, site, job)["status"] != "running":
                 return
         if os.getenv("GRIGO_ROLE") == "be1":
-            if prompt == "mock:fail":
+            if (edit["request"] if edit else prompt) == "mock:fail":
                 raise ValueError()
-            raw = A["spec"]
+            raw = edit["spec"] if edit else A["spec"]
+            reason = "BE1 단독 모드에서는 페이지를 고치지 않습니다." if edit else None
+        elif edit:
+            from workers.ai.edit import edit as edit_page
+
+            edited = edit_page(**edit, prompt=prompt)
+            raw, reason = edited["spec"], edited["reason"]
         else:
             from workers.ai.provider import generate
 
-            raw = generate(prompt)
+            raw, reason = generate(prompt), None
         spec = Landing.model_validate(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
+        if reason:
+            result["reason"] = reason
     except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
     except GenerationTimeout:
@@ -112,6 +131,8 @@ def generate(
     def create(job):
         result = dict(jobId=job, status="running")
         put(c, siteId, "job", job, dict(result, startedAt=time.time()))
+        # Edits need the first request. Kept apart: job rows are API responses.
+        put(c, siteId, "job-prompt", job, body.prompt)
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
         background.add_task(finish, siteId, job, body.prompt, base_release)
@@ -119,6 +140,49 @@ def generate(
 
     with db() as c:
         return once(c, siteId, "job", idempotency_key, body.model_dump(), create)
+
+
+@router.post("/generations/{jobId}/edits", status_code=202, response_model=Running)
+def edit(
+    siteId: str,
+    jobId: str,
+    body: Edit,
+    background: BackgroundTasks,
+    idempotency_key: str = Header(min_length=1),
+):
+    """Edit an A draft from a request in words. The result is a new job."""
+    if siteId != A["siteId"]:
+        raise HTTPException(403)
+    page = body.spec.model_dump(exclude_none=True)
+
+    def create(new):
+        source = current(c, siteId, jobId)
+        if not source:
+            raise HTTPException(404)
+        active = get(c, siteId, "active", "current")
+        base_release = active["releaseId"] if active else None
+        if (
+            source["status"] != "succeeded"
+            or body.revision != source["revision"]
+            or source.get("baseRelease") != base_release
+        ):
+            raise HTTPException(409, "invalid job or revision")
+        if not within_edits(source["spec"], page):
+            raise HTTPException(422, "unexpected edit")
+        if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
+            raise HTTPException(422, "unknown selected block")
+        result = dict(jobId=new, status="running")
+        put(c, siteId, "job", new, dict(result, startedAt=time.time()))
+        # Drafts saved before this API have no prompt.
+        prompt = get(c, siteId, "job-prompt", jobId) or ""
+        put(c, siteId, "job-prompt", new, prompt)
+        change = dict(spec=page, request=body.request, selected=body.selected)
+        background.add_task(finish, siteId, new, prompt, base_release, change)
+        return result
+
+    with db() as c:
+        key_body = {"jobId": jobId, **body.model_dump()}
+        return once(c, siteId, "job", idempotency_key, key_body, create)
 
 
 @router.get(

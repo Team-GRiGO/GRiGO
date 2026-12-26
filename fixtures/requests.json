@@ -1,4 +1,31 @@
 {
+  "edit": {
+    "request": "제목을 더 짧게 바꿔줘.",
+    "revision": 1,
+    "selected": "title",
+    "spec": {
+      "blocks": [
+        {
+          "id": "title",
+          "text": "토요일 파이썬 입문",
+          "type": "heading"
+        },
+        {
+          "id": "details",
+          "targetId": "course",
+          "text": "수업 내용 보기",
+          "type": "button"
+        },
+        {
+          "id": "course",
+          "text": "토요일 오전, 파이썬 기초 문법을 배우고 첫 프로그램을 직접 만들어 봅니다.",
+          "type": "card"
+        }
+      ],
+      "pageType": "landing",
+      "schemaVersion": 1
+    }
+  },
   "generate": {
     "prompt": "토요일 오전에 열리는 초보자 파이썬 수업을 소개하는 랜딩페이지 한 장을 만들어줘. 강좌 소개와 수업 내용 보기 버튼을 넣어줘."
   },
