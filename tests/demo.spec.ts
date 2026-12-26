@@ -529,6 +529,16 @@ async function make(page: Page) {
 }
 const job = (page: Page) => page.evaluate(() => sessionStorage.getItem("grigo-job"));
 const POLL = /\/generations\/[^/]+$/;
+const CANCEL = /\/generations\/([^/]+)\/cancel$/;
+// 서버가 취소한 작업 번호. 끝난 작업이 아니라 실제로 취소된 것만 센다.
+function cancels(page: Page) {
+  const ids: string[] = [];
+  page.on("response", async (r) => {
+    const id = r.url().match(CANCEL)?.[1];
+    if (id && (await r.json()).errorCode === "CANCELLED") ids.push(id);
+  });
+  return ids;
+}
 
 test("만드는 중 · 잠깐 끊겨도 이어서 확인하고 새로 만들지 않는다", async ({ page }) => {
   await signIn(page);
@@ -620,6 +630,7 @@ test("만드는 중 · 서버가 실패라고 하거나 로그인이 풀리면 �
 
 test("만드는 중 · 멈추고 고쳐서 다시 보낸다", async ({ page }) => {
   await signIn(page);
+  const cancelled = cancels(page);
   let starts = 0;
   // 접수 응답이 늦을 때 멈춰도 뒤늦게 온 작업을 이어 가지 않는다.
   let accept = () => {};
@@ -639,7 +650,9 @@ test("만드는 중 · 멈추고 고쳐서 다시 보낸다", async ({ page }) =
   await expect(send).toBeEnabled();
   const late = page.waitForResponse((r) => r.url().endsWith("/generations") && r.request().method() === "POST");
   accept();
-  await late;
+  const { jobId } = await (await late).json();
+  // 번호를 늦게 받아도 서버 작업을 취소한다.
+  await expect.poll(() => cancelled).toEqual([jobId]);
   await page.waitForTimeout(2500);
   expect(starts).toBe(1);
   expect(await job(page)).toBeNull();
@@ -649,8 +662,10 @@ test("만드는 중 · 멈추고 고쳐서 다시 보낸다", async ({ page }) =
   await send.dblclick();
   await expect(stop).toBeVisible();
   await expect.poll(() => job(page)).not.toBeNull();
+  const running = await job(page);
   await stop.click();
   expect(await job(page)).toBeNull();
+  await expect.poll(() => cancelled).toEqual([jobId, running]);
   await expect(input).toHaveValue("도자기 공방 사이트를 만들어줘");
   // 바로 고쳐 쓸 수 있게 입력창으로 옮긴다.
   await expect(input).toBeFocused();
@@ -861,7 +876,10 @@ test("채팅 수정 · 새로고침해도 이어 가고 멈추면 늦은 결과�
   await ask.fill("늦은 제목");
   await ask.press("Enter");
   await expect.poll(pending).not.toBeNull();
+  const cancelled = cancels(page);
+  const { job: running } = JSON.parse((await pending())!);
   await button("고치기 멈추기").click();
+  await expect.poll(() => cancelled).toEqual([running]);
   await expect(chat.getByText("고치기를 멈췄어요. 페이지는 그대로예요.")).toBeVisible();
   await expect(ask).toHaveValue("늦은 제목");
   await expect(about).toHaveText("제목");
@@ -870,4 +888,39 @@ test("채팅 수정 · 새로고침해도 이어 가고 멈추면 늦은 결과�
   await page.waitForTimeout(1500);
   await expect(title).toContainText("직접 고친 제목");
   await expect(button("공개하기")).toBeEnabled();
+});
+
+test("멈추기 · 취소하지 못해도 화면은 바로 멈춘다", async ({ page }) => {
+  await page.route(CANCEL, (route) => route.abort());
+  const { chat, ask, title, button, send } = await drafted(page);
+  const failed = page.waitForEvent("requestfailed", (r) => CANCEL.test(r.url()));
+  await send("늦은 제목");
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("grigo-edit"))).not.toBeNull();
+  await button("고치기 멈추기").click();
+  await failed;
+  await expect(chat.getByText("고치기를 멈췄어요. 페이지는 그대로예요.")).toBeVisible();
+  await expect(chat.getByText(/고치지 못했어요/)).toHaveCount(0);
+  await expect(ask).toHaveValue("늦은 제목");
+  await expect(title).toContainText(demo.a.spec.blocks[0].text);
+  await expect(button("공개하기")).toBeEnabled();
+});
+
+test("만드는 중 · 첫 화면에서 새로 만들면 이전 작업을 취소한다", async ({ page }) => {
+  await signIn(page);
+  const cancelled = cancels(page);
+  await page.route(POLL, (route) =>
+    route.fulfill(answer({ jobId: "held", status: "running" })),
+  );
+  await make(page);
+  await expect.poll(() => job(page)).not.toBeNull();
+  const first = await job(page);
+  await page.evaluate(() => (location.hash = ""));
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill("도자기 공방 사이트를 만들어줘");
+  await prompt.press("Enter");
+  await page
+    .getByRole("alertdialog", { name: "새로 만들까요?" })
+    .getByRole("button", { name: "새로 만들기" })
+    .click();
+  await expect.poll(() => cancelled).toEqual([first]);
 });

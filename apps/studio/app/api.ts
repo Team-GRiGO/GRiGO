@@ -222,6 +222,15 @@ export const poll = (site: string, id: string): Promise<Job> =>
         undefined,
         AbortSignal.timeout(10_000),
       );
+// 멈춘 작업을 서버에서도 취소한다. 이미 끝난 작업은 서버가 그대로 둔다.
+// 화면은 먼저 멈췄으므로 취소하지 못해도 알리지 않는다. 늦은 결과는 화면에서 버린다.
+export const cancel = (site: string, id: string): Promise<void> =>
+  offline
+    ? Promise.resolve()
+    : call(site, "generations/" + id + "/cancel", {}).then(
+        () => {},
+        () => {},
+      );
 export const report = (site: string): Promise<Report> =>
   offline ? Promise.resolve(b) : call(site, "report");
 export const proposal = (site: string, id: string): Promise<Proposal> =>

@@ -4,6 +4,7 @@ import { Landing, offline, Spec } from "@grigo/renderer";
 import {
   start,
   edit,
+  cancel,
   poll,
   report,
   proposal,
@@ -374,6 +375,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }, [id, waiting, phase]);
   async function generate(text: string, fresh = false) {
     const turn = ++run.current;
+    // 만들던 중에 새로 시작하면 이전 작업은 쓰지 않는다.
+    if (waiting) cancel(site, id);
     asked.current = text;
     sessionStorage.removeItem(FIX_KEY);
     lock(true);
@@ -389,7 +392,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     else add(...opening(text));
     try {
       const j = await start(site, text, crypto.randomUUID());
-      if (turn !== run.current) return;
+      // 접수되기 전에 멈췄으면 작업 번호를 받은 지금 취소한다.
+      if (turn !== run.current) {
+        cancel(site, j.jobId);
+        return;
+      }
       setId(j.jobId);
       wait(true);
       sessionStorage.setItem("grigo-job", j.jobId);
@@ -421,7 +428,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       const j = await edit(site, jobId, body, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.
       writes.current.delete(hash);
-      if (turn !== run.current) return;
+      if (turn !== run.current) {
+        cancel(site, j.jobId);
+        return;
+      }
       setId(j.jobId);
       wait(true);
       sessionStorage.setItem(
@@ -446,9 +456,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (turn === run.current) lock(false);
     }
   }
-  // 화면에서만 멈춘다. 서버는 끝까지 만들고 결과는 보여주지 않는다. 취소 API 연결은 이슈 #34에서 한다.
+  // 화면을 바로 멈추고 서버에도 취소를 요청한다. 접수 전이면 번호를 받은 뒤에 취소한다.
   function stop() {
     run.current++;
+    if (waiting) cancel(site, id);
     if (phase === "fixing" && fix) {
       lock(false);
       wait(false);
