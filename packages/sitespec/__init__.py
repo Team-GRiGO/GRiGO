@@ -48,6 +48,14 @@ class Landing(Strict):
         return self
 
 
+def within_edits(original: dict, spec: dict) -> bool:
+    """Whether spec only moves, removes or rewords blocks of original."""
+    allowed = {b["id"]: (b["type"], b.get("targetId")) for b in original["blocks"]}
+    return all(
+        allowed.get(b["id"]) == (b["type"], b.get("targetId")) for b in spec["blocks"]
+    )
+
+
 class ExistingPage(Strict):
     """Founder B's existing site supports an application button."""
 

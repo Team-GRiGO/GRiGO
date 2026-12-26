@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+from collections.abc import Callable
 from concurrent.futures import Future
 from copy import deepcopy
 from threading import Thread
@@ -55,6 +56,11 @@ def generate(prompt: str) -> dict:
 
 
 def generate_real(prompt: str) -> dict:
+    return ask(RULES, prompt, lambda raw: parse(raw, prompt))
+
+
+def ask(rules: str, message: str, check: Callable[[bytes], dict]) -> dict:
+    """Return check(reply). If check rejects it, say why and call once more."""
     settings = [os.getenv(name, "").strip() for name in SETTINGS]
     missing = [name for name, value in zip(SETTINGS, settings) if not value]
     if missing:
@@ -66,8 +72,8 @@ def generate_real(prompt: str) -> dict:
     )
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     body = {
-        "system": [{"text": RULES}],
-        "messages": [{"role": "user", "content": [{"text": prompt}]}],
+        "system": [{"text": rules}],
+        "messages": [{"role": "user", "content": [{"text": message}]}],
         "inferenceConfig": {"maxTokens": 4096},
     }
     deadline = monotonic() + TIMEOUT
@@ -75,7 +81,7 @@ def generate_real(prompt: str) -> dict:
         request = Request(url, json.dumps(body).encode(), headers)
         raw = send(request, deadline - monotonic())
         try:
-            return parse(raw, prompt)
+            return check(raw)
         except (
             ValueError,
             LookupError,
@@ -86,7 +92,7 @@ def generate_real(prompt: str) -> dict:
             # Details can quote the prompt or model text: never raise or trust them.
             reason = type(error).__name__
             hint = f"이전 응답은 다음 오류로 거절됐다. 고쳐서 다시 작성한다.\n{error}"
-            body["messages"][0]["content"] = [{"text": prompt}, {"text": hint}]
+            body["messages"][0]["content"] = [{"text": message}, {"text": hint}]
     raise InvalidOutput(f"invalid provider response: {reason}")
 
 
@@ -118,6 +124,13 @@ def send(request: Request, seconds: float) -> bytes:
 
 
 def parse(raw: bytes, prompt: str) -> dict:
+    page = Landing.model_validate(read(raw))
+    check_numbers(page, prompt)
+    return page.model_dump(exclude_none=True)
+
+
+def read(raw: bytes) -> object:
+    """Return the JSON the model wrote."""
     reply = json.loads(raw)
     usage = reply.get("usage", {})
     log.info(
@@ -131,11 +144,13 @@ def parse(raw: bytes, prompt: str) -> dict:
     content = reply["output"]["message"]["content"]
     text = "".join(part.get("text", "") for part in content).strip()
     text = text.removeprefix("```json").removeprefix("```").removesuffix("```")
-    page = Landing.model_validate(json.loads(text))
-    extra = set().union(*(numbers(b.text) for b in page.blocks)) - numbers(prompt)
+    return json.loads(text)
+
+
+def check_numbers(page: Landing, facts: str) -> None:
+    extra = set().union(*(numbers(b.text) for b in page.blocks)) - numbers(facts)
     if extra:
         raise ValueError("요청에 없는 숫자: " + ", ".join(sorted(extra)))
-    return page.model_dump(exclude_none=True)
 
 
 def numbers(text: str) -> set[str]:
