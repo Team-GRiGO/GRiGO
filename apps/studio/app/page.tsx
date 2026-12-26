@@ -81,12 +81,12 @@ const FIX_REASONS: Record<string, string> = {
   INVALID_OUTPUT:
     "AI가 요청을 제대로 이해하지 못했어요. 조금 더 자세히 적어서 보내주세요.",
   GENERATION_TIMEOUT:
-    "시간이 너무 오래 걸려서 고치지 못했어요. 페이지는 그대로예요. 한 번에 한 가지씩 나눠서 보내주세요.",
+    "시간이 너무 오래 걸려서 고치지 못했어요. 한 번에 한 가지씩 나눠서 보내주세요.",
   403: "로그인한 계정이 바뀌어서 고치지 못했어요. 새로고침한 뒤 계정을 확인해주세요.",
   409: "이 페이지는 최신 상태가 아니에요. 새로고침한 뒤 다시 보내주세요.",
   422: "지금 페이지에 고칠 수 없는 내용이 있어요. 되돌리기를 누른 뒤 다시 보내주세요.",
 };
-const FIX_FAILED = "고치지 못했어요. 페이지는 그대로예요. 다시 보내주세요.";
+const FIX_FAILED = "잠시 문제가 생겨서 고치지 못했어요. 다시 한번 보내주세요.";
 // 고치던 요청과 고치기 전 초안을 탭에 남기는 이름. 새로고침하면 여기서 이어 간다.
 const FIX_KEY = "grigo-edit";
 
@@ -218,7 +218,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (!made || same(made.spec, next.spec))
       return add({
         who: "ai",
-        text: "이번 요청은 고치지 못했어요. 페이지는 그대로예요.",
+        text: "이번 요청은 고치지 못했어요.",
         reason,
       });
     editing.replace(next);
@@ -472,8 +472,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (waiting) cancel(site, id);
     else lock(false);
     settle();
-    if (phase === "fixing" && fix)
-      unfixed(fix, "고치기를 멈췄어요. 페이지는 그대로예요.");
+    if (phase === "fixing" && fix) unfixed(fix, "고치기를 멈췄어요.");
     else {
       // 접수 전이면 이 탭에 남은 작업은 이전 초안의 것이다.
       if (waiting) sessionStorage.removeItem("grigo-job");

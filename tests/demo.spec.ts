@@ -785,7 +785,7 @@ test("채팅 수정 · 실패하면 페이지를 두고 같은 요청을 다시 
       sent.push({ url: r.url(), key: r.headers()["idempotency-key"] });
   });
   await send("mock:fail");
-  const failed = chat.getByText("고치지 못했어요. 페이지는 그대로예요. 다시 보내주세요.");
+  const failed = chat.getByText("잠시 문제가 생겨서 고치지 못했어요. 다시 한번 보내주세요.");
   await expect(failed).toHaveCount(1);
   await expect(title).toContainText("직접 고친 제목");
   await expect(ask).toHaveValue("mock:fail");
@@ -851,7 +851,7 @@ test("채팅 수정 · 거절, 시간 초과, 하지 못한 이유를 알린다"
   // 바뀐 내용이 없으면 되돌릴 것도 없다.
   result = done(blocks[0].text);
   await send("어두운 색으로 바꿔줘");
-  await shown("이번 요청은 고치지 못했어요. 페이지는 그대로예요.");
+  await shown("이번 요청은 고치지 못했어요.");
   await expect(chat.locator(".g-reason")).toContainText("색은 아직 바꿀 수 없어요.");
   await expect(button("되돌리기")).toBeDisabled();
   await expect(ask).toHaveValue("");
@@ -887,7 +887,7 @@ test("채팅 수정 · 새로고침해도 이어 가고 멈추면 늦은 결과�
   await page.reload();
   await expect(page.locator(".g-frame--page")).toBeVisible();
   held.on = false;
-  await expect(chat.getByText(/^고치지 못했어요/)).toBeVisible();
+  await expect(chat.getByText(/^잠시 문제가 생겨서 고치지 못했어요/)).toBeVisible();
   await expect(title).toContainText("직접 고친 제목");
 
   held.on = true;
@@ -899,7 +899,7 @@ test("채팅 수정 · 새로고침해도 이어 가고 멈추면 늦은 결과�
   const { job: running } = JSON.parse((await pending())!);
   await button("고치기 멈추기").click();
   await expect.poll(() => cancelled).toEqual([running]);
-  await expect(chat.getByText("고치기를 멈췄어요. 페이지는 그대로예요.")).toBeVisible();
+  await expect(chat.getByText("고치기를 멈췄어요.")).toBeVisible();
   await expect(ask).toHaveValue("늦은 제목");
   await expect(about).toHaveText("제목");
   expect(await pending()).toBeNull();
@@ -917,7 +917,7 @@ test("멈추기 · 취소하지 못해도 화면은 바로 멈춘다", async ({ 
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem("grigo-edit"))).not.toBeNull();
   await button("고치기 멈추기").click();
   await failed;
-  await expect(chat.getByText("고치기를 멈췄어요. 페이지는 그대로예요.")).toBeVisible();
+  await expect(chat.getByText("고치기를 멈췄어요.")).toBeVisible();
   await expect(chat.getByText(/고치지 못했어요/)).toHaveCount(0);
   await expect(ask).toHaveValue("늦은 제목");
   await expect(title).toContainText(demo.a.spec.blocks[0].text);
