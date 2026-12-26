@@ -112,10 +112,10 @@ function AccountMenu({
     action();
   };
   return (
-    <div ref={box} className="g-me">
+    <div ref={box} className="g-user">
       <button
         ref={button}
-        className="g-me-btn"
+        className="g-user-btn"
         type="button"
         aria-expanded={open}
         aria-label={nameOf(founder) + " 계정 메뉴"}
@@ -138,13 +138,13 @@ function AccountMenu({
         </svg>
       </button>
       {open && (
-        <ul className="g-me-list">
+        <ul className="g-user-list">
           {/* 이 탭에 만들던 초안이 있을 때만 보인다. */}
           {hasDraft && (
             <li>
               <button
                 type="button"
-                className="g-me-go"
+                className="g-user-go"
                 onClick={pick(onMySite)}
               >
                 내 사이트 가기
@@ -156,7 +156,7 @@ function AccountMenu({
               계정
             </button>
           </li>
-          <li className="g-me-line" aria-hidden="true" />
+          <li className="g-user-line" aria-hidden="true" />
           <li>
             <button type="button" onClick={pick(onLogout)}>
               로그아웃
