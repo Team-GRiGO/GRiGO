@@ -1,6 +1,7 @@
 "use client";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
-import { Avatar, HomeLink } from "./logo";
+import { Avatar, HomeLink, nameOf } from "./logo";
+import type { Founder } from "./api";
 import { PromptBox } from "./prompt";
 
 export type Tab = "me" | "site" | "data";
@@ -15,7 +16,6 @@ export type Message = {
 };
 
 // 모의 이름. 실제 로그인을 연결하면 계정 이름으로 바꾼다.
-const ACCOUNT = "송하우";
 
 // [대화에 보이는 단계, 상단 바에 보이는 작업 상태]
 export const STEPS = [
@@ -64,7 +64,7 @@ export function StudioNav({
   onView,
   onChat,
   ready,
-  signedIn,
+  founder,
   tab,
   onTab,
   locked,
@@ -78,7 +78,7 @@ export function StudioNav({
   onChat: () => void;
   // 볼 화면이 만들어졌는지
   ready: boolean;
-  signedIn: boolean;
+  founder: Founder | null;
   state: string;
   live: boolean;
   canPublish: boolean;
@@ -108,7 +108,7 @@ export function StudioNav({
       </div>
       <div className="g-nav-right">
         {state && <div className="g-state">{state}</div>}
-        {signedIn && (
+        {founder && (
           <button
             className="g-tab g-tab--me"
             type="button"
@@ -116,8 +116,8 @@ export function StudioNav({
             disabled={locked}
             onClick={() => onTab("me")}
           >
-            <Avatar />
-            <span>{ACCOUNT}</span>
+            <Avatar founder={founder} />
+            <span>{nameOf(founder)}</span>
           </button>
         )}
         <button
@@ -251,11 +251,12 @@ function PagePicker({
 }
 
 // 이름 탭의 페이지. 들어갈 내용이 정해지면 여기에 채운다.
-export function Account() {
+export function Account({ founder }: { founder: Founder | null }) {
+  if (!founder) return null;
   return (
     <div className="g-account-page">
-      <Avatar />
-      <h1>{ACCOUNT}</h1>
+      <Avatar founder={founder} />
+      <h1>{nameOf(founder)}</h1>
       <p>계정 페이지를 준비하고 있어요.</p>
     </div>
   );

@@ -27,11 +27,65 @@ export const publicSite = (site: string, version = "v1") =>
   publicOrigin() + "/?site=founder-" +
   site +
   (offline ? "&preview=" + version : "");
+const control = () =>
+  (process.env.NEXT_PUBLIC_CONTROL_API || "http://127.0.0.1:8000").replace(/\/$/, "");
+
+// 창업자 로그인. 관리 API의 GET /v1/auth/me 응답과 같은 모양이다.
+export type Provider = "google" | "kakao";
+export type Founder = {
+  userId: string;
+  provider: Provider;
+  name: string | null;
+  profileImageUrl: string | null;
+  siteId: string | null;
+};
+// FE 모의 실행(관리 API 없음)에서만 쓰는 로그인 표시. 탭을 닫으면 지워진다.
+const MOCK_LOGIN = "grigo-login";
+// 제공자의 로그인 화면으로 보낸다. 로그인이 끝나면 관리 API가 Studio 첫 화면으로 돌려보낸다.
+export function login(provider: Provider) {
+  if (offline) {
+    sessionStorage.setItem(MOCK_LOGIN, provider);
+    location.replace("#");
+    return;
+  }
+  location.href = control() + "/v1/auth/" + provider + "/start";
+}
+// 로그인하지 않았으면 null이다.
+export async function me(): Promise<Founder | null> {
+  if (offline) {
+    const provider = sessionStorage.getItem(MOCK_LOGIN) as Provider | null;
+    return provider
+      ? {
+          userId: "mock-" + provider,
+          provider,
+          name: "송하우",
+          profileImageUrl: null,
+          siteId: provider === "google" ? "founder-a" : "founder-b",
+        }
+      : null;
+  }
+  const res = await fetch(control() + "/v1/auth/me", {
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!res.ok) throw Error(res.status + " · 로그인 상태를 확인하지 못했습니다.");
+  const body = await res.json();
+  return body.userId ? body : null;
+}
+export async function logout() {
+  if (offline) return sessionStorage.removeItem(MOCK_LOGIN);
+  const res = await fetch(control() + "/v1/auth/logout", {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!res.ok) throw Error(res.status + " · 로그아웃하지 못했습니다.");
+}
+
 async function call(site: string, path: string, body?: unknown, key?: string) {
-  const control = (process.env.NEXT_PUBLIC_CONTROL_API || "http://127.0.0.1:8000").replace(/\/$/, "");
   const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
   const res = await fetch(
-    control + "/v1/sites/founder-" + site + "/" + path,
+    control() + "/v1/sites/founder-" + site + "/" + path,
     {
       method: body ? "POST" : "GET",
       credentials: "include",
@@ -56,15 +110,16 @@ async function call(site: string, path: string, body?: unknown, key?: string) {
     );
   return res.json();
 }
-export const start = (prompt: string, key: string): Promise<Job> =>
+// site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
+export const start = (site: string, prompt: string, key: string): Promise<Job> =>
   offline
     ? Promise.resolve({
         jobId: String(Date.now()),
         status: "running",
         revision: 1,
       })
-    : call("a", "generations", { prompt }, key);
-export const poll = (id: string): Promise<Job> =>
+    : call(site, "generations", { prompt }, key);
+export const poll = (site: string, id: string): Promise<Job> =>
   offline
     ? Promise.resolve({
         jobId: id,
@@ -72,13 +127,13 @@ export const poll = (id: string): Promise<Job> =>
         revision: 1,
         spec: demo.a.spec,
       })
-    : call("a", "generations/" + id);
-export const report = (): Promise<Report> =>
-  offline ? Promise.resolve(b) : call("b", "report");
-export const proposal = (id: string): Promise<Proposal> =>
+    : call(site, "generations/" + id);
+export const report = (site: string): Promise<Report> =>
+  offline ? Promise.resolve(b) : call(site, "report");
+export const proposal = (site: string, id: string): Promise<Proposal> =>
   offline
     ? Promise.resolve({ ...b, candidateHash: "local" })
-    : call("b", "reports/" + id + "/proposal");
+    : call(site, "reports/" + id + "/proposal");
 export async function publish(site: string, body: object, key: string) {
   if (offline)
     return {

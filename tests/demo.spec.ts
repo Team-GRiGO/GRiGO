@@ -1,7 +1,14 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 const demo = JSON.parse(readFileSync("fixtures/demo.json", "utf8"));
-test("M01–06 · integrated mock", async ({ page, context }) => {
+// 관리 API의 모의 로그인으로 들어가 Studio 첫 화면에서 로그인 확인이 끝날 때까지 기다린다.
+// 모의 인증은 구글이 창업자 A, 카카오가 창업자 B다.
+async function signIn(page: Page, provider = "google") {
+  await page.goto(`http://127.0.0.1:8000/v1/auth/${provider}/start`);
+  await expect(page).toHaveURL("http://127.0.0.1:3000/");
+  await expect(page.getByRole("button", { name: "로그아웃" })).toBeVisible();
+}
+test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await page.goto("http://127.0.0.1:3000");
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
   const avatar = page.getByAltText("내 프로필");
@@ -9,22 +16,22 @@ test("M01–06 · integrated mock", async ({ page, context }) => {
   await expect(avatar).toBeHidden();
   await page.getByRole("button", { name: "로그인", exact: true }).click();
   await expect(page).toHaveURL(/#login$/);
+  // 관리 API(모의 인증)를 거쳐 첫 화면으로 돌아온다.
   await page.getByRole("button", { name: "Google로 로그인" }).click();
   await expect(avatar).toBeVisible();
+  // 서버 로그아웃이 끝나면 로그인 화면으로 간다.
   await page.getByRole("button", { name: "로그아웃" }).click();
-  await expect(avatar).toBeHidden();
-  await prompt.click();
   await expect(page).toHaveURL(/#login$/);
-  await page.getByRole("button", { name: "카카오 로그인" }).click();
+  await page.getByRole("button", { name: "Google로 로그인" }).click();
   await expect(page.getByRole("button", { name: "로그아웃" })).toBeVisible();
   await prompt.fill(demo.a.prompt);
   await prompt.press("Enter");
   await expect(page).toHaveURL(/#make$/);
   await expect(avatar).toBeVisible();
-  const me = page.getByRole("button", { name: "송하우" });
+  const me = page.getByRole("button", { name: "Demo Founder" });
   await me.click();
   await expect(me).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("heading", { name: "송하우" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Demo Founder" })).toBeVisible();
   await page.getByRole("button", { name: "사이트", exact: true }).click();
   const chat = page.getByRole("region", { name: "채팅" });
   const ship = page.getByRole("button", { name: "공개하기", exact: true });
@@ -35,12 +42,17 @@ test("M01–06 · integrated mock", async ({ page, context }) => {
   await expect(b.getByText("신청 코드 안내")).toBeVisible();
   await b.getByText("카카오 로그인").click();
   await expect(b.getByText(/kakao · 로그아웃/)).toBeVisible();
-  await page.getByRole("button", { name: "분석", exact: true }).click();
-  await expect(page.getByText(/144명/)).toBeVisible();
-  await page.getByText(/개선 시안 보기/).click();
-  await page.getByText("개선안 선택").click();
-  await page.getByText("V2 적용").click();
-  await expect(page.getByRole("status")).toContainText("live");
+  // 창업자 B는 쿠키가 따로인 브라우저(다른 프로필)에서 자기 계정으로 로그인해 대시보드를 본다.
+  // A의 로그인은 그대로 남는다.
+  const owner = await (await browser.newContext()).newPage();
+  await signIn(owner, "kakao");
+  await owner.goto("http://127.0.0.1:3000/#make");
+  await owner.getByRole("button", { name: "분석", exact: true }).click();
+  await expect(owner.getByText(/144명/)).toBeVisible();
+  await owner.getByText(/개선 시안 보기/).click();
+  await owner.getByText("개선안 선택").click();
+  await owner.getByText("V2 적용").click();
+  await expect(owner.getByRole("status")).toContainText("live");
   await b.reload();
   await expect(b.getByText(/AB-1234/)).toBeVisible();
   await expect(b.getByText(/kakao · 로그아웃/)).toBeVisible();
@@ -109,9 +121,8 @@ test("M01–06 · integrated mock", async ({ page, context }) => {
 });
 
 test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => {
-  await page.addInitScript(() => sessionStorage.setItem("grigo-login", "mock"));
   await page.route("**/generations", (route) => route.abort());
-  await page.goto("http://127.0.0.1:3000");
+  await signIn(page);
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
   await prompt.fill(demo.a.prompt);
   await prompt.press("Enter");
@@ -243,8 +254,7 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
 test("제작 화면 · 다시 만들기가 실패해도 이전 초안을 공개한다", async ({
   page,
 }) => {
-  await page.addInitScript(() => sessionStorage.setItem("grigo-login", "mock"));
-  await page.goto("http://127.0.0.1:3000");
+  await signIn(page);
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
@@ -326,8 +336,7 @@ test("첫 화면 · 파일 첨부", async ({ page }) => {
 
 test("모바일 · 채팅과 화면 따로 보기", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.addInitScript(() => sessionStorage.setItem("grigo-login", "mock"));
-  await page.goto("http://127.0.0.1:3000");
+  await signIn(page);
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
   await prompt.fill(demo.a.prompt);
   await prompt.press("Enter");
@@ -361,12 +370,36 @@ test("모바일 · 채팅과 화면 따로 보기", async ({ page }) => {
   await expect(page.getByLabel("바꾸고 싶은 점")).toBeFocused();
   await expect(page.getByRole("list", { name: "요청할 부분" })).toBeVisible();
   // 프로필은 화면 쪽에 열리고 새로고침해도 화면에 머문다.
-  await page.getByRole("button", { name: "송하우" }).click();
-  await expect(page.getByRole("heading", { name: "송하우" })).toBeVisible();
+  await page.getByRole("button", { name: "Demo Founder" }).click();
+  await expect(page.getByRole("heading", { name: "Demo Founder" })).toBeVisible();
   await button("분석").click();
-  await expect(page.getByText(/144명/)).toBeVisible();
+  await expect(title).toBeHidden();
   await page.reload();
   await expect(title).toBeVisible();
   await button("채팅").click();
   await expect(chat).toBeVisible();
+});
+
+test("로그인 · 새로고침 유지와 동의 취소", async ({ page }) => {
+  const avatar = page.getByAltText("내 프로필");
+  // 동의를 취소하고 돌아오면 로그인 전 상태이고 주소의 ?denied=1은 지운다.
+  await page.goto("http://127.0.0.1:8000/v1/auth/kakao/start?deny=true");
+  await expect(page).toHaveURL("http://127.0.0.1:3000/");
+  await expect(page.getByRole("button", { name: "로그인", exact: true })).toBeVisible();
+  await expect(avatar).toBeHidden();
+  // 로그인은 새로고침해도 유지되고, 다른 계정으로 바꾸면 이전 계정의 생성 작업을 이어 받지 않는다.
+  await signIn(page);
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  await expect(page).toHaveURL(/#make$/);
+  const job = () => page.evaluate(() => sessionStorage.getItem("grigo-job"));
+  await expect.poll(job).not.toBeNull();
+  const started = await job();
+  await page.reload();
+  await expect(avatar).toBeVisible();
+  expect(await job()).toBe(started);
+  await page.goto("http://127.0.0.1:8000/v1/auth/kakao/start");
+  await expect(page.getByRole("button", { name: "로그아웃" })).toBeVisible();
+  expect(await job()).toBeNull();
 });
