@@ -11,24 +11,49 @@ export type Proposal = {
   baseRelease: string;
   proposalId: string;
 };
-type Job = { status: string; jobId: string; spec?: Spec; revision: number };
+type Job = {
+  status: string;
+  jobId: string;
+  spec?: Spec;
+  revision: number;
+  // AI 수정에서 처리하지 못한 내용
+  reason?: string;
+  errorCode?: string;
+};
+export type Edit = {
+  revision: number;
+  spec: Spec;
+  request: string;
+  // 고른 블록 id
+  selected?: string;
+};
 const b = demo.b;
 function publicOrigin() {
-  const value = process.env.NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN ?? "http://127.0.0.1:3001";
+  const value =
+    process.env.NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN ?? "http://127.0.0.1:3001";
   const url = new URL(value);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (
     (url.protocol !== "https:" && !(local && url.protocol === "http:")) ||
-    url.username || url.password || url.pathname !== "/" || url.search || url.hash
-  ) throw new Error("Invalid NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN");
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    throw new Error("Invalid NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN");
   return url.origin;
 }
 const publicSite = (site: string, version = "v1") =>
-  publicOrigin() + "/?site=founder-" +
+  publicOrigin() +
+  "/?site=founder-" +
   site +
   (offline ? "&preview=" + version : "");
 const control = () =>
-  (process.env.NEXT_PUBLIC_CONTROL_API || "http://127.0.0.1:8000").replace(/\/$/, "");
+  (process.env.NEXT_PUBLIC_CONTROL_API || "http://127.0.0.1:8000").replace(
+    /\/$/,
+    "",
+  );
 
 // 창업자 로그인. 관리 API의 GET /v1/auth/me 응답과 같은 모양이다.
 export type Provider = "google" | "kakao" | "naver";
@@ -72,7 +97,8 @@ export async function me(): Promise<Founder | null> {
     // 응답이 없으면 계속 기다리지 않고 확인 실패로 알린다.
     signal: AbortSignal.timeout(10_000),
   });
-  if (!res.ok) throw Error(res.status + " · 로그인 상태를 확인하지 못했습니다.");
+  if (!res.ok)
+    throw Error(res.status + " · 로그인 상태를 확인하지 못했습니다.");
   const body = await res.json();
   return body.userId ? body : null;
 }
@@ -135,7 +161,11 @@ async function call(
   return res.json();
 }
 // site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
-export const start = (site: string, prompt: string, key: string): Promise<Job> =>
+export const start = (
+  site: string,
+  prompt: string,
+  key: string,
+): Promise<Job> =>
   offline
     ? Promise.resolve({
         jobId: String(Date.now()),
@@ -143,13 +173,47 @@ export const start = (site: string, prompt: string, key: string): Promise<Job> =
         revision: 1,
       })
     : call(site, "generations", { prompt }, key);
+// FE 모의 실행의 수정 결과. 새로고침해도 이어서 조회할 수 있게 탭에 남긴다.
+const MOCK_EDIT = "grigo-mock-edit";
+// 결과는 새 작업이다. 화면의 현재 페이지를 보내므로 공개하지 않은 편집도 함께 고친다.
+export async function edit(
+  site: string,
+  jobId: string,
+  body: Edit,
+  key: string,
+): Promise<Job> {
+  if (!offline) return call(site, "generations/" + jobId + "/edits", body, key);
+  const id = String(Date.now());
+  sessionStorage.setItem(MOCK_EDIT, JSON.stringify({ id, body }));
+  return { jobId: id, status: "running", revision: 1 };
+}
+// 서버의 모의 모드처럼 고른 블록(없으면 첫 블록)의 글을 요청 문장으로 바꾼다. 색은 하지 못한 예로 쓴다.
+function mockResult(id: string): Partial<Job> {
+  const saved = JSON.parse(sessionStorage.getItem(MOCK_EDIT) || "null");
+  if (saved?.id !== id) return { spec: demo.a.spec };
+  const { spec, request, selected }: Edit = saved.body;
+  if (request === "mock:fail")
+    return { status: "failed", errorCode: "GENERATION_FAILED" };
+  if (request.includes("색"))
+    return { spec, reason: "색은 아직 바꿀 수 없어요." };
+  const target = selected ?? spec.blocks[0].id;
+  return {
+    spec: {
+      ...spec,
+      blocks: spec.blocks.map((b) =>
+        b.id === target ? { ...b, text: request.slice(0, 60) } : b,
+      ),
+    },
+  };
+}
 export const poll = (site: string, id: string): Promise<Job> =>
   offline
     ? Promise.resolve({
         jobId: id,
-        status: Date.now() - Number(id) > 1800 ? "succeeded" : "running",
         revision: 1,
-        spec: demo.a.spec,
+        ...(Date.now() - Number(id) > 1800
+          ? { status: "succeeded", ...mockResult(id) }
+          : { status: "running" }),
       })
     : call(
         site,

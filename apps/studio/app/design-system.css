@@ -203,6 +203,15 @@
 .g-sheet [data-block].picked:has(.edit-text){outline:0;box-shadow:none}
 .g-sheet .edit-text{outline:2px solid var(--g-lime);outline-offset:3px;box-shadow:0 0 0 5px var(--g-bg),0 0 0 6px var(--g-line-strong)}
 
+/* @fixing */
+/* AI가 고치는 부분을 두르는 틀. 그리기 표시의 틀과 같고, 글을 가리지 않게 이름표만 오른쪽에 둔다. */
+.g-frame{position:absolute;inset:0;border:1.5px solid var(--g-draw);border-radius:8px;pointer-events:none}
+.g-frame b{position:absolute;right:-1.5px;top:-1.5px;padding:1px 7px;border-radius:0 7px 0 7px;background:var(--g-draw);color:#fff;font-size:11px;font-weight:600;white-space:nowrap;letter-spacing:normal}
+.g-frame--page{border-radius:20px}
+.g-frame--page b{padding:3px 14px 3px 12px;border-radius:0 19px 0 7px}
+.g-sheet--fixing .landing{position:relative}
+.g-sheet--fixing [data-block],.g-sheet--fixing .landing .primary{cursor:default}
+.g-sheet--fixing [data-block]:hover{outline:0}
 /* @prompt */
 .g-prompt{position:relative;width:100%;max-width:680px;margin:0 auto;padding:16px 16px 14px;border-radius:var(--g-r-prompt);background:rgba(255,255,255,.92);text-align:left;box-shadow:var(--g-shadow-prompt)}
 .g-prompt textarea{width:100%;min-height:56px;border:0;outline:0;resize:none;background:transparent;font:inherit;font-size:16px;color:var(--g-ink)}
@@ -244,6 +253,9 @@
 .g-steps .ok{color:var(--g-ink)}
 .g-steps .ok::before{border-color:var(--g-lime);background:var(--g-lime) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23111216' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E") center/12px no-repeat}
 
+/* AI가 하지 못한 부분 */
+.g-reason{margin-top:10px;padding:12px 14px;border-radius:var(--g-r-panel);font-size:14px;background:var(--g-fill-panel)}
+.g-reason b{display:block;margin-bottom:2px;font-size:13px;font-weight:600;color:var(--g-mute)}
 /* @retry */
 /* 다시 시도. 확인하는 중에는 돋보기가 살펴보듯 움직이고 점이 하나씩 늘어난다. */
 .g-retry{display:inline-flex;align-items:center;gap:6px}

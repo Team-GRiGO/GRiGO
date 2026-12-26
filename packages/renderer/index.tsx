@@ -99,14 +99,26 @@ function TextEdit({
     </Tag>
   );
 }
+// 고치는 중인 부분을 두르는 틀. 진행 상황은 대화가 알려주므로 낭독기에서는 숨긴다.
+const Frame = ({ page }: { page?: boolean }) => (
+  <span
+    className={"g-frame" + (page ? " g-frame--page" : "")}
+    aria-hidden="true"
+  >
+    <b>고치는 중</b>
+  </span>
+);
 export function Landing({
   spec,
   editor,
+  fixing,
   label = "INTRO",
   onApply,
 }: {
   spec: Spec;
   editor?: Editor;
+  // AI가 고치는 동안 넘긴다. 편집 화면의 자리는 그대로 두고 아무것도 누를 수 없다. id가 없으면 페이지 전체를 고친다.
+  fixing?: { id?: string };
   label?: string;
   onApply?: () => void;
 }) {
@@ -136,8 +148,8 @@ export function Landing({
           key={b.id}
           data-block={b.id}
           className={
-            editor
-              ? "editable" + (editor.selected === b.id ? " picked" : "")
+            editor || fixing
+              ? "editable" + (editor?.selected === b.id ? " picked" : "")
               : ""
           }
           draggable={!!editor && editor.editing !== b.id}
@@ -189,9 +201,9 @@ export function Landing({
           ) : b.type === "button" ? (
             <button
               className="primary"
-              tabIndex={editor ? -1 : undefined}
+              tabIndex={editor || fixing ? -1 : undefined}
               onClick={() =>
-                editor
+                editor || fixing
                   ? undefined
                   : b.targetId
                     ? Array.from(
@@ -209,8 +221,10 @@ export function Landing({
           ) : (
             <p>{b.text}</p>
           )}
+          {fixing?.id === b.id && <Frame />}
         </div>
       ))}
+      {fixing && !fixing.id && <Frame page />}
     </section>
   );
 }

@@ -85,7 +85,7 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await expect(b.getByText(/kakao · 로그아웃/)).toBeVisible();
   await page.getByRole("button", { name: "사이트", exact: true }).click();
   await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
-  // 채팅 요청은 대화에만 쌓이고 초안을 바꾸지 않는다. 빈 글은 보내지 않는다.
+  // 채팅 요청으로 초안을 고친다(모의 AI는 첫 블록의 글을 요청 문장으로 바꾼다). 빈 글은 보내지 않는다.
   const ask = chat.getByLabel("바꾸고 싶은 점");
   await ask.press("Enter");
   await expect(chat.locator(".g-me")).toHaveCount(1);
@@ -93,10 +93,14 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await ask.press("Enter");
   await expect(chat.locator(".g-me")).toHaveCount(2);
   await expect(ask).toHaveValue("");
-  await expect(chat.getByText(/준비하고 있어요/)).toBeVisible();
+  await expect(chat.getByText("페이지를 바꿨어요.")).toBeVisible();
   const title = page.locator('[data-block="title"]');
   const field = page.getByLabel("제목", { exact: true });
   const tools = page.getByRole("toolbar", { name: "편집 도구" });
+  await expect(title).toContainText("배경을 바꿔줘");
+  // 되돌리면 고치기 전의 작업으로 함께 돌아가 아래에서 그대로 공개된다.
+  await tools.getByRole("button", { name: "되돌리기" }).click();
+  await expect(title).toContainText(demo.a.spec.blocks[0].text);
   // 미리보기 위의 사이트 이름으로 페이지를 옮기고, 돌아와도 수정한 내용이 남는다.
   await title.click();
   await expect(field).toBeHidden();
@@ -249,6 +253,7 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await ask.press("Enter");
   await expect(about).toBeHidden();
   await expect(page.locator(".g-me .g-about")).toHaveText(/^제목 · /);
+  await expect(page.getByText("제목을 바꿨어요.")).toBeVisible();
 
   // 첫 화면과 같은 입력창이다. 빈 글로는 첨부가 남고, 보내면 비운다.
   const box = page.locator(".g-side .g-prompt");
@@ -653,4 +658,216 @@ test("만드는 중 · 멈추고 고쳐서 다시 보낸다", async ({ page }) =
   await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
   await expect(send).toBeVisible();
   expect(starts).toBe(3);
+});
+
+// 채팅 수정. 결과가 오는 시점을 시험이 정할 수 있게 조회 응답을 잡아 둔다.
+const EDITS = /\/generations\/[^/]+\/edits$/;
+const answer = (json: object, status = 200) => ({
+  status,
+  json,
+  headers: {
+    "access-control-allow-origin": "http://127.0.0.1:3000",
+    "access-control-allow-credentials": "true",
+  },
+});
+async function drafted(page: Page) {
+  await signIn(page);
+  const chat = await make(page);
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  const held = { on: true };
+  await page.route(POLL, (route) =>
+    held.on ? route.fulfill(answer({ jobId: "held", status: "running" })) : route.continue(),
+  );
+  const ask = page.getByLabel("바꾸고 싶은 점");
+  return {
+    chat,
+    held,
+    ask,
+    title: page.locator('[data-block="title"]'),
+    about: page.getByRole("list", { name: "요청할 부분" }),
+    button: (name: string) => page.getByRole("button", { name, exact: true }),
+    async send(text: string) {
+      await ask.fill(text);
+      await ask.press("Enter");
+    },
+    // 공개하지 않은 마우스 편집을 남긴다.
+    async retitle(text: string) {
+      await page.locator('[data-block="title"]').dblclick();
+      await page.getByLabel("제목", { exact: true }).fill(text);
+      await page.keyboard.press("Enter");
+    },
+  };
+}
+
+test("채팅 수정 · 고치는 동안 잠그고 되돌리기와 공개까지 이어진다", async ({ page }) => {
+  const { chat, held, ask, title, about, button, send, retitle } = await drafted(page);
+  await retitle("직접 고친 제목");
+  await title.click();
+  await expect(about).toHaveText("제목");
+  const before = await title.boundingBox();
+  const request = page.waitForRequest(EDITS);
+  await send("더 짧은 제목");
+  const body = (await request).postDataJSON();
+  expect(body).toMatchObject({ revision: 1, request: "더 짧은 제목", selected: "title" });
+  expect(body.spec.blocks[0].text).toBe("직접 고친 제목");
+
+  // 고르고 있던 부분에 틀이 보이고 자리는 그대로다. 편집, 공개, 단축키가 모두 막힌다.
+  await expect(title.locator(".g-frame")).toHaveText("고치는 중");
+  expect(await title.boundingBox()).toEqual(before);
+  await expect(page.locator(".g-state")).toHaveText("제목 고치는 중");
+  await expect(button("공개하기")).toBeDisabled();
+  await expect(button("되돌리기")).toBeHidden();
+  await expect(page.locator(".handle")).toHaveCount(0);
+  await title.dblclick();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(title.locator("textarea")).toHaveCount(0);
+  await expect(title).toContainText("직접 고친 제목");
+  await expect(about).toBeHidden();
+  held.on = false;
+
+  await expect(chat.getByText("제목을 바꿨어요.")).toBeVisible();
+  await expect(title).toContainText("더 짧은 제목");
+  await expect(page.locator(".g-frame")).toHaveCount(0);
+  // 처음 만들 때의 네 단계도 완료로 남는다.
+  await expect(chat.locator(".g-steps .ok")).toHaveCount(5);
+  await expect(ask).toHaveValue("");
+  const edited = await job(page);
+  await button("되돌리기").click();
+  await expect(title).toContainText("직접 고친 제목");
+  await expect.poll(() => job(page)).not.toBe(edited);
+  await button("다시 하기").click();
+  await expect(title).toContainText("더 짧은 제목");
+  await expect.poll(() => job(page)).toBe(edited);
+
+  await button("공개하기").click();
+  await expect(button("공개 완료")).toBeVisible();
+  // 공개하면 서버가 이전 작업의 초안을 더 받지 않으므로 그 기록은 지운다.
+  await expect(button("되돌리기")).toBeDisabled();
+  await expect(button("다시 하기")).toBeDisabled();
+  // 공개한 작업에서 이어서 직접 고치고, AI로도 고치고, 다시 공개한다.
+  await retitle("공개 뒤 제목");
+  await button("되돌리기").click();
+  await button("다시 하기").click();
+  await button("공개하기").click();
+  await expect(button("공개 완료")).toBeVisible();
+  await send("마지막 제목");
+  await expect(chat.getByText("페이지를 바꿨어요.")).toBeVisible();
+  await button("공개하기").click();
+  await expect(button("공개 완료")).toBeVisible();
+  await page.goto("http://127.0.0.1:3001/?site=founder-a");
+  await expect(page.getByText("마지막 제목")).toBeVisible();
+  await expect(page.locator(".g-frame")).toHaveCount(0);
+});
+
+test("채팅 수정 · 실패하면 페이지를 두고 같은 요청을 다시 보낸다", async ({ page }) => {
+  const { chat, held, ask, title, about, button, send, retitle } = await drafted(page);
+  held.on = false;
+  await retitle("직접 고친 제목");
+  await title.click();
+  const sent: { url: string; key: string }[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST")
+      sent.push({ url: r.url(), key: r.headers()["idempotency-key"] });
+  });
+  await send("mock:fail");
+  const failed = chat.getByText("고치지 못했어요. 페이지는 그대로예요. 다시 보내주세요.");
+  await expect(failed).toHaveCount(1);
+  await expect(title).toContainText("직접 고친 제목");
+  await expect(ask).toHaveValue("mock:fail");
+  await expect(about).toHaveText("제목");
+  await expect(button("되돌리기")).toBeEnabled();
+  await expect(button("공개하기")).toBeEnabled();
+  // 처음부터 새로 만들지 않고 새 수정으로 보낸다.
+  await ask.press("Enter");
+  await expect(failed).toHaveCount(2);
+  expect(sent.map((r) => EDITS.test(r.url))).toEqual([true, true]);
+  expect(sent[0].key).not.toBe(sent[1].key);
+  // 접수됐는지 모르고 끊겼으면 같은 키로 다시 보낸다.
+  await page.route(EDITS, (route) => route.abort());
+  await send("새 제목");
+  await expect(failed).toHaveCount(3);
+  await page.unroute(EDITS);
+  await ask.press("Enter");
+  await expect(chat.getByText("제목을 바꿨어요.")).toBeVisible();
+  expect(sent[2].key).toBe(sent[3].key);
+});
+
+test("채팅 수정 · 거절, 시간 초과, 하지 못한 이유를 알린다", async ({ page }) => {
+  const { chat, held, ask, title, button, send } = await drafted(page);
+  const shown = (text: string | RegExp) => expect(chat.getByText(text)).toBeVisible();
+  await page.route(EDITS, (route) => route.fulfill(answer({ detail: "stale" }, 409)));
+  await send("새 제목");
+  await shown(/다른 창에서 먼저 공개한 내용이 있어/);
+  await expect(ask).toHaveValue("새 제목");
+  await page.unroute(EDITS);
+
+  let result: object = { status: "failed", errorCode: "GENERATION_TIMEOUT" };
+  await page.unroute(POLL);
+  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "x", ...result })));
+  await send("새 제목");
+  await shown(/시간이 너무 오래 걸려서/);
+
+  const { blocks, ...rest } = demo.a.spec;
+  const done = (text: string) => ({
+    status: "succeeded",
+    revision: 1,
+    spec: { ...rest, blocks: [{ ...blocks[0], text }, ...blocks.slice(1)] },
+    reason: "색은 아직 바꿀 수 없어요.",
+  });
+  // 바뀐 내용이 없으면 되돌릴 것도 없다.
+  result = done(blocks[0].text);
+  await send("어두운 색으로 바꿔줘");
+  await shown("이번 요청은 고치지 못했어요. 페이지는 그대로예요.");
+  await expect(chat.locator(".g-reason")).toContainText("색은 아직 바꿀 수 없어요.");
+  await expect(button("되돌리기")).toBeDisabled();
+  await expect(ask).toHaveValue("");
+  result = done("짧은 제목");
+  await send("제목을 줄이고 어둡게 바꿔줘");
+  await shown("고칠 수 있는 부분만 바꿨어요.");
+  await expect(title).toContainText("짧은 제목");
+  await expect(chat.locator(".g-reason")).toHaveCount(2);
+  expect(held.on).toBe(true);
+});
+
+test("채팅 수정 · 새로고침해도 이어 가고 멈추면 늦은 결과를 버린다", async ({ page }) => {
+  const { chat, held, ask, title, about, button, send, retitle } = await drafted(page);
+  const pending = () => page.evaluate(() => sessionStorage.getItem("grigo-edit"));
+  await retitle("직접 고친 제목");
+  // 공개하지 않은 편집까지 되살아난 채로 기다린다.
+  await title.click();
+  await send("새 제목");
+  await expect.poll(pending).not.toBeNull();
+  await page.reload();
+  await expect(title).toContainText("직접 고친 제목");
+  await expect(title.locator(".g-frame")).toBeVisible();
+  held.on = false;
+  await expect(chat.getByText("제목을 바꿨어요.")).toBeVisible();
+  await expect(title).toContainText("새 제목");
+  expect(await pending()).toBeNull();
+  await button("되돌리기").click();
+  await expect(title).toContainText("직접 고친 제목");
+
+  held.on = true;
+  await send("mock:fail");
+  await expect.poll(pending).not.toBeNull();
+  await page.reload();
+  await expect(page.locator(".g-frame--page")).toBeVisible();
+  held.on = false;
+  await expect(chat.getByText(/^고치지 못했어요/)).toBeVisible();
+  await expect(title).toContainText("직접 고친 제목");
+
+  held.on = true;
+  await title.click();
+  await ask.fill("늦은 제목");
+  await ask.press("Enter");
+  await expect.poll(pending).not.toBeNull();
+  await button("고치기 멈추기").click();
+  await expect(chat.getByText("고치기를 멈췄어요. 페이지는 그대로예요.")).toBeVisible();
+  await expect(ask).toHaveValue("늦은 제목");
+  await expect(about).toHaveText("제목");
+  expect(await pending()).toBeNull();
+  held.on = false;
+  await page.waitForTimeout(1500);
+  await expect(title).toContainText("직접 고친 제목");
+  await expect(button("공개하기")).toBeEnabled();
 });
