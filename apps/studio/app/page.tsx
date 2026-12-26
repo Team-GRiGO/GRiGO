@@ -76,8 +76,12 @@ const same = (a: Spec, b: Spec) => {
     JSON.stringify(s.blocks.map((x) => [x.id, x.type, x.text, x.targetId]));
   return flat(a) === flat(b);
 };
-// 그대로 다시 보내도 또 거절되는 경우에는 할 일을 알려준다.
-const FIX_REFUSED: Record<number, string> = {
+// 그대로 다시 보내도 또 실패할 수 있는 경우에는 할 일을 알려준다. 서버의 상태 코드나 실패 코드로 찾는다.
+const FIX_REASONS: Record<string, string> = {
+  INVALID_OUTPUT:
+    "AI가 요청을 제대로 이해하지 못했어요. 조금 더 자세히 적어서 보내주세요.",
+  GENERATION_TIMEOUT:
+    "시간이 너무 오래 걸려서 고치지 못했어요. 페이지는 그대로예요. 한 번에 한 가지씩 나눠서 보내주세요.",
   403: "로그인한 계정이 바뀌어서 고치지 못했어요. 새로고침한 뒤 계정을 확인해주세요.",
   409: "이 페이지는 최신 상태가 아니에요. 새로고침한 뒤 다시 보내주세요.",
   422: "지금 페이지에 고칠 수 없는 내용이 있어요. 되돌리기를 누른 뒤 다시 보내주세요.",
@@ -355,7 +359,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         // 로그인이 풀렸으면 로그인 화면으로, 볼 수 없는 작업이면 실패로 끝낸다.
         if (status === 401) {
           expire();
-        } else if (status && status < 500) giveUp(undefined, status);
+        } else if (status && status < 500) giveUp(status);
         else {
           // 연결이 끊겼거나 서버가 잠깐 답하지 못한 것은 생성 실패가 아니다. 작업을 남기고 다시 확인한다.
           since ??= now;
@@ -364,15 +368,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         }
       }
     }
-    function giveUp(code?: string, status = 0) {
+    function giveUp(why: string | number = "") {
       settle();
-      if (phase === "fixing" && fix)
-        return unfixed(
-          fix,
-          code === "GENERATION_TIMEOUT"
-            ? "시간이 너무 오래 걸려서 고치지 못했어요. 페이지는 그대로예요. 한 번에 한 가지씩 나눠서 보내주세요."
-            : FIX_REFUSED[status],
-        );
+      if (phase === "fixing" && fix) return unfixed(fix, FIX_REASONS[why]);
       sessionStorage.removeItem("grigo-job");
       failed(asked.current);
     }
@@ -462,7 +460,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (turn !== run.current) return;
       if (status === 401) {
         expire();
-      } else unfixed(next, FIX_REFUSED[status ?? 0]);
+      } else unfixed(next, FIX_REASONS[status ?? ""]);
     } finally {
       if (turn === run.current) lock(false);
     }

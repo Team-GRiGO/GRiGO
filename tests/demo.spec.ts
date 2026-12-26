@@ -835,6 +835,11 @@ test("채팅 수정 · 거절, 시간 초과, 하지 못한 이유를 알린다"
   await page.route(POLL, (route) => route.fulfill(answer({ jobId: "x", ...result })));
   await send("새 제목");
   await shown(/시간이 너무 오래 걸려서/);
+  result = { status: "failed", errorCode: "INVALID_OUTPUT" };
+  await send("새 제목");
+  await shown("AI가 요청을 제대로 이해하지 못했어요. 조금 더 자세히 적어서 보내주세요.");
+  await expect(ask).toHaveValue("새 제목");
+  await expect(title).toContainText(demo.a.spec.blocks[0].text);
 
   const { blocks, ...rest } = demo.a.spec;
   const done = (text: string) => ({
