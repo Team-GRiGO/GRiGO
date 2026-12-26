@@ -113,3 +113,20 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
 - API 모델이나 예제를 바꾸면 `npm.cmd run contracts`로 명세와 요청 예제를 재생성한다. 소비자와 함께 변경하고 PR에서 한 명의 승인을 받는다.
 - `npm.cmd run check:contracts`, `npm.cmd test`, `npm.cmd run typecheck`, `npm.cmd run build` 순서로 확인한다.
 - 브라우저 시험은 개발 서버를 종료하고 빌드한 뒤 실행한다. 설치된 Edge는 PowerShell에서 `$env:BROWSER_CHANNEL='msedge'`를 설정한다. 기본 Chromium을 쓸 경우 `npx.cmd playwright install chromium`을 한 번 실행한다. 이후 `npm.cmd run e2e`가 독립 DB로 4개 서버를 실행한다.
+
+## 창업자 탈퇴 연동 시험 (Mock 전용 초안)
+
+임시 GRIGO_DATA 폴더에서 관리 API에 GRIGO_FOUNDER_AUTH_MODE=mock, GRIGO_MOCK_WITHDRAWAL=1을 설정한다. Studio 원점은 http://127.0.0.1:3000 이다. 로그인 후 다음 요청을 사용한다.
+
+```js
+const requestKey = crypto.randomUUID()
+const submit = () => fetch("http://127.0.0.1:8000/v1/auth/withdrawal", {
+  method: "POST", credentials: "include",
+  headers: {"Content-Type": "application/json", "Idempotency-Key": requestKey},
+  body: JSON.stringify({confirm: true})
+})
+```
+
+같은 신청을 재시도할 때는 같은 키로 submit()을 다시 호출한다. 성공 시 202와 {"status":"mock_pending","scheduledAt":"2027-01-09T12:00:00Z"} 형태의 모의 일정을 반환하고 해당 계정의 모든 세션을 종료한다. 응답 유실 시 기존 쿠키와 동일 키로 같은 결과를 받을 수 있다. 쿠키 없음 401, 원점 불일치 403, 기능 비활성 또는 실인증 모드 404다. 계정 ID는 받지 않는다.
+
+화면 초기화와 세션 종료 확인용이다. 모의 일정에 실제 삭제 작업은 없으며 재로그인·사이트 공개 상태는 유지된다. 정책 확정과 후속 구현 전에는 LEAVE_READY를 켜지 않는다. 시험 종료 시 플래그를 제거하고 기존 데이터 폴더로 복귀한다.
