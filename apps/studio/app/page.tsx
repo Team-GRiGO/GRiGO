@@ -199,8 +199,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     reason = "사이트를 만들지 못했어요. 내용을 확인하고 다시 보내주세요.",
   ) {
     setPhase("failed");
-    // 다시 보낼 수 있게 요청 문장을 입력창에 돌려놓는다.
-    setDraft((now) => now || text);
+    // 다시 보낼 수 있게 요청 문장을 입력창에 돌려놓는다. 다시 보내면 처음부터 새로 만들므로
+    // 기다리며 써 둔 글이 있으면 그 앞에 붙여 원래 요청이 빠지지 않게 한다.
+    setDraft((now) =>
+      !now.trim() ? text : now.includes(text) ? now : text + "\n" + now,
+    );
     add({ who: "ai", text: reason });
   }
   // 고치지 못하면 페이지와 되돌리기 기록은 그대로 두고, 보낸 문장과 고른 부분을 돌려놓는다.

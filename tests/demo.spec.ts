@@ -675,6 +675,46 @@ test("만드는 중 · 멈추고 고쳐서 다시 보낸다", async ({ page }) =
   expect(starts).toBe(3);
 });
 
+test("만드는 중 · 써 둔 글이 있어도 멈추거나 실패하면 원래 요청이 함께 남는다", async ({ page }) => {
+  await signIn(page);
+  // 쓰는 사이에 완성되지 않도록 접수 응답을 잡아 둔다.
+  let fail = () => {};
+  await page.route("**/generations", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await new Promise<void>((done) => (fail = done));
+    await route.abort();
+  });
+  const chat = await make(page);
+  const stop = chat.getByRole("button", { name: "만들기 멈추기" });
+  const input = chat.getByLabel("바꾸고 싶은 점");
+  const more = "제목을 더 친근하게 바꿔줘";
+  const both = demo.a.prompt + "\n" + more;
+  // 만드는 중에는 Enter를 눌러도 보내지 않고 쓴 글을 남긴다.
+  await expect(stop).toBeVisible();
+  await input.fill(more);
+  await input.press("Enter");
+  await expect(input).toHaveValue(more);
+  await stop.click();
+  await expect(input).toHaveValue(both);
+  // 두 요청을 함께 보낸다.
+  const sent = page.waitForRequest((r) => r.url().endsWith("/generations") && r.method() === "POST");
+  await input.press("Enter");
+  expect((await sent).postDataJSON().prompt).toBe(both);
+  // 원래 요청이 이미 들어 있으면 또 붙이지 않는다.
+  await input.fill(both + " 색도 골라줘");
+  await stop.click();
+  await expect(input).toHaveValue(both + " 색도 골라줘");
+  // 멈추지 않고 실패해도 똑같이 남긴다.
+  const again = page.waitForRequest((r) => r.url().endsWith("/generations") && r.method() === "POST");
+  await input.fill("꽃집 사이트를 만들어줘");
+  await input.press("Enter");
+  await again;
+  await input.fill(more);
+  fail();
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  await expect(input).toHaveValue("꽃집 사이트를 만들어줘\n" + more);
+});
+
 // 채팅 수정. 결과가 오는 시점을 시험이 정할 수 있게 조회 응답을 잡아 둔다.
 const EDITS = /\/generations\/[^/]+\/edits$/;
 const answer = (json: object, status = 200) => ({
