@@ -10,7 +10,11 @@ export type Tab = "me" | "site" | "data";
 export type Message = {
   who: "me" | "ai";
   text: string;
-  steps?: boolean;
+  // 진행 단계의 이름. 끝까지 마치면 done
+  steps?: string[];
+  done?: boolean;
+  // AI가 하지 못한 부분
+  reason?: string;
   // 완성된 화면을 여는 카드
   card?: boolean;
   // 미리보기에서 고른 요소의 종류와 글
@@ -24,11 +28,10 @@ export const STEPS = [
   ["글 채우기", "글 채우는 중"],
   ["버튼 연결하기", "버튼 연결하는 중"],
 ];
-const CHIPS = [
-  "어두운 색으로 바꿔줘",
-  "고객 후기를 추가해줘",
-  "배너 문구를 바꿔줘",
-];
+// 색은 아직 바꿀 수 없어 권하지 않는다.
+// 채팅 답변은 문장이 끝날 때마다 줄을 바꾼다.
+const lines = (text: string) => text.replace(/([.?!]) /g, "$1\n");
+const CHIPS = ["고객 후기를 추가해줘", "배너 문구를 바꿔줘"];
 
 type TabProps = { tab: Tab; onTab: (tab: Tab) => void; locked: boolean };
 
@@ -412,13 +415,14 @@ export function Account({
   );
 }
 
-// step: 진행 중인 단계 번호. STEPS.length면 모두 완료, -1이면 멈춤
+// step: 마지막 단계 목록에서 진행 중인 번호. -1이면 멈춤
 export function Chat({
   messages,
   step,
   suggest,
   busy,
   onStop,
+  stopLabel,
   signal,
   onRetry,
   placeholder,
@@ -436,8 +440,9 @@ export function Chat({
   step: number;
   suggest: boolean;
   busy: boolean;
-  // 만드는 중에만 넘긴다.
+  // 만들거나 고치는 중에만 넘긴다.
   onStop?: () => void;
+  stopLabel: string;
   // 진행 상황을 확인하지 못했으면 lost, 다시 확인하는 중이면 checking
   signal: "" | "lost" | "checking";
   onRetry: () => void;
@@ -473,7 +478,17 @@ export function Chat({
         {messages.map((m, i) => (
           <div className={m.who === "me" ? "g-me" : "g-ai"} key={i}>
             {m.about && <span className="g-about">{m.about}</span>}
-            {m.text}
+            {m.who === "me" ? (
+              m.text
+            ) : (
+              <span className="g-lines">{lines(m.text)}</span>
+            )}
+            {m.reason && (
+              <div className="g-reason">
+                <b>하지 못한 부분</b>
+                {m.reason}
+              </div>
+            )}
             {preview && i === card && (
               <div className="g-card">
                 <div className="g-card-shot" inert>
@@ -490,8 +505,8 @@ export function Chat({
             )}
             {m.steps && (
               <ul className="g-steps">
-                {STEPS.map(([label], n) => {
-                  const at = i === current ? step : -1;
+                {m.steps.map((label, n) => {
+                  const at = m.done ? n + 1 : i === current ? step : -1;
                   return (
                     <li
                       className={n < at ? "ok" : n === at ? "run" : undefined}
@@ -507,8 +522,11 @@ export function Chat({
         ))}
         {signal && (
           <div className="g-ai">
-            진행 상황을 확인하지 못했어요. 만들던 작업은 남아 있으니 다시 시도해
-            주세요.
+            <span className="g-lines">
+              {lines(
+                "진행 상황을 확인하지 못했어요. 만들던 작업은 남아 있으니 다시 시도해 주세요.",
+              )}
+            </span>
             <RetryButton checking={signal === "checking"} onClick={onRetry} />
           </div>
         )}
@@ -539,6 +557,7 @@ export function Chat({
         onAboutClear={onAboutClear}
         busy={busy}
         onStop={onStop}
+        stopLabel={stopLabel}
       />
     </section>
   );
