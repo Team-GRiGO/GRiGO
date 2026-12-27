@@ -127,11 +127,9 @@
 .g-tab:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
 .g-nav-right{display:flex;align-items:center;gap:8px;height:100%;margin-left:auto}
 .g-nav-right .g-btn--primary,.g-nav-right .g-btn--live{margin-left:8px}
-.g-state{display:flex;align-items:center;gap:8px;margin-right:12px;white-space:nowrap;font-size:14px;font-weight:600}
-.g-state::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--g-progress);flex:none;animation:g-blink 1s steps(1) infinite}
 @media(max-width:860px){
   .g-nav--studio{padding:0 14px;gap:18px}.g-account{gap:8px}.g-avatar{width:26px;height:26px}.g-tabs{gap:16px}.g-tab{font-size:14px}
-  .g-nav-right .g-state,.g-nav--studio>.g-tabs{display:none}
+  .g-nav--studio>.g-tabs{display:none}
   .g-nav--studio[data-pane=chat] .g-open{display:block}
   .g-nav--studio[data-pane=chat] .g-publish{display:none}
   .g-nav--studio[data-pane=view] .g-home-link,.g-nav--studio[data-pane=view] .g-tab--me{display:none}

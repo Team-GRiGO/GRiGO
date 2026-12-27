@@ -22,13 +22,8 @@ export type Message = {
   about?: string;
 };
 
-// [대화에 보이는 단계, 상단 바에 보이는 작업 상태]
-export const STEPS = [
-  ["화면 구조 그리기", "화면 구조 그리는 중"],
-  ["색 입히기", "색 입히는 중"],
-  ["글 채우기", "글 채우는 중"],
-  ["버튼 연결하기", "버튼 연결하는 중"],
-];
+// 대화에 보이는 단계
+export const STEPS = ["화면 구조 그리기", "색 입히기", "글 채우기", "버튼 연결하기"];
 // 색은 아직 바꿀 수 없어 권하지 않는다.
 // 채팅 답변은 문장이 끝날 때마다 줄을 바꾼다.
 const lines = (text: string) => text.replace(/([.?!]) /g, "$1\n");
@@ -73,7 +68,6 @@ export function StudioNav({
   tab,
   onTab,
   locked,
-  state,
   release,
   siteUrl,
   checking,
@@ -89,7 +83,6 @@ export function StudioNav({
   // 볼 화면이 만들어졌는지
   ready: boolean;
   founder: Founder | null;
-  state: string;
   release: Release;
   // 방문자가 보는 주소. 보러 갈 사이트가 없으면 비어 있다.
   siteUrl?: string;
@@ -126,7 +119,6 @@ export function StudioNav({
         <Tabs tab={tab} onTab={onTab} locked={locked} />
       </div>
       <div className="g-nav-right">
-        {state && <div className="g-state">{state}</div>}
         {founder && (
           <button
             className="g-tab g-tab--me"

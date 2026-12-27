@@ -782,7 +782,6 @@ test("채팅 수정 · 고치는 동안 잠그고 되돌리기와 공개까지 �
   // 고르고 있던 부분에 틀이 보이고 자리는 그대로다. 편집, 공개, 단축키가 모두 막힌다.
   await expect(title.locator(".g-frame")).toHaveText("고치는 중");
   expect(await title.boundingBox()).toEqual(before);
-  await expect(page.locator(".g-state")).toHaveText("제목 고치는 중");
   await expect(button("공개하기")).toBeDisabled();
   await expect(button("되돌리기")).toBeHidden();
   await expect(page.locator(".handle")).toHaveCount(0);
