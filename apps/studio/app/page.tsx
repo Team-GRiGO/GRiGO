@@ -20,6 +20,7 @@ import {
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
+import { LATER, useQuestions } from "./questions";
 import {
   Account,
   Chat,
@@ -55,15 +56,32 @@ type Fix = {
   id?: string;
   kind?: string;
   about?: string;
+  // 질문에 답한 내용을 모아 보낸 것이면 그 개수
+  answers?: number;
 };
-const fixOpening = ({ text, kind = "페이지", about }: Fix): Message[] => [
-  { who: "me", text, about },
-  {
-    who: "ai",
-    text: "네, " + object(kind) + " 고쳐볼게요.",
-    steps: [kind + " 고치기"],
-  },
-];
+const fixOpening = ({
+  text,
+  kind = "페이지",
+  about,
+  answers,
+}: Fix): Message[] => {
+  if (answers)
+    return [
+      {
+        who: "ai",
+        text: "네, 답한 내용을 넣어볼게요.",
+        steps: ["답한 내용 넣기"],
+      },
+    ];
+  return [
+    { who: "me", text, about },
+    {
+      who: "ai",
+      text: "네, " + object(kind) + " 고쳐볼게요.",
+      steps: [kind + " 고치기"],
+    },
+  ];
+};
 const object = (kind: string) => kind + (kind === "페이지" ? "를" : "을");
 // 마지막 단계 목록을 끝까지 마친 것으로 표시한다. 뒤에 다른 요청이 와도 그대로 남는다.
 const finish = (messages: Message[]) => {
@@ -166,6 +184,23 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       : picked.type === "button"
         ? "버튼"
         : "글");
+  // 만든 뒤 AI가 묻는 것. 요소를 골라 둔 동안에는 입력창이 그 요소를 고치는 데 쓰인다.
+  const questions = useQuestions({
+    draft,
+    setDraft,
+    input: chat,
+    // 좁은 화면에서는 누를 때마다 자판이 올라오지 않게 둔다.
+    onFocus: () => {
+      if (!narrow) chat.current?.focus();
+    },
+    onLater: () => add({ who: "ai", text: LATER }),
+  });
+  const asking =
+    phase === "done" && (view === "a" || view === "me") && !!questions.state;
+  const answering =
+    asking && !picked && questions.now?.type === "text"
+      ? questions.now
+      : undefined;
   const writes = useRef(new Map<string, string>());
   // 같은 내용을 다시 보내면 같은 키를 쓴다. 끝난 요청은 writes에서 지운다.
   function keyFor(hash: string) {
@@ -216,7 +251,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   function unfixed(from: Fix, text = FIX_FAILED) {
     sessionStorage.removeItem(FIX_KEY);
     setPhase("done");
-    setDraft((now) => now || from.text);
+    // 모아 보낸 답은 확인하는 자리에 그대로 있다. 새로고침해 질문이 없으면 문장으로 돌려놓는다.
+    if (!from.answers || !questions.state) setDraft((now) => now || from.text);
     if (from.id) editing.select(from.id);
     add({ who: "ai", text });
   }
@@ -232,11 +268,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       });
     editing.replace(next);
     setMessages(finish);
+    if (from.answers) questions.close();
     add({
       who: "ai",
       text: reason
         ? "고칠 수 있는 부분만 바꿨어요."
-        : object(from.kind || "페이지") + " 바꿨어요.",
+        : from.answers
+          ? "답한 내용 " + from.answers + "개를 넣었어요."
+          : object(from.kind || "페이지") + " 바꿨어요.",
       reason,
     });
   }
@@ -359,7 +398,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           editing.reset();
           setPhase("done");
           setMessages(finish);
-          add(ready);
+          add({ ...ready, notes: j.notes });
+          questions.open(j.questions);
         } else if (j.status === "failed") giveUp(j.errorCode);
         else timer = setTimeout(refresh, 500);
       } catch (e) {
@@ -412,6 +452,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     link("");
     setPage(0);
     editing.reset();
+    questions.close();
     setPhase("making");
     setStep(0);
     if (fresh) setMessages(opening(text));
@@ -498,6 +539,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     chat.current?.focus();
   }
   function ask(text: string) {
+    if (answering) return questions.answer(text);
     if (phase === "failed" || (view === "a" && !spec)) return generate(text);
     if (made && (view === "a" || view === "me"))
       return improve(made, {
@@ -622,23 +664,36 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         <Chat
           messages={messages}
           step={signal || !working ? -1 : phase === "making" ? step : 0}
-          suggest={phase === "done" && (view === "a" || view === "me")}
+          suggest={
+            phase === "done" && (view === "a" || view === "me") && !asking
+          }
           busy={busy || working}
           onStop={working ? stop : undefined}
           stopLabel={phase === "fixing" ? "고치기 멈추기" : "만들기 멈추기"}
           signal={signal}
           onRetry={() => setSignal("checking")}
+          label={answering ? answering.label + " 답" : "바꾸고 싶은 점"}
           placeholder={
-            view === "a" || view === "me"
-              ? "바꾸고 싶은 점을 말해보세요"
-              : "궁금한 점이나 적용할 방법을 말해보세요"
+            answering
+              ? "여기에 답을 써주세요"
+              : view === "a" || view === "me"
+                ? "바꾸고 싶은 점을 말해보세요"
+                : "궁금한 점이나 적용할 방법을 말해보세요"
           }
           value={draft}
           onChange={setDraft}
           onSend={ask}
           input={chat}
-          about={kind}
-          onAboutClear={editing.clear}
+          about={answering ? answering.label + " 답하기" : kind}
+          onAboutClear={answering ? questions.later : editing.clear}
+          questions={asking ? questions : undefined}
+          onAnswers={() => {
+            if (made)
+              improve(made, {
+                text: questions.request,
+                answers: questions.count,
+              });
+          }}
           shown={pane === "chat"}
           preview={
             narrow && spec ? (

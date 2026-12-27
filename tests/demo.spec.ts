@@ -1018,3 +1018,107 @@ test("만드는 중 · 첫 화면에서 새로 만들면 이전 작업을 취소
     .click();
   await expect.poll(() => cancelled).toEqual([first]);
 });
+
+// 서버는 아직 확인할 점과 질문을 보내지 않는다. 만든 결과에 끼워 넣어 화면만 확인한다.
+async function asked(page: Page) {
+  let made = "";
+  await page.route(POLL, async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    made ||= body.jobId;
+    if (body.status !== "succeeded" || body.jobId !== made)
+      return route.fulfill({ response: res });
+    await route.fulfill({
+      response: res,
+      json: {
+        ...body,
+        notes: [
+          { id: "n1", title: "사진 2장을 바꿔 주세요", detail: "예비 사진이에요.", required: true },
+          { id: "n2", title: "예시로 채운 곳", detail: "후기예요. 바꿔 주세요.", required: false },
+        ],
+        questions: [
+          { id: "q0", label: "사진", text: "사진이 있나요?", type: "photo" },
+          { id: "q1", label: "순서", text: "무엇을 배우나요?", example: "변수", type: "text" },
+          { id: "q2", label: "후기", text: "후기가 있나요?", type: "text" },
+        ],
+      },
+    });
+  });
+  await signIn(page);
+  const chat = await make(page);
+  await expect(chat.getByText("사진 2장을 바꿔 주세요")).toBeVisible();
+  return {
+    chat,
+    button: (name: string) => page.getByRole("button", { name, exact: true }),
+    async reply(label: string, text: string) {
+      const input = page.getByLabel(label + " 답", { exact: true });
+      await input.fill(text);
+      await input.press("Enter");
+    },
+  };
+}
+
+test("질문 · 하나씩 답하고 모아서 한 번에 넣는다", async ({ page }) => {
+  const { chat, button, reply } = await asked(page);
+  // 꼭 바꿀 것만 보이고 나머지는 눌러야 보인다.
+  await expect(chat.getByText("예시로 채운 곳")).toHaveCount(0);
+  await button("확인할 점 1개 더 보기").click();
+  await expect(chat.getByText("예시로 채운 곳")).toBeVisible();
+
+  // 사진을 받는 API가 없어 사진은 묻지 않는다.
+  await expect(chat.getByText("1/2")).toBeVisible();
+  await expect(chat.getByText("사진이 있나요?")).toHaveCount(0);
+  await expect(chat.getByText("후기가 있나요?")).toHaveCount(0);
+  const edits: string[] = [];
+  page.on("request", (r) => {
+    if (EDITS.test(r.url()) && r.method() === "POST") edits.push(r.postDataJSON().request);
+  });
+  await reply("순서", "변수와 조건문");
+  await expect(chat.getByText("2/2")).toBeVisible();
+  await button("이전").click();
+  await expect(page.getByLabel("순서 답", { exact: true })).toHaveValue("변수와 조건문");
+  await button("다음").click();
+  // 답이 길어도 고치기 버튼은 카드 안에 있다.
+  const review = "이지은, 5점: " + "처음인데도 끝까지 만들 수 있었어요. ".repeat(4).trim();
+  await reply("후기", review);
+  const card = (await page.locator(".g-ask").boundingBox())!;
+  const fix = (await button("후기 답 고치기").boundingBox())!;
+  expect(fix.x + fix.width).toBeLessThanOrEqual(card.x + card.width);
+  await button("순서 답 고치기").click();
+  await reply("순서", "반복문");
+  expect(edits).toEqual([]);
+
+  // 실패하면 답을 그대로 두고 다시 보낼 수 있다.
+  await page.route(EDITS, (route) => route.fulfill(answer({}, 503)), { times: 1 });
+  await button("페이지에 넣기").click();
+  await expect(chat.getByText(/고치지 못했어요/)).toBeVisible();
+  await button("페이지에 넣기").click();
+  await expect(chat.getByText("답한 내용 2개를 넣었어요.")).toBeVisible();
+  expect(edits.at(-1)).toBe(
+    "아래 답한 내용을 페이지에 넣어줘.\n- 순서: 반복문\n- 후기: " + review,
+  );
+  await expect(button("페이지에 넣기")).toHaveCount(0);
+  await expect(page.getByLabel("바꾸고 싶은 점")).toHaveValue("");
+});
+
+test("질문 · 나중에 하기로 하고 고칠 점을 보낸 뒤 이어서 답한다", async ({ page }) => {
+  const { chat, button, reply } = await asked(page);
+  // 요소를 고르면 답이 아니라 그 요소를 고치는 요청이 된다.
+  await page.locator('[data-block="title"]').click();
+  await expect(page.getByRole("list", { name: "요청할 부분" })).toHaveText("제목");
+  await page.keyboard.press("Escape");
+  await reply("순서", "변수");
+  await button("나중에 할게요").click();
+  await expect(chat.getByText("답하지 않아도 괜찮아요.")).toBeVisible();
+  const ask = page.getByLabel("바꾸고 싶은 점");
+  const request = page.waitForRequest(EDITS);
+  await ask.fill("새 제목");
+  await ask.press("Enter");
+  expect((await request).postDataJSON().request).toBe("새 제목");
+  await expect(chat.getByText("페이지를 바꿨어요.")).toBeVisible();
+  await button("질문에 이어서 답하기").click();
+  await expect(chat.getByText("2/2")).toBeVisible();
+  await button("건너뛰기").click();
+  await expect(chat.getByText("답한 내용을 페이지에 넣을까요?")).toBeVisible();
+  await expect(chat.getByRole("button", { name: /답 고치기$/ })).toHaveCount(1);
+});

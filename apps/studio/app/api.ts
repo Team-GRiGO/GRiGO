@@ -1,5 +1,7 @@
 import { offline, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
+import { ANSWERS, Note, Question } from "./questions";
+import { NOTES, QUESTIONS } from "./sample";
 export type Report = Pick<
   typeof demo.b,
   "dailyVisitors" | "payments" | "incidents" | "asOf" | "reportId"
@@ -18,6 +20,9 @@ type Job = {
   revision: number;
   // AI 수정에서 처리하지 못한 내용
   reason?: string;
+  // 만든 뒤 알리는 확인할 점과 질문. 서버는 아직 보내지 않는다.
+  notes?: Note[];
+  questions?: Question[];
   errorCode?: string;
 };
 export type Edit = {
@@ -190,18 +195,27 @@ export async function edit(
 // 서버의 모의 모드처럼 고른 블록(없으면 첫 블록)의 글을 요청 문장으로 바꾼다. 색은 하지 못한 예로 쓴다.
 function mockResult(id: string): Partial<Job> {
   const saved = JSON.parse(sessionStorage.getItem(MOCK_EDIT) || "null");
-  if (saved?.id !== id) return { spec: demo.a.spec };
+  if (saved?.id !== id)
+    return { spec: demo.a.spec, notes: NOTES, questions: QUESTIONS };
   const { spec, request, selected }: Edit = saved.body;
   if (request === "mock:fail")
     return { status: "failed", errorCode: "GENERATION_FAILED" };
   if (request.includes("색"))
     return { spec, reason: "색은 아직 바꿀 수 없어요." };
-  const target = selected ?? spec.blocks[0].id;
+  // 모아 보낸 답은 제목 대신 소개 글에 마지막 답을 넣어 바뀐 것만 보이게 한다.
+  const answers = request.startsWith(ANSWERS);
+  const text = answers
+    ? request.split("\n").at(-1)!.replace(/^- /, "")
+    : request;
+  const target =
+    selected ??
+    (spec.blocks.find((b) => !answers || b.type === "card") ?? spec.blocks[0])
+      .id;
   return {
     spec: {
       ...spec,
       blocks: spec.blocks.map((b) =>
-        b.id === target ? { ...b, text: request.slice(0, 60) } : b,
+        b.id === target ? { ...b, text: text.slice(0, 60) } : b,
       ),
     },
   };
