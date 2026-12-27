@@ -9,6 +9,8 @@ import {
   report,
   proposal,
   publish,
+  publishedHash,
+  hashOf,
   unpublish,
   reopen,
   addressOf,
@@ -140,7 +142,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     [busy, lock] = useState(false);
   const [url, link] = useState(""),
     // 마지막으로 공개한 내용과 주소. 공개를 내려도 다시 열 수 있게 남겨 둔다.
-    [published, setPublished] = useState<{ spec: Spec; url: string }>(),
+    // 새로고침한 뒤에는 서버의 이력에서 해시만 알 수 있고, 같은 초안을 찾으면 spec을 채운다.
+    [published, setPublished] = useState<{
+      url: string;
+      spec?: Spec;
+      hash?: string;
+    }>(),
     // 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각
     [closed, setClosed] = useState("");
   const release: Release =
@@ -272,6 +279,43 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     query.addEventListener("change", sync);
     return () => query.removeEventListener("change", sync);
   }, []);
+  // 새로고침하거나 다시 로그인해도 공개한 상태를 잊지 않게 서버의 공개 이력에서 되살린다.
+  useEffect(() => {
+    if (!site) return;
+    const since = Date.now();
+    let stopped = false,
+      timer: ReturnType<typeof setTimeout>;
+    async function restore() {
+      try {
+        const hash = await publishedHash(site);
+        // 그사이 이 화면에서 공개했으면 그 기록이 더 새것이다.
+        if (hash && !stopped)
+          setPublished((now) => now ?? { url: addressOf(site), hash });
+      } catch (e) {
+        const status = statusOf(e);
+        if (stopped || (status && status < 500)) return;
+        if (Date.now() - since < GIVE_UP_MS)
+          timer = setTimeout(restore, RETRY_MS);
+      }
+    }
+    restore();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [site]);
+  // 되살린 공개본이 지금 초안과 같은 내용이면 고친 것이 없는 상태다.
+  useEffect(() => {
+    if (!spec || !published?.hash || published.spec) return;
+    let stopped = false;
+    hashOf(spec).then((hash) => {
+      if (!stopped && hash === published.hash)
+        setPublished({ ...published, spec });
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [spec, published]);
   // 공개 확인·완료 화면은 늘 처음부터 보여준다.
   useEffect(() => {
     if (shipping) viewBox.current?.scrollTo(0, 0);

@@ -8,6 +8,13 @@ async function signIn(page: Page, provider = "google") {
   await expect(page).toHaveURL("http://127.0.0.1:3000/");
   await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
 }
+// 모든 시험이 서버 하나를 함께 쓴다. 앞 시험의 공개 기록이 보이지 않게 이력을 비워 두고, 이력을 보는 시험만 푼다.
+const HISTORY = /\/releases$/;
+test.beforeEach(({ page }) =>
+  page.route(HISTORY, (route) =>
+    route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
+  ),
+);
 // 공개하기는 확인 화면을 열고, 거기서 한 번 더 눌러야 공개된다. 처음 공개할 때만 확인란을 체크한다.
 async function publish(page: Page, again = false) {
   const name = again ? "다시 공개하기" : "공개하기";
@@ -1091,4 +1098,50 @@ test("공개 확인 · 두 번 눌러야 공개되고 실패하면 확인 화면
   // 다시 공개하기 전에는 방문자에게 이전 내용이 보인다.
   await visitor.reload();
   await expect(visitor.getByText("채팅으로 고친 제목")).toBeVisible();
+});
+
+test("공개 확인 · 새로고침해도 공개한 상태를 이어 간다", async ({ page }) => {
+  const { chat, held, title, button, send, retitle } = await drafted(page);
+  held.on = false;
+  await page.unroute(HISTORY);
+  // 서버와 화면이 같은 해시를 내는지 함께 보도록 따옴표, 역슬래시, 이모지를 넣는다.
+  await retitle('따옴표 " 역슬래시 \\ 이모지 🎨 é');
+  await publish(page);
+  const top = page.getByRole("banner");
+
+  // 이력을 한 번 못 읽어도 다시 확인한다.
+  let failures = 0;
+  await page.route(HISTORY, (route) =>
+    route.request().method() === "GET" && !failures++ ? route.abort() : route.fallback(),
+  );
+  await page.reload();
+  await expect(title).toContainText("이모지 🎨 é");
+  await expect(button("공개 내리기")).toBeEnabled();
+  expect(failures).toBeGreaterThan(1);
+  await expect(top.getByRole("link", { name: "사이트 보기" })).toHaveAttribute(
+    "href",
+    "http://127.0.0.1:3001/?site=founder-a",
+  );
+
+  // 이어서 고쳤다가 되돌리면 다시 공개한 상태다.
+  await retitle("새로고침 뒤 제목");
+  await expect(button("다시 공개하기")).toBeEnabled();
+  await button("되돌리기").click();
+  await expect(button("공개 내리기")).toBeEnabled();
+
+  // AI로 고친 초안은 새로고침해도 공개본과 다르다.
+  await send("채팅으로 고친 제목");
+  await expect(chat.getByText("페이지를 바꿨어요.")).toBeVisible();
+  await page.reload();
+  await expect(title).toContainText("채팅으로 고친 제목");
+  await publish(page, true);
+  await page.reload();
+  await expect(title).toContainText("채팅으로 고친 제목");
+  await expect(button("공개 내리기")).toBeEnabled();
+
+  // 탭에 초안이 없어도 공개 중인 사이트를 보고 내릴 수 있다.
+  await page.evaluate(() => sessionStorage.removeItem("grigo-job"));
+  await page.reload();
+  await expect(button("공개 내리기")).toBeEnabled();
+  await expect(top.getByRole("link", { name: "사이트 보기" })).toBeVisible();
 });
