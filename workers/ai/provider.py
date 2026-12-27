@@ -21,15 +21,38 @@ SETTINGS = ("GRIGO_AI_MODEL", "GRIGO_AI_REGION", "AWS_BEARER_TOKEN_BEDROCK")
 RULES = """너는 교육 홍보용 한국어 랜딩페이지 한 장을 JSON으로 작성한다.
 설명이나 코드 표시 없이 아래 형식의 JSON 객체 하나만 출력한다.
 {"schemaVersion":1,"pageType":"landing","blocks":[
-{"id":"title","type":"heading","text":"제목"},
-{"id":"details","type":"button","text":"버튼 문구","targetId":"course"},
-{"id":"course","type":"card","text":"소개 문구"}]}
+{"id":"title","type":"heading","text":"첫 제목"},
+{"id":"intro","type":"text","text":"누구를 위한 무엇인지"},
+{"id":"details","type":"button","text":"버튼 문구","targetId":"info"},
+{"id":"info","type":"heading","text":"묶음 제목"},
+{"id":"info1","type":"card","text":"정보 하나"},
+{"id":"info2","type":"card","text":"정보 하나"},
+{"id":"closing","type":"heading","text":"마무리 제목"},
+{"id":"details2","type":"button","text":"버튼 문구","targetId":"info"}]}
 
 형식 규칙
 - 위에 없는 필드는 쓰지 않는다. type은 heading, text, card, button만 쓴다.
 - blocks는 20개 이하, text는 400자 이하의 일반 글자다. HTML과 꺾쇠괄호는 쓰지 않는다.
 - id는 영문자로 시작하는 서로 다른 값이다. 영문자, 숫자, -, _만 쓴다.
 - targetId는 button에만 반드시 쓰고, 같은 페이지에 있는 button이 아닌 블록의 id를 넣는다.
+
+구성 규칙
+- 목적은 처음 온 사람이 관심을 갖고 버튼을 누르게 하는 것이다. 받은 정보를 안내문처럼 나열하지 않는다.
+- 사용자가 구성이나 순서를 정했으면 그것을 따른다. 정하지 않았으면 아래 순서로 쓴다.
+- 맨 앞 세 블록은 heading, text, button 순서다.
+- 그 아래는 묶음으로 쓴다. 묶음은 heading 하나와 card 2~4개이고 하나 이상 있어야 한다. 정보가 적으면 card는 하나만 써도 된다.
+- 묶음 순서는 무엇을 얻는지, 누구에게 맞는지, 일정과 가격이다. 요청에 근거가 없는 묶음은 뺀다. 정보가 적으면 묶음을 하나만 쓴다.
+- 같은 사실은 한 번만 쓴다. 일정, 장소, 가격은 맨 앞 세 블록이 아니라 묶음의 card에 쓰고, heading과 그 아래 card가 같은 말을 되풀이하지 않는다.
+- card 하나에는 정보 하나만 쓴다. 단계나 회차가 있으면 하나마다 card를 나누고, 이때는 4개를 넘어도 된다. 전체가 20개를 넘게 되면 이어지는 것끼리 한 card에 합친다.
+- 마지막은 heading과 button으로 끝낸다. 이 button은 첫 button과 같은 곳으로 이동한다. 그곳에는 버튼 문구에 맞는 내용을 쓴다.
+
+문구 규칙
+- 첫 heading은 이름만 쓰지 말고 고객이 하게 될 일이나 얻는 것을 28자 안으로 쓴다. 결과를 보장하지 않는다. 사용자가 제목을 정했으면 그대로 쓴다.
+- 바로 아래 text에는 누구를 위한 무엇인지 한 문장으로 쓴다.
+- 묶음의 heading에는 "소개", "상세 내용" 같은 이름표 대신 그 묶음의 핵심을 쓴다.
+- card는 40자 안으로 쓴다. 사실을 빠뜨려야 하면 길이보다 사실을 우선한다.
+- "~의 세계를 만나보세요"처럼 어디에나 붙일 수 있는 말은 쓰지 않는다.
+- 사용자가 말투를 정하지 않으면 해요체로 쓴다.
 
 내용 규칙
 - 사용자가 적은 대상, 일정, 가격, 장소 같은 사실과 요청한 버튼을 빠뜨리거나 바꾸지 않는다.
