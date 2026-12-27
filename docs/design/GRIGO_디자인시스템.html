@@ -334,6 +334,28 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .g-answers li{display:flex;align-items:center;gap:10px;font-size:14px}
 .g-answers b{flex:none;width:64px;font-weight:600}
 .g-answers span{flex:1;min-width:0;overflow:hidden;color:var(--g-text-sub);text-overflow:ellipsis;white-space:nowrap}
+/* @find */
+/* 대화 찾기. 요청 하나가 줄 하나이고, 줄이 스크롤바를 대신한다. */
+.g-log-box{position:relative;display:flex;flex:1;min-height:0}
+.g-log-box .g-log{padding-right:34px}
+.g-log-box:has(.g-find) .g-log{scrollbar-width:none}
+.g-log-box:has(.g-find) .g-log::-webkit-scrollbar{display:none}
+.g-find-rail{position:absolute;top:50%;right:0;display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:8px;width:28px;min-height:44px;max-height:calc(100% - 24px);padding:12px 9px;overflow:hidden;transform:translateY(-50%)}
+.g-find-rail i{flex:0 1 auto;width:6px;height:2px;border-radius:2px;background:var(--g-icon-disabled);transition:background .15s}
+.g-find-rail i.first{width:10px}
+.g-find-rail i.now{height:3px;background:var(--g-ink)}
+.g-find-rail:focus-visible{outline:2px solid var(--g-focus);outline-offset:-3px;border-radius:var(--g-r-item)}
+.g-find-list{position:absolute;z-index:2;top:50%;right:8px;width:min(300px,calc(100% - 16px));max-height:calc(100% - 24px);padding:8px;overflow:auto;border-radius:var(--g-r-field);background:var(--g-bg);box-shadow:var(--g-shadow-ask);transform:translateY(-50%);scrollbar-width:thin;scrollbar-color:var(--g-line-strong) transparent;animation:g-enter .15s ease}
+.g-find-list h3{margin:0;padding:10px 10px 4px;font-size:13px;font-weight:600;color:var(--g-mute)}
+.g-find-list>:first-child h3{padding-top:4px}
+.g-find-list button{display:block;width:100%;min-height:44px;padding:7px 10px;border-radius:var(--g-r-item);text-align:left}
+.g-find-list b,.g-find-list span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.g-find-list b{font-size:14px;font-weight:500}
+.g-find-list span{font-size:13px;color:var(--g-mute)}
+.g-find-list [aria-current]{background:var(--g-fill)}
+.g-find-list [aria-current] b{font-weight:700}
+.g-find-list button:hover{background:var(--g-lime-tint)}
+.g-find-list button:focus-visible{outline:2px solid var(--g-focus);outline-offset:-2px}
 /* @retry */
 /* 다시 시도. 확인하는 중에는 돋보기가 살펴보듯 움직이고 점이 하나씩 늘어난다. */
 .g-retry{display:inline-flex;align-items:center;gap:6px}

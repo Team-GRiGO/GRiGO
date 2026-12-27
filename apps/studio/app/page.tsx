@@ -550,7 +550,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       });
     // 분석에 대한 질문은 아직 받는 API가 없다.
     add(
-      { who: "me", text },
+      { who: "me", text, stage: "분석" },
       { who: "ai", text: "채팅으로 요청하는 기능은 준비하고 있어요." },
     );
   }
