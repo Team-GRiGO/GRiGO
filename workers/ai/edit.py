@@ -9,7 +9,7 @@ from uuid import uuid4
 from pydantic import Field, ValidationError
 
 from packages.sitespec import ID, Block, Landing, Strict
-from workers.ai.provider import ask, check_numbers, read
+from workers.ai.provider import ask, check_numbers, read, validate
 
 RULES = """너는 이미 만든 한국어 랜딩페이지를 사용자의 요청대로 고친다.
 사용자 메시지는 JSON이다. firstRequest는 페이지를 만들 때의 요청, page는 현재 블록 목록, selected는 사용자가 화면에서 고른 블록의 id, request는 이번 수정 요청이다.
@@ -163,6 +163,8 @@ def apply(page: Landing, changes: list) -> Landing:
                 issued[block.id] = new
             at = below(change.after)
             blocks[at:at] = [b.model_dump() for b in change.blocks]
+    # Before renaming: the model must recognize the ids in the error.
+    validate({**page.model_dump(), "blocks": blocks})
     for block in blocks:
         for key in ("id", "targetId"):
             block[key] = issued.get(block[key], block[key])

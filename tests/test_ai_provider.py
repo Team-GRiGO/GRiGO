@@ -258,6 +258,84 @@ def test_repair_feedback(real):
     assert repairs[0] != repairs[1]
 
 
+def retry_hint(calls):
+    first, second = map(json.loads, check_retry(calls))
+    assert first["system"] == second["system"]
+    [message] = second["messages"]
+    assert message["role"] == "user"
+    original, hint = message["content"]
+    assert first["messages"] == [{"role": "user", "content": [original]}]
+    return hint["text"]
+
+
+LINK = {"type": "button", "id": "irisLink", "text": "비공개 모델 문구"}
+PEER = {**LINK, "id": "roseMenu", "targetId": "lilyPanel"}
+PANEL = {**BLOCK, "id": "lilyPanel"}
+target_cases = pytest.mark.parametrize(
+    "target,reason",
+    [
+        ({"targetId": "roseMenu"}, ("다른 버튼", "roseMenu")),
+        ({"targetId": "irisLink"}, ("자기 자신",)),
+        ({"targetId": "lostGarden"}, ("없는 블록", "lostGarden")),
+        ({}, ("targetId가 없음",)),
+    ],
+)
+
+
+@target_cases
+def test_target_feedback(real, target, reason):
+    # 핵심 — 잘못된 버튼과 이유를 한 줄에 표시하고 가능한 대상 모두 안내
+    calls, replies = real
+    blocks = [PANEL, NEW, PEER, {**LINK, **target}]
+    replies.extend([json.dumps({**PAGE, "blocks": blocks}), VALID])
+    assert provider.generate(PROMPT) == PAGE
+    hint = retry_hint(calls)
+    [line] = [line for line in hint.splitlines() if "irisLink" in line]
+    assert all(word in line for word in reason)
+    assert "lilyPanel" in hint and "fresh" in hint
+
+
+def test_multiple_targets(real):
+    # 핵심 — 틀린 버튼마다 한 줄씩 안내하고 정상 버튼은 제외
+    calls, replies = real
+    other = {**LINK, "id": "tulipJump", "targetId": "lostGarden"}
+    blocks = [PANEL, PEER, LINK, other]
+    replies.extend([json.dumps({**PAGE, "blocks": blocks}), VALID])
+    assert provider.generate(PROMPT) == PAGE
+    hint = retry_hint(calls)
+    assert "roseMenu" not in hint
+    assert "lilyPanel" in hint
+    [missing] = [line for line in hint.splitlines() if "irisLink" in line]
+    [broken] = [line for line in hint.splitlines() if "tulipJump" in line]
+    assert missing != broken
+    assert "targetId가 없음" in missing
+    assert "없는 블록" in broken and "lostGarden" in broken
+
+
+@pytest.mark.parametrize("mode", ["generate", "edit"])
+def test_target_failure(real, draft, caplog, mode):
+    # 핵심 — 사용자 메시지에만 안내하고 두 번 실패해도 비밀과 모델 문구 보호
+    calls, replies = real
+    button = {**LINK, "targetId": "lostGarden"}
+    bad = (
+        reply(add(button))
+        if mode == "edit"
+        else json.dumps({**PAGE, "blocks": [BLOCK, button]}, ensure_ascii=False)
+    )
+    replies.extend([bad, bad])
+    with caplog.at_level(logging.DEBUG), pytest.raises(provider.InvalidOutput) as error:
+        if mode == "edit":
+            editing.edit(draft, PROMPT)
+        else:
+            provider.generate(PROMPT)
+    safe_error(error)
+    assert LINK["text"] not in str(error.value)
+    for secret in (KEY, PROMPT, LINK["text"]):
+        assert secret not in caplog.text
+    hint = retry_hint(calls)
+    assert "irisLink" in hint and "없는 블록" in hint and "lostGarden" in hint
+
+
 def test_repair(real):
     # C8 두 번째 요청에 잘못된 숫자에 대한 피드백 포함
     calls, replies = real
@@ -340,6 +418,44 @@ def test_local_failure(monkeypatch, real, mode, prompt):
 
 
 # 추가 — 경계 사례
+
+
+def test_no_available_target(real):
+    # 추가 — 자기 자신을 가리키는 버튼만 있으면 가능한 대상 없음
+    calls, replies = real
+    button = {**LINK, "targetId": "irisLink"}
+    replies.extend([json.dumps({**PAGE, "blocks": [button]}), VALID])
+    assert provider.generate(PROMPT) == PAGE
+    hint = retry_hint(calls)
+    assert "자기 자신" in hint and "없음" in hint
+
+
+@pytest.mark.parametrize(
+    "bad,reason",
+    [
+        (BAD_FIELD, r"unexpectedColor|extra|필드|속성"),
+        (json.dumps({**PAGE, "blocks": [BLOCK, BLOCK]}), "duplicate block"),
+    ],
+)
+def test_non_target_feedback(real, bad, reason):
+    # 추가 — 버튼 대상과 무관한 오류는 기존 안내 유지
+    calls, replies = real
+    replies.extend([bad, VALID])
+    assert provider.generate(PROMPT) == PAGE
+    assert re.search(reason, retry_hint(calls), re.I)
+
+
+def test_target_whitespace(real):
+    # 추가 — id와 targetId 앞뒤 공백을 빼고 정상 연결과 자기 참조 구분
+    calls, replies = real
+    panel = {**PANEL, "id": " lilyPanel "}
+    peer = {**PEER, "targetId": "  lilyPanel"}
+    link = {**LINK, "id": " irisLink ", "targetId": "irisLink  "}
+    replies.extend([json.dumps({**PAGE, "blocks": [panel, peer, link]}), VALID])
+    assert provider.generate(PROMPT) == PAGE
+    hint = retry_hint(calls)
+    assert "irisLink" in hint and "자기 자신" in hint
+    assert "roseMenu" not in hint and "lilyPanel" in hint
 
 
 @pytest.mark.parametrize("stop_reason", ["max_tokens", "content_filtered"])
@@ -875,6 +991,56 @@ def test_edit_invalid(real, draft, bad):
         editing.edit(draft, PROMPT)
     safe_error(error)
     check_retry(calls)
+
+
+@target_cases
+def test_edit_target_feedback(real, draft, target, reason):
+    # 핵심 — 새 버튼과 대상은 발급 전 모델이 쓴 id로 안내
+    calls, replies = real
+    replies.extend([reply(add(PANEL, PEER, {**LINK, **target})), reply(TEXT)])
+    assert editing.edit(draft, PROMPT) == expected(
+        [{**BLOCK, "text": TEXT["text"]}, COURSE, GO, NOTE]
+    )
+    hint = retry_hint(calls)
+    [line] = [line for line in hint.splitlines() if "irisLink" in line]
+    assert all(word in line for word in reason)
+    assert "b-" not in hint
+    assert all(key in hint for key in ("title", "course", "note", "lilyPanel"))
+
+
+@pytest.mark.parametrize(
+    "bad,reason",
+    [
+        (
+            reply({**TEXT, "text": ""}, add({**LINK, "targetId": "lostGarden"})),
+            "string_too_short",
+        ),
+        (
+            reply(add(*({**LINK, "id": f"link{i}"} for i in range(20)))),
+            "too_long",
+        ),
+    ],
+)
+def test_edit_other_error(real, draft, bad, reason):
+    # 추가 — 버튼 대상 오류가 글자 수나 블록 수 오류를 가리지 않아야 한다
+    calls, replies = real
+    replies.extend([bad, reply(TEXT)])
+    assert editing.edit(draft, PROMPT) == expected(
+        [{**BLOCK, "text": TEXT["text"]}, COURSE, GO, NOTE]
+    )
+    assert reason in retry_hint(calls)
+
+
+def test_edit_removed_target(real, draft):
+    # 핵심 — 대상 삭제 후 남은 버튼과 사라진 블록을 함께 안내
+    calls, replies = real
+    page = {**draft, "blocks": [BLOCK, PANEL, PEER]}
+    remove = {"op": "remove", "id": "lilyPanel"}
+    replies.extend([reply(remove), reply(remove, {"op": "remove", "id": "roseMenu"})])
+    assert editing.edit(page, PROMPT) == expected([BLOCK])
+    hint = retry_hint(calls)
+    [line] = [line for line in hint.splitlines() if "roseMenu" in line]
+    assert "없는 블록" in line and "lilyPanel" in line
 
 
 def test_edit_repair(real, draft):
