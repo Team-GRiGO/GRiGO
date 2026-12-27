@@ -40,7 +40,7 @@ const opening = (text: string): Message[] => [
   {
     who: "ai",
     text: "좋아요, 사이트를 그려볼게요.",
-    steps: STEPS.map(([label]) => label),
+    steps: STEPS,
   },
 ];
 const ready: Message = {
@@ -610,15 +610,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         tab={tab}
         onTab={onTab}
         locked={busy}
-        state={
-          signal
-            ? ""
-            : phase === "making"
-              ? STEPS[step][1]
-              : phase === "fixing"
-                ? (fix?.kind || "페이지") + " 고치는 중"
-                : ""
-        }
         live={!!spec && published === spec}
         canPublish={!!spec && !busy && !working}
         onPublish={() => {
