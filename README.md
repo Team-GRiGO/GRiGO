@@ -26,6 +26,14 @@ npm.cmd run dev
 
 **상태 관리** · 통합·BE 모드는 .local-data/mock.sqlite를 공유한다. B를 V1부터 다시 시험하려면 프로세스를 종료한 뒤 PowerShell에서 `$env:GRIGO_DATA=".local-data/run-$([guid]::NewGuid())"`를 설정하고 재실행한다. 새 시크릿 창에서 시작한다. FE 단독은 URL로 미리보기를 전달하며 로그인 상태는 새로고침 시 사라진다. .env.example은 선택 사항이다. 별도 DB 실험에만 `docker compose up -d db`로 PostgreSQL 17을 5435에 띄운다. 로컬 API는 SQLite를 계속 사용한다.
 
+**AI 모드** · `GRIGO_AI_MODE`로 고른다. PowerShell에서 `$env:GRIGO_AI_MODE="cli"`처럼 설정한 뒤 npm.cmd run dev를 실행한다.
+
+| 값 | 동작 |
+|---|---|
+| `mock` (기본) | 모델을 부르지 않고 정해진 결과를 돌려준다 |
+| `real` | Amazon Bedrock을 부른다. `GRIGO_AI_MODEL`, `GRIGO_AI_REGION`, `AWS_BEARER_TOKEN_BEDROCK`이 필요하고 비용이 든다 |
+| `cli` | 내 PC에 설치하고 로그인한 Claude Code(`claude`)를 그 로그인으로 부른다. 구독 사용량을 쓰고 요청 문장이 Anthropic으로 전송된다. **개발자 본인의 로컬 시험 전용이다.** 개인 계정으로 다른 사람의 요청을 처리하지 않도록 배포 서버에는 쓰지 않는다. `GRIGO_FOUNDER_AUTH_MODE=oauth`이면 거절한다. 결과는 Bedrock 모델의 품질을 뜻하지 않는다 |
+
 ## API와 예제
 
 [관리 OpenAPI](packages/contracts/control.json) · [공개 OpenAPI](packages/contracts/runtime.json) · [A 출력 스키마](packages/contracts/landing.json) · [공통 데이터](fixtures/demo.json) · [요청 본문](fixtures/requests.json)

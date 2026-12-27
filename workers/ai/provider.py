@@ -4,9 +4,13 @@ import json
 import logging
 import os
 import re
+import shutil
+import subprocess
 from collections.abc import Callable
 from concurrent.futures import Future
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic
 from unicodedata import normalize
@@ -18,6 +22,7 @@ from packages.sitespec import A, Block, GenerationTimeout, InvalidOutput, Landin
 
 log = logging.getLogger(__name__)
 TIMEOUT = 120  # seconds for one generate() call, repair included
+LIVE = ("real", "cli")  # GRIGO_AI_MODE values that call a model
 SETTINGS = ("GRIGO_AI_MODEL", "GRIGO_AI_REGION", "AWS_BEARER_TOKEN_BEDROCK")
 RULES = """너는 교육 홍보용 한국어 랜딩페이지 한 장을 JSON으로 작성한다.
 설명이나 코드 표시 없이 아래 형식의 JSON 객체 하나만 출력한다.
@@ -73,7 +78,7 @@ def generate(prompt: str, stopped: Callable[[], bool] = lambda: False) -> dict:
         raise ValueError("empty prompt")
     if prompt == "mock:fail":
         raise RuntimeError("simulated provider failure")
-    if os.getenv("GRIGO_AI_MODE") == "real":
+    if os.getenv("GRIGO_AI_MODE") in LIVE:
         return generate_real(prompt, stopped)
     spec = deepcopy(A["spec"])
     if prompt != A["prompt"]:
@@ -96,29 +101,13 @@ def ask(
 
     stopped() is asked before each call: nobody waits for the result any more.
     """
-    settings = [os.getenv(name, "").strip() for name in SETTINGS]
-    missing = [name for name, value in zip(SETTINGS, settings) if not value]
-    if missing:
-        names = ", ".join(missing)
-        log.warning("provider not configured: %s", names)
-        raise RuntimeError(f"provider not configured: {names}")
-    model, region, key = settings
-    url = (
-        f"https://bedrock-runtime.{region}.amazonaws.com"
-        f"/model/{quote(model, safe='')}/converse"
-    )
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    body = {
-        "system": [{"text": rules}],
-        "messages": [{"role": "user", "content": [{"text": message}]}],
-        "inferenceConfig": {"maxTokens": 4096},
-    }
+    call = claude if os.getenv("GRIGO_AI_MODE") == "cli" else bedrock()
+    parts = [message]
     deadline = monotonic() + TIMEOUT
     for _ in range(2):
         if stopped():
             raise RuntimeError("stopped")
-        request = Request(url, json.dumps(body).encode(), headers)
-        raw = send(request, deadline - monotonic())
+        raw = call(rules, parts, deadline - monotonic())
         try:
             return check(raw)
         except (
@@ -131,8 +120,97 @@ def ask(
             # Details can quote the prompt or model text: never raise or trust them.
             reason = type(error).__name__
             hint = f"이전 응답은 다음 오류로 거절됐다. 고쳐서 다시 작성한다.\n{error}"
-            body["messages"][0]["content"] = [{"text": message}, {"text": hint}]
+            parts = [message, hint]
     raise InvalidOutput(f"invalid provider response: {reason}")
+
+
+def bedrock() -> Callable[[str, list[str], float], bytes]:
+    settings = [os.getenv(name, "").strip() for name in SETTINGS]
+    missing = [name for name, value in zip(SETTINGS, settings) if not value]
+    if missing:
+        names = ", ".join(missing)
+        log.warning("provider not configured: %s", names)
+        raise RuntimeError(f"provider not configured: {names}")
+    model, region, key = settings
+    url = (
+        f"https://bedrock-runtime.{region}.amazonaws.com"
+        f"/model/{quote(model, safe='')}/converse"
+    )
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+
+    def call(rules, parts, seconds):
+        body = {
+            "system": [{"text": rules}],
+            "messages": [{"role": "user", "content": [{"text": p} for p in parts]}],
+            "inferenceConfig": {"maxTokens": 4096},
+        }
+        return send(Request(url, json.dumps(body).encode(), headers), seconds)
+
+    return call
+
+
+def claude(rules: str, parts: list[str], seconds: float) -> bytes:
+    """Ask the Claude Code CLI on this PC and return a reply shaped like Bedrock's.
+
+    For the developer's own local tests: a personal login must not serve other people.
+    """
+    if os.getenv("GRIGO_FOUNDER_AUTH_MODE") == "oauth":
+        log.warning("provider not configured: cli mode is for mock login only")
+        raise RuntimeError("provider not configured: cli mode is for mock login only")
+    program = shutil.which("claude")
+    if not program:
+        log.warning("provider not configured: claude")
+        raise RuntimeError("provider not configured: claude")
+    if seconds <= 0:
+        raise GenerationTimeout("provider timeout")
+    # The message is untrusted: no tools and no user settings. Even so the CLI attaches
+    # files named by "@path" and runs a leading "/command". The first line stops the
+    # command; the JSON escape stops the path and reads back as "@" in the JSON reply.
+    text = "\n\n".join(["사용자 메시지:", *parts]).replace("@", "\\u0040")
+    command = [program, "-p", "--safe-mode", "--tools", "", "--strict-mcp-config"]
+    command += ["--no-session-persistence", "--output-format", "json"]
+    command += ["--system-prompt-file", "rules.txt"]  # claude.cmd cuts long arguments
+    # Use the CLI's own login: an API key or cloud setting here would be billed instead.
+    paid = ("ANTHROPIC_", "CLAUDE_CODE_USE_", "AWS_")
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(paid)}
+    # shortcut: a timeout kills only this process. claude.exe starts no other here, but
+    # npm's claude.cmd can end late. Kill the process tree if that slows someone down.
+    # "from None": the original errors can quote the prompt.
+    try:
+        with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            Path(folder, "rules.txt").write_text(rules, encoding="utf-8")
+            done = subprocess.run(
+                command,
+                check=False,
+                input=text,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=folder,
+                env=env,
+                timeout=seconds,
+            )
+        reply = json.loads(done.stdout)
+        if done.returncode or reply["is_error"]:
+            raise RuntimeError
+        usage = reply["usage"]
+        kinds = ("input", "cache_creation_input", "cache_read_input")
+        converse = {
+            "output": {"message": {"content": [{"text": reply["result"]}]}},
+            "stopReason": reply["stop_reason"],
+            "usage": {
+                "inputTokens": sum(usage.get(f"{kind}_tokens", 0) for kind in kinds),
+                "outputTokens": usage.get("output_tokens"),
+            },
+            "metrics": {"latencyMs": reply.get("duration_ms")},
+        }
+        return json.dumps(converse).encode()
+    except subprocess.TimeoutExpired:
+        raise GenerationTimeout("provider timeout") from None
+    except Exception as error:
+        kind = type(error).__name__
+        log.warning("provider call failed: claude %s", kind)
+        raise RuntimeError(f"provider call failed: claude {kind}") from None
 
 
 def send(request: Request, seconds: float) -> bytes:
