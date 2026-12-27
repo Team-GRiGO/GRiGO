@@ -377,3 +377,142 @@ def test_published_draft_can_be_edited_and_published_again(clients):
             control.post(path, headers=headers("stale"), json=stale).status_code == 409
         )
     assert public.get("/sites/founder-a").json()["spec"] == spec
+
+
+SITE = "/v1/sites/founder-a"
+VISITOR = "/sites/founder-a"
+
+
+def test_visibility_and_retry(clients):
+    control, public = clients
+    h = headers("read")
+
+    def state():
+        return control.get(SITE + "/publication", headers=h).json()
+
+    def change(action, key):
+        return control.post(SITE + "/" + action, headers=headers(key))
+
+    assert state() == {"status": "never", "reopenUntil": None}
+    assert public.get(VISITOR).status_code == 404
+    assert change("reopen", "empty").status_code == 409
+    for route, method in [
+        ("/publication", "GET"),
+        ("/unpublish", "POST"),
+        ("/reopen", "POST"),
+    ]:
+        assert (
+            control.request(method, SITE + route, headers=headers("x", "b")).status_code
+            == 403
+        )
+        assert control.request(method, SITE + route).status_code == 401
+    assert (
+        control.post(
+            "/v1/sites/founder-b/unpublish", headers=headers("b", "b")
+        ).status_code
+        == 403
+    )
+    body = draft(control, "original")
+    control.post(SITE + "/releases", headers=headers("pub"), json=body)
+    before = public.get(VISITOR).json()
+    draft(control, "unpublished edit")
+    hidden = change("unpublish", "hide").json()
+    assert hidden == state() and hidden["status"] == "unpublished"
+    assert (
+        change("unpublish", "hide").json()
+        == change("unpublish", "again").json()
+        == hidden
+    )
+    assert change("reopen", "hide").status_code == 409
+    response = public.get(VISITOR)
+    assert response.status_code == 503 and response.json() == {
+        "errorCode": "SITE_UNPUBLISHED"
+    }
+    assert response.headers["cache-control"] == "no-store"
+    assert (
+        change("reopen", "show").json()
+        == state()
+        == {"status": "live", "reopenUntil": None}
+    )
+    assert change("reopen", "show").status_code == 200
+    assert change("unpublish", "hide").json() == hidden
+    assert public.get(VISITOR).json() == before
+    assert len(control.get(SITE + "/releases", headers=h).json()) == 1
+
+
+@pytest.mark.parametrize("elapsed", [1, 7 * 86400])
+def test_republish_after_unpublish(clients, monkeypatch, elapsed):
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    control, public = clients
+    monkeypatch.setenv("GRIGO_ROLE", "be2")
+    body = {"jobId": A["jobId"], "revision": 1, "spec": A["spec"]}
+    now = 1700000000
+    monkeypatch.setattr(
+        releases, "time", SimpleNamespace(time=lambda: now, sleep=lambda _: None)
+    )
+    assert (
+        control.post(
+            SITE + "/releases", headers=headers("first"), json=body
+        ).status_code
+        == 202
+    )
+    hidden = control.post(SITE + "/unpublish", headers=headers("hide")).json()
+    assert datetime.fromisoformat(hidden["reopenUntil"]).timestamp() == now + 7 * 86400
+    now += elapsed
+    if elapsed == 7 * 86400:
+        assert (
+            control.post(SITE + "/reopen", headers=headers("late")).status_code == 409
+        )
+        assert (
+            control.post(SITE + "/unpublish", headers=headers("again")).json() == hidden
+        )
+    assert public.get(VISITOR).status_code == 503
+    body["revision"] = 2
+    assert (
+        control.post(SITE + "/releases", headers=headers("new"), json=body).status_code
+        == 202
+    )
+    assert public.get(VISITOR).json()["spec"] == body["spec"]
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_unpublish_cancels_pending(clients, monkeypatch, first):
+    control, public = clients
+    body = draft(control, "first")
+    if not first:
+        control.post(SITE + "/releases", headers=headers("initial"), json=body)
+        body["revision"] += 1
+    finish = releases.finish_publish
+    monkeypatch.setattr(releases, "finish_publish", lambda *_: None)
+    request = control.post(
+        SITE + "/releases", headers=headers("pending"), json=body
+    ).json()["requestId"]
+    assert control.post(SITE + "/unpublish", headers=headers("hide")).status_code == 200
+    finish(A["siteId"], request)
+    result = control.get(SITE + "/releases/" + request, headers=headers("read")).json()
+    assert result["status"] == "failed" and result["errorCode"] == "PUBLISH_CANCELLED"
+    assert public.get(VISITOR).status_code == (404 if first else 503)
+
+
+def test_failed_republish_keeps_site_hidden(clients, monkeypatch):
+    control, public = clients
+    body = draft(control, "initial")
+    control.post(SITE + "/releases", headers=headers("initial"), json=body)
+    hidden = control.post(SITE + "/unpublish", headers=headers("hide")).json()
+    body["revision"] += 1
+    finish = releases.finish_publish
+    monkeypatch.setattr(releases, "finish_publish", lambda *_: None)
+    request = control.post(
+        SITE + "/releases", headers=headers("new"), json=body
+    ).json()["requestId"]
+    with db() as conn:
+        snapshot = get(conn, A["siteId"], "release-input", request)
+        snapshot["specHash"] = "0" * 64
+        put(conn, A["siteId"], "release-input", request, snapshot)
+    finish(A["siteId"], request)
+    assert control.get(SITE + "/publication", headers=headers("read")).json() == hidden
+    assert public.get(VISITOR).status_code == 503
+    assert control.post(SITE + "/reopen", headers=headers("show")).status_code == 200
+    assert public.get(VISITOR).json()["spec"] == body["spec"]

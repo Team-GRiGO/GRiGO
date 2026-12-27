@@ -121,6 +121,19 @@
         "title": "Landing",
         "type": "object"
       },
+      "Maintenance": {
+        "additionalProperties": false,
+        "properties": {
+          "errorCode": {
+            "const": "SITE_UNPUBLISHED",
+            "default": "SITE_UNPUBLISHED",
+            "title": "Errorcode",
+            "type": "string"
+          }
+        },
+        "title": "Maintenance",
+        "type": "object"
+      },
       "Member": {
         "additionalProperties": false,
         "properties": {
@@ -441,6 +454,9 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "description": "No public release"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -450,6 +466,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Maintenance"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         },
         "summary": "Public"
