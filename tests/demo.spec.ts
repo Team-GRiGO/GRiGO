@@ -949,6 +949,42 @@ test("채팅 수정 · 새로고침해도 이어 가고 멈추면 늦은 결과�
   await expect(button("공개하기")).toBeEnabled();
 });
 
+test("멈추기 · 접수 전에 멈추고 같은 문장을 다시 보내도 새 요청은 이어진다", async ({ page }) => {
+  const { chat, held, ask, title, button, send } = await drafted(page);
+  const cancelled = cancels(page);
+  const sent: { key: string; job: string }[] = [];
+  let release = () => {};
+  const late = new Promise<void>((done) => (release = done));
+  await page.route(EDITS, async (route) => {
+    const response = await route.fetch();
+    const first = !sent.length;
+    sent.push({
+      key: route.request().headers()["idempotency-key"],
+      job: (await response.json()).jobId,
+    });
+    // 첫 요청의 접수 응답만 늦게 돌려준다.
+    if (first) await late;
+    await route.fulfill({ response });
+  });
+  await send("새 제목");
+  await expect.poll(() => sent.length).toBe(1);
+  await button("고치기 멈추기").click();
+  await expect(ask).toHaveValue("새 제목");
+  await ask.press("Enter");
+  await expect.poll(() => sent.length).toBe(2);
+  // 늦게 온 첫 응답은 첫 작업만 취소한다.
+  const stopped = page.waitForResponse((r) => CANCEL.test(r.url()));
+  release();
+  expect((await stopped).url()).toContain(sent[0].job);
+  held.on = false;
+  await expect(chat.getByText("페이지를 바꿨어요.")).toBeVisible();
+  await expect(chat.getByText(/고치지 못했어요/)).toHaveCount(0);
+  await expect(title).toContainText("새 제목");
+  expect(sent[1].key).not.toBe(sent[0].key);
+  expect(sent[1].job).not.toBe(sent[0].job);
+  expect(cancelled).not.toContain(sent[1].job);
+});
+
 test("멈추기 · 취소하지 못해도 화면은 바로 멈춘다", async ({ page }) => {
   await page.route(CANCEL, (route) => route.abort());
   const { chat, ask, title, button, send } = await drafted(page);

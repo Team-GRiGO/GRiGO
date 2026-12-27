@@ -173,6 +173,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     writes.current.set(hash, key);
     return key;
   }
+  // 늦은 응답이 그사이 새로 만든 키를 지우지 않게 자기 키일 때만 지운다.
+  function dropKey(hash: string, key: string) {
+    if (writes.current.get(hash) === key) writes.current.delete(hash);
+  }
+  // 접수 응답을 기다리는 수정 요청
+  const sending = useRef("");
   function openView() {
     if (!narrow || pane === "view") return;
     opened.current = true;
@@ -443,10 +449,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = JSON.stringify({ jobId, ...body });
     const key = keyFor(hash);
+    sending.current = hash;
     try {
       const j = await edit(site, jobId, body, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.
-      writes.current.delete(hash);
+      dropKey(hash, key);
       if (turn !== run.current) {
         cancel(site, j.jobId);
         return;
@@ -459,7 +466,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       );
     } catch (e) {
       const status = statusOf(e);
-      if (status && status < 500) writes.current.delete(hash);
+      if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) {
         expire();
@@ -473,7 +480,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     run.current++;
     // 아직 접수 응답을 기다리는 중이면 보내면서 잠근 것을 푼다.
     if (waiting) cancel(site, id);
-    else lock(false);
+    else {
+      lock(false);
+      // 멈춘 요청은 접수되는 대로 취소한다. 같은 문장을 다시 보내면 새 작업이 되도록 키를 버린다.
+      if (phase === "fixing") writes.current.delete(sending.current);
+    }
     settle();
     if (phase === "fixing" && fix) unfixed(fix, "고치기를 멈췄어요.");
     else {
