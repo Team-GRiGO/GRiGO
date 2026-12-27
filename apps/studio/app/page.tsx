@@ -10,6 +10,7 @@ import {
   proposal,
   publish,
   publishedHash,
+  isApplied,
   hashOf,
   unpublish,
   reopen,
@@ -22,9 +23,12 @@ import {
   Report,
   Proposal,
 } from "./api";
+import { Analysis, briefing } from "./analysis";
+import { Compare } from "./compare";
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
+import { pitchOf } from "./proposal";
 import {
   ClosedNotice,
   PublishCheck,
@@ -137,13 +141,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     working = phase === "making" || phase === "fixing";
   const [r, stats] = useState<Report>(),
     [p, compare] = useState<Proposal>();
-  const [selected, select] = useState(false),
-    [notice, say] = useState(""),
+  // 적용을 마친 시안. 화면을 나갔다 와도 다시 적용하지 않게 남겨 둔다.
+  const [applied, setApplied] = useState<{ id: string; url: string }>();
+  const [notice, say] = useState(""),
     [busy, lock] = useState(false);
-  const [url, link] = useState(""),
-    // 마지막으로 공개한 내용과 주소. 공개를 내려도 다시 열 수 있게 남겨 둔다.
-    // 새로고침한 뒤에는 서버의 이력에서 해시만 알 수 있고, 같은 초안을 찾으면 spec을 채운다.
-    [published, setPublished] = useState<{
+  // 마지막으로 공개한 내용과 주소. 공개를 내려도 다시 열 수 있게 남겨 둔다.
+  // 새로고침한 뒤에는 서버의 이력에서 해시만 알 수 있고, 같은 초안을 찾으면 spec을 채운다.
+  const [published, setPublished] = useState<{
       url: string;
       spec?: Spec;
       hash?: string;
@@ -169,6 +173,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 마지막으로 보낸 요청 문장과 그 순번. 멈춘 요청의 늦은 응답은 순번이 달라 버려진다.
   const asked = useRef(""),
     run = useRef(0);
+  const briefed = useRef(false),
+    proposed = useRef(false);
   const opened = useRef(false),
     focusChat = useRef(false);
   const making = screen === "#make" || screen === "#view";
@@ -224,7 +230,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   function go(next: string) {
     setView(next);
     say("");
-    link("");
   }
   function error(e: unknown) {
     say(String(e));
@@ -316,9 +321,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       stopped = true;
     };
   }, [spec, published]);
-  // 공개 확인·완료 화면은 늘 처음부터 보여준다.
+  // 공개 확인·완료 화면과 비교 화면은 늘 처음부터 보여준다.
   useEffect(() => {
-    if (shipping) viewBox.current?.scrollTo(0, 0);
+    if (shipping || view === "review") viewBox.current?.scrollTo(0, 0);
   }, [view]);
   // 채팅이 화면에 나온 뒤에 입력창으로 옮긴다. 숨어 있을 때는 포커스가 가지 않는다.
   useEffect(() => {
@@ -482,7 +487,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     lock(true);
     settle();
     say("");
-    link("");
     setView((now) => (now === "check" || now === "done" ? "a" : now));
     setPage(0);
     editing.reset();
@@ -589,11 +593,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
   }
   async function send(site: string, body: object) {
-    // 내 사이트 공개는 확인 화면의 버튼과 완료 화면이 진행을 보여준다. 개선안 적용은 안내 문구로 알린다.
+    // 내 사이트 공개는 확인·완료 화면이, 개선 시안 적용은 비교 화면이 진행을 보여준다.
     const own = "jobId" in body;
     lock(true);
-    say(own ? "" : "공개 요청 처리 중…");
-    link("");
+    say("");
     const hash = JSON.stringify(body);
     const key = keyFor(hash);
     try {
@@ -615,10 +618,21 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         setView((now) => (now === "check" ? "done" : now));
         return;
       }
+      if ("proposalId" in body && result.status === "live") {
+        setApplied({ id: String(body.proposalId), url: result.publicUrl });
+        return;
+      }
       say("공개 요청 " + result.requestId + " · " + result.status);
-      if (result.status === "live") link(result.publicUrl);
     } catch (e) {
-      error(e);
+      // 다른 창에서 먼저 적용했으면 오류가 아니라 적용한 상태로 보여준다.
+      if (
+        "proposalId" in body &&
+        statusOf(e) === 409 &&
+        p &&
+        (await isApplied(site, p.candidate))
+      )
+        setApplied({ id: p.proposalId, url: addressOf(site) });
+      else error(e);
     } finally {
       lock(false);
     }
@@ -636,9 +650,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       lock(false);
     }
   }
-  const series = r?.dailyVisitors || [],
-    today = series.at(-1) ?? 0,
-    prev = series.at(-2) ?? 0;
   if (screen === "#login")
     return (
       <Login
@@ -691,7 +702,38 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (next === "site") return go("a");
     if (next === "me") return go("me");
     go("b");
-    report(site).then(stats).catch(error);
+    report(site)
+      .then((next) => {
+        stats(next);
+        // 보고는 이 화면을 처음 열 때 한 번만 한다.
+        if (briefed.current) return;
+        briefed.current = true;
+        add({ who: "ai", text: briefing(next), briefing: true });
+      })
+      .catch(error);
+  }
+  function openProposal() {
+    if (!r) return;
+    proposal(site, r.reportId)
+      .then(async (value) => {
+        // 새로고침하면 적용한 기록이 사라지므로 공개 이력에서 되살린다.
+        if (await isApplied(site, value.candidate))
+          setApplied({ id: value.proposalId, url: addressOf(site) });
+        compare(value);
+        openView();
+        go("review");
+        // 채팅에는 처음 볼 때 한 번만 남긴다.
+        if (proposed.current) return;
+        proposed.current = true;
+        add(
+          { who: "me", text: "개선 시안 보기" },
+          {
+            who: "ai",
+            text: pitchOf(value, r).about + " 지금 화면과 번갈아 보면서 비교해 보세요.",
+          },
+        );
+      })
+      .catch(error);
   }
   function showView() {
     if (view === "me") go("a");
@@ -754,6 +796,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             setPage(0);
             openView();
           }}
+          onProposal={openProposal}
         />
         <section ref={viewBox} className="g-view" aria-label="미리보기">
           {!shipping && (
@@ -831,123 +874,32 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 />
               )
             ) : view === "b" ? (
-              r && (
-                <>
-                  <small>
-                    02 / DASHBOARD　·　창업자 B　·　합성 데이터 {r.asOf}
-                  </small>
-                  <h1>주말 코딩 클래스</h1>
-                  <div className="hero">
-                    <small>GRiGO ASSISTANT</small>
-                    <h2>반갑습니다. 오늘 방문자는 {today}명입니다.</h2>
-                    <p>
-                      전일 {prev}명 대비{" "}
-                      {prev
-                        ? (((today - prev) / prev) * 100).toFixed(0) + "%"
-                        : "비교 불가"}{" "}
-                      · 결제 {r.payments}건입니다. 가장 많이 기록된 신청 코드
-                      오류를 살펴볼까요?
-                    </p>
-                    <button
-                      className="primary"
-                      onClick={() =>
-                        proposal(site, r.reportId)
-                          .then((value) => {
-                            compare(value);
-                            select(false);
-                            go("review");
-                          })
-                          .catch(error)
-                      }
-                    >
-                      개선 시안 보기 →
-                    </button>
-                  </div>
-                  <div className="grid">
-                    <section className="panel">
-                      <b>최근 7일 방문자 · 명</b>
-                      <div className="chart">
-                        {series.map((v, i) => (
-                          <div
-                            key={i}
-                            style={{
-                              height:
-                                Math.max(
-                                  18,
-                                  (100 * v) / Math.max(...series, 1),
-                                ) + "%",
-                            }}
-                          >
-                            {v}
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                    <section className="panel">
-                      <b>유형별 발생 건수</b>
-                      {Object.entries(r.incidents).map(([k, v]) => (
-                        <p className="row" key={k}>
-                          {
-                            (
-                              {
-                                CODE_FORMAT_INVALID: "신청 코드 형식 오류",
-                                PAGE_TIMEOUT: "페이지 응답 지연",
-                                PAYMENT_FAILED: "결제 실패",
-                              } as Record<string, string>
-                            )[k]
-                          }
-                          <b>{v}건</b>
-                        </p>
-                      ))}
-                    </section>
-                  </div>
-                </>
-              )
+              r && <Analysis report={r} onProposal={openProposal} />
             ) : (
-              p && (
-                <>
-                  <small>03 / REVIEW　·　B　·　사전 준비 후보</small>
-                  <h1>신청 전에 코드 형식을 알려주세요</h1>
-                  <p>
-                    형식 오류 {r?.incidents.CODE_FORMAT_INVALID}건이 기록됐어요.
-                    버튼 앞에 예시를 보여주는 안입니다. 실제 효과는 적용 후
-                    확인해야 합니다.
-                  </p>
-                  <div className="grid">
-                    <Landing spec={p.current} label="V1 / 기존" />
-                    <div className={selected ? "selected" : ""}>
-                      <Landing spec={p.candidate} label="V2 / 후보" />
-                    </div>
-                  </div>
-                  <div className="row">
-                    <button onClick={() => go("b")}>← 보고서</button>
-                    <button
-                      className="primary"
-                      disabled={busy}
-                      onClick={() =>
-                        selected
-                          ? send(site, {
-                              proposalId: p.proposalId,
-                              candidateHash: p.candidateHash,
-                              baseRelease: p.baseRelease,
-                            })
-                          : select(true)
-                      }
-                    >
-                      {selected ? "V2 적용" : "개선안 선택"}
-                    </button>
-                  </div>
-                </>
+              p &&
+              r && (
+                <Compare
+                  proposal={p}
+                  report={r}
+                  busy={busy}
+                  notice={notice}
+                  appliedUrl={
+                    applied?.id === p.proposalId ? applied.url : undefined
+                  }
+                  onApply={() =>
+                    send(site, {
+                      proposalId: p.proposalId,
+                      candidateHash: p.candidateHash,
+                      baseRelease: p.baseRelease,
+                    })
+                  }
+                  onBack={() => go("b")}
+                />
               )
             )}
-            {notice && view !== "check" && (
+            {notice && view !== "check" && view !== "review" && (
               <div className="notice" role="status">
-                {notice}{" "}
-                {url && (
-                  <a href={url} target="_blank" rel="noreferrer">
-                    공개 페이지 확인 ↗
-                  </a>
-                )}
+                {notice}
               </div>
             )}
           </main>

@@ -6,7 +6,7 @@ import { UNPUBLISH_READY } from "./api";
 export type Release = "draft" | "live" | "edited" | "closed";
 
 // 화면이 바뀐 것을 화면 읽기 프로그램도 알 수 있게 제목으로 옮긴다.
-function useTitle() {
+export function useTitle() {
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus({ preventScroll: true }), []);
   return title;

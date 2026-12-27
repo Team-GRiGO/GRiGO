@@ -390,6 +390,160 @@
 .g-edit button:disabled {
   opacity: 1;
 }
+/* 분석 화면. 오른쪽에 남아 있는 기존 태그 스타일을 여기서만 덮어쓴다. */
+.g-data {
+  max-width: 900px;
+  margin: 0 auto;
+  font-family: var(--g-font);
+  line-height: 1.5;
+  color: var(--g-ink);
+}
+.g-data :is(h1, h2, p, ol, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.g-data h1 {
+  font-size: var(--g-title);
+  line-height: 1.35;
+  letter-spacing: -0.035em;
+}
+.g-data h2 {
+  font-size: 16px;
+  line-height: 1.5;
+  letter-spacing: -0.02em;
+}
+.g-data p {
+  font-size: 14px;
+  color: var(--g-mute);
+}
+.g-data small {
+  font-family: inherit;
+  font-weight: 400;
+}
+.g-data .g-data-from {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.g-data > section {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--g-line);
+}
+.g-data h2 + p {
+  margin-top: 4px;
+}
+.g-data .g-bars {
+  margin-top: 18px;
+}
+.g-visits {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 28px;
+  align-items: end;
+  margin-top: 16px;
+}
+.g-data .g-visits > p {
+  color: var(--g-text-sub);
+}
+.g-visits strong {
+  display: block;
+  font-size: 40px;
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+  color: var(--g-ink);
+}
+.g-visits ol {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+  font-size: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--g-mute);
+}
+.g-visits li > * {
+  display: block;
+}
+.g-visits i {
+  max-width: 44px;
+  margin: 4px auto 8px;
+  border-radius: 4px 4px 0 0;
+  background: var(--g-chart);
+}
+.g-visits li:last-child {
+  font-weight: 700;
+  color: var(--g-ink);
+}
+.g-data .g-problems {
+  margin-top: 6px;
+}
+.g-problems li {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 13px 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.g-problems li + li {
+  border-top: 1px solid var(--g-line);
+}
+.g-problems span {
+  color: var(--g-mute);
+}
+/* GRIGO가 직접 제안하는 상자 */
+.g-data > .g-advice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px;
+  border: 0;
+  border-radius: var(--g-r-panel);
+  background: var(--g-fill-panel);
+}
+.g-advice > div {
+  flex: 1;
+}
+.g-data .g-advice p {
+  color: var(--g-text-sub);
+}
+.g-star {
+  flex: none;
+  align-self: flex-start;
+  width: 24px;
+  height: 24px;
+  fill: var(--g-lime);
+}
+.g-advice .g-btn {
+  flex: none;
+  border: 0;
+}
+.g-ai .g-chips {
+  margin-top: 12px;
+}
+@media (max-width: 860px) {
+  .g-visits {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .g-visits ol {
+    gap: 8px;
+  }
+  .g-problems li {
+    grid-template-columns: 78px minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .g-data > .g-advice {
+    flex-wrap: wrap;
+  }
+  .g-advice .g-btn {
+    width: 100%;
+    margin-top: 8px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .g-studio,
   .g-nav--studio *,
@@ -398,6 +552,7 @@
   .g-side *::before,
   .g-wait::before,
   .g-retry *,
+  .g-bar i,
   .g-sheet {
     transition: none !important;
     animation: none !important;

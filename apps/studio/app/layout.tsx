@@ -3,6 +3,7 @@ import "./design-system.css";
 import "./home.css";
 import "./login.css";
 import "./studio.css";
+import "./compare.css";
 export const metadata = { title: "GRiGO" };
 export default function RootLayout({
   children,

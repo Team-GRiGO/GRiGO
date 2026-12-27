@@ -93,11 +93,25 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await signIn(owner, "kakao");
   await owner.goto("http://127.0.0.1:3000/#make");
   await owner.getByRole("button", { name: "분석", exact: true }).click();
-  await expect(owner.getByText(/144명/)).toBeVisible();
-  await owner.getByText(/개선 시안 보기/).click();
-  await owner.getByText("개선안 선택").click();
-  await owner.getByText("V2 적용").click();
-  await expect(owner.getByRole("status")).toContainText("live");
+  // 채팅으로 보고하고, 화면에는 신청 단계와 가장 많이 나간 곳을 보여준다.
+  await expect(owner.getByLabel("채팅").getByText(/방문자는 144명/)).toBeVisible();
+  const data = owner.getByLabel("미리보기", { exact: true });
+  await expect(data.getByRole("heading", { level: 1 })).toHaveText("144명이 왔고, 8명이 결제했어요");
+  await expect(data.getByText(/합성 데이터/)).toBeVisible();
+  await expect(data.locator(".worst")).toHaveText("7명 나감 (44%)");
+  await data.getByRole("button", { name: "개선 시안 보기" }).click();
+  await data.getByRole("button", { name: "V2 적용" }).click();
+  await expect(owner.getByRole("status")).toContainText("V2를 적용했어요");
+  // 새로고침해도 실제 공개 이력에서 적용한 상태를 되살린다.
+  await owner.reload();
+  await owner.getByRole("button", { name: "분석", exact: true }).click();
+  await data.getByRole("button", { name: "개선 시안 보기" }).click();
+  await expect(owner.getByRole("status")).toContainText("V2를 적용했어요");
+  await expect(data.getByRole("button", { name: "V2 적용" })).toHaveCount(0);
+  await expect(data.getByRole("link", { name: "공개 페이지 보기" })).toHaveAttribute(
+    "href",
+    "http://127.0.0.1:3001/?site=founder-b",
+  );
   await b.reload();
   await expect(b.getByText(/AB-1234/)).toBeVisible();
   await expect(b.getByText(/kakao · 로그아웃/)).toBeVisible();
@@ -1143,4 +1157,162 @@ test("공개 확인 · 새로고침해도 공개한 상태를 이어 간다", as
   await page.reload();
   await expect(button("공개 내리기")).toBeEnabled();
   await expect(top.getByRole("link", { name: "사이트 보기" })).toBeVisible();
+});
+
+test("비교 화면 · 번갈아 보고, 적용에 실패하면 남아 있고, 적용한 뒤에는 다시 적용하지 않는다", async ({
+  page,
+}) => {
+  await signIn(page, "kakao");
+  const sent: string[] = [];
+  let status = "failed";
+  await page.route(HISTORY, (route) => {
+    if (route.request().method() === "GET") return route.fulfill(answer([]));
+    sent.push(route.request().headers()["idempotency-key"]);
+    return route.fulfill(
+      answer({ requestId: "req", status, publicUrl: "http://127.0.0.1:3001/?site=b" }),
+    );
+  });
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.getByRole("button", { name: "분석", exact: true }).click();
+  const chat = page.getByLabel("채팅"),
+    data = page.getByLabel("미리보기", { exact: true });
+  await chat.getByRole("button", { name: "개선 시안 보기" }).click();
+  await expect(chat.getByText(/번갈아 보면서 비교해 보세요/)).toBeVisible();
+
+  // 처음에는 개선 시안만 보이고, 바꿔도 높이가 그대로다.
+  const card = data.locator(".g-compare-card"),
+    next = card.getByText(/AB-1234/),
+    now = card.getByText("신청 코드 안내");
+  await expect(next).toBeVisible();
+  await expect(now).toBeHidden();
+  const height = (await card.boundingBox())!.height;
+  await card.getByRole("button", { name: "지금 화면" }).click();
+  await expect(now).toBeVisible();
+  await expect(next).toBeHidden();
+  expect((await card.boundingBox())!.height).toBe(height);
+
+  // 크게 보기는 고른 화면에서 이어지고, 안에서도 바꿔 볼 수 있다.
+  await card.getByRole("button", { name: "크게 보기" }).click();
+  const big = page.getByRole("dialog", { name: "크게 보기" });
+  await expect(big.getByText("신청 코드 안내")).toBeVisible();
+  await big.getByRole("button", { name: "개선 시안" }).click();
+  await expect(big.getByText(/AB-1234/)).toBeVisible();
+  await big.getByRole("button", { name: "닫기" }).click();
+  await expect(big).toBeHidden();
+  await expect(next).toBeVisible();
+
+  // 실패하면 적용했다고 하지 않고 다시 누를 수 있다.
+  const apply = data.getByRole("button", { name: "V2 적용" }),
+    state = data.getByRole("status");
+  await apply.click();
+  await expect(state).toContainText("공개 실패");
+  await expect(state).not.toContainText("V2를 적용했어요");
+  await expect(apply).toBeEnabled();
+  status = "live";
+  await apply.click();
+  await expect(state).toContainText("V2를 적용했어요");
+  expect(new Set(sent).size).toBe(2);
+  await expect(data.getByRole("link", { name: "공개 페이지 보기" })).toHaveAttribute(
+    "href",
+    "http://127.0.0.1:3001/?site=b",
+  );
+  await expect(card.getByRole("button", { name: "바꾼 뒤" })).toBeVisible();
+
+  // 나갔다 와도 적용한 상태가 남고, 채팅 안내는 한 번만 남긴다.
+  await data.getByRole("button", { name: /분석으로 돌아가기/ }).click();
+  await data.getByRole("button", { name: "개선 시안 보기" }).click();
+  await expect(state).toContainText("V2를 적용했어요");
+  await expect(apply).toHaveCount(0);
+  await expect(chat.getByText(/번갈아 보면서 비교해 보세요/)).toHaveCount(1);
+
+  // 좁은 화면에서도 토글이 보이고 옆으로 넘치지 않는다.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.evaluate(() => (location.hash = "view"));
+  await expect(card.getByRole("button", { name: "바꾸기 전" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+});
+
+test("비교 화면 · 다른 창에서 먼저 적용했으면 오류 대신 적용한 상태를 보여준다", async ({ page }) => {
+  await signIn(page, "kakao");
+  let hash = "",
+    applied = false,
+    broken = true;
+  await page.route("**/proposal", async (route) => {
+    const res = await route.fetch();
+    hash = (await res.json()).candidateHash;
+    await route.fulfill({ response: res });
+  });
+  await page.route(HISTORY, (route) => {
+    if (route.request().method() === "POST") {
+      applied = true;
+      return route.fulfill(answer({ detail: "stale" }, 409));
+    }
+    if (broken) return route.abort();
+    return route.fulfill(answer(applied ? [{ specHash: hash }] : []));
+  });
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.getByRole("button", { name: "분석", exact: true }).click();
+  const data = page.getByLabel("미리보기", { exact: true }),
+    state = data.getByRole("status"),
+    apply = data.getByRole("button", { name: "V2 적용" });
+  // 이력을 읽지 못해도 비교 화면은 열리고, 확인되지 않으면 적용했다고 하지 않는다.
+  await data.getByRole("button", { name: "개선 시안 보기" }).click();
+  await apply.click();
+  await expect(state).toContainText("409");
+  await expect(state).not.toContainText("V2를 적용했어요");
+  broken = false;
+  await apply.click();
+  await expect(state).toContainText("V2를 적용했어요");
+  await expect(state).not.toContainText("409");
+});
+
+test("비교 화면 · 다른 사이트의 시안도 받은 내용대로 보여준다", async ({ page }) => {
+  await signIn(page, "kakao");
+  const block = (id: string, type: string, text: string) => ({ id, type, text });
+  const [title, intro, card, form] = [
+    block("t", "heading", "성수 도자기 공방"),
+    block("i", "text", "흙으로 그릇을 만들어요"),
+    block("c", "card", "초보자 환영"),
+    block("f", "button", "체험 예약"),
+  ];
+  const proposal = {
+    prepared: true,
+    proposalId: "other",
+    candidateHash: "h",
+    baseRelease: "v4",
+    current: { schemaVersion: 1, blocks: [title, intro, card, form] },
+    candidate: {
+      schemaVersion: 1,
+      blocks: [
+        title,
+        { ...form, text: "이번 주 체험 예약" },
+        card,
+        block("p", "text", "1인 3만원"),
+      ],
+    },
+  };
+  await page.route("**/proposal", (route) => route.fulfill(answer(proposal)));
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.getByRole("button", { name: "분석", exact: true }).click();
+  const data = page.getByLabel("미리보기", { exact: true });
+  const open = () => data.getByRole("button", { name: "개선 시안 보기" }).click();
+  await open();
+  const view = data.locator(".g-compare");
+  await expect(view.getByRole("listitem")).toHaveText([
+    "버튼체험 예약→이번 주 체험 예약",
+    "카드 위치‘체험 예약’ 버튼 위→‘체험 예약’ 버튼 아래",
+    "안내 문구없음→1인 3만원",
+    "안내 문구흙으로 그릇을 만들어요→없음",
+  ]);
+  await expect(view).toContainText("성수 도자기 공방의 공개 페이지가 바로 바뀌어요");
+  await expect(view.getByRole("button", { name: "V5 적용" })).toBeVisible();
+  // 창업자 B에게만 맞는 말과 숫자가 섞이지 않는다.
+  await expect(view).not.toContainText(/주말 코딩 클래스|신청 코드|16명|V1|V2/);
+
+  // 공개 번호를 모르면 번호를 지어내지 않는다.
+  proposal.baseRelease = "a-1f2e";
+  await data.getByRole("button", { name: /분석으로 돌아가기/ }).click();
+  await open();
+  await expect(view.getByRole("button", { name: "개선 시안 적용" })).toBeVisible();
+  await expect(view).not.toContainText(/V\d/);
 });

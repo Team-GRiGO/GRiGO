@@ -4,7 +4,7 @@
 :root{
   /* 글자 */
   --g-ink:#111216; --g-ink-hover:#2b2d33; --g-text-sub:#444; --g-mute:#6b6f7b; --g-weak:#8a8e98;
-  /* 라임: 면에만 사용(파일 올리기 점선과 고른 요소의 선만 예외). 위에 올리는 글자는 항상 --g-ink */
+  /* 라임: 면에만 사용(파일 올리기 점선, 고른 요소의 선, GRIGO의 별만 예외). 위에 올리는 글자는 항상 --g-ink */
   --g-lime:#CAF301; --g-lime-hover:#b9df00; --g-lime-tint:#eefbb0;
   /* 배경 */
   --g-bg:#fff; --g-fill:#f1f2f6; --g-fill-bubble:#f0f2f4; --g-fill-mark:#eef0f3; --g-fill-panel:#f5f8f9; --g-fill-disabled:#e6e8ec;
@@ -241,7 +241,11 @@
 .g-log{display:flex;flex-direction:column;gap:16px;padding:18px 20px;font-size:15px}
 .g-log>*{animation:g-rise .35s ease both}
 .g-me{align-self:flex-end;max-width:88%;padding:10px 14px;border-radius:18px 18px 5px 18px;background:var(--g-fill-bubble);white-space:pre-wrap}
-.g-ai{max-width:96%}
+/* 로고의 별. 이어서 말할 때는 첫 답변에만 붙이고, 별이 없는 답변도 글 줄을 맞춘다. */
+.g-ai{position:relative;max-width:96%;padding-left:26px}
+.g-ai::before{content:"";position:absolute;left:0;top:2px;width:18px;height:18px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='294 90 24 24'%3E%3Cpath fill='%23CAF301' d='M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z'/%3E%3C/svg%3E") center/contain no-repeat}
+.g-ai+.g-ai::before{content:none}
+.g-log>.g-chips{padding-left:26px}
 .g-lines{white-space:pre-line}
 /* 미리보기에서 골라 함께 보낸 요소 */
 .g-about{display:block;overflow:hidden;margin-bottom:4px;font-size:13px;color:var(--g-mute);text-overflow:ellipsis;white-space:nowrap}
@@ -296,3 +300,14 @@
 .g-dialog-cancel{color:var(--g-text-sub);background:#fff;box-shadow:0 0 0 1px var(--g-line)}
 .g-dialog-danger{color:#fff;background:var(--g-error)}
 .g-dialog-danger:disabled{color:var(--g-icon-disabled);background:var(--g-fill-disabled);cursor:default}
+/* @bars */
+.g-bars{display:grid;gap:10px}
+.g-bar{display:grid;grid-template-columns:82px minmax(0,1fr) 62px 132px;align-items:center;gap:12px;font-size:14px;font-variant-numeric:tabular-nums}
+.g-bar i{display:block;height:18px;min-width:3px;border-radius:0 4px 4px 0;background:var(--g-chart);transition:width .9s var(--g-ease-out)}
+.g-bar b{text-align:right}
+.g-bar small{font-size:13px;color:var(--g-mute);white-space:nowrap;letter-spacing:-.02em}
+.g-bar .worst{color:var(--g-ink);font-weight:700}
+.g-bar .worst::before{content:"!";display:inline-grid;place-items:center;width:16px;height:16px;margin-right:5px;border-radius:50%;background:var(--g-error);color:#fff;font-size:11px}
+@media(max-width:860px){
+  .g-bar{grid-template-columns:70px minmax(0,1fr) 50px 122px;gap:8px;font-size:13px}.g-bar small{font-size:12px}
+}
