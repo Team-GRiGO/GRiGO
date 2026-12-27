@@ -9,6 +9,9 @@ import {
   report,
   proposal,
   publish,
+  unpublish,
+  reopen,
+  addressOf,
   me,
   login,
   logout,
@@ -20,6 +23,13 @@ import {
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
+import {
+  ClosedNotice,
+  PublishCheck,
+  PublishDone,
+  Release,
+  TakeDown,
+} from "./publish";
 import {
   Account,
   Chat,
@@ -105,6 +115,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
   // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
   const site = founder?.siteId?.replace(/^founder-/, "") || "";
+  // a: 내 사이트, me: 계정, b·review: 분석, check·done: 공개 확인·완료
   const [view, setView] = useState("a"),
     [device, setDevice] = useState<Device>("pc"),
     [page, setPage] = useState(0);
@@ -128,7 +139,21 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     [notice, say] = useState(""),
     [busy, lock] = useState(false);
   const [url, link] = useState(""),
-    [published, setPublished] = useState<Spec>();
+    // 마지막으로 공개한 내용과 주소. 공개를 내려도 다시 열 수 있게 남겨 둔다.
+    [published, setPublished] = useState<{ spec: Spec; url: string }>(),
+    // 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각
+    [closed, setClosed] = useState("");
+  const release: Release =
+    !published || (closed && Date.now() > Date.parse(closed))
+      ? "draft"
+      : closed
+        ? "closed"
+        : published.spec === spec
+          ? "live"
+          : "edited";
+  const shipping = view === "check" || view === "done";
+  const takeDown = useRef<HTMLDialogElement>(null),
+    viewBox = useRef<HTMLElement>(null);
   // 좁은 화면은 채팅(#make)과 화면(#view)을 따로 보여준다. 넓은 화면은 둘 다 나란히 보인다.
   const [narrow, setNarrow] = useState(false);
   // 만드는 중에 진행 상황을 확인하지 못한 상태. lost는 멈추고 다시 시도를 기다리는 것, checking은 다시 확인하는 것이다.
@@ -247,6 +272,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     query.addEventListener("change", sync);
     return () => query.removeEventListener("change", sync);
   }, []);
+  // 공개 확인·완료 화면은 늘 처음부터 보여준다.
+  useEffect(() => {
+    if (shipping) viewBox.current?.scrollTo(0, 0);
+  }, [view]);
   // 채팅이 화면에 나온 뒤에 입력창으로 옮긴다. 숨어 있을 때는 포커스가 가지 않는다.
   useEffect(() => {
     if (screen !== "#view") opened.current = false;
@@ -410,6 +439,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     settle();
     say("");
     link("");
+    setView((now) => (now === "check" || now === "done" ? "a" : now));
     setPage(0);
     editing.reset();
     setPhase("making");
@@ -497,9 +527,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     }
     chat.current?.focus();
   }
+  // 분석 화면을 보는 중. 나머지 화면의 채팅은 내 사이트를 고친다.
+  const analysis = view === "b" || view === "review";
   function ask(text: string) {
     if (phase === "failed" || (view === "a" && !spec)) return generate(text);
-    if (made && (view === "a" || view === "me"))
+    if (made && !analysis)
       return improve(made, {
         text,
         id: picked?.id,
@@ -513,8 +545,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
   }
   async function send(site: string, body: object) {
+    // 내 사이트 공개는 확인 화면의 버튼과 완료 화면이 진행을 보여준다. 개선안 적용은 안내 문구로 알린다.
+    const own = "jobId" in body;
     lock(true);
-    say("공개 요청 처리 중…");
+    say(own ? "" : "공개 요청 처리 중…");
     link("");
     const hash = JSON.stringify(body);
     const key = keyFor(hash);
@@ -529,17 +563,31 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         say("공개 확인 대기 중 · 다시 눌러 조회하세요 · " + result.requestId);
         return;
       }
-      say("공개 요청 " + result.requestId + " · " + result.status);
-      if (result.status === "live") {
-        link(result.publicUrl);
-        // 초안 공개(jobId가 있음)일 때만 공개본을 기록한다. 개선안 적용은 초안과 상관없다.
-        if ("jobId" in body) {
-          setPublished(spec);
-          editing.published(made!.jobId);
-        }
+      // 개선안 적용은 초안과 상관없으니 공개본으로 기록하지 않는다.
+      if (own && result.status === "live") {
+        setPublished({ spec: spec!, url: result.publicUrl });
+        setClosed("");
+        editing.published(made!.jobId);
+        setView((now) => (now === "check" ? "done" : now));
+        return;
       }
+      say("공개 요청 " + result.requestId + " · " + result.status);
+      if (result.status === "live") link(result.publicUrl);
     } catch (e) {
       error(e);
+    } finally {
+      lock(false);
+    }
+  }
+  // 다시 열면 마지막으로 공개한 내용이 보인다. 고친 내용이 있으면 다시 공개할 수 있게 남는다.
+  async function reopenSite() {
+    lock(true);
+    say("");
+    try {
+      await reopen();
+      setClosed("");
+    } catch {
+      say("사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.");
     } finally {
       lock(false);
     }
@@ -587,7 +635,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 로그인한 계정을 알기 전에는 제작 화면을 보여주지 않는다.
   if (!founder)
     return <SessionCheck failed={session === "failed"} onRetry={verify} />;
-  const tab = view === "a" ? "site" : view === "me" ? "me" : "data";
+  const tab = shipping
+    ? undefined
+    : view === "a"
+      ? "site"
+      : view === "me"
+        ? "me"
+        : "data";
   function onTab(next: Tab) {
     openView();
     if (next === "site") return go("a");
@@ -619,28 +673,34 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 ? (fix?.kind || "페이지") + " 고치는 중"
                 : ""
         }
-        live={!!spec && published === spec}
+        release={release}
+        siteUrl={
+          !shipping && (release === "live" || release === "edited")
+            ? published?.url
+            : undefined
+        }
+        checking={view === "check"}
+        publishing={busy}
         canPublish={!!spec && !busy && !working}
-        onPublish={() => {
-          // 분석 탭에는 B의 내용이 보인다. 공개할 A 사이트를 먼저 보여준다.
-          if (view !== "a") return go("a");
-          if (made) send(site, made);
-        }}
+        // 바로 공개하지 않고 공개할 화면을 먼저 보여준다.
+        onPublish={() => go("check")}
+        onTakeDown={() => takeDown.current?.showModal()}
+        onReopen={reopenSite}
       />
       <div className="g-studio" data-pane={pane}>
         <Chat
           messages={messages}
           step={signal || !working ? -1 : phase === "making" ? step : 0}
-          suggest={phase === "done" && (view === "a" || view === "me")}
+          suggest={phase === "done" && !analysis}
           busy={busy || working}
           onStop={working ? stop : undefined}
           stopLabel={phase === "fixing" ? "고치기 멈추기" : "만들기 멈추기"}
           signal={signal}
           onRetry={() => setSignal("checking")}
           placeholder={
-            view === "a" || view === "me"
-              ? "바꾸고 싶은 점을 말해보세요"
-              : "궁금한 점이나 적용할 방법을 말해보세요"
+            analysis
+              ? "궁금한 점이나 적용할 방법을 말해보세요"
+              : "바꾸고 싶은 점을 말해보세요"
           }
           value={draft}
           onChange={setDraft}
@@ -660,16 +720,21 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             openView();
           }}
         />
-        <section className="g-view" aria-label="미리보기">
-          <ViewBar
-            tab={tab}
-            onTab={onTab}
-            locked={busy}
-            pages={view === "a" && !!spec}
-            page={page}
-            onPage={setPage}
-          />
+        <section ref={viewBox} className="g-view" aria-label="미리보기">
+          {!shipping && (
+            <ViewBar
+              tab={tab}
+              onTab={onTab}
+              locked={busy}
+              pages={view === "a" && !!spec}
+              page={page}
+              onPage={setPage}
+            />
+          )}
           <main>
+            {view === "a" && release === "closed" && (
+              <ClosedNotice until={closed} />
+            )}
             {/* 오른쪽 내용은 AI 생성 화면이 정해질 때까지 기존 것을 그대로 쓴다. */}
             {view === "a" ? (
               <div
@@ -709,6 +774,27 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               </div>
             ) : view === "me" ? (
               <Account founder={founder} onLogout={signOut} />
+            ) : view === "check" ? (
+              spec && (
+                <PublishCheck
+                  spec={spec}
+                  address={addressOf(site, published?.url)}
+                  again={release === "edited"}
+                  busy={busy}
+                  notice={notice}
+                  onPublish={() => made && send(site, made)}
+                  onBack={() => go("a")}
+                  onTakeDown={() => takeDown.current?.showModal()}
+                />
+              )
+            ) : view === "done" ? (
+              published && (
+                <PublishDone
+                  address={addressOf(site, published.url)}
+                  url={published.url}
+                  onBack={() => go("a")}
+                />
+              )
             ) : view === "b" ? (
               r && (
                 <>
@@ -819,7 +905,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 </>
               )
             )}
-            {notice && (
+            {notice && view !== "check" && (
               <div className="notice" role="status">
                 {notice}{" "}
                 {url && (
@@ -840,6 +926,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           )}
         </section>
       </div>
+      <TakeDown
+        pop={takeDown}
+        onTakeDown={async () => {
+          const { reopenUntil } = await unpublish();
+          setClosed(reopenUntil);
+          go("a");
+        }}
+      />
     </>
   );
 }

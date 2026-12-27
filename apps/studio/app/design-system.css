@@ -59,7 +59,8 @@
 .g-btn--primary{padding:0 18px;background:var(--g-lime);color:var(--g-ink);font-weight:700;box-shadow:none}
 .g-btn--primary:hover:not(:disabled){background:var(--g-lime-hover)}
 .g-btn--primary:disabled{background:var(--g-fill-disabled);color:var(--g-weak);opacity:1}
-.g-btn--live,.g-btn--live:disabled{padding:0 18px;background:var(--g-ink);color:#fff;font-weight:700;box-shadow:none;opacity:1}
+.g-btn--live{padding:0 18px;background:var(--g-ink);color:#fff;font-weight:700;box-shadow:none}
+.g-btn--live:disabled{background:var(--g-fill-disabled);color:var(--g-weak);opacity:1}
 .g-btn--live:hover:not(:disabled){background:var(--g-ink-hover)}
 .g-btn--md{height:38px;padding:0 16px;font-size:14px}
 .g-btn--lg{height:42px;padding:0 24px;font-size:15px}
@@ -142,7 +143,7 @@
 
 /* @pages */
 /* 미리보기 위의 바. 사이트 이름을 누르면 페이지 목록이 열린다. */
-.g-pages{position:sticky;top:0;z-index:10;display:flex;align-items:center;height:56px;padding:0 20px;background:var(--g-bg);border-bottom:1px solid var(--g-line)}
+.g-pages{position:sticky;top:0;z-index:10;display:flex;flex:none;align-items:center;height:56px;padding:0 20px;background:var(--g-bg);border-bottom:1px solid var(--g-line)}
 .g-pages-box{position:relative}
 .g-pages-btn{display:flex;align-items:center;gap:8px;height:32px;margin-left:-10px;padding:0 10px;border-radius:var(--g-r-full);font-size:14px}
 .g-pages-btn:hover,.g-pages-btn[aria-expanded=true]{background:var(--g-fill)}
