@@ -21,7 +21,7 @@ from packages.sitespec import A, GenerationTimeout, InvalidOutput, Landing
 
 log = logging.getLogger(__name__)
 TIMEOUT = 120  # seconds for one generate() call, repair included
-LIVE = ("real", "cli")  # GRIGO_AI_MODE values that call a model
+LIVE = ("real", "cli", "openai")  # GRIGO_AI_MODE values that call a model
 SETTINGS = ("GRIGO_AI_MODEL", "GRIGO_AI_REGION", "AWS_BEARER_TOKEN_BEDROCK")
 RULES = """너는 교육 홍보용 한국어 랜딩페이지 한 장을 JSON으로 작성한다.
 설명이나 코드 표시 없이 아래 형식의 JSON 객체 하나만 출력한다.
@@ -74,7 +74,8 @@ def ask(
 
     stopped() is asked before each call: nobody waits for the result any more.
     """
-    call = claude if os.getenv("GRIGO_AI_MODE") == "cli" else bedrock()
+    mode = os.getenv("GRIGO_AI_MODE")
+    call = claude if mode == "cli" else openai() if mode == "openai" else bedrock()
     parts = [message]
     deadline = monotonic() + TIMEOUT
     for _ in range(2):
@@ -95,6 +96,52 @@ def ask(
             hint = f"이전 응답은 다음 오류로 거절됐다. 고쳐서 다시 작성한다.\n{error}"
             parts = [message, hint]
     raise InvalidOutput(f"invalid provider response: {reason}")
+
+
+def openai() -> Callable[[str, list[str], float], bytes]:
+    """Call OpenAI Responses and adapt its response to the existing validator."""
+    key = os.getenv("OPENAI_API_KEY", "").strip()
+    model = os.getenv("GRIGO_AI_MODEL", "gpt-6.1-terra").strip()
+    if not key or not model:
+        raise RuntimeError("provider not configured: OPENAI_API_KEY or GRIGO_AI_MODEL")
+
+    def call(rules, parts, seconds):
+        body = {
+            "model": model,
+            "instructions": rules,
+            "input": "\n\n".join(parts),
+            "max_output_tokens": 4096,
+            "store": False,
+        }
+        request = Request(
+            "https://api.openai.com/v1/responses", json.dumps(body).encode(),
+            {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        )
+        start = monotonic()
+        try:
+            reply = json.loads(send(request, seconds))
+            if reply.get("status") != "completed":
+                raise InvalidOutput("provider response incomplete")
+            content = [part for item in reply.get("output", []) if item.get("type") == "message"
+                       for part in item.get("content", [])]
+            if any(part.get("type") == "refusal" for part in content):
+                raise InvalidOutput("provider refused request")
+            texts = [part.get("text") for part in content if part.get("type") == "output_text"]
+            if len(texts) != 1 or not isinstance(texts[0], str):
+                raise InvalidOutput("provider returned invalid message")
+            usage = reply.get("usage") or {}
+            converted = {"output": {"message": {"content": [{"text": texts[0]}]}},
+                         "stopReason": "end_turn",
+                         "usage": {"inputTokens": usage.get("input_tokens"),
+                                   "outputTokens": usage.get("output_tokens")},
+                         "metrics": {"latencyMs": int((monotonic() - start) * 1000)}}
+            return json.dumps(converted).encode()
+        except InvalidOutput:
+            raise
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise InvalidOutput("invalid provider response") from None
+
+    return call
 
 
 def bedrock() -> Callable[[str, list[str], float], bytes]:
