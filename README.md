@@ -144,3 +144,20 @@ OpenAI 서버 배포에서는 `GRIGO_OPENAI_SECRET_ARN`을 지정하면 같은 �
 응답 예시 `{"status":"unpublished","reopenUntil":"2027-01-04T00:00:00Z"}`. 나머지 상태에서는 기한이 null이다. 재전송은 이전 응답을 돌려주므로 화면을 복구할 때는 GET으로 다시 조회한다. B의 공개 상태 변경은 403이다.
 
 Runtime의 GET /sites/{siteId}는 내린 동안 503과 `{"errorCode":"SITE_UNPUBLISHED"}`만 반환한다. 이 조합에서만 점검 화면을 표시한다. 최초 공개 전은 404다. 기한이 지나도 계속 숨기며 초안과 이력을 보관한다. 최신 revision과 새 키로 POST /releases가 성공하면 다시 공개된다. 내리기와 다시 열기는 revision과 세대를 바꾸지 않는다.
+
+## 창업자 탈퇴 연동 시험 (Mock 전용 초안)
+
+임시 GRIGO_DATA 폴더에서 관리 API에 GRIGO_FOUNDER_AUTH_MODE=mock, GRIGO_MOCK_WITHDRAWAL=1을 설정한다. Studio 원점은 http://127.0.0.1:3000 이다. 로그인 후 다음 요청을 사용한다.
+
+```js
+const requestKey = crypto.randomUUID()
+const submit = () => fetch("http://127.0.0.1:8000/v1/auth/withdrawal", {
+  method: "POST", credentials: "include",
+  headers: {"Content-Type": "application/json", "Idempotency-Key": requestKey},
+  body: JSON.stringify({confirm: true})
+})
+```
+
+같은 신청을 재시도할 때는 같은 키로 submit()을 다시 호출한다. 성공 시 202와 {"status":"mock_pending","scheduledAt":"2027-01-09T12:00:00Z"} 형태의 모의 일정을 반환하고 해당 계정의 모든 세션을 종료한다. 응답 유실 시 기존 쿠키와 동일 키로 같은 결과를 받을 수 있다. 쿠키 없음 401, 원점 불일치 403, 기능 비활성 또는 실인증 모드 404다. 계정 ID는 받지 않는다.
+
+화면 초기화와 세션 종료 확인용이다. 모의 일정에 실제 삭제 작업은 없으며 재로그인·사이트 공개 상태는 유지된다. 정책 확정과 후속 구현 전에는 LEAVE_READY를 켜지 않는다. 시험 종료 시 플래그를 제거하고 기존 데이터 폴더로 복귀한다.
