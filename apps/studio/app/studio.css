@@ -407,9 +407,12 @@
 }
 /* 분석 화면. 오른쪽에 남아 있는 기존 태그 스타일을 여기서만 덮어쓴다. */
 .g-data {
+  container: g-data / inline-size;
   max-width: 900px;
   margin: 0 auto;
   font-family: var(--g-font);
+  /* 표와 차트 숫자는 tabular-nums(DESIGN.md 4. 글자) */
+  font-variant-numeric: tabular-nums;
   line-height: 1.5;
   color: var(--g-ink);
 }
@@ -446,12 +449,20 @@
   outline: 2px solid var(--g-focus);
 }
 .g-data .g-data-from {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
   margin: 8px 0 24px;
   font-size: 13px;
   color: var(--g-mute);
 }
-.g-data > .g-stat ~ :is(.g-stat, .g-facts) {
-  margin-top: 16px;
+.g-data .g-data-from time {
+  padding: 2px 8px;
+  border-radius: var(--g-r-tag);
+  background: var(--g-lime);
+  font-weight: 700;
+  color: var(--g-ink);
 }
 .g-data h2 + p {
   margin-top: 4px;
@@ -473,11 +484,6 @@
   color: inherit;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
-}
-@container g-data (max-width: 620px) {
-  .g-data .g-visits h2 {
-    font-size: 22px;
-  }
 }
 /* 최근 7일 방문: 파란 꺾은선(2026-12-29 사용자 확정). 아래 구간 막대와 모양으로 구분한다. */
 .g-data .g-line {
@@ -516,7 +522,6 @@
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  list-style: none;
   font-size: 13px;
   text-align: center;
   color: var(--g-mute);
@@ -600,7 +605,7 @@
   z-index: 1;
   display: none;
   padding: 10px 14px;
-  transform: translate(-50%, calc(-100% - 18px));
+  transform: translate(var(--x, -50%), calc(-100% - 18px));
   border-radius: var(--g-r-field);
   background: var(--g-bg);
   box-shadow: 0 0 0 1px var(--g-line);
@@ -619,32 +624,13 @@
   display: block;
 }
 .g-data .g-line-days li:first-child small {
+  --x: 0;
   left: 0;
-  transform: translateY(calc(-100% - 18px));
 }
 .g-data .g-line-days li:nth-last-child(2) small {
+  --x: 0;
   left: auto;
   right: 0;
-  transform: translateY(calc(-100% - 18px));
-}
-/* 분석 시안(#70) · 질문형 장, 구간 세로 막대, 숫자 줄, 버튼 고리, 세는 법 툴팁 */
-.g-data {
-  container: g-data / inline-size;
-  /* 표와 차트 숫자는 tabular-nums(DESIGN.md 4. 글자) */
-  font-variant-numeric: tabular-nums;
-}
-.g-data .g-data-from {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-}
-.g-data .g-data-from time {
-  padding: 2px 8px;
-  border-radius: var(--g-r-tag);
-  background: var(--g-lime);
-  font-weight: 700;
-  color: var(--g-ink);
 }
 /* 기준일 옆 세는 법 툴팁(Tabler info-circle) */
 .g-data .g-tip {
@@ -708,15 +694,10 @@
   color: var(--g-error-text);
 }
 /* 질문 하나가 제목인 장. 구역 제목 위 32px, 위쪽 1px 선으로 나눈다(DESIGN.md 간격). */
-.g-data .g-chapter {
+.g-data .g-chapter + .g-chapter {
   margin-top: 32px;
   padding-top: 32px;
   border-top: 1px solid var(--g-line);
-}
-.g-data .g-data-from + .g-chapter {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
 }
 .g-data .g-chapter > header {
   display: flex;
@@ -776,8 +757,6 @@
 .g-data .g-nums {
   display: flex;
   margin-top: 28px;
-  list-style: none;
-  font-variant-numeric: tabular-nums;
 }
 .g-data .g-nums li {
   display: flex;
@@ -838,7 +817,6 @@
 }
 .g-data .g-press-rate {
   margin-top: 4px;
-  font-variant-numeric: tabular-nums;
 }
 .g-data .g-press-rate b {
   font-size: 56px;
@@ -854,10 +832,8 @@
   display: grid;
   gap: 8px;
   margin-top: 20px;
-  list-style: none;
   font-size: 14px;
   color: var(--g-text-sub);
-  font-variant-numeric: tabular-nums;
 }
 .g-data .g-press-legend li {
   display: flex;
@@ -901,10 +877,8 @@
 }
 .g-data .g-ring span {
   position: relative;
-  font-size: 13px;
   line-height: 1.4;
   text-align: center;
-  color: var(--g-mute);
 }
 .g-data .g-ring small {
   display: block;
@@ -985,7 +959,9 @@
   .g-data .g-chapter > header h2 {
     font-size: 19px;
   }
-
+  .g-data .g-visits h2 {
+    font-size: 22px;
+  }
   .g-data .g-cols--parts em {
     padding: 4px 6px;
   }
@@ -1015,6 +991,12 @@
     left: auto;
     right: 0;
     transform: none;
+  }
+}
+/* 고리가 아주 작아지면 가운데에 숫자만 남긴다. */
+@container g-data (max-width: 420px) {
+  .g-data .g-ring small {
+    display: none;
   }
 }
 /* GRIGO가 직접 제안하는 상자 */
@@ -1089,11 +1071,5 @@
   .g-sheet {
     transition: none !important;
     animation: none !important;
-  }
-}
-/* 고리가 아주 작아지면 가운데에 숫자만 남긴다. */
-@container g-data (max-width: 420px) {
-  .g-data .g-ring small {
-    display: none;
   }
 }
