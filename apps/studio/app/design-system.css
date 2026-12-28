@@ -255,6 +255,34 @@
 /* AI가 하지 못한 부분 */
 .g-reason{margin-top:10px;padding:12px 14px;border-radius:var(--g-r-panel);font-size:14px;background:var(--g-fill-panel)}
 .g-reason b{display:block;margin-bottom:2px;font-size:13px;font-weight:600;color:var(--g-mute)}
+/* 확인할 점. 공개 전에 꼭 바꿀 것만 보이고 나머지는 접어 둔다. */
+.g-notes{margin-top:12px;border-radius:var(--g-r-panel);font-size:14px;background:var(--g-fill-panel)}
+.g-notes ul{list-style:none;display:grid;gap:12px;padding:12px 14px}
+.g-notes b{display:block;font-weight:600}
+.g-notes span{color:var(--g-text-sub)}
+.g-notes button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:44px;padding:0 14px;color:var(--g-mute);text-align:left}
+.g-notes ul+button{border-top:1px solid var(--g-line)}
+.g-notes button+ul{padding-top:0}
+.g-notes svg{transition:transform .2s}
+.g-notes button[aria-expanded=true] svg{transform:rotate(180deg)}
+.g-notes button:focus-visible{outline:2px solid var(--g-focus);outline-offset:-2px;border-radius:var(--g-r-item)}
+/* 질문. 한 번에 하나만 보이고 답은 아래 입력창에 쓴다. */
+.g-ask{margin-top:12px;padding:14px;border-radius:var(--g-r-field);box-shadow:0 0 0 1px var(--g-line)}
+.g-ask small{display:block;margin-bottom:4px;font-size:13px;font-weight:400;letter-spacing:0;color:var(--g-mute)}
+.g-ask>b{display:block;font-size:15px;font-weight:600}
+.g-ask p{margin:6px 0 0;font-size:14px;color:var(--g-mute)}
+.g-ask .g-ask-error{color:var(--g-error-text)}
+.g-ask .g-btn{margin-top:12px}
+.g-ask-foot{display:flex;gap:4px;margin:10px -8px -8px}
+.g-ask-link{flex:none;min-height:36px;padding:0 8px;font-size:13px;color:var(--g-mute)}
+.g-ask-link:hover{color:var(--g-ink)}
+.g-ask-link:focus-visible{outline:2px solid var(--g-focus);outline-offset:-2px;border-radius:var(--g-r-item)}
+.g-ask-foot .g-ask-link:last-child:not(:first-child){margin-left:auto}
+@media(max-width:860px),(pointer:coarse){.g-ask-link{min-height:44px}}
+.g-answers{list-style:none;display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+.g-answers li{display:flex;align-items:center;gap:10px;font-size:14px}
+.g-answers b{flex:none;width:64px;font-weight:600}
+.g-answers span{flex:1;min-width:0;overflow:hidden;color:var(--g-text-sub);text-overflow:ellipsis;white-space:nowrap}
 /* @retry */
 /* 다시 시도. 확인하는 중에는 돋보기가 살펴보듯 움직이고 점이 하나씩 늘어난다. */
 .g-retry{display:inline-flex;align-items:center;gap:6px}

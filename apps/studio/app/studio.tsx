@@ -5,6 +5,7 @@ import type { Founder } from "./api";
 import { Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
+import { lines, Note, Notes, QuestionCard, Questions } from "./questions";
 
 export type Tab = "me" | "site" | "data";
 export type Message = {
@@ -17,6 +18,8 @@ export type Message = {
   reason?: string;
   // 완성된 화면을 여는 카드
   card?: boolean;
+  // 공개하기 전에 확인할 점
+  notes?: Note[];
   // 미리보기에서 고른 요소의 종류와 글
   about?: string;
 };
@@ -24,8 +27,6 @@ export type Message = {
 // 대화에 보이는 단계
 export const STEPS = ["화면 구조 그리기", "색 입히기", "글 채우기", "버튼 연결하기"];
 // 색은 아직 바꿀 수 없어 권하지 않는다.
-// 채팅 답변은 문장이 끝날 때마다 줄을 바꾼다.
-const lines = (text: string) => text.replace(/([.?!]) /g, "$1\n");
 const CHIPS = ["고객 후기를 추가해줘", "배너 문구를 바꿔줘"];
 
 type TabProps = { tab: Tab; onTab: (tab: Tab) => void; locked: boolean };
@@ -417,6 +418,7 @@ export function Chat({
   stopLabel,
   signal,
   onRetry,
+  label,
   placeholder,
   value,
   onChange,
@@ -427,6 +429,8 @@ export function Chat({
   shown,
   preview,
   onView,
+  questions,
+  onAnswers,
 }: {
   messages: Message[];
   step: number;
@@ -438,6 +442,7 @@ export function Chat({
   // 진행 상황을 확인하지 못했으면 lost, 다시 확인하는 중이면 checking
   signal: "" | "lost" | "checking";
   onRetry: () => void;
+  label: string;
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
@@ -449,11 +454,14 @@ export function Chat({
   // 860px 이하에서만 넘긴다. PC는 화면이 바로 옆에 있다.
   preview?: ReactNode;
   onView: () => void;
+  // 물어볼 것이 있을 때만 넘긴다.
+  questions?: Questions;
+  onAnswers: () => void;
 }) {
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => {
     log.current?.scrollTo({ top: log.current.scrollHeight });
-  }, [messages, suggest, shown, !preview, !!signal]);
+  }, [messages, suggest, shown, !preview, !!signal, questions?.state]);
   // 다시 만들면 단계 목록이 여러 개가 된다. 마지막 것만 진행 상태를 따른다.
   const current = messages.findLastIndex((m) => m.steps);
   const card = messages.findLastIndex((m) => m.card);
@@ -495,6 +503,7 @@ export function Chat({
                 </button>
               </div>
             )}
+            {m.notes && <Notes notes={m.notes} />}
             {m.steps && (
               <ul className="g-steps">
                 {m.steps.map((label, n) => {
@@ -522,6 +531,13 @@ export function Chat({
             <RetryButton checking={signal === "checking"} onClick={onRetry} />
           </div>
         )}
+        {questions && (
+          <QuestionCard
+            questions={questions}
+            busy={busy}
+            onSubmit={onAnswers}
+          />
+        )}
         {suggest && (
           <div className="g-chips">
             {CHIPS.map((text) => (
@@ -539,7 +555,7 @@ export function Chat({
         )}
       </div>
       <PromptBox
-        label="바꾸고 싶은 점"
+        label={label}
         placeholder={placeholder}
         value={value}
         onChange={onChange}
