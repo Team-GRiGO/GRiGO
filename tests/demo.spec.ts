@@ -545,6 +545,40 @@ test("다시 만들기에 실패한 뒤 · 고른 부분이 없으면 새로 만
   await expect(chat.getByText("mock:fail")).toHaveCount(0);
 });
 
+test("제작 화면 · 페이지 요청이 아니면 안내하고 쓴 글과 이전 초안을 남긴다", async ({ page }) => {
+  const notPage =
+    "저는 페이지를 만드는 일을 도와드려요. 어떤 페이지를 만들고 싶은지 알려주세요. 예: 토요일 요가 수업 소개 페이지";
+  const { chat, ask, title, retitle, button } = await drafted(page);
+  await page.unroute(POLL);
+  await retitle("이전 초안");
+  const first = await job(page);
+  let errorCode = "NOT_PAGE_REQUEST";
+  await page.route(POLL, (route) =>
+    route.fulfill(answer({ jobId: "x", status: "failed", errorCode })),
+  );
+  await page.evaluate(() => (location.hash = ""));
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill("현재 모델은?");
+  await prompt.press("Enter");
+  await button("새로 만들기").click();
+  await expect(chat.getByText(notPage)).toBeVisible();
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toHaveCount(0);
+  await expect(ask).toHaveValue("현재 모델은?");
+  await expect(title).toContainText("이전 초안");
+  await expect.poll(() => job(page)).toBe(first);
+  await expect(button("공개하기")).toBeEnabled();
+  // 다른 실패는 지금 문구 그대로다.
+  errorCode = "INVALID_OUTPUT";
+  await page.evaluate(() => (location.hash = ""));
+  await prompt.fill("꽃집");
+  await prompt.press("Enter");
+  await button("새로 만들기").click();
+  await expect(
+    chat.getByText("사이트를 만들지 못했어요. 내용을 확인하고 다시 보내주세요."),
+  ).toBeVisible();
+  await expect(chat.getByText(notPage)).toHaveCount(0);
+});
+
 test("새로고침 · 다시 만들기에 실패해도 이전 초안이 남는다", async ({ page }) => {
   const { chat, title, retitle, button } = await drafted(page);
   await page.unroute(POLL);
