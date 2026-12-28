@@ -26,11 +26,24 @@ const change = (today: number, prev: number) => {
   if (!rate) return "전날과 비슷해요";
   return `전날보다 ${Math.abs(rate)}% ${rate > 0 ? "늘었어요" : "줄었어요"}`;
 };
-// 7일 그래프 제목. 전날 방문자가 있을 때만 부른다.
-const compared = (today: number, prev: number) => {
-  if (today === prev) return "오늘은 전날과 같은 수가 왔어요";
+// 7일 그래프 제목. 전날 방문자가 있을 때만 부른다. 결론 부분은 형광펜으로 칠한다.
+const compared = (today: number, prev: number): ReactNode => {
+  if (today === prev)
+    return (
+      <>
+        오늘은 <mark>전날과 같은 수</mark>가 왔어요
+      </>
+    );
   const rate = Math.abs(Math.round(((today - prev) / prev) * 100));
-  return `오늘은 전날보다 ${rate ? rate + "% " : ""}더 ${today > prev ? "많이" : "적게"} 왔어요`;
+  return (
+    <>
+      오늘은 전날보다{" "}
+      <mark>
+        {rate ? rate + "% " : ""}더 {today > prev ? "많이" : "적게"}
+      </mark>{" "}
+      왔어요
+    </>
+  );
 };
 
 // 기록이 모인 정도. closed는 공개하지 않은 것, waiting은 공개했지만 방문자가 없는 것,
@@ -135,62 +148,134 @@ export function briefing(stage: Stage, r?: Report) {
     .join(" ");
 }
 
-// 막대가 가장 길 때의 높이(px). 첫날은 비교할 막대가 없어 낮게 그린다.
-const DAY = 152,
-  FIRST = 96;
+// 꺾은선의 높이(px). 위 여백은 오늘 말풍선 자리다.
+const PLOT = 200,
+  ROOM = 56;
 
-// 최근 7일 방문자. 오늘만 색을 주고 전날과의 차이를 말풍선으로 보여준다.
+// 눈금 위 끝: 가장 큰 값보다 크거나 같은 보기 좋은 수(가운데 눈금도 정수).
+function ceiling(top: number) {
+  const half = Math.max(top, 1) / 2;
+  const mag = 10 ** Math.floor(Math.log10(half));
+  const step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 8, 10]
+    .map((k) => k * mag)
+    .find((v) => v >= half && Number.isInteger(v));
+  return (step ?? Math.ceil(half)) * 2;
+}
+
+// 최근 7일 방문자. 날짜 흐름은 꺾은선으로 그리고(아래 구간 막대와 구분),
+// 오늘 점에만 말풍선으로 방문자 수와 전날과의 차이를 단다.
 function Visits({ report, stage }: { report: Report; stage: Stage }) {
   const days = report.dailyVisitors;
-  const top = Math.max(...days, 1);
-  const tall = (count: number) =>
-    ((stage === "first" ? FIRST : DAY) * count) / top;
+  const max = ceiling(Math.max(...days));
+  const y = (count: number) => ROOM + (PLOT - ROOM) * (1 - count / max);
+  const x = (i: number) => (100 * (i + 0.5)) / days.length;
+  // 아직 기록이 없는 날은 점을 찍지 않는다.
+  const known = days
+    .map((count, i) => ({ i, count }))
+    .filter(({ count }) => stage === "ready" || count > 0);
+  const pts = known.map(({ i, count }) => [x(i), y(count)] as const);
+  const clamp = (v: number) => Math.min(PLOT, Math.max(ROOM, v));
+  let line = pts.length ? `M${pts[0][0]},${pts[0][1]}` : "";
+  for (let k = 0; k < pts.length - 1; k++) {
+    const [p0, p1, p2, p3] = [
+      pts[k - 1] ?? pts[k],
+      pts[k],
+      pts[k + 1],
+      pts[k + 2] ?? pts[k + 1],
+    ];
+    line += ` C${p1[0] + (p2[0] - p0[0]) / 6},${clamp(p1[1] + (p2[1] - p0[1]) / 6)} ${p2[0] - (p3[0] - p1[0]) / 6},${clamp(p2[1] - (p3[1] - p1[1]) / 6)} ${p2[0]},${p2[1]}`;
+  }
+  const area =
+    pts.length > 1
+      ? `${line} L${pts[pts.length - 1][0]},${PLOT} L${pts[0][0]},${PLOT} Z`
+      : "";
   return (
-    <ol className="g-cols g-cols--days" aria-label="최근 7일 방문자">
-      {days.map((count, i) => {
-        const { month, date } = dayOf(report.asOf, days.length - 1 - i);
-        const diff = i ? count - days[i - 1] : 0;
-        const now = i === days.length - 1;
-        // 아직 기록이 없는 날은 숫자 대신 짧은 선만 보여준다.
-        if (stage !== "ready" && !count)
+    <div className="g-line">
+      <svg
+        viewBox={`0 0 100 ${PLOT}`}
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="g-line-area" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="var(--g-link)" stopOpacity="0.18" />
+            <stop offset="1" stopColor="var(--g-link)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        {[0, 0.5, 1].map((t) => (
+          <line
+            key={t}
+            x1="0"
+            x2="100"
+            y1={ROOM + (PLOT - ROOM) * t}
+            y2={ROOM + (PLOT - ROOM) * t}
+            vectorEffect="non-scaling-stroke"
+          />
+        ))}
+        {area && <path d={area} fill="url(#g-line-area)" />}
+        {pts.length > 1 && (
+          <path
+            className="g-line-path"
+            d={line}
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+      </svg>
+      <div className="g-line-ticks" aria-hidden="true">
+        {[max, max / 2, 0].map((n) => (
+          <span key={n} style={{ top: y(n) }}>
+            {n}명
+          </span>
+        ))}
+      </div>
+      <ol className="g-line-days" aria-label="최근 7일 방문자">
+        {days.map((count, i) => {
+          const { month, date } = dayOf(report.asOf, days.length - 1 - i);
+          const diff = i ? count - days[i - 1] : 0;
+          const now = i === days.length - 1;
+          const label = `${month}.${date}`;
+          if (stage !== "ready" && !count)
+            return (
+              <li key={i} className="none">
+                <span>{label}</span>
+              </li>
+            );
+          const top = { "--y": `${y(count)}px` } as CSSProperties;
           return (
-            <li key={i} className="none">
-              <i />
-              <span>
-                {month}.{date}
-              </span>
+            <li
+              key={i}
+              className={now ? "on" : undefined}
+              tabIndex={0}
+              aria-label={`${month}월 ${date}일 ${count}명`}
+              style={top}
+            >
+              <i aria-hidden="true" />
+              {now ? (
+                <em>
+                  {count}명
+                  {diff !== 0 && stage === "ready" && (
+                    <b className={diff < 0 ? "g-down" : undefined}>
+                      {diff > 0 ? "+" : "−"}
+                      {Math.abs(diff)}명
+                    </b>
+                  )}
+                </em>
+              ) : (
+                <small>
+                  <strong>{count}명</strong>
+                  {!i
+                    ? `${month}월 ${date}일`
+                    : diff
+                      ? `전날보다 ${Math.abs(diff)}명 ${diff > 0 ? "늘었어요" : "줄었어요"}`
+                      : "전날과 같아요"}
+                </small>
+              )}
+              <span>{label}</span>
             </li>
           );
-        return (
-          <li key={i} className={now ? "on" : undefined} tabIndex={0}>
-            {now && diff !== 0 && stage === "ready" && (
-              <>
-                <em className={diff < 0 ? "g-down" : undefined}>
-                  {diff > 0 ? "+" : "−"}
-                  {Math.abs(diff)}명
-                </em>
-                <s style={{ bottom: tall(days[i - 1]) }} aria-hidden="true" />
-              </>
-            )}
-            <b>{count}</b>
-            <i style={{ height: tall(count) }} />
-            <span>
-              {month}.{date}
-            </span>
-            {!now && (
-              <small style={{ bottom: tall(count) }}>
-                <strong>{count}명</strong>
-                {!i
-                  ? `${month}월 ${date}일`
-                  : diff
-                    ? `전날보다 ${Math.abs(diff)}명 ${diff > 0 ? "늘었어요" : "줄었어요"}`
-                    : "전날과 같아요"}
-              </small>
-            )}
-          </li>
-        );
-      })}
-    </ol>
+        })}
+      </ol>
+    </div>
   );
 }
 
@@ -649,7 +734,7 @@ export function Analysis({
         {stage !== "waiting" && <HowCounted />}
       </p>
       <Chapter title="몇 명이 왔나요?">
-        <section className="g-stat">
+        <section className="g-stat g-visits">
           <h2>
             {stage === "waiting"
               ? "아직 방문자가 없어요"
