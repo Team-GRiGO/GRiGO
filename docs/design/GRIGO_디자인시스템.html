@@ -432,6 +432,14 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .g-empty h2{font-size:var(--g-title);font-weight:700;line-height:1.35;letter-spacing:-.035em;max-width:24em}
 .g-empty p{margin-top:8px;font-size:13px;color:var(--g-mute)}
 .g-empty .g-btn{margin-top:20px}
+
+/* @status */
+/* 404와 500 화면. 빈 화면에 숫자와 로고의 별을 더한다. 숫자는 404에만 쓴다. */
+.g-status-code{position:relative;width:max-content;margin:0 auto 12px;font-size:88px;font-weight:700;line-height:1;letter-spacing:-.045em;color:var(--g-icon-disabled)}
+.g-status-star{display:block;width:56px;height:56px;margin:0 auto 14px;fill:var(--g-lime)}
+.g-status-code .g-status-star{position:absolute;left:100%;top:-18px;width:44px;height:44px;margin:0 0 0 -4px}
+.g-empty a.g-btn{display:inline-flex;align-items:center}
+@media(max-width:860px){.g-status-code{font-size:72px}.g-status-code .g-status-star{top:-14px;width:36px;height:36px}}
 /* @wait */
 /* 화면을 열기 전 확인하는 중. 금방 끝나면 번쩍이지 않게 0.5초 뒤에 보인다. 도는 원은 대화의 진행 단계와 같다. */
 .g-empty .g-wait{display:flex;align-items:center;gap:9px;margin:0;font-size:15px;color:var(--g-text-sub);animation:g-enter .2s .5s both}
@@ -1167,7 +1175,10 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
 <div class="g-empty">
   <p class="g-wait" role="status">로그인 상태를 확인하고 있어요</p>
 </div>
-</div><ul class="d-ul"><li>‘다시 시도’를 누르면 <a href="#retry">대화의 다시 시도</a>와 같이 돋보기와 ‘확인하는 중…’으로 바뀝니다.</li><li>확인에 실패해도 만들던 작업 정보는 지우지 않습니다. 로그인하지 않은 것이 확인되면 로그인 화면으로 보냅니다.</li></ul></section>
+</div><ul class="d-ul"><li>‘다시 시도’를 누르면 <a href="#retry">대화의 다시 시도</a>와 같이 돋보기와 ‘확인하는 중…’으로 바뀝니다.</li><li>확인에 실패해도 만들던 작업 정보는 지우지 않습니다. 로그인하지 않은 것이 확인되면 로그인 화면으로 보냅니다.</li></ul><h3 class="d-h3">404와 500 화면</h3><p class="d-p">없는 주소를 열었거나 화면에서 오류가 났을 때 보여줍니다.</p><div class="demo w" data-code="status">
+<div class="g-empty"><div><div class="g-status-code">404<svg class="g-status-star" viewBox="294 90 24 24" aria-hidden="true"><path d="M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z"/></svg></div><h2>찾는 페이지가 없어요</h2><p>주소가 바뀌었거나 지워진 페이지예요.</p><a class="g-btn g-btn--primary g-btn--lg" href="#empty">첫 화면으로 가기</a></div></div>
+<div class="g-empty"><div><svg class="g-status-star" viewBox="294 90 24 24" aria-hidden="true"><path d="M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z"/></svg><h2>화면을 열지 못했어요</h2><p>잠시 후 다시 시도해 주세요.</p><button type="button" class="g-btn g-btn--primary g-btn--lg g-retry"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"/></svg>다시 시도</button></div></div>
+</div><ul class="d-ul"><li>숫자는 404에만 씁니다. 500은 뜻을 모르는 사람이 많고 원인도 여러 가지라 쓰지 않습니다.</li><li>숫자는 88px(860px 이하 72px) 700 <code>--g-icon-disabled</code>, 별은 <code>--g-lime</code>입니다. 별은 장식이라 화면 낭독기에서 숨깁니다.</li><li>방문자 화면은 고객 사이트 영역(<code>apps/runtime-web</code>)이라 로고와 라임 버튼 없이 숫자와 별만 같은 모양으로 씁니다.</li></ul></section>
 <section id="draw"><h2 class="d-h">그리기 표시</h2><p class="d-p">GRIGO가 사이트를 만드는 과정을 커서와 틀로 보여줍니다.</p><div class="demo w" data-code="draw">
 <div style="position:relative;height:150px;margin:6px 80px 34px 6px;border-radius:10px;background:#f3f4f7">
   <div class="g-frame"><b>메인 배너</b></div>

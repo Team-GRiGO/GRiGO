@@ -380,6 +380,14 @@
 .g-empty p{margin-top:8px;font-size:13px;color:var(--g-mute)}
 .g-empty .g-btn{margin-top:20px}
 
+/* @status */
+/* 404와 500 화면. 빈 화면에 숫자와 로고의 별을 더한다. 숫자는 404에만 쓴다. */
+.g-status-code{position:relative;width:max-content;margin:0 auto 12px;font-size:88px;font-weight:700;line-height:1;letter-spacing:-.045em;color:var(--g-icon-disabled)}
+.g-status-star{display:block;width:56px;height:56px;margin:0 auto 14px;fill:var(--g-lime)}
+.g-status-code .g-status-star{position:absolute;left:100%;top:-18px;width:44px;height:44px;margin:0 0 0 -4px}
+.g-empty a.g-btn{display:inline-flex;align-items:center}
+@media(max-width:860px){.g-status-code{font-size:72px}.g-status-code .g-status-star{top:-14px;width:36px;height:36px}}
+
 /* @base에서 필요한 움직임만 */
 @keyframes g-blink{50%{opacity:0}}
 @keyframes g-turn{to{transform:rotate(360deg)}}
