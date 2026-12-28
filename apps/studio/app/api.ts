@@ -25,7 +25,7 @@ export type Proposal = {
   baseRelease: string;
   proposalId: string;
 };
-type Job = {
+export type Job = {
   status: string;
   jobId: string;
   spec?: Spec;
