@@ -2072,7 +2072,7 @@ test("방문 기록 모으기 · 공개할 때 켜고 끄고 분석에서 바꾼
   await expect(data.getByText("방문 기록을 모으고 있지 않아요")).toBeVisible();
 });
 
-// 서버는 아직 확인할 점과 질문을 보내지 않는다. 만든 결과에 끼워 넣어 화면만 확인한다.
+// 서버는 확인할 점을 아직 보내지 않고, 질문은 실제 AI 모드에서만 보낸다. 만든 결과에 끼워 넣어 화면만 확인한다.
 async function asked(page: Page) {
   let made = "";
   await page.route(POLL, async (route) => {
