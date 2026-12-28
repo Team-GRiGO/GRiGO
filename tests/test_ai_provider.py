@@ -1117,3 +1117,88 @@ def test_cli_refused(monkeypatch, cli):
     monkeypatch.setattr(provider.shutil, "which", lambda name: None)
     check_error("provider not configured: claude$")
     assert not cli[0]
+
+
+WALLET = (
+    "토요일 오후 두 시에 서울 성수동 공방에서 진행하는 가죽 지갑 수업 신청 페이지를 만들어 주세요. "
+    "처음 바느질을 해 보는 분도 직접 고른 가죽으로 지갑을 완성할 수 있다는 점을 강조해 주세요. 참가비는 5만 원입니다."
+)
+
+
+@pytest.mark.parametrize(
+    "prompt, ids",
+    [
+        (A["prompt"], ["content", "place", "price"]),
+        ("1:1 원데이클래스 신청 페이지가 필요해요", ["content", "schedule", "place"]),
+        ("온라인 의류 쇼핑몰을 만들고 싶어요", ["content", "schedule", "price"]),
+        ("동네 카페 예약·주문 사이트를 만들어줘", ["content", "schedule", "place"]),
+        (WALLET, ["reviews"]),
+        (WALLET + " 참가자들이 남긴 평균 별점은 4.9점이에요.", []),
+        (WALLET + " 후기는 넣지 마.", []),
+        ("온라인 상담 예약 페이지 만들어 줘. 가격은 아직 안 정했어.", ["content", "schedule", "reviews"]),
+        ("일요일에 공방에서 열리는 1:1 원데이클래스 신청 페이지", ["content", "price", "reviews"]),
+        ("꽃다발, 꽃바구니, 화환을 팔아요. 홈페이지 부탁해요.", ["schedule", "place", "price"]),
+        ("서울 공방 예약 홈페이지 만들어 줘. 시간은 아직 안 정했어.", ["content", "price", "reviews"]),
+        ("홈페이지에서 예약을 받고 싶어요", ["content", "schedule", "place"]),
+        ("서울, 매주 토요일, 5만 원", ["content", "reviews"]),
+        ("매주 온라인으로 진행하는 행사 홈페이지야. 목표 인원은 1만 명이야", ["content", "price", "reviews"]),
+        ("홍보문구 넣어서 꽃집 홈페이지 만들어 줘", ["content", "schedule", "place"]),
+    ],
+)
+def test_question_ids(prompt, ids):
+    # N1·N2 빠진 정보만 순서대로 묻고 거절, 미정, 비슷한 글자를 구분한다.
+    from workers.ai.questions import questions
+
+    assert [q["id"] for q in questions(prompt)] == ids
+
+
+def test_question_format():
+    # N3 다섯 질문의 순서와 형식, 업종에 관계없이 쓸 수 있는 문구를 확인한다.
+    from workers.ai.questions import questions
+
+    items = questions("꽃집 홈페이지 만들어 줘") + questions("토요일에 매장에서 꽃다발, 꽃바구니, 화환을 팔아요.")
+    assert [(q["id"], q["label"]) for q in items] == [
+        ("content", "내용"),
+        ("schedule", "일정"),
+        ("place", "장소"),
+        ("price", "가격"),
+        ("reviews", "후기"),
+    ]
+    for q in items:
+        assert set(q) == {"id", "label", "text", "example", "type"}
+        assert q["type"] == "text"
+        assert all(isinstance(v, str) and v.strip() for v in q.values())
+        assert not re.search("수업|강사|수강|강의|강좌|학생", q["text"] + " " + q["example"])
+
+
+@pytest.mark.parametrize("prompt", ["", " \t\n", "🌷", "가" * 100_000, "1만" * 50_000], ids=["empty", "space", "emoji", "long", "numbers"])
+def test_question_inputs(prompt):
+    # N4 특이한 입력에도 예외 없이 목록을 반환한다.
+    from workers.ai.questions import questions
+
+    assert isinstance(questions(prompt), list)
+
+
+def test_question_isolation():
+    # N4 목록과 질문을 수정해도 다음 호출에 영향을 주지 않는다.
+    from workers.ai.questions import questions
+
+    items = questions(PROMPT)
+    original = [q.copy() for q in items]
+    items[0]["text"] = "수정"
+    items.clear()
+    fresh = questions(PROMPT)
+    assert fresh is not items and fresh == original
+
+
+def test_questions_offline(monkeypatch, network):
+    # N5 모드와 관계없이 네트워크 호출 없이 같은 질문을 반환한다.
+    from workers.ai.questions import questions
+
+    with patch.object(socket.socket, "connect", side_effect=AssertionError) as connect:
+        baseline = questions(PROMPT)
+        for mode in ("mock", "real", "cli"):
+            monkeypatch.setenv("GRIGO_AI_MODE", mode)
+            assert questions(PROMPT) == baseline
+        connect.assert_not_called()
+    assert not network[0]
