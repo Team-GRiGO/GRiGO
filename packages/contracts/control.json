@@ -159,6 +159,18 @@
       "DraftSave": {
         "additionalProperties": false,
         "properties": {
+          "baseRelease": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baserelease"
+          },
           "jobId": {
             "title": "Jobid",
             "type": "string"

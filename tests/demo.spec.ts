@@ -494,9 +494,30 @@ for (const useMine of [true, false]) {
     await publish(other);
     await send("제목을 바꿔줘");
     await expect(chat.getByText("새로고침하면 어떤 내용으로 이어서 고칠지 고를 수 있어요.")).toBeVisible();
+    await page.route(POLL, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      if (body.status !== "succeeded") return route.fulfill({ response });
+      const label = body.conflict ? "내 초안" : "공개본";
+      await route.fulfill({
+        response,
+        json: {
+          ...body,
+          notes: [{ id: "note", title: label + " 확인", detail: "확인해 주세요", required: true }],
+          questions: [{ id: "q", label: "수업", text: label + " 질문", type: "text" }],
+        },
+      });
+    });
     await page.reload();
     await pop.getByRole("button", { name: useMine ? "이 창에서 고친 내용 쓰기" : "공개된 내용 쓰기" }).click();
     const expected = useMine ? "이 창에서 고친 제목" : "다른 창의 AI 제목";
+    const selected = useMine ? "내 초안" : "공개본";
+    const rejected = useMine ? "공개본" : "내 초안";
+    for (const suffix of [" 확인", " 질문"]) {
+      await expect(chat.getByText(selected + suffix, { exact: true })).toBeVisible();
+      await expect(chat.getByText(rejected + suffix, { exact: true })).toHaveCount(0);
+    }
+    await page.unroute(POLL);
     await expect(title).toContainText(expected);
     await page.reload();
     await expect(title).toContainText(expected);

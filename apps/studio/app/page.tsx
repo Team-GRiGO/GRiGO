@@ -168,7 +168,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     pending = useRef({ text: "", attached: 0 }),
     [sent, clearFiles] = useState(0);
   // 다른 창에서 공개한 내용과 이 창에서 고친 내용. 고를 때까지 탭에 남은 초안을 바꾸지 않는다.
-  const [choice, choose] = useState<{ mine: Draft; job: Built }>();
+  const [choice, choose] = useState<{ mine: Draft; mineJob: Built; job: Built }>();
   const takeDown = useRef<HTMLDialogElement>(null),
     viewBox = useRef<HTMLElement>(null);
   const askTakeDown = () => takeDown.current?.showModal();
@@ -495,11 +495,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 say("공개본이 바뀌었어요. 새로고침해 주세요.");
                 return land({ ...mine, baseRelease: undefined }, job);
               }
-              return choose({ mine, job: { ...live, spec: live.spec } });
+              return choose({ mine, mineJob: job, job: { ...live, spec: live.spec } });
             }
           }
           wait(false);
-          if (from === "ask") return choose({ mine, job });
+          if (from === "ask") return choose({ mine, mineJob: job, job });
           if (from === "shipped") publication.shipped();
           land(mine, job);
         } else if (j.status === "failed") giveUp(j.errorCode);
@@ -1098,7 +1098,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             ],
             [
               "이 창에서 고친 내용 쓰기",
-              () => pick(choice.mine, choice.job),
+              () => pick(choice.mine, choice.mineJob),
             ],
           ]}
         >

@@ -298,7 +298,7 @@ def cancel(siteId: str, jobId: str):
         return view(job)
 
 
-class DraftSave(Strict):
+class DraftFields(Strict):
     jobId: str
     revision: int = Field(ge=1)
     spec: Landing
@@ -306,7 +306,11 @@ class DraftSave(Strict):
     version: int = Field(ge=0)
 
 
-class Draft(DraftSave):
+class DraftSave(DraftFields):
+    baseRelease: str | None = Field(default=None, min_length=1)
+
+
+class Draft(DraftFields):
     savedAt: datetime
 
 
@@ -336,7 +340,8 @@ def update_draft(siteId: str, body: DraftSave):
         if (
             source["status"] != "succeeded"
             or body.revision != source["revision"]
-            or source.get("baseRelease") != (active["releaseId"] if active else None)
+            or (body.baseRelease or source.get("baseRelease"))
+            != (active["releaseId"] if active else None)
         ):
             raise HTTPException(409, "invalid job or revision")
         if not within_edits(source["spec"], page):
