@@ -53,7 +53,7 @@ import {
   STEPS,
   ViewBar,
 } from "./studio";
-import { forget, keepDraft, keptDraft, TAB } from "./tab";
+import { forget, keepDraft, keepSent, keptDraft, sentDrafts, TAB } from "./tab";
 import {
   finish,
   FILES_UNSENT,
@@ -337,9 +337,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     }
     sign(who);
     setSession("ready");
-    // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었거나 로그인하지 않았으면 버린다.
-    if (!who || sessionStorage.getItem(TAB.user) !== who.userId) forget();
-    if (who) sessionStorage.setItem(TAB.user, who.userId);
+    // 로그인이 풀린 것이면 같은 계정으로 다시 로그인했을 때 이어 가도록 탭에 남은 것을 그대로 둔다.
+    if (!who) return;
+    // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었으면 버린다.
+    if (sessionStorage.getItem(TAB.user) !== who.userId) forget();
+    sessionStorage.setItem(TAB.user, who.userId);
     publication.readFresh();
     const last = sessionStorage.getItem(TAB.job);
     const saved = sessionStorage.getItem(TAB.fix);
@@ -376,9 +378,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       onSignedOut();
     });
   }
-  // 로그인이 풀렸으면 화면을 비우고 로그인 화면으로 보낸다.
+  // 로그인이 풀렸으면 화면을 비우고 로그인 화면으로 보낸다. 탭에 남은 초안은 다시 로그인하면 이어 쓴다.
   function expire() {
-    forget();
     onSignedOut();
   }
   // 결과를 더 기다리지 않는다.
@@ -416,8 +417,24 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         setSignal("");
         if (j.status === "succeeded" && j.spec) {
           // 이 탭에서 직접 고친 내용이 있으면 이어 쓴다. 다른 창에서 공개해 번호가 달라졌으면 서버의 것을 따른다.
-          const kept = keptDraft();
-          const own = kept?.jobId === id && kept.revision === j.revision;
+          const kept = keptDraft(),
+            now = j.spec;
+          // 응답을 받지 못했지만 이 탭의 공개가 끝난 것이면 그 뒤에 고친 내용을 새 번호로 이어 쓴다.
+          const shipped =
+            kept?.jobId === id &&
+            kept.revision + 1 === j.revision &&
+            sentDrafts().some(
+              (d) =>
+                d.jobId === id &&
+                d.revision === kept.revision &&
+                same(d.spec, now),
+            );
+          if (shipped) {
+            sessionStorage.removeItem(TAB.sent);
+            sessionStorage.removeItem(TAB.fresh);
+          }
+          const own =
+            kept?.jobId === id && (shipped || kept.revision === j.revision);
           const next = {
             spec: own ? kept.spec : j.spec,
             jobId: id,
@@ -589,18 +606,23 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   function submit(text: string) {
     if (answering) return questions.answer(text);
+    // 만들지 못해도 이전 초안은 남는다. 그 초안에서 고른 부분이 있으면 새로 만들지 않고 고친다.
     // 분석 화면에서 쓴 글은 질문이다. 만들지 못해 돌려놓은 요청을 다시 보낼 때만 새로 만든다.
     const again =
       phase === "failed" &&
+      !(made && picked) &&
       (!analysis || (!!asked.current && text.includes(asked.current)));
     if (again || (view === "a" && !spec)) return generate(text);
-    if (made && !analysis)
+    if (made && !analysis) {
+      // 만들지 못한 요청이 아니라 남아 있는 초안의 요청으로 되돌린다.
+      if (phase === "failed") asked.current = keptDraft()?.prompt ?? "";
       return improve(made, {
         text,
         id: picked?.id,
         kind,
         about: picked && kind + " · " + picked.text,
       });
+    }
     // 분석에 대한 질문은 아직 받는 API가 없다.
     add(
       { who: "me", text, stage: "분석" },
@@ -614,6 +636,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     say("");
     const hash = JSON.stringify(body);
     const key = keyFor(hash);
+    if (own && made) keepSent(made);
     try {
       const result = await publish(site, body, key);
       if (result.status === "failed") {
@@ -636,6 +659,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       }
       // 개선안 적용은 초안과 상관없으니 공개본으로 기록하지 않는다.
       if (own && result.status === "live") {
+        sessionStorage.removeItem(TAB.sent);
         publication.done(result.publicUrl, result.requestId);
         editing.published(made!.jobId);
         setView((now) => (now === "check" ? "done" : now));
