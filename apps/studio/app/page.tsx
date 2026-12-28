@@ -303,7 +303,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (!made || same(made.spec, next.spec))
       return add({
         who: "ai",
-        text: "이번 요청은 고치지 못했어요.",
+        text: "페이지는 그대로 두었어요.",
         reason,
       });
     editing.replace(next);
