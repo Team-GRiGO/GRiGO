@@ -445,15 +445,17 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 .g-pen b{position:absolute;left:16px;top:18px;padding:2px 9px;border-radius:3px 10px 10px 10px;background:var(--g-lime);color:var(--g-ink);font-size:12px;font-weight:700;white-space:nowrap}
 /* @dialog */
 /* 되돌릴 수 없는 행동 전에 한 번 더 묻는 팝업. <dialog>를 showModal()로 연다. */
-.g-dialog{width:calc(100% - 40px);max-width:400px;padding:26px 24px 20px;border:0;border-radius:var(--g-r-ask);font-family:var(--g-font);color:var(--g-ink);background:#fff;box-shadow:var(--g-shadow-ask)}
+.g-dialog{width:calc(100% - 40px);max-width:400px;padding:26px 24px 20px;border:0;border-radius:var(--g-r-ask);font-family:var(--g-font);color:var(--g-ink);background:#fff;box-shadow:var(--g-shadow-ask);text-align:center}
+.g-dialog:focus{outline:0}
 .g-dialog::backdrop{background:rgba(17,18,22,.42)}
 .g-dialog h2{margin:0 0 8px;font-size:19px;font-weight:700}
 .g-dialog p{margin:0 0 16px;font-size:14px;line-height:1.6;color:var(--g-text-sub)}
-.g-dialog ul{margin:0 0 16px;padding:14px 16px 14px 32px;border-radius:var(--g-r-item);font-size:14px;line-height:1.7;background:var(--g-fill-panel)}
+.g-dialog ul{margin:0 0 16px;padding:14px 16px 14px 32px;border-radius:var(--g-r-item);font-size:14px;line-height:1.7;text-align:left;background:var(--g-fill-panel)}
 .g-dialog ul b{color:var(--g-error-text)}
-.g-dialog label{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}
+.g-dialog label{display:flex;align-items:center;justify-content:center;gap:8px;font-size:14px;cursor:pointer}
 .g-dialog input{width:16px;height:16px;margin:0;accent-color:var(--g-ink)}
-.g-dialog-btns{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+.g-dialog-btns{display:flex;justify-content:center;gap:8px;margin-top:20px}
+@media(max-width:440px){.g-dialog-btns--choice{flex-direction:column}} /* 긴 버튼 두 개가 한 줄에 들어가지 않는다 */
 .g-dialog-btns button{height:40px;padding:0 18px;border:0;border-radius:var(--g-r-full);font-family:inherit;font-size:14px;font-weight:600;cursor:pointer}
 .g-dialog-btns button:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
 .g-dialog-cancel{color:var(--g-text-sub);background:#fff;box-shadow:0 0 0 1px var(--g-line)}
@@ -1192,7 +1194,15 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
     <div class="g-dialog-btns"><button type="button" class="g-dialog-cancel">취소</button><button type="button" class="g-dialog-danger" disabled>탈퇴하기</button></div>
   </div>
 </div>
-</div><ul class="d-ul"><li><code>&lt;dialog&gt;</code>를 <code>showModal()</code>로 엽니다. 뒤 화면은 잉크 42% 막으로 덮고, Esc와 ‘취소’로 닫힙니다.</li><li>모서리는 말풍선과 같은 18px(<code>--g-r-ask</code>), 그림자는 <code>--g-shadow-ask</code>입니다.</li><li>사라지는 내용은 <code>--g-fill-panel</code> 상자에 목록으로 쓰고, 핵심 말만 <code>--g-error-text</code> 굵은 글자로 강조합니다.</li><li>실행 버튼은 빨간 면(<code>--g-error</code>)에 흰 글자입니다. 빨간 면은 이 버튼에만 씁니다. 확인을 체크하기 전에는 비활성입니다.</li><li>버튼은 오른쪽 정렬로 ‘취소’가 왼쪽, 실행이 오른쪽입니다. 높이 40px, 좌우 18px, 14px 600.</li></ul></section>
+</div><ul class="d-ul"><li><code>&lt;dialog&gt;</code>를 <code>showModal()</code>로 엽니다. 뒤 화면은 잉크 42% 막으로 덮고, Esc와 ‘취소’로 닫힙니다.</li><li>모서리는 말풍선과 같은 18px(<code>--g-r-ask</code>), 그림자는 <code>--g-shadow-ask</code>입니다.</li><li>사라지는 내용은 <code>--g-fill-panel</code> 상자에 목록으로 쓰고, 핵심 말만 <code>--g-error-text</code> 굵은 글자로 강조합니다.</li><li>실행 버튼은 빨간 면(<code>--g-error</code>)에 흰 글자입니다. 빨간 면은 이 버튼에만 씁니다. 확인을 체크하기 전에는 비활성입니다.</li><li>제목, 설명, 체크박스, 버튼은 가운데 정렬하고 목록만 왼쪽 정렬합니다. ‘취소’가 왼쪽, 실행이 오른쪽입니다. 높이 40px, 좌우 18px, 14px 600.</li></ul><h3 class="d-h3">둘 중 하나 고르기</h3><p class="d-p">다른 창에서 공개한 뒤 새로고침했을 때 어떤 내용으로 이어서 고칠지 고릅니다. 고를 때까지 닫히지 않고 두 내용이 모두 남습니다.</p><div class="demo w" data-code="dialog">
+<div style="display:grid;place-items:center;padding:28px 12px;border-radius:10px;background:rgba(17,18,22,.42)">
+  <div class="g-dialog" role="alertdialog" aria-labelledby="d-choice-t">
+    <h2 id="d-choice-t">다른 창에서 공개한 내용이 있어요</h2>
+    <p>어떤 내용으로 이어서 고칠지 골라주세요.<br>고르지 않은 내용은 이 창에서 사라져요.</p>
+    <div class="g-dialog-btns g-dialog-btns--choice"><button type="button" class="g-dialog-cancel">공개된 내용 쓰기</button><button type="button" class="g-dialog-cancel">이 창에서 고친 내용 쓰기</button></div>
+  </div>
+</div>
+</div><ul class="d-ul"><li>어느 쪽도 위험한 선택이 아니라 빨간 버튼을 쓰지 않습니다.</li><li>화면 너비가 440px 이하면 버튼을 위아래로 쌓습니다(<code>.g-dialog-btns--choice</code>).</li></ul></section>
 <section id="user"><h2 class="d-h">계정 메뉴 <b class="tag p">제안</b></h2><p class="d-p">첫 화면 오른쪽 위에서 사진·이름·∨를 누르면 펼쳐집니다. 만든 뒤 로고로 첫 화면에 나와도 하던 사이트로 돌아갈 수 있게 하려는 것입니다.</p><div class="demo w" data-code="user">
 <div class="g-user" style="display:flex;justify-content:flex-end;min-height:220px">
   <button class="g-user-btn" type="button" aria-expanded="true"><img class="g-avatar" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath fill='%23f1f2f6' d='M0 0h30v30H0z'/%3E%3Cg fill='%238a8e98'%3E%3Ccircle cx='15' cy='12' r='5'/%3E%3Cellipse cx='15' cy='26' rx='9' ry='7'/%3E%3C/g%3E%3C/svg%3E"><span>송하우</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
