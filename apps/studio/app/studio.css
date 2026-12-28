@@ -429,7 +429,7 @@
 }
 .g-data .g-data-stop {
   min-height: 44px;
-  margin-top: 20px;
+  margin-top: 40px;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -459,12 +459,416 @@
 .g-data .g-cols--days {
   margin-top: 20px;
 }
+/* 분석 시안(#70) · 질문형 장, 구간 세로 막대, 숫자 줄, 버튼 고리, 세는 법 툴팁 */
+.g-data {
+  container: g-data / inline-size;
+  /* 표와 차트 숫자는 tabular-nums(DESIGN.md 4. 글자) */
+  font-variant-numeric: tabular-nums;
+}
+.g-data .g-data-from {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.g-data .g-data-from time {
+  padding: 2px 8px;
+  border-radius: var(--g-r-tag);
+  background: var(--g-lime);
+  font-weight: 700;
+  color: var(--g-ink);
+}
+/* 기준일 옆 세는 법 툴팁(Tabler info-circle) */
+.g-data .g-tip {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--g-mute);
+  cursor: help;
+}
+.g-data .g-tip:hover {
+  color: var(--g-ink);
+}
+.g-data .g-tip svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.g-data .g-tip:focus-visible {
+  outline: 2px solid var(--g-focus);
+}
+.g-data .g-tip [role="tooltip"] {
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 6px);
+  left: 50%;
+  width: max-content;
+  max-width: min(280px, calc(100cqi - 32px));
+  padding: 8px 12px;
+  transform: translateX(-50%);
+  border-radius: var(--g-r-item);
+  background: var(--g-ink);
+  font: 400 13px/1.5 var(--g-font);
+  letter-spacing: 0;
+  text-align: left;
+  color: #fff;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.g-data .g-tip:is(:hover, :focus) [role="tooltip"] {
+  visibility: visible;
+  opacity: 1;
+}
+/* 증감 글자: 좋아지면 파랑, 나빠지면 빨강 */
+.g-data .g-good {
+  color: var(--g-link);
+}
+.g-data .g-bad {
+  color: var(--g-error-text);
+}
+/* 방문 말풍선: 늘면 파랑, 줄면 빨강 */
+.g-data .g-cols--days em {
+  background: var(--g-link);
+}
+.g-data .g-cols--days em::after {
+  border-top-color: var(--g-link);
+}
+.g-data .g-cols--days em.g-down {
+  background: var(--g-error);
+}
+.g-data .g-cols--days em.g-down::after {
+  border-top-color: var(--g-error);
+}
+/* 질문 하나가 제목인 장. 구역 제목 위 32px, 위쪽 1px 선으로 나눈다(DESIGN.md 간격). */
+.g-data .g-chapter {
+  margin-top: 32px;
+  padding-top: 32px;
+  border-top: 1px solid var(--g-line);
+}
+.g-data .g-data-from + .g-chapter {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.g-data .g-chapter > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.g-data .g-chapter > header h2 {
+  font-size: 20px;
+  line-height: 1.4;
+  letter-spacing: -0.03em;
+}
+.g-data .g-chapter > * + :not(header) {
+  margin-top: 16px;
+}
+/* 구간 세로 막대. 회색 막대에 가장 많이 줄어든 곳 하나만 라임, 말풍선은 빨강 */
+.g-data .g-funnel > :is(h2, p) {
+  overflow-wrap: anywhere;
+}
+.g-data .g-gap {
+  padding: 1px 6px;
+  border-radius: var(--g-r-tag);
+  background: color-mix(in srgb, var(--g-error) 12%, transparent);
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--g-error-text);
+}
+.g-data .g-cols--parts {
+  margin-top: 24px;
+}
+.g-data .g-cols--parts li {
+  height: 276px;
+  padding-bottom: 60px;
+}
+.g-data .g-cols--parts span {
+  height: 60px;
+  padding: 8px 2px 0;
+  border-top: 1px solid var(--g-line);
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.g-data .g-cols--parts i {
+  width: min(56px, 70%);
+}
+/* 다른 막대에 마우스를 올려도 말풍선을 숨기지 않는다. */
+.g-data .g-funnel .g-cols.g-cols--parts em {
+  visibility: visible;
+  background: var(--g-error);
+}
+.g-data .g-cols--parts em::after {
+  border-top-color: var(--g-error);
+}
+/* 숫자 줄: 큰 숫자 옆에 증감, 이름 옆에 전날 숫자 뱃지 */
+.g-data .g-nums {
+  display: flex;
+  margin-top: 28px;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+.g-data .g-nums li {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0 20px;
+  border-left: 1px solid var(--g-line);
+}
+.g-data .g-nums li:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+.g-data .g-nums span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--g-text-sub);
+  overflow-wrap: anywhere;
+}
+.g-data .g-nums small {
+  padding: 1px 7px;
+  border-radius: var(--g-r-tag);
+  background: var(--g-fill);
+  /* 전역 small의 고정폭 글꼴을 덮어 Pretendard로 보여준다. */
+  font: 600 12px/1.5 var(--g-font);
+  letter-spacing: 0;
+  white-space: nowrap;
+  color: var(--g-mute);
+}
+.g-data .g-nums b {
+  margin-top: auto;
+  padding-top: 4px;
+  font-size: 36px;
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+}
+.g-data :is(.g-nums, .g-press-rate) em {
+  margin-left: 8px;
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0;
+  vertical-align: 3px;
+  white-space: nowrap;
+}
+/* 버튼 고리. 왼쪽에 결론·큰 비율·범례, 오른쪽에 고리 */
+.g-data .g-press {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px 48px;
+  padding-inline: 48px;
+}
+.g-data .g-press-rate {
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.g-data .g-press-rate b {
+  font-size: 56px;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+}
+.g-data .g-press-rate em {
+  margin-left: 10px;
+  font-size: 14px;
+  vertical-align: 12px;
+}
+.g-data .g-press-legend {
+  display: grid;
+  gap: 8px;
+  margin-top: 20px;
+  list-style: none;
+  font-size: 14px;
+  color: var(--g-text-sub);
+  font-variant-numeric: tabular-nums;
+}
+.g-data .g-press-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.g-data .g-press-legend li::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--g-line-step);
+}
+.g-data .g-press-legend li.on {
+  font-weight: 700;
+  color: var(--g-ink);
+}
+.g-data .g-press-legend li.on::before {
+  background: var(--g-lime);
+}
+.g-data .g-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  /* 좁아져도 오른쪽에 두고 크기만 줄인다. */
+  width: clamp(116px, 30cqi, 220px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--g-lime) 0 var(--p),
+    var(--g-line-step) var(--p) 100%
+  );
+}
+.g-data .g-ring::before {
+  content: "";
+  position: absolute;
+  inset: 18%;
+  border-radius: 50%;
+  background: var(--g-fill-panel);
+}
+.g-data .g-ring span {
+  position: relative;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--g-mute);
+}
+.g-data .g-ring small {
+  display: block;
+  font: 400 13px/1.4 var(--g-font);
+  letter-spacing: 0;
+  color: var(--g-mute);
+}
+.g-data .g-ring span b {
+  display: block;
+  font-size: 20px;
+  letter-spacing: -0.03em;
+  color: var(--g-ink);
+}
+.g-data .g-ring em {
+  position: absolute;
+  padding: 3px 8px;
+  transform: translate(-50%, -50%);
+  border-radius: var(--g-r-full);
+  background: var(--g-ink);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 700;
+  white-space: nowrap;
+  color: #fff;
+}
+/* 날짜 고르기 */
+.g-data .g-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.g-data .g-pick button {
+  position: relative;
+  padding: 7px 16px;
+  border: 0;
+  border-radius: var(--g-r-full);
+  background: var(--g-fill);
+  font: 400 14px/1.5 var(--g-font);
+  white-space: nowrap;
+  color: var(--g-text-sub);
+  cursor: pointer;
+}
+.g-data .g-pick button:enabled:hover {
+  background: var(--g-lime-tint);
+}
+.g-data .g-pick button[aria-pressed="true"] {
+  background: var(--g-ink);
+  font-weight: 700;
+  color: #fff;
+}
+.g-data .g-pick button:disabled {
+  cursor: default;
+  color: var(--g-weak);
+}
+.g-data .g-pick button:focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .g-data .g-pick button::after {
+    content: "";
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 44px;
+    transform: translateY(-50%);
+  }
+}
+@container g-data (max-width: 620px) {
+  .g-data .g-pick {
+    width: 100%;
+    gap: 6px;
+  }
+  .g-data .g-pick button {
+    flex: 1 0 auto;
+    padding: 7px 9px;
+    font-size: 13px;
+  }
+  .g-data .g-chapter > header h2 {
+    font-size: 19px;
+  }
+
+  .g-data .g-cols--parts em {
+    padding: 4px 6px;
+  }
+  .g-data .g-nums li {
+    padding: 0 12px;
+  }
+  .g-data .g-nums b {
+    font-size: 28px;
+  }
+  .g-data .g-press {
+    gap: 12px 16px;
+    padding-inline: 20px;
+  }
+  .g-data .g-press-rate b {
+    font-size: 44px;
+  }
+  .g-data .g-press-legend {
+    font-size: 13px;
+  }
+  .g-data .g-ring small {
+    font-size: 12px;
+  }
+  .g-data .g-ring span b {
+    font-size: 16px;
+  }
+  .g-data .g-tip [role="tooltip"] {
+    left: auto;
+    right: 0;
+    transform: none;
+  }
+}
 /* GRIGO가 직접 제안하는 상자 */
-.g-data > .g-advice {
+.g-data .g-advice {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 20px;
+  background: var(--g-bg);
 }
 .g-data .g-advice h2 {
   font-size: 16px;
@@ -511,7 +915,7 @@
   margin-top: 12px;
 }
 @media (max-width: 860px) {
-  .g-data > .g-advice {
+  .g-data .g-advice {
     flex-wrap: wrap;
   }
   .g-advice .g-btn {
@@ -530,5 +934,11 @@
   .g-sheet {
     transition: none !important;
     animation: none !important;
+  }
+}
+/* 고리가 아주 작아지면 가운데에 숫자만 남긴다. */
+@container g-data (max-width: 420px) {
+  .g-data .g-ring small {
+    display: none;
   }
 }

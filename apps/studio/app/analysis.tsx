@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type CSSProperties, type ReactNode, useId, useState } from "react";
 import type { Spec } from "@grigo/renderer";
 import type { Reaction, Report } from "./api";
 import { isExample, reactionOf, siteNameOf } from "./example";
@@ -25,6 +25,12 @@ const change = (today: number, prev: number) => {
   const rate = Math.round(((today - prev) / prev) * 100);
   if (!rate) return "전날과 비슷해요";
   return `전날보다 ${Math.abs(rate)}% ${rate > 0 ? "늘었어요" : "줄었어요"}`;
+};
+// 7일 그래프 제목. 전날 방문자가 있을 때만 부른다.
+const compared = (today: number, prev: number) => {
+  if (today === prev) return "오늘은 전날과 같은 수가 왔어요";
+  const rate = Math.abs(Math.round(((today - prev) / prev) * 100));
+  return `오늘은 전날보다 ${rate ? rate + "% " : ""}더 ${today > prev ? "많이" : "적게"} 왔어요`;
 };
 
 // 기록이 모인 정도. closed는 공개하지 않은 것, waiting은 공개했지만 방문자가 없는 것,
@@ -60,57 +66,40 @@ function stopOf(reach: Reaction["reach"] = []) {
 const rateOf = (cta: Reaction["cta"]) =>
   cta?.seen ? Math.round((cta.clicked / cta.seen) * 100) : undefined;
 
+// 숫자 하나. before는 전날 같은 숫자이고 없으면 비교하지 않는다.
 type Fact = {
-  // 이름이 길면 name만 줄이고 label은 남긴다.
-  name?: string;
   label: string;
   value: number;
-  unit: string;
   before?: number;
+  // 늘면 나쁜 숫자. 줄어든 사람은 늘수록 빨강으로 보여준다.
+  worse?: boolean;
 };
-// 숫자 카드에 넣을 것. 서버가 주지 않은 숫자는 넣지 않는다.
-function factsOf(r: Report): Fact[] {
-  const { today, before } = reactionOf(r),
-    { cta, reach } = today,
-    stop = stopOf(reach),
-    facts: Fact[] = [];
-  // 한 화면에 다 들어오는 짧은 페이지는 모두가 끝까지 본 것으로 나와서 버튼만 보여준다.
-  if (reach?.length && stop)
-    facts.push({
-      label: "끝까지 본 사람",
-      value: reach.at(-1)!.seen,
-      unit: "명",
-      before: before?.reach?.at(-1)?.seen,
-    });
-  if (cta)
-    facts.push({
-      label: "버튼을 누른 사람",
-      value: cta.clicked,
-      unit: "명",
-      before: before?.cta?.clicked,
-    });
-  if (stop) {
-    // 전날과는 같은 부분끼리만 비교한다.
-    const was = before?.reach,
-      same = was?.[stop.at]?.name === stop.name && was[stop.at + 1];
-    facts.push({
-      name: stop.name,
-      label: "에서 멈춘 사람",
-      value: stop.count,
-      unit: "명",
-      before: same ? was![stop.at].seen - same.seen : undefined,
-    });
-  } else {
-    const rate = rateOf(cta);
-    if (rate !== undefined)
-      facts.push({
-        label: "버튼을 누른 비율",
-        value: rate,
-        unit: "%",
-        before: rateOf(before?.cta),
-      });
-  }
-  return facts;
+
+// 받침에 맞춘 목적격 조사
+const objectOf = (word: string) => {
+  const c = word.charCodeAt(word.length - 1) - 0xac00;
+  if (c < 0 || c > 11171) return `${word}을(를)`;
+  return word + (c % 28 ? "을" : "를");
+};
+
+// 전날과의 차이. 화살표는 늘고 준 방향, 색은 좋고 나쁨(파랑, 빨강)을 따른다.
+function Delta({
+  diff,
+  unit,
+  worse,
+}: {
+  diff: number;
+  unit: string;
+  worse?: boolean;
+}) {
+  if (!diff) return <em>전날과 같아요</em>;
+  const good = diff > 0 !== !!worse;
+  return (
+    <em className={good ? "g-good" : "g-bad"}>
+      {diff > 0 ? "↑" : "↓"} {Math.abs(diff)}
+      {unit}
+    </em>
+  );
 }
 
 // 분석을 처음 열 때 채팅으로 하는 보고
@@ -167,14 +156,16 @@ function Visits({ report, stage }: { report: Report; stage: Stage }) {
           return (
             <li key={i} className="none">
               <i />
-              <span>{date}일</span>
+              <span>
+                {month}.{date}
+              </span>
             </li>
           );
         return (
           <li key={i} className={now ? "on" : undefined} tabIndex={0}>
             {now && diff !== 0 && stage === "ready" && (
               <>
-                <em>
+                <em className={diff < 0 ? "g-down" : undefined}>
                   {diff > 0 ? "+" : "−"}
                   {Math.abs(diff)}명
                 </em>
@@ -183,7 +174,9 @@ function Visits({ report, stage }: { report: Report; stage: Stage }) {
             )}
             <b>{count}</b>
             <i style={{ height: tall(count) }} />
-            <span>{date}일</span>
+            <span>
+              {month}.{date}
+            </span>
             {!now && (
               <small style={{ bottom: tall(count) }}>
                 <strong>{count}명</strong>
@@ -201,45 +194,238 @@ function Visits({ report, stage }: { report: Report; stage: Stage }) {
   );
 }
 
-// 제목과 설명은 왼쪽, 숫자는 오른쪽에 크게 보여주는 카드
-function Facts({ facts, stage }: { facts: Fact[]; stage: Stage }) {
-  if (!facts.length) return null;
+// 수집 중에는 0명 카드로 무엇을 보여줄지 미리 알린다.
+function Waiting({ labels, list }: { labels: string[]; list: string }) {
+  if (!labels.length) return null;
   return (
-    <ul className="g-facts" aria-label="페이지 반응">
-      {facts.map(({ name, label, value, unit, before }) => {
-        const diff = before === undefined ? undefined : value - before;
+    <ul className="g-facts" aria-label={list}>
+      {labels.map((label) => (
+        <li key={label} className="none">
+          <div>
+            <span>{label}</span>
+            <small>모으고 있어요</small>
+          </div>
+          <b>0명</b>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// 질문 하나를 제목으로 둔 장. 결론 문장은 장 제목이 아니라 카드 안에서 말한다.
+function Chapter({
+  title,
+  right,
+  children,
+}: {
+  title: string;
+  right?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="g-chapter">
+      <header>
+        <h2>{title}</h2>
+        {right}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+// 오늘과 전날 중 고르기. 서버가 주는 날만 고를 수 있고 기간은 준비 중이다.
+function Pick({
+  asOf,
+  day,
+  can,
+  onPick,
+}: {
+  asOf: string;
+  day: number;
+  can: boolean;
+  onPick: (ago: number) => void;
+}) {
+  return (
+    <div className="g-pick" role="group" aria-label="구간 및 버튼 분석 날짜">
+      {["오늘", "어제"].map((label, ago) => {
+        const { month, date } = dayOf(asOf, ago);
+        const off = ago > 0 && !can;
         return (
-          <li key={label} className={value ? undefined : "none"}>
-            <div>
-              <span title={name && name + label}>
-                {name && <i>{name}</i>}
-                {label}
-              </span>
-              {stage === "waiting" ? (
-                <small>모으고 있어요</small>
-              ) : stage === "first" ? (
-                <small>내일부터 비교해요</small>
-              ) : diff === undefined ? null : diff ? (
-                <small>
-                  전날보다{" "}
-                  <em>
-                    {diff > 0 ? "+" : "−"}
-                    {Math.abs(diff)}
-                    {unit === "%" ? "%p" : unit}
-                  </em>
-                </small>
-              ) : (
-                <small>전날과 같아요</small>
-              )}
-            </div>
-            <b>
-              {value}
-              {unit}
-            </b>
-          </li>
+          <button
+            key={label}
+            type="button"
+            aria-pressed={day === ago}
+            disabled={off}
+            title={off ? "전날 기록이 없어요" : `${month}월 ${date}일`}
+            onClick={() => onPick(ago)}
+          >
+            {label}
+          </button>
         );
       })}
+      {["최근 7일", "최근 30일"].map((label) => (
+        <button
+          key={label}
+          type="button"
+          disabled
+          title="기간별 상세 집계 준비 중"
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// 방문자를 세는 법. 기준일 바로 옆의 물음표에 마우스를 올리거나 눌러서 본다.
+function HowCounted() {
+  const id = useId();
+  return (
+    <button
+      className="g-tip"
+      type="button"
+      aria-label="세는 법"
+      aria-describedby={id}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0" />
+        <path d="M12 9h.01" />
+        <path d="M11 12h1v4h1" />
+      </svg>
+      <span role="tooltip" id={id}>
+        한 사람이 여러 번 와도 하루에 한 명으로 세요.
+      </span>
+    </button>
+  );
+}
+
+// 큰 숫자 옆에 전날과의 차이, 이름 옆에 전날 숫자를 회색 뱃지로 둔다.
+function Numbers({ facts }: { facts: Fact[] }) {
+  if (!facts.length) return null;
+  return (
+    <ul className="g-nums" aria-label="전날과 비교">
+      {facts.map(({ label, value, before, worse }) => (
+        <li key={label}>
+          <span>
+            {label}
+            {before !== undefined && <small>전날 {before}명</small>}
+          </span>
+          <b>
+            {value}명
+            {before !== undefined && (
+              <Delta diff={value - before} unit="명" worse={worse} />
+            )}
+          </b>
+        </li>
+      ))}
     </ul>
+  );
+}
+
+// 막대가 가장 길 때의 높이(px)
+const PART = 170;
+
+// 페이지 구간을 세로 막대로 보여준다. 가장 많이 줄어든 구간만 라임이고,
+// 그 위에 다음 구간과의 차이를 빨간 말풍선으로 단다.
+function Parts({
+  reach,
+  facts,
+}: {
+  reach: NonNullable<Reaction["reach"]>;
+  facts: Fact[];
+}) {
+  const stop = stopOf(reach),
+    top = Math.max(...reach.map((p) => p.seen), 1);
+  return (
+    <section className="g-stat g-funnel" aria-live="polite">
+      {stop ? (
+        <>
+          <h2>{stop.name} 다음에 가장 많이 줄었어요</h2>
+          <p>
+            {objectOf(stop.name)} 본 사람은 <b>{reach[stop.at].seen}명</b>, 다음
+            구간을 본 사람은 <b>{reach[stop.at + 1].seen}명</b>으로{" "}
+            <span className="g-gap">{stop.count}명 차이</span>가 나요.
+          </p>
+        </>
+      ) : (
+        <h2>
+          {reach.some((p) => p.seen)
+            ? "이날은 줄어든 구간이 없어요"
+            : "이날은 방문자가 없었어요"}
+        </h2>
+      )}
+      <ol className="g-cols g-cols--parts" aria-label="구간별로 본 사람">
+        {reach.map((part, i) => (
+          <li key={i} className={i === stop?.at ? "on" : undefined}>
+            {i === stop?.at && <em>다음 −{stop.count}명</em>}
+            <b>{part.seen}명</b>
+            <i style={{ height: (PART * part.seen) / top }} />
+            <span>{part.name}</span>
+          </li>
+        ))}
+      </ol>
+      <Numbers facts={facts} />
+    </section>
+  );
+}
+
+// 버튼을 본 사람 중 누른 비율 하나를 고리로 보여준다. 조각은 누름과 안 누름 두 개뿐이다.
+function Press({
+  cta,
+  before,
+}: {
+  cta: NonNullable<Reaction["cta"]>;
+  before?: Reaction["cta"];
+}) {
+  const rate = rateOf(cta),
+    was = rateOf(before);
+  if (rate === undefined)
+    return (
+      <section className="g-stat">
+        <h2>이날은 버튼을 본 사람이 없었어요</h2>
+      </section>
+    );
+  const part = cta.clicked / cta.seen,
+    // 라임 구간 가운데에 비율 알약을 단다. 고리 두께의 가운데가 지름의 40% 자리다.
+    turn = Math.PI * part;
+  return (
+    <section className="g-stat g-press">
+      <div>
+        <h2>
+          버튼을 본 {cta.seen}명 중 {cta.clicked}명이 눌렀어요
+        </h2>
+        <p className="g-press-rate" aria-label={`버튼을 누른 비율 ${rate}%`}>
+          <b>{rate}%</b>
+          {/* 늘었는지 줄었는지가 바로 보이게 전날 숫자 대신 차이만 둔다. */}
+          {was !== undefined && <Delta diff={rate - was} unit="%" />}
+        </p>
+        <ul className="g-press-legend">
+          <li className="on">버튼을 누른 사람 {cta.clicked}명</li>
+          <li>보고 누르지 않은 사람 {cta.seen - cta.clicked}명</li>
+        </ul>
+      </div>
+      <div
+        className="g-ring"
+        role="img"
+        aria-label={`버튼을 본 ${cta.seen}명 중 ${cta.clicked}명이 눌렀어요`}
+        style={{ "--p": `${(100 * part).toFixed(1)}%` } as CSSProperties}
+      >
+        <span>
+          <small>버튼을 본 사람</small>
+          <b>{cta.seen}명</b>
+        </span>
+        {cta.clicked > 0 && (
+          <em
+            style={{
+              left: `${50 + 40 * Math.sin(turn)}%`,
+              top: `${50 - 40 * Math.cos(turn)}%`,
+            }}
+          >
+            {rate}%
+          </em>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -323,7 +509,64 @@ function Share({ url }: { url?: string }) {
   );
 }
 
-// 방문자, 페이지 반응, 다음에 할 일 순서로 읽는 분석 화면
+// 개선 제안 상자. 구간 결론 바로 아래에 두어 문제 다음에 할 일이 이어지게 한다.
+function Advice({
+  report,
+  stage,
+  url,
+  onProposal,
+}: {
+  report: Report;
+  stage: Stage;
+  url?: string;
+  onProposal: () => void;
+}) {
+  return (
+    <section className="g-stat g-advice">
+      <Star />
+      {stage === "waiting" ? (
+        <Share url={url} />
+      ) : stage === "first" ? (
+        <div>
+          <h2>개선 제안은 조금 더 모인 뒤에 보여드릴게요</h2>
+          <p>지금은 방문자가 적어 무엇을 고칠지 판단하기 어려워요.</p>
+        </div>
+      ) : (
+        <>
+          <div>
+            {isExample(report) ? (
+              <>
+                <p className="g-advice-why">
+                  버튼까지 보게 하려면 이렇게 해보세요
+                </p>
+                <h2>휴대폰에서 보이는 제목을 바꿔보세요</h2>
+                <p>효과는 적용한 뒤에 확인할 수 있어요.</p>
+              </>
+            ) : (
+              <>
+                <h2>개선 시안을 확인해 보세요</h2>
+                <p>
+                  지금 화면과 번갈아 보면서 비교할 수 있어요.
+                  <br />
+                  효과는 적용한 뒤에 확인할 수 있어요.
+                </p>
+              </>
+            )}
+          </div>
+          <button
+            className="g-btn g-btn--primary g-btn--lg"
+            type="button"
+            onClick={onProposal}
+          >
+            개선 시안 보기
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
+// 몇 명이 왔나요, 어디까지 봤나요, 버튼은 몇 명이 눌렀나요 세 장으로 읽는 분석 화면
 export function Analysis({
   report,
   url,
@@ -340,101 +583,113 @@ export function Analysis({
   const [today, prev] = lastTwo(report);
   const { year, month, date } = dayOf(report.asOf);
   const stage = stageOf(report),
-    { cta, reach } = reactionOf(report).today,
+    reaction = reactionOf(report),
+    { cta, reach } = reaction.today,
     name = siteNameOf(report);
-  const facts: Fact[] =
-    stage === "waiting"
-      ? [
-          "끝까지 본 사람",
-          ...(cta ? ["버튼을 누른 사람"] : []),
-          "중간에 멈춘 사람",
-        ].map((label) => ({ label, value: 0, unit: "명" }))
-      : factsOf(report);
+  // 고른 날. 어제를 고른 뒤 전날 반응이 없는 보고로 바뀌면 오늘로 돌아간다.
+  const [ago, setAgo] = useState(0);
+  const day = ago && reaction.before ? 1 : 0;
+  const now = day ? reaction.before! : reaction.today;
+  // 전날과 비교하는 것은 오늘을 볼 때만이다.
+  const was = !day && stage === "ready" ? reaction.before : undefined;
+  // 줄어든 구간이 있는 날이 하루도 없으면(짧은 페이지, 방문자 0명) 구간을 보여주지 않는다.
+  const seenChapter =
+    stage === "waiting" || !!(stopOf(reach) || stopOf(reaction.before?.reach));
+  const parts =
+    stage !== "waiting" && seenChapter && (now.reach?.length ?? 0) > 1;
+  const buttonChapter = !!cta;
+  // 숫자 줄은 전날과 비교할 수 있을 때만 둔다. 구간은 같은 이름끼리만 비교한다.
+  const stop = stopOf(now.reach),
+    numbers: Fact[] = [];
+  if (parts && was?.reach && stop) {
+    const last = was.reach.at(-1),
+      same = was.reach[stop.at]?.name === stop.name && was.reach[stop.at + 1];
+    if (last)
+      numbers.push({
+        label: "끝까지 본 사람",
+        value: now.reach!.at(-1)!.seen,
+        before: last.seen,
+      });
+    if (same)
+      numbers.push({
+        label: `${stop.name} 다음에 줄어든 사람`,
+        value: stop.count,
+        before: was.reach[stop.at].seen - same.seen,
+        worse: true,
+      });
+  }
+  const pick = stage !== "waiting" && (seenChapter || buttonChapter) && (
+    <Pick
+      asOf={report.asOf}
+      day={day}
+      can={!!reaction.before}
+      onPick={setAgo}
+    />
+  );
+  const advice = (
+    <Advice report={report} stage={stage} url={url} onProposal={onProposal} />
+  );
   return (
     <div className="g-data">
       <h1>
         {stage === "waiting"
           ? "방문 기록을 모으고 있어요"
           : cta
-            ? `${today}명이 왔고, ${cta.clicked}명이 버튼을 눌렀어요`
+            ? `오늘 ${today}명이 왔고, ${cta.clicked}명이 버튼을 눌렀어요`
             : stopOf(reach)
-              ? `${today}명이 왔고, ${reach!.at(-1)!.seen}명이 끝까지 봤어요`
-              : `${today}명이 왔어요`}
+              ? `오늘 ${today}명이 왔고, ${reach!.at(-1)!.seen}명이 끝까지 봤어요`
+              : `오늘 ${today}명이 왔어요`}
         {stage !== "ready" && <span className="g-state">수집 중</span>}
       </h1>
       <p className="g-data-from">
-        {name && name + ", "}
-        {year}년 {month}월 {date}일 기준
-        {(report.synthetic || isExample(report)) && " 합성 데이터"}
+        {name}
+        <time dateTime={report.asOf}>
+          {year}년 {month}월 {date}일 기준
+        </time>
+        {stage !== "waiting" && <HowCounted />}
       </p>
-      <section className="g-stat">
-        <h2>
-          {stage === "waiting"
-            ? "아직 방문자가 없어요"
-            : `오늘 방문자는 ${today}명이에요`}
-        </h2>
-        <p>
-          {stage === "waiting" ? (
-            "첫 방문자가 오면 여기에 보여드려요."
-          ) : !prev ? (
-            "전날 방문자가 없어 비교할 수 없어요."
-          ) : today === prev ? (
-            "전날과 같아요."
-          ) : (
-            <>
-              전날보다 <b>{Math.abs(today - prev)}명</b>{" "}
-              {today > prev ? "더" : "덜"} 왔어요.
-            </>
+      <Chapter title="몇 명이 왔나요?">
+        <section className="g-stat">
+          <h2>
+            {stage === "waiting"
+              ? "아직 방문자가 없어요"
+              : !prev
+                ? `오늘 방문자는 ${today}명이에요`
+                : compared(today, prev)}
+          </h2>
+          <p>
+            {stage === "waiting"
+              ? "첫 방문자가 오면 여기에 보여드려요."
+              : !prev
+                ? "전날 방문자가 없어 비교할 수 없어요."
+                : "최근 7일 동안 하루에 몇 명이 방문했는지 보여드려요."}
+          </p>
+          <Visits report={report} stage={stage} />
+        </section>
+        {!seenChapter && !buttonChapter && advice}
+      </Chapter>
+      {seenChapter && (
+        <Chapter title="어디까지 봤나요?" right={pick}>
+          {stage === "waiting" && (
+            <Waiting
+              labels={["끝까지 본 사람", "구간 감소 인원"]}
+              list="페이지 반응"
+            />
           )}
-        </p>
-        <Visits report={report} stage={stage} />
-      </section>
-      <Facts facts={facts} stage={stage} />
-      <section className="g-stat g-advice">
-        <Star />
-        {stage === "waiting" ? (
-          <Share url={url} />
-        ) : stage === "first" ? (
-          <div>
-            <h2>개선 제안은 조금 더 모인 뒤에 보여드릴게요</h2>
-            <p>지금은 방문자가 적어 무엇을 고칠지 판단하기 어려워요.</p>
-          </div>
-        ) : (
-          <>
-            <div>
-              {isExample(report) ? (
-                <>
-                  <p className="g-advice-why">
-                    버튼까지 보게 하려면 이렇게 해보세요
-                  </p>
-                  <h2>휴대폰에서 보이는 제목을 바꿔보세요</h2>
-                  <p>
-                    지금 제목과 새 제목을 비교하는 시안이에요.
-                    <br />
-                    효과는 적용한 뒤에 확인할 수 있어요.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <h2>개선 시안을 확인해 보세요</h2>
-                  <p>
-                    지금 화면과 번갈아 보면서 비교할 수 있어요.
-                    <br />
-                    효과는 적용한 뒤에 확인할 수 있어요.
-                  </p>
-                </>
-              )}
-            </div>
-            <button
-              className="g-btn g-btn--primary g-btn--lg"
-              type="button"
-              onClick={onProposal}
-            >
-              개선 시안 보기
-            </button>
-          </>
-        )}
-      </section>
+          {parts && <Parts reach={now.reach!} facts={numbers} />}
+          {advice}
+        </Chapter>
+      )}
+      {buttonChapter && (
+        <Chapter title="버튼은 몇 명이 눌렀나요?" right={!seenChapter && pick}>
+          {stage === "waiting" ? (
+            <Waiting labels={["버튼을 누른 사람"]} list="버튼 반응" />
+          ) : (
+            now.cta && <Press cta={now.cta} before={was?.cta} />
+          )}
+          {!seenChapter && advice}
+        </Chapter>
+      )}
       {onStop && (
         <button className="g-data-stop" type="button" onClick={onStop}>
           방문 기록 그만 모으기
