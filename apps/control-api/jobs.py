@@ -1,6 +1,8 @@
 from typing import Literal
+import asyncio
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
@@ -18,6 +20,10 @@ from packages.sitespec import (
 )
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
+SITE_JOBS = 2  # generations and edits one site can run at once
+# AI jobs wait on the model for seconds. In the default pool they would take the threads
+# that answer every other request, public pages included.
+POOL = ThreadPoolExecutor(20, "ai-job")
 
 
 def consume_generation(c, site):
@@ -39,6 +45,19 @@ def consume_generation(c, site):
     if used >= limit:
         raise HTTPException(429, "Daily generation limit reached")
     put(c, site, "daily-job-count", day, used + 1)
+
+
+def claim(c, site, job):
+    """Take one of the site's job slots in the transaction that stores the job.
+
+    Only the ids are kept. Reading each job again frees the slot of one that finished,
+    was cancelled or timed out, so nothing has to give a slot back.
+    """
+    ids = get(c, site, "running-jobs", "current") or []
+    ids = [i for i in ids if (current(c, site, i) or {}).get("status") == "running"]
+    if len(ids) >= SITE_JOBS:
+        raise HTTPException(429, "Too many running jobs")
+    put(c, site, "running-jobs", "current", [*ids, job])
 
 
 class Running(Strict):
@@ -156,6 +175,11 @@ def finish(site, job, prompt, base_release, edit=None):
             put(c, site, "job", job, {**result, "baseRelease": base_release})
 
 
+async def run(*args):
+    """finish() in POOL. The request awaits it, so a stopping server still waits for it."""
+    await asyncio.get_running_loop().run_in_executor(POOL, finish, *args)
+
+
 @router.post("/generations", status_code=202, response_model=Running)
 def generate(
     siteId: str,
@@ -167,6 +191,7 @@ def generate(
         raise HTTPException(403)
 
     def create(job):
+        claim(c, siteId, job)
         consume_generation(c, siteId)
         result = dict(jobId=job, status="running")
         put(c, siteId, "job", job, dict(result, startedAt=time.time()))
@@ -174,7 +199,7 @@ def generate(
         put(c, siteId, "job-prompt", job, body.prompt)
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
-        background.add_task(finish, siteId, job, body.prompt, base_release)
+        background.add_task(run, siteId, job, body.prompt, base_release)
         return result
 
     with db() as c:
@@ -210,6 +235,7 @@ def edit(
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
+        claim(c, siteId, new)
         consume_generation(c, siteId)
         result = dict(jobId=new, status="running")
         put(c, siteId, "job", new, dict(result, startedAt=time.time()))
@@ -217,7 +243,7 @@ def edit(
         prompt = get(c, siteId, "job-prompt", jobId) or ""
         put(c, siteId, "job-prompt", new, prompt)
         change = dict(spec=page, request=body.request, selected=body.selected)
-        background.add_task(finish, siteId, new, prompt, base_release, change)
+        background.add_task(run, siteId, new, prompt, base_release, change)
         return result
 
     with db() as c:
