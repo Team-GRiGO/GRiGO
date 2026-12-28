@@ -9,7 +9,9 @@ import {
   report,
   proposal,
   publish,
+  collects,
   publishedHash,
+  setCollects,
   isApplied,
   hashOf,
   unpublish,
@@ -23,7 +25,15 @@ import {
   Report,
   Proposal,
 } from "./api";
-import { Analysis, briefing } from "./analysis";
+import {
+  Analysis,
+  briefing,
+  emptyReport,
+  NotCollecting,
+  NotOpen,
+  type Stage,
+  stageOf,
+} from "./analysis";
 import { Compare } from "./compare";
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
@@ -139,7 +149,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     [fix, setFix] = useState<Fix>();
   const spec = made?.spec,
     working = phase === "making" || phase === "fixing";
-  const [r, stats] = useState<Report>(),
+  // null은 서버에 아직 이 사이트의 분석이 없는 것이다.
+  const [found, stats] = useState<Report | null>(),
     [p, compare] = useState<Proposal>();
   // 적용을 마친 시안. 화면을 나갔다 와도 다시 적용하지 않게 남겨 둔다.
   const [applied, setApplied] = useState<{ id: string; url: string }>();
@@ -153,7 +164,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       hash?: string;
     }>(),
     // 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각
-    [closed, setClosed] = useState("");
+    [closed, setClosed] = useState(""),
+    [collect, setCollect] = useState(true);
   const release: Release =
     !published || (closed && Date.now() > Date.parse(closed))
       ? "draft"
@@ -163,6 +175,21 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           ? "live"
           : "edited";
   const shipping = view === "check" || view === "done";
+  const open = release === "live" || release === "edited";
+  // 분석이 없는 사이트는 공개했으면 기록을 모으는 중으로, 아니면 공개 전으로 보여준다.
+  const shown = published?.spec ?? spec,
+    r =
+      found ??
+      (found === null && open
+        ? emptyReport(shown)
+        : undefined),
+    stage: Stage | undefined = r
+      ? open && !collect
+        ? "off"
+        : stageOf(r)
+      : found === null
+        ? "closed"
+        : undefined;
   const takeDown = useRef<HTMLDialogElement>(null),
     viewBox = useRef<HTMLElement>(null);
   // 좁은 화면은 채팅(#make)과 화면(#view)을 따로 보여준다. 넓은 화면은 둘 다 나란히 보인다.
@@ -173,7 +200,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 마지막으로 보낸 요청 문장과 그 순번. 멈춘 요청의 늦은 응답은 순번이 달라 버려진다.
   const asked = useRef(""),
     run = useRef(0);
-  const briefed = useRef(false),
+  const briefed = useRef<Stage>(undefined),
     proposed = useRef(false);
   const opened = useRef(false),
     focusChat = useRef(false);
@@ -204,6 +231,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       : picked.type === "button"
         ? "버튼"
         : "글");
+  // 분석을 열면 채팅으로 보고한다. 기록이 모인 정도가 바뀔 때만 다시 말한다.
+  useEffect(() => {
+    if (view !== "b" || !stage || briefed.current === stage) return;
+    briefed.current = stage;
+    add({
+      who: "ai",
+      text: briefing(stage, r),
+      briefing: stage === "ready",
+    });
+  }, [view, stage, r]);
   const writes = useRef(new Map<string, string>());
   // 같은 내용을 다시 보내면 같은 키를 쓴다. 끝난 요청은 writes에서 지운다.
   function keyFor(hash: string) {
@@ -226,6 +263,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   function openChat() {
     if (opened.current) history.back();
     else location.replace("#make");
+  }
+  function record(on: boolean) {
+    setCollect(on);
+    setCollects(site, on);
   }
   function go(next: string) {
     setView(next);
@@ -284,6 +325,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     query.addEventListener("change", sync);
     return () => query.removeEventListener("change", sync);
   }, []);
+  useEffect(() => {
+    if (site) setCollect(collects(site));
+  }, [site]);
   // 새로고침하거나 다시 로그인해도 공개한 상태를 잊지 않게 서버의 공개 이력에서 되살린다.
   useEffect(() => {
     if (!site) return;
@@ -703,14 +747,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (next === "me") return go("me");
     go("b");
     report(site)
-      .then((next) => {
-        stats(next);
-        // 보고는 이 화면을 처음 열 때 한 번만 한다.
-        if (briefed.current) return;
-        briefed.current = true;
-        add({ who: "ai", text: briefing(next), briefing: true });
-      })
-      .catch(error);
+      .then(stats)
+      .catch((e) => (statusOf(e) === 404 ? stats(null) : error(e)));
   }
   function openProposal() {
     if (!r) return;
@@ -729,7 +767,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           { who: "me", text: "개선 시안 보기" },
           {
             who: "ai",
-            text: pitchOf(value, r).about + " 지금 화면과 번갈아 보면서 비교해 보세요.",
+            text: pitchOf(value, r).said + " 지금 화면과 번갈아 보면서 비교해 보세요.",
           },
         );
       })
@@ -752,9 +790,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         locked={busy}
         release={release}
         siteUrl={
-          !shipping && (release === "live" || release === "edited")
-            ? published?.url
-            : undefined
+          !shipping && open ? published?.url : undefined
         }
         checking={view === "check"}
         publishing={busy}
@@ -860,6 +896,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   again={release === "edited"}
                   busy={busy}
                   notice={notice}
+                  collect={collect}
+                  onCollect={record}
                   onPublish={() => made && send(site, made)}
                   onBack={() => go("a")}
                   onTakeDown={() => takeDown.current?.showModal()}
@@ -870,11 +908,31 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 <PublishDone
                   address={addressOf(site, published.url)}
                   url={published.url}
+                  collect={collect}
                   onBack={() => go("a")}
                 />
               )
             ) : view === "b" ? (
-              r && <Analysis report={r} onProposal={openProposal} />
+              stage === "off" ? (
+                <NotCollecting onStart={() => record(true)} />
+              ) : r ? (
+                <Analysis
+                  report={r}
+                  url={open ? published?.url : undefined}
+                  onProposal={openProposal}
+                  onStop={open ? () => record(false) : undefined}
+                />
+              ) : (
+                stage === "closed" && (
+                  <NotOpen
+                    onPublish={
+                      release === "draft" && spec && !busy && !working
+                        ? () => go("check")
+                        : undefined
+                    }
+                  />
+                )
+              )
             ) : (
               p &&
               r && (

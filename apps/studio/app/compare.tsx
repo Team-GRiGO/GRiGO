@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Landing } from "@grigo/renderer";
-import type { Proposal, Report } from "./api";
+import { ownerUrl, type Proposal, type Report } from "./api";
 import { Star } from "./logo";
 import { changesOf, nameOfSite, pitchOf, versionsOf } from "./proposal";
 import { useTitle } from "./publish";
@@ -73,7 +73,8 @@ export function Compare({
   }, [applied]);
   const pitch = pitchOf(proposal, report),
     name = nameOfSite(proposal.current),
-    version = versionsOf(proposal)?.[1];
+    version = versionsOf(proposal)?.[1],
+    changes = changesOf(proposal.current, proposal.candidate);
   // 번호를 알면 번호로, 모르면 "개선 시안"으로 부른다.
   const called = version ? version + "를" : "개선 시안을";
   const toggle = <Toggle side={side} applied={applied} onSide={show} />;
@@ -104,7 +105,11 @@ export function Compare({
       </div>
       <section>
         <h2>개선 시안을 확인해 보세요</h2>
-        <p>지금 화면과 번갈아 보면서 비교할 수 있어요.</p>
+        <p>
+          휴대폰 크기로 보여드려요.
+          <br />
+          지금 화면과 번갈아 보면서 비교할 수 있어요.
+        </p>
         <div className="g-compare-card">
           <div className="g-compare-bar">
             <button
@@ -123,8 +128,15 @@ export function Compare({
       </section>
       <section>
         <h2>무엇이 바뀌나요?</h2>
+        {changes.length === 1 && changes[0].name === "제목" && (
+          <p>
+            제목만 바뀌고 나머지는 그대로예요.
+            <br />
+            PC에서도 같은 제목으로 보여요.
+          </p>
+        )}
         <ul>
-          {changesOf(proposal.current, proposal.candidate).map((c, i) => (
+          {changes.map((c, i) => (
             <li key={i}>
               <span>{c.name}</span>
               <span>{c.from}</span>
@@ -157,7 +169,7 @@ export function Compare({
         {applied ? (
           <a
             className="g-btn g-btn--primary g-btn--lg"
-            href={appliedUrl}
+            href={appliedUrl && ownerUrl(appliedUrl)}
             target="_blank"
             rel="noreferrer"
           >
@@ -209,7 +221,7 @@ export function Compare({
   );
 }
 
-// 공개 페이지와 같은 폭으로 크게 보는 창. 바깥을 눌러도 닫힌다.
+// 화면 가운데에 크게 보는 창. 바깥을 눌러도 닫힌다.
 function Big({
   children,
   onClose,

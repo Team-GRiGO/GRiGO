@@ -1,7 +1,7 @@
 "use client";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
-import type { Founder } from "./api";
+import { ownerUrl, type Founder } from "./api";
 import { Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
@@ -143,7 +143,7 @@ export function StudioNav({
         {siteUrl && (
           <a
             className="g-btn g-see"
-            href={siteUrl}
+            href={ownerUrl(siteUrl)}
             target="_blank"
             rel="noreferrer"
           >

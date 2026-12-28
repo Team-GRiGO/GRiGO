@@ -141,9 +141,16 @@
 .g-compare-page > * {
   grid-area: 1 / 1;
   width: 100%;
-  max-width: 720px;
+  max-width: 375px;
   min-width: 0;
   margin: 0 auto;
+}
+/* 창이 넓어도 휴대폰에서 보이는 모양이 되게 렌더러의 600px 이하 값을 그대로 쓴다. */
+.g-compare-page .landing {
+  padding: 18px;
+}
+.g-compare-page .orbit {
+  right: -90px;
 }
 .g-compare-page > [data-off] {
   visibility: hidden;

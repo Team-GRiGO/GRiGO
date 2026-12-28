@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Landing, Brand, offline, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
 import { Closed } from "./closed";
+import { markOwner, useCollect } from "./collect";
 const api = (process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001").replace(/\/$/, "");
 const realLogin = !offline && process.env.NEXT_PUBLIC_AUTH_MODE === "oauth";
 export default function Runtime() {
@@ -10,10 +11,13 @@ export default function Runtime() {
     spec: Spec;
     releaseId: string;
     siteId: string;
+    // 창업자가 방문 기록을 켰는지. 공개 API가 알려주기 전에는 세지 않는다.
+    collect?: boolean;
   }>();
   const [member, user] = useState(""),
     [message, say] = useState(""),
     [closed, close] = useState(false);
+  useCollect(api, site);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const id = params.get("site") || "founder-b";
@@ -21,6 +25,7 @@ export default function Runtime() {
       say("사이트를 찾을 수 없습니다.");
       return;
     }
+    markOwner(id);
     if (params.has("denied")) say("로그인 동의를 취소했습니다.");
     if (offline) {
       const releaseId = params.get("preview") || "v1";
