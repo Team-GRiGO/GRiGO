@@ -18,12 +18,24 @@ from unicodedata import normalize
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
+from uuid import uuid4
 from pydantic import ValidationError
 from packages.sitespec import A, Block, GenerationTimeout, InvalidOutput, Landing
 
 log = logging.getLogger(__name__)
+# Every server that calls a model imports this file. Python hides INFO by default, so
+# set it here once: a new server cannot forget the token log. Other loggers keep theirs.
+logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log.setLevel(logging.INFO)
 TIMEOUT = 120  # seconds for one generate() call, repair included
 LIVE = ("real", "cli", "openai")  # GRIGO_AI_MODE values that call a model
+# Why a model stopped early, as the result in the token log.
+STOPS = {
+    "max_tokens": "incomplete",
+    "refusal": "refused",
+    "content_filtered": "refused",
+    "guardrail_intervened": "refused",
+}
 SETTINGS = ("GRIGO_AI_MODEL", "GRIGO_AI_REGION", "AWS_BEARER_TOKEN_BEDROCK")
 RULES = """너는 교육 홍보용 한국어 랜딩페이지 한 장을 JSON으로 작성한다.
 설명이나 코드 표시 없이 아래 형식의 JSON 객체 하나만 출력한다.
@@ -89,7 +101,7 @@ def generate(prompt: str, stopped: Callable[[], bool] = lambda: False) -> dict:
 
 
 def generate_real(prompt: str, stopped: Callable[[], bool]) -> dict:
-    return ask(RULES, prompt, lambda raw: parse(raw, prompt), stopped)
+    return ask(RULES, prompt, lambda raw: parse(raw, prompt), stopped, "generate")
 
 
 def ask(
@@ -97,33 +109,71 @@ def ask(
     message: str,
     check: Callable[[bytes], dict],
     stopped: Callable[[], bool],
+    kind: str,
 ) -> dict:
     """Return check(reply). If check rejects it, say why and call once more.
 
     stopped() is asked before each call: nobody waits for the result any more.
+    Each call leaves one token log line, whatever its outcome. kind names the job there.
     """
     mode = os.getenv("GRIGO_AI_MODE")
     call = claude if mode == "cli" else openai() if mode == "openai" else bedrock()
     parts = [message]
     deadline = monotonic() + TIMEOUT
-    for _ in range(2):
+    call_id = uuid4().hex[:8]
+    for attempt in (1, 2):
         if stopped():
             raise RuntimeError("stopped")
-        raw = call(rules, parts, deadline - monotonic())
+        start = monotonic()
+        if start >= deadline:
+            raise GenerationTimeout("provider timeout")
+        used = {}  # the call fills this in, so a refused reply still leaves its tokens
         try:
-            return check(raw)
-        except (
-            ValueError,
-            LookupError,
-            TypeError,
-            AttributeError,
-            RecursionError,
-        ) as error:
-            # Details can quote the prompt or model text: never raise or trust them.
-            reason = type(error).__name__
-            hint = f"이전 응답은 다음 오류로 거절됐다. 고쳐서 다시 작성한다.\n{error}"
-            parts = [message, hint]
+            raw = call(rules, parts, deadline - start, used)
+            try:
+                done = check(raw)
+                used["result"] = "ok"
+                return done
+            except (
+                ValueError,
+                LookupError,
+                TypeError,
+                AttributeError,
+                RecursionError,
+            ) as error:
+                used.setdefault("result", "invalid")
+                # Details can quote the prompt or model text: never raise or trust them.
+                reason = type(error).__name__
+                hint = f"이전 응답은 다음 오류로 거절됐다. 고쳐서 다시 작성한다.\n{error}"
+                parts = [message, hint]
+        except GenerationTimeout:
+            used["result"] = "timeout"
+            raise
+        finally:
+            if "model" in used:  # set just before a request is sent
+                log.info(
+                    "tokens call=%s kind=%s try=%s model=%s result=%s input=%s"
+                    " cached=%s cache_write=%s output=%s latency_ms=%s",
+                    call_id,
+                    kind,
+                    attempt,
+                    used["model"],
+                    used.get("result", "error"),
+                    *(
+                        word(used.get(name))
+                        for name in ("input", "cached", "cache_write", "output")
+                    ),
+                    int((monotonic() - start) * 1000),
+                )
     raise InvalidOutput(f"invalid provider response: {reason}")
+
+
+def tally(used: dict, usage: dict, names: tuple[str, str, str, str]) -> None:
+    """Note the tokens of a provider that counts cached input apart from the rest."""
+    fresh, cached, cache_write, output = (usage.get(name) for name in names)
+    used.update(cached=cached, cache_write=cache_write, output=output)
+    if fresh is not None:
+        used["input"] = fresh + (cached or 0) + (cache_write or 0)
 
 
 def word(value: object) -> str:
@@ -155,7 +205,7 @@ def openai_secret(secret_id: str, region: str) -> str:
         raise RuntimeError("unable to load OpenAI secret from Secrets Manager") from None
 
 
-def openai() -> Callable[[str, list[str], float], bytes]:
+def openai() -> Callable[[str, list[str], float, dict], bytes]:
     """Call OpenAI Responses and adapt its response to the existing validator."""
     secret_id = os.getenv("GRIGO_OPENAI_SECRET_ARN", "").strip()
     key = (openai_secret(secret_id, os.getenv("AWS_REGION", "ap-northeast-2"))
@@ -167,7 +217,7 @@ def openai() -> Callable[[str, list[str], float], bytes]:
         log.warning("provider not configured: %s", names)
         raise RuntimeError(f"provider not configured: {names}")
 
-    def call(rules, parts, seconds):
+    def call(rules, parts, seconds, used):
         body = {
             "model": model,
             "instructions": rules,
@@ -179,11 +229,15 @@ def openai() -> Callable[[str, list[str], float], bytes]:
             "https://api.openai.com/v1/responses", json.dumps(body).encode(),
             {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         )
-        start = monotonic()
+        used["model"] = model
         try:
             reply = json.loads(send(request, seconds))
             status = word(reply.get("status"))
             usage = reply.get("usage") or {}
+            details = usage.get("input_tokens_details") or {}
+            used.update(input=usage.get("input_tokens"), output=usage.get("output_tokens"),
+                        cached=details.get("cached_tokens"),
+                        cache_write=details.get("cache_write_tokens"))
             if status != "completed":
                 log.warning(
                     "provider response %s: code=%s reason=%s tokens input=%s output=%s",
@@ -195,54 +249,111 @@ def openai() -> Callable[[str, list[str], float], bytes]:
                 )
                 if status == "failed":
                     raise RuntimeError("provider response failed")
+                used["result"] = "incomplete"
                 raise InvalidOutput("provider response incomplete")
             messages = [item.get("content", []) for item in reply.get("output", [])
                         if item.get("type") == "message"]
             if any(part.get("type") == "refusal" for parts in messages for part in parts):
+                used["result"] = "refused"
                 raise InvalidOutput("provider refused request")
             # Earlier messages can be notes. read() joins the parts and rejects an empty one.
             texts = [{"text": part["text"]} for part in (messages[-1] if messages else [])
                      if part.get("type") == "output_text"]
             converted = {"output": {"message": {"content": texts}},
-                         "stopReason": "end_turn",
-                         "usage": {"inputTokens": usage.get("input_tokens"),
-                                   "outputTokens": usage.get("output_tokens")},
-                         "metrics": {"latencyMs": int((monotonic() - start) * 1000)}}
+                         "stopReason": "end_turn"}
             return json.dumps(converted).encode()
         except InvalidOutput:
             raise
         except (ValueError, TypeError, KeyError, AttributeError):
+            used["result"] = "invalid"
             raise InvalidOutput("invalid provider response") from None
 
     return call
 
 
-def bedrock() -> Callable[[str, list[str], float], bytes]:
-    settings = [os.getenv(name, "").strip() for name in SETTINGS]
-    missing = [name for name, value in zip(SETTINGS, settings) if not value]
+def bedrock() -> Callable[[str, list[str], float, dict], bytes]:
+    auth = os.getenv("GRIGO_AI_AUTH", "bearer").strip()
+    if auth not in ("bearer", "iam"):
+        raise RuntimeError("invalid GRIGO_AI_AUTH")
+    required = SETTINGS if auth == "bearer" else SETTINGS[:2]
+    settings = [os.getenv(name, "").strip() for name in required]
+    missing = [name for name, value in zip(required, settings) if not value]
     if missing:
         names = ", ".join(missing)
         log.warning("provider not configured: %s", names)
         raise RuntimeError(f"provider not configured: {names}")
-    model, region, key = settings
+    model, region = settings[:2]
+    key = settings[2] if auth == "bearer" else ""
+    if auth == "iam" and os.getenv("AWS_BEARER_TOKEN_BEDROCK", "").strip():
+        raise RuntimeError("remove AWS_BEARER_TOKEN_BEDROCK when using IAM")
     url = (
         f"https://bedrock-runtime.{region}.amazonaws.com"
         f"/model/{quote(model, safe='')}/converse"
     )
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
 
-    def call(rules, parts, seconds):
+    def call(rules, parts, seconds, used):
         body = {
             "system": [{"text": rules}],
             "messages": [{"role": "user", "content": [{"text": p} for p in parts]}],
             "inferenceConfig": {"maxTokens": 4096},
         }
-        return send(Request(url, json.dumps(body).encode(), headers), seconds)
+        request = Request(url, json.dumps(body).encode(), headers)
+        # An inference profile ARN holds the AWS account number: log only its last part.
+        used["model"] = model.rpartition("/")[2]
+        raw = send_iam(model, region, body, seconds) if auth == "iam" else send(request, seconds)
+        try:
+            reply = json.loads(raw)
+            names = ("inputTokens", "cacheReadInputTokens", "cacheWriteInputTokens")
+            tally(used, reply["usage"], (*names, "outputTokens"))
+            if reply["stopReason"] in STOPS:
+                used["result"] = STOPS[reply["stopReason"]]
+        except (ValueError, LookupError, TypeError, AttributeError, RecursionError):
+            pass  # check() rejects a broken reply; missing counts stay unknown
+        return raw
 
     return call
 
 
-def claude(rules: str, parts: list[str], seconds: float) -> bytes:
+def send_iam(model: str, region: str, body: dict, seconds: float) -> bytes:
+    """Use the standard AWS credential chain, with one overall deadline."""
+    if seconds <= 0:
+        raise GenerationTimeout("provider timeout")
+    from botocore.exceptions import ClientError, ConnectTimeoutError, ReadTimeoutError
+
+    future = Future()
+
+    def run():
+        try:
+            import boto3
+            from botocore.config import Config
+
+            client = boto3.client(
+                "bedrock-runtime", region_name=region,
+                config=Config(signature_version="v4", connect_timeout=seconds,
+                              read_timeout=seconds, retries={"total_max_attempts": 1}),
+            )
+            future.set_result(json.dumps(client.converse(modelId=model, **body)).encode())
+        except BaseException as error:  # noqa: BLE001 - transfer worker failures to caller
+            future.set_exception(error)
+
+    Thread(target=run, daemon=True).start()
+    try:
+        return future.result(seconds)
+    except (TimeoutError, ConnectTimeoutError, ReadTimeoutError):
+        raise GenerationTimeout("provider timeout") from None
+    except Exception as error:  # noqa: BLE001 - sanitize provider errors
+        if isinstance(error, ClientError) and (
+            error.response.get("Error", {}).get("Code") == "ModelTimeoutException"
+            or error.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 408
+        ):
+            raise GenerationTimeout("provider timeout") from None
+        kind = type(error).__name__
+        log.warning("provider IAM call failed: %s", kind)
+        raise RuntimeError(f"provider IAM call failed: {kind}") from None
+
+
+def claude(rules: str, parts: list[str], seconds: float, used: dict) -> bytes:
     """Ask the Claude Code CLI on this PC and return a reply shaped like Bedrock's.
 
     For the developer's own local tests: a personal login must not serve other people.
@@ -254,8 +365,6 @@ def claude(rules: str, parts: list[str], seconds: float) -> bytes:
     if not program:
         log.warning("provider not configured: claude")
         raise RuntimeError("provider not configured: claude")
-    if seconds <= 0:
-        raise GenerationTimeout("provider timeout")
     # The message is untrusted: no tools and no user settings. Even so the CLI attaches
     # files named by "@path" and runs a leading "/command". The first line stops the
     # command; the JSON escape stops the path and reads back as "@" in the JSON reply.
@@ -272,6 +381,7 @@ def claude(rules: str, parts: list[str], seconds: float) -> bytes:
     try:
         with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             Path(folder, "rules.txt").write_text(rules, encoding="utf-8")
+            used["model"] = "claude-cli"
             done = subprocess.run(
                 command,
                 check=False,
@@ -284,23 +394,21 @@ def claude(rules: str, parts: list[str], seconds: float) -> bytes:
                 timeout=seconds,
             )
         reply = json.loads(done.stdout)
+        names = ("input_tokens", "cache_read_input_tokens")
+        names += ("cache_creation_input_tokens", "output_tokens")
+        tally(used, reply["usage"], names)
         if done.returncode or reply["is_error"]:
             raise RuntimeError
-        usage = reply["usage"]
-        kinds = ("input", "cache_creation_input", "cache_read_input")
+        if reply["stop_reason"] in STOPS:
+            used["result"] = STOPS[reply["stop_reason"]]
         converse = {
             "output": {"message": {"content": [{"text": reply["result"]}]}},
             "stopReason": reply["stop_reason"],
-            "usage": {
-                "inputTokens": sum(usage.get(f"{kind}_tokens", 0) for kind in kinds),
-                "outputTokens": usage.get("output_tokens"),
-            },
-            "metrics": {"latencyMs": reply.get("duration_ms")},
         }
         return json.dumps(converse).encode()
     except subprocess.TimeoutExpired:
         raise GenerationTimeout("provider timeout") from None
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - sanitize subprocess errors
         kind = type(error).__name__
         log.warning("provider call failed: claude %s", kind)
         raise RuntimeError(f"provider call failed: claude {kind}") from None
@@ -308,15 +416,13 @@ def claude(rules: str, parts: list[str], seconds: float) -> bytes:
 
 def send(request: Request, seconds: float) -> bytes:
     """urlopen limits each socket step, so a thread enforces the total time."""
-    if seconds <= 0:
-        raise GenerationTimeout("provider timeout")
     future = Future()
 
     def run():
         try:
             with urlopen(request, timeout=seconds) as response:
                 future.set_result(response.read())
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001 - transfer worker failures to caller
             future.set_exception(error)
 
     Thread(target=run, daemon=True).start()
@@ -335,7 +441,7 @@ def send(request: Request, seconds: float) -> bytes:
         if error.code == 408:  # Bedrock ModelTimeoutException
             raise GenerationTimeout("provider timeout") from None
         raise RuntimeError(f"provider call failed: HTTP {error.code}") from None
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - sanitize provider errors
         cause = getattr(error, "reason", error)
         if isinstance(cause, TimeoutError):
             raise GenerationTimeout("provider timeout") from None
@@ -353,13 +459,6 @@ def parse(raw: bytes, prompt: str) -> dict:
 def read(raw: bytes) -> object:
     """Return the JSON the model wrote."""
     reply = json.loads(raw)
-    usage = reply.get("usage", {})
-    log.info(
-        "tokens input=%s output=%s latency_ms=%s",
-        usage.get("inputTokens"),
-        usage.get("outputTokens"),
-        reply.get("metrics", {}).get("latencyMs"),
-    )
     if reply["stopReason"] != "end_turn":
         raise ValueError(f"응답이 끝까지 작성되지 않음: {reply['stopReason']}")
     content = reply["output"]["message"]["content"]
@@ -412,7 +511,6 @@ def numbers(text: str) -> set[str]:
 if __name__ == "__main__":
     import sys
 
-    logging.basicConfig(level=logging.INFO)
     print(
         json.dumps(
             generate(" ".join(sys.argv[1:]) or A["prompt"]),

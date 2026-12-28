@@ -1,0 +1,65 @@
+import json
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import boto3
+from fastapi.testclient import TestClient
+
+
+def test_https_launch(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path("apps/runtime-api").resolve()))
+    monkeypatch.syspath_prepend(str(Path("apps/control-api").resolve()))
+    from infra.ec2 import gateway
+
+    origin = "https://api.example.test"
+    monkeypatch.setattr(gateway, "ORIGIN", origin)
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.setenv("GRIGO_OPENAI_SECRET_ARN", "test")
+    monkeypatch.setenv("GRIGO_OAUTH_SECRET_ARN", "test")
+    for key in ("GRIGO_FOUNDER_AUTH_MODE", "GRIGO_AUTH_MODE", "GRIGO_DAILY_JOB_LIMIT",
+                "GRIGO_AI_MODE", "GRIGO_ROLE", "GRIGO_ENABLE_NAVER",
+                "GRIGO_CONTROL_ORIGIN", "GRIGO_RUNTIME_ORIGIN", "GRIGO_PUBLIC_ORIGIN",
+                "GRIGO_STUDIO_ORIGIN"):
+        monkeypatch.delenv(key, raising=False)
+    fixture = {}
+    for provider in ("KAKAO", "GOOGLE"):
+        for suffix in ("CLIENT_ID", "CLIENT_SECRET"):
+            name = f"{provider}_{suffix}"
+            monkeypatch.delenv(name, raising=False)
+            fixture[name] = "synthetic"
+
+    class Secrets:
+        def get_secret_value(self, SecretId):
+            return {"SecretString": json.dumps(fixture)}
+
+    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: Secrets())
+    for frontend in ("studio", "runtime-web"):
+        folder = tmp_path / "apps" / frontend / "out"
+        folder.mkdir(parents=True)
+        (folder / "index.html").write_text(frontend)
+    monkeypatch.setattr(gateway, "ROOT", tmp_path)
+    with TestClient(gateway.create_app(), base_url=origin, follow_redirects=False) as c:
+        assert c.get("/").text == "studio"
+        assert c.get("/?site=founder-b").text == "runtime-web"
+        assert c.get("/docs").status_code == 404
+        for prefix in ("/v1/auth", "/auth"):
+            for provider in ("google", "kakao"):
+                path = f"{prefix}/{provider}"
+                result = c.get(path + "/start")
+                assert result.status_code == 307
+                assert parse_qs(urlsplit(result.headers["location"]).query)["redirect_uri"] == [
+                    origin + path + "/callback"
+                ]
+                assert "Secure" in result.headers["set-cookie"]
+                assert "no-store" in result.headers["cache-control"]
+        assert c.get("/v1/sites/founder-a/report", headers={"Authorization": "Bearer dev-a"}).status_code in (401, 403)
+        assert c.get("/v1/sites/founder-a/draft").status_code == 401
+        assert c.post("/v1/sites/founder-a/generations", headers={"Origin":"https://bad.example"}).status_code == 403
+        assert c.get("/sites/founder-b").status_code == 200
+        assert "GRIGO_DAILY_JOB_LIMIT" not in gateway.os.environ
+        from jobs import consume_generation
+        from packages.local import db
+        with db() as conn:
+            for _ in range(6):
+                consume_generation(conn, "founder-a")
+            assert conn.execute("SELECT count(*) FROM records WHERE kind='daily-job-count'").fetchone()[0] == 0

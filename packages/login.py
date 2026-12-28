@@ -44,8 +44,8 @@ def digest(value):
 
 
 @contextmanager
-def login_store():
-    with db() as conn:
+def login_store(scope="control"):
+    with db(scope) as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS logins (
                 site TEXT, kind TEXT, id TEXT, provider TEXT, value TEXT, expires INTEGER,
@@ -152,7 +152,7 @@ def login_router(*, founder: bool):
             url = oauth.authorize(provider, state, founder)
         else:
             url = f"{prefix}/{provider}/callback?state={state}&deny={int(deny)}"
-        with login_store() as conn:
+        with login_store("control" if founder else "runtime") as conn:
             conn.execute(
                 "INSERT INTO logins VALUES (?, 'state', ?, ?, ?, ?)",
                 (
@@ -183,7 +183,7 @@ def login_router(*, founder: bool):
         if not provider_enabled(provider):
             raise HTTPException(404, "Login provider disabled")
         real = real_login()
-        with login_store() as conn:
+        with login_store("control" if founder else "runtime") as conn:
             row = conn.execute(
                 "SELECT value FROM logins WHERE site=? AND kind='state' AND id=? AND provider=?",
                 (site, login_key(state), provider),
@@ -215,7 +215,7 @@ def login_router(*, founder: bool):
         else:
             name, photo = "Demo Founder", None
         sid = token_urlsafe()
-        with login_store() as conn:
+        with login_store("control" if founder else "runtime") as conn:
             member = "mock-" + provider
             if real:
                 key = digest(provider + ":" + identity)
@@ -256,7 +256,7 @@ def login_router(*, founder: bool):
         sid = request.cookies.get(session_cookie)
         if not sid:
             return {}
-        with login_store() as conn:
+        with login_store("control" if founder else "runtime") as conn:
             row = conn.execute(
                 "SELECT provider, value FROM logins WHERE site=? AND kind='session' AND id=?",
                 (site, login_key(sid)),
@@ -267,7 +267,7 @@ def login_router(*, founder: bool):
 
     @router.post("/logout", response_model=dict[str, bool])
     def logout(request: Request, response: Response):
-        with login_store() as conn:
+        with login_store("control" if founder else "runtime") as conn:
             conn.execute(
                 "DELETE FROM logins WHERE site=? AND kind='session' AND id=?",
                 (site, login_key(request.cookies.get(session_cookie, ""))),

@@ -130,7 +130,7 @@ def edit(
             raise ValueError("바뀐 내용이 없음. 고치거나 못 하는 이유를 reason에 쓴다")
         return result(after, reply.reason)
 
-    return ask(RULES, json.dumps(message, ensure_ascii=False), check, stopped)
+    return ask(RULES, json.dumps(message, ensure_ascii=False), check, stopped, "edit")
 
 
 def result(page: Landing, reason: str | None) -> dict:
