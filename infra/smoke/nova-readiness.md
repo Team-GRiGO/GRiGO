@@ -30,21 +30,33 @@ The control API currently imports packages.local, which explicitly states it is
 for loopback development only and stores state in SQLite. Do not expose this
 implementation as production before authentication, durable storage and TLS
 origin routing have been reviewed. Final hostnames and OAuth settings are pending
-the team; do not infer them from the unused pending api.grigo.site certificate.
+the team.
 
 Restoring the previous code and disabling real AI mode returns to mock behavior.
 
 ## Pending infrastructure checks (2026-12-27)
 
 - Seoul EC2 On-Demand G and VT quota increase from 0 to 4 vCPU was submitted.
-  AWS Support case 179836959100965 is open; the service team is reviewing it.
+  The service team is reviewing the request.
   It is not approved and no GPU instance was launched by this request.
 - Identity Center users have been assigned the Nova test permission set per
   the account owner's report. Await a team member's actual invocation result;
   the assignment alone does not prove cross-region inference is authorized.
 - Confirm the team's agreed hostname, DNS authority, OAuth provider settings,
   and secure credential delivery before configuring callback or public origins.
-  The pending `api.grigo.site` certificate was an unconfirmed placeholder.
 - Once the GPU quota is approved, identify the specific model and measure VRAM,
   throughput and latency before selecting and launching a paid instance. EC2
   instance availability is separate from quota approval.
+
+## Local configuration
+
+Replace ACCOUNT_ID in bedrock-nova-short-term.json only in a private copy
+outside the checkout. Verify the account and inference profile before use.
+Keep support case numbers in the support console.
+
+Copy ../terraform/terraform.tfvars.example to ../terraform/terraform.tfvars
+if you have no local settings. Use the expected account and instance IDs,
+and an application security group dedicated to the intended clients. The
+database rule grants access to every member of that group. Supply the
+postgres object before enabling the database. Keep the account allowlist
+and instance membership check in place. Do not share plans, state or logs.

@@ -9,7 +9,7 @@
         "bedrock:InvokeModelWithResponseStream"
       ],
       "Resource": [
-        "arn:aws:bedrock:ap-northeast-2:143797622252:inference-profile/global.amazon.nova-2-lite-v1:0",
+        "arn:aws:bedrock:ap-northeast-2:ACCOUNT_ID:inference-profile/global.amazon.nova-2-lite-v1:0",
         "arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0"
       ]
     },
