@@ -1,7 +1,7 @@
 "use client";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
-import type { Founder } from "./api";
+import { ownerUrl, type Founder } from "./api";
 import { Confirm } from "./confirm";
 import { Ask, Find } from "./find";
 import { Icon } from "./icons";
@@ -32,6 +32,8 @@ export type Message = {
   notes?: Note[];
   // 미리보기에서 고른 요소의 종류와 글
   about?: string;
+  // 분석 보고. 마지막 메시지일 때 개선 시안을 여는 칩을 붙인다.
+  briefing?: boolean;
   // 대화 찾기에서 묶는 이름. 없으면 만들기다.
   stage?: string;
 };
@@ -155,7 +157,7 @@ export function StudioNav({
         {siteUrl && (
           <a
             className="g-btn g-see"
-            href={siteUrl}
+            href={ownerUrl(siteUrl)}
             target="_blank"
             rel="noreferrer"
           >
@@ -475,6 +477,7 @@ export function Chat({
   shown,
   preview,
   onView,
+  onProposal,
   questions,
   onAnswers,
 }: {
@@ -501,6 +504,7 @@ export function Chat({
   // 860px 이하에서만 넘긴다. PC는 화면이 바로 옆에 있다.
   preview?: ReactNode;
   onView: () => void;
+  onProposal: () => void;
   // 물어볼 것이 있을 때만 넘긴다.
   questions?: Questions;
   onAnswers: () => void;
@@ -533,6 +537,18 @@ export function Chat({
                 m.text
               ) : (
                 <span className="g-lines">{lines(m.text)}</span>
+              )}
+              {m.briefing && i === messages.length - 1 && (
+                <div className="g-chips">
+                  <button
+                    className="g-chip"
+                    type="button"
+                    disabled={busy}
+                    onClick={onProposal}
+                  >
+                    개선 시안 보기
+                  </button>
+                </div>
               )}
               {m.reason && (
                 <div className="g-reason">

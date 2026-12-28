@@ -265,7 +265,10 @@
   color: var(--g-text-sub);
   background: var(--g-fill-panel);
 }
-.g-pub > label {
+.g-pub > .g-switch {
+  margin-top: 28px;
+}
+.g-pub > label:not(.g-switch) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -275,7 +278,7 @@
   font-size: 15px;
   cursor: pointer;
 }
-.g-pub > label input {
+.g-pub > label:not(.g-switch) input {
   width: 16px;
   height: 16px;
   margin: 0;
@@ -401,6 +404,120 @@
 }
 .g-edit button:disabled {
   opacity: 1;
+}
+/* 분석 화면. 오른쪽에 남아 있는 기존 태그 스타일을 여기서만 덮어쓴다. */
+.g-data {
+  max-width: 900px;
+  margin: 0 auto;
+  font-family: var(--g-font);
+  line-height: 1.5;
+  color: var(--g-ink);
+}
+.g-data :is(h1, h2, p, ol, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.g-data h1 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: var(--g-title);
+  line-height: 1.35;
+  letter-spacing: -0.035em;
+}
+.g-data .g-data-stop {
+  min-height: 44px;
+  margin-top: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font: 400 14px var(--g-font);
+  color: var(--g-text-sub);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+}
+.g-data .g-data-stop:hover {
+  color: var(--g-ink);
+}
+.g-data .g-data-stop:focus-visible {
+  outline: 2px solid var(--g-focus);
+}
+.g-data .g-data-from {
+  margin: 8px 0 24px;
+  font-size: 13px;
+  color: var(--g-mute);
+}
+.g-data > .g-stat ~ :is(.g-stat, .g-facts) {
+  margin-top: 16px;
+}
+.g-data h2 + p {
+  margin-top: 4px;
+}
+.g-data .g-cols--days {
+  margin-top: 20px;
+}
+/* GRIGO가 직접 제안하는 상자 */
+.g-data > .g-advice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px;
+}
+.g-data .g-advice h2 {
+  font-size: 16px;
+  line-height: 1.5;
+  letter-spacing: -0.02em;
+}
+.g-data .g-advice .g-advice-why {
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: var(--g-mute);
+}
+.g-advice > div {
+  flex: 1;
+}
+.g-data .g-advice p {
+  color: var(--g-text-sub);
+}
+/* 공개하기 전의 빈 화면 */
+.g-view .g-empty {
+  font-family: var(--g-font);
+  color: var(--g-ink);
+}
+.g-view .g-empty h2 {
+  margin: 0;
+}
+.g-view .g-empty p {
+  margin: 8px 0 0;
+}
+.g-view .g-empty .g-btn {
+  border: 0;
+}
+.g-star {
+  flex: none;
+  align-self: flex-start;
+  width: 24px;
+  height: 24px;
+  fill: var(--g-lime);
+}
+.g-advice .g-btn {
+  flex: none;
+  border: 0;
+}
+.g-ai .g-chips {
+  margin-top: 12px;
+}
+@media (max-width: 860px) {
+  .g-data > .g-advice {
+    flex-wrap: wrap;
+  }
+  .g-advice .g-btn {
+    width: 100%;
+    margin-top: 8px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .g-studio,

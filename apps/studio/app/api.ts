@@ -2,10 +2,22 @@ import { offline, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
 import { ANSWERS, Note, Question } from "./questions";
 import { NOTES, QUESTIONS } from "./sample";
+// 하루 동안의 페이지 반응. cta는 버튼을 본 사람과 그중 누른 사람,
+// reach는 페이지 순서대로 각 부분을 본 사람이다. 마지막 부분까지 본 사람이 끝까지 본 사람이다.
+export type Reaction = {
+  cta?: { seen: number; clicked: number };
+  reach?: { name: string; seen: number }[];
+};
 export type Report = Pick<
   typeof demo.b,
-  "dailyVisitors" | "payments" | "incidents" | "asOf" | "reportId"
->;
+  "dailyVisitors" | "asOf" | "reportId"
+> & {
+  // 측정한 값이 아니라 만든 데이터인지
+  synthetic?: boolean;
+  // 아래는 아직 서버가 주지 않는 값. before는 전날의 반응이다.
+  siteName?: string;
+  before?: Reaction;
+} & Reaction;
 export type Proposal = {
   current: Spec;
   candidate: Spec;
@@ -276,9 +288,8 @@ export async function publish(site: string, body: object, key: string) {
   return result;
 }
 // 지금 공개된 내용의 해시. 공개한 적이 없으면 undefined다. 이력은 최신순이라 첫 항목이 현재 공개본이다.
-// 창업자 B의 이력은 개선안 적용 기록이고 초안 공개와 상관없어 조회하지 않는다.
-export async function publishedHash(site: string): Promise<string | undefined> {
-  if (offline || site !== "a") return;
+async function latestHash(site: string): Promise<string | undefined> {
+  if (offline) return;
   const history: { specHash: string }[] = await call(
     site,
     "releases",
@@ -288,6 +299,15 @@ export async function publishedHash(site: string): Promise<string | undefined> {
   );
   return history[0]?.specHash;
 }
+// 공개한 초안의 해시. 창업자 B의 이력은 개선안 적용 기록이고 초안 공개와 상관없어 조회하지 않는다.
+export const publishedHash = async (site: string) =>
+  site === "a" ? latestHash(site) : undefined;
+// 지금 공개된 내용이 개선 시안과 같으면 이미 적용한 것이다. 확인하지 못하면 적용하지 않은 것으로 본다.
+export const isApplied = (site: string, candidate: Spec) =>
+  Promise.all([latestHash(site), hashOf(candidate)]).then(
+    ([now, next]) => now === next,
+    () => false,
+  );
 // 서버의 spec_hash(apps/control-api/releases.py)와 같은 값. Python json.dumps(sort_keys=True)의 표기를 따른다.
 export async function hashOf(spec: Spec) {
   const dump = (v: unknown): string =>
@@ -310,6 +330,30 @@ export async function hashOf(spec: Spec) {
   return Array.from(new Uint8Array(digest), (x) =>
     x.toString(16).padStart(2, "0"),
   ).join("");
+}
+// 창업자가 자기 사이트를 볼 때 쓰는 주소. 공개 페이지는 이 표시가 있으면 방문자로 세지 않고 주소에서 지운다.
+export function ownerUrl(url: string) {
+  const next = new URL(url);
+  next.searchParams.set("owner", "1");
+  return next.href;
+}
+// 방문 기록을 모을지. 관리 API에 저장하는 곳이 아직 없어 이 브라우저에만 남긴다. 처음에는 켜져 있다.
+// 저장하는 API가 생기면 아래 두 함수에 연결한다. 방문은 공개 API가 collect: true로 답한 사이트에서만 센다.
+const COLLECT = "grigo-collect-";
+export function collects(site: string) {
+  try {
+    return localStorage.getItem(COLLECT + site) !== "off";
+  } catch {
+    return true;
+  }
+}
+export function setCollects(site: string, on: boolean) {
+  try {
+    if (on) localStorage.removeItem(COLLECT + site);
+    else localStorage.setItem(COLLECT + site, "off");
+  } catch {
+    // 저장할 수 없는 브라우저에서는 이 화면을 닫을 때까지만 기억한다.
+  }
 }
 // 관리 API에는 공개 내리기와 다시 열기가 아직 없다. 생기면 아래 두 함수에 연결하고 true로 바꾼다.
 // 그 전에는 FE 모의 실행에서만 동작하고, 실제 모드에서는 팝업의 공개 내리기 버튼을 막아 둔다.

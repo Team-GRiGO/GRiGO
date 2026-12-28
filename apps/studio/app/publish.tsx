@@ -1,11 +1,11 @@
 import { RefObject, useEffect, useRef, useState } from "react";
 import { Landing, Spec } from "@grigo/renderer";
-import { UNPUBLISH_READY } from "./api";
+import { ownerUrl, UNPUBLISH_READY } from "./api";
 import { Confirm } from "./confirm";
 import type { Release } from "./release";
 
 // 화면이 바뀐 것을 화면 읽기 프로그램도 알 수 있게 제목으로 옮긴다.
-function useTitle() {
+export function useTitle() {
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus({ preventScroll: true }), []);
   return title;
@@ -18,6 +18,8 @@ export function PublishCheck({
   release,
   busy,
   notice,
+  collect,
+  onCollect,
   onPublish,
   onBack,
   onTakeDown,
@@ -27,6 +29,9 @@ export function PublishCheck({
   release: Release;
   busy: boolean;
   notice: string;
+  // 방문 기록을 모을지
+  collect: boolean;
+  onCollect: (on: boolean) => void;
   onPublish: () => void;
   onBack: () => void;
   onTakeDown: () => void;
@@ -63,6 +68,25 @@ export function PublishCheck({
       <div className="g-pub-address">{address}</div>
       {!again && (
         <>
+          <label className="g-switch">
+            <span>
+              <b>방문 기록 모으기</b>
+              <small id="g-collect-why">
+                몇 명이 왔고 어디까지 봤는지 분석에서 보여드려요.
+                <br />
+                이름이나 연락처는 모으지 않아요.
+              </small>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label="방문 기록 모으기"
+              aria-describedby="g-collect-why"
+              checked={collect}
+              disabled={busy}
+              onChange={(e) => onCollect(e.target.checked)}
+            />
+          </label>
           <h2>공개하기 전에 확인해 주세요</h2>
           <ul>
             <li>가격과 날짜가 맞나요?</li>
@@ -117,11 +141,13 @@ export function PublishCheck({
 export function PublishDone({
   address,
   url,
+  collect,
   requestId,
   onBack,
 }: {
   address: string;
   url: string;
+  collect: boolean;
   // 새로고침한 뒤에는 알 수 없어 비어 있다.
   requestId?: string;
   onBack: () => void;
@@ -132,13 +158,21 @@ export function PublishDone({
       <h1 ref={title} tabIndex={-1}>
         사이트를 공개했어요
       </h1>
-      <p>이제 주소를 알려주면 누구나 볼 수 있어요.</p>
+      <p>
+        이제 주소를 알려주면 누구나 볼 수 있어요.
+        {collect && (
+          <>
+            <br />
+            방문 기록은 분석에서 볼 수 있어요.
+          </>
+        )}
+      </p>
       <div className="g-pub-address">{address}</div>
       {requestId && <p className="g-pub-receipt">접수 번호 {requestId}</p>}
       <div className="g-pub-acts">
         <a
           className="g-btn g-btn--xl g-btn--primary"
-          href={url}
+          href={ownerUrl(url)}
           target="_blank"
           rel="noreferrer"
         >
