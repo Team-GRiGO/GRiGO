@@ -47,6 +47,7 @@ export function PromptBox({
   onSend,
   busy,
   onStop,
+  stopLabel,
   onBlocked,
   typer,
   onFocusChange,
@@ -59,11 +60,12 @@ export function PromptBox({
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
-  // 보내지 않았으면 false를 돌려준다. 그때는 첨부를 남긴다.
-  onSend: () => boolean;
+  // attached는 첨부한 파일 수다. 보내지 않았으면 false를 돌려준다. 그때는 첨부를 남긴다.
+  onSend: (attached: number) => boolean;
   busy: boolean;
   // 있으면 보내기 자리에 멈추기를 보여준다.
   onStop?: () => void;
+  stopLabel?: string;
   // 있으면 입력을 막고 대신 부른다. 로그인 전 첫 화면에서 쓴다.
   onBlocked?: () => void;
   typer?: ReactNode;
@@ -112,7 +114,7 @@ export function PromptBox({
     else attach(Array.from(e.dataTransfer.files));
   }
   function send() {
-    if (!busy && onSend()) setFiles([]);
+    if (!busy && onSend(files.length)) setFiles([]);
   }
   function onKeyDown(e: KeyboardEvent) {
     if (onBlocked) {
@@ -204,7 +206,7 @@ export function PromptBox({
         <button
           className={"g-send" + (onStop ? " g-send--stop" : "")}
           type="button"
-          aria-label={onStop ? "만들기 멈추기" : "보내기"}
+          aria-label={onStop ? stopLabel : "보내기"}
           disabled={busy && !onStop}
           onClick={(e) => {
             // 보내기와 멈추기가 같은 자리에서 바뀐다. 두 번 눌러도 처음 누른 것만 따른다.

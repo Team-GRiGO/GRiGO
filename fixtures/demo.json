@@ -41,6 +41,27 @@
       120,
       144
     ],
+    "cta": {
+      "seen": 52,
+      "clicked": 18
+    },
+    "reach": [
+      { "name": "제목", "seen": 144 },
+      { "name": "수업 소개", "seen": 120 },
+      { "name": "이런 분께 맞아요", "seen": 61 },
+      { "name": "이렇게 배워요", "seen": 56 },
+      { "name": "수강 신청 버튼", "seen": 52 }
+    ],
+    "before": {
+      "cta": { "seen": 45, "clicked": 15 },
+      "reach": [
+        { "name": "제목", "seen": 120 },
+        { "name": "수업 소개", "seen": 101 },
+        { "name": "이런 분께 맞아요", "seen": 51 },
+        { "name": "이렇게 배워요", "seen": 48 },
+        { "name": "수강 신청 버튼", "seen": 45 }
+      ]
+    },
     "payments": 8,
     "incidents": {
       "CODE_FORMAT_INVALID": 7,
@@ -58,14 +79,34 @@
           "text": "주말 코딩 클래스"
         },
         {
+          "id": "intro",
+          "type": "text",
+          "text": "코딩 기초부터 차근차근 배우는 수업이에요."
+        },
+        {
+          "id": "who-title",
+          "type": "heading",
+          "text": "이런 분께 맞아요"
+        },
+        {
+          "id": "who",
+          "type": "text",
+          "text": "코딩을 처음 배우는 분도 들을 수 있어요."
+        },
+        {
+          "id": "how-title",
+          "type": "heading",
+          "text": "이렇게 배워요"
+        },
+        {
+          "id": "how",
+          "type": "text",
+          "text": "토요일에는 기초를 배우고, 일요일에는 배운 것으로 직접 만들어 봐요."
+        },
+        {
           "id": "form",
           "type": "button",
           "text": "수강 신청"
-        },
-        {
-          "id": "hint",
-          "type": "text",
-          "text": "신청 코드 안내"
         }
       ]
     },
@@ -75,12 +116,32 @@
         {
           "id": "title",
           "type": "heading",
-          "text": "주말 코딩 클래스"
+          "text": "주말에 첫 프로그램을 직접 만들어요"
         },
         {
-          "id": "hint",
+          "id": "intro",
           "type": "text",
-          "text": "신청 코드 예시 AB-1234 · 하이픈을 확인하세요"
+          "text": "코딩 기초부터 차근차근 배우는 수업이에요."
+        },
+        {
+          "id": "who-title",
+          "type": "heading",
+          "text": "이런 분께 맞아요"
+        },
+        {
+          "id": "who",
+          "type": "text",
+          "text": "코딩을 처음 배우는 분도 들을 수 있어요."
+        },
+        {
+          "id": "how-title",
+          "type": "heading",
+          "text": "이렇게 배워요"
+        },
+        {
+          "id": "how",
+          "type": "text",
+          "text": "토요일에는 기초를 배우고, 일요일에는 배운 것으로 직접 만들어 봐요."
         },
         {
           "id": "form",

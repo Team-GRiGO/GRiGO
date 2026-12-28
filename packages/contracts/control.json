@@ -225,7 +225,8 @@
           "provider": {
             "enum": [
               "kakao",
-              "google"
+              "google",
+              "naver"
             ],
             "title": "Provider",
             "type": "string"
@@ -454,6 +455,38 @@
           "candidate"
         ],
         "title": "Proposal",
+        "type": "object"
+      },
+      "Publication": {
+        "additionalProperties": false,
+        "properties": {
+          "reopenUntil": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reopenuntil"
+          },
+          "status": {
+            "enum": [
+              "never",
+              "live",
+              "unpublished"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reopenUntil"
+        ],
+        "title": "Publication",
         "type": "object"
       },
       "Receipt": {
@@ -829,7 +862,8 @@
             "schema": {
               "enum": [
                 "kakao",
-                "google"
+                "google",
+                "naver"
               ],
               "title": "Provider",
               "type": "string"
@@ -904,7 +938,8 @@
             "schema": {
               "enum": [
                 "kakao",
-                "google"
+                "google",
+                "naver"
               ],
               "title": "Provider",
               "type": "string"
@@ -1225,6 +1260,50 @@
         "summary": "Edit"
       }
     },
+    "/v1/sites/{siteId}/publication": {
+      "get": {
+        "operationId": "publication_v1_sites__siteId__publication_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Publication"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Publication"
+      }
+    },
     "/v1/sites/{siteId}/releases": {
       "get": {
         "operationId": "history_v1_sites__siteId__releases_get",
@@ -1410,6 +1489,63 @@
         "summary": "Status"
       }
     },
+    "/v1/sites/{siteId}/reopen": {
+      "post": {
+        "operationId": "reopen_v1_sites__siteId__reopen_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Publication"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "Publish required or pending"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reopen"
+      }
+    },
     "/v1/sites/{siteId}/report": {
       "get": {
         "operationId": "report_v1_sites__siteId__report_get",
@@ -1505,6 +1641,60 @@
           }
         ],
         "summary": "Proposal"
+      }
+    },
+    "/v1/sites/{siteId}/unpublish": {
+      "post": {
+        "operationId": "unpublish_v1_sites__siteId__unpublish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Publication"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unpublish"
       }
     }
   }

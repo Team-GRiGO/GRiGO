@@ -1,0 +1,81 @@
+"""Single-host HTTPS origin. Run with the repository root on PYTHONPATH."""
+import json
+import os
+from pathlib import Path
+
+from fastapi import Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+ROOT = Path(__file__).resolve().parents[2]
+ORIGIN = os.getenv("GRIGO_CONTROL_ORIGIN", "")
+
+def validate_origin():
+    if not ORIGIN.startswith("https://") or "/" in ORIGIN[8:]:
+        raise RuntimeError("HTTPS origin required")
+
+
+def configure():
+    for name in ("GRIGO_AUTH_MODE", "GRIGO_FOUNDER_AUTH_MODE"):
+        os.environ[name] = "oauth"
+    for role in ("CONTROL", "RUNTIME", "STUDIO", "PUBLIC"):
+        os.environ[f"GRIGO_{role}_ORIGIN"] = ORIGIN
+    os.environ["GRIGO_ROLE"] = "all"
+    os.environ["GRIGO_ENABLE_NAVER"] = "0"
+    os.environ["GRIGO_AI_MODE"] = "openai"
+    if not os.getenv("GRIGO_OPENAI_SECRET_ARN"):
+        raise RuntimeError("OpenAI secret reference required")
+
+
+def create_app():
+    validate_origin()
+    configure()
+    import boto3
+
+    secret = boto3.client("secretsmanager", region_name="ap-northeast-2")
+    try:
+        data = json.loads(secret.get_secret_value(SecretId=os.environ["GRIGO_OAUTH_SECRET_ARN"])["SecretString"])
+        for provider in ("GOOGLE", "KAKAO"):
+            for suffix in ("CLIENT_ID", "CLIENT_SECRET"):
+                name = f"{provider}_{suffix}"
+                if not isinstance(data[name], str) or not data[name].strip():
+                    raise ValueError()
+                os.environ[name] = data[name].strip()
+    except Exception:
+        raise RuntimeError("OAuth secret unavailable or incomplete") from None
+
+    from fastapi import FastAPI
+    from jobs import router as jobs
+    from releases import router as releases
+    from packages.login import login_router
+    import runtime
+
+    app = FastAPI(openapi_url=None)
+    app.include_router(login_router(founder=True))
+    app.include_router(jobs)
+    app.include_router(releases)
+    app.include_router(login_router(founder=False))
+    app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
+
+    @app.middleware("http")
+    async def protect(request, call_next):
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            if request.headers.get("origin") != ORIGIN:
+                return Response(status_code=403)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
+
+    studio = ROOT / "apps/studio/out"
+    runtime_web = ROOT / "apps/runtime-web/out"
+
+    @app.get("/", include_in_schema=False)
+    def home(site: str | None = None):
+        return FileResponse((runtime_web if site is not None else studio) / "index.html")
+
+    app.mount("/class", StaticFiles(directory=runtime_web, html=True))
+    app.mount("/", StaticFiles(directory=studio, html=True))
+    return app

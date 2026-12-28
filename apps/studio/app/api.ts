@@ -1,9 +1,23 @@
 import { offline, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
+import { ANSWERS, Note, Question } from "./questions";
+import { NOTES, QUESTIONS } from "./sample";
+// 하루 동안의 페이지 반응. cta는 버튼을 본 사람과 그중 누른 사람,
+// reach는 페이지 순서대로 각 부분을 본 사람이다. 마지막 부분까지 본 사람이 끝까지 본 사람이다.
+export type Reaction = {
+  cta?: { seen: number; clicked: number };
+  reach?: { name: string; seen: number }[];
+};
 export type Report = Pick<
   typeof demo.b,
-  "dailyVisitors" | "payments" | "incidents" | "asOf" | "reportId"
->;
+  "dailyVisitors" | "asOf" | "reportId"
+> & {
+  // 측정한 값이 아니라 만든 데이터인지
+  synthetic?: boolean;
+  // 아래는 아직 서버가 주지 않는 값. before는 전날의 반응이다.
+  siteName?: string;
+  before?: Reaction;
+} & Reaction;
 export type Proposal = {
   current: Spec;
   candidate: Spec;
@@ -11,24 +25,54 @@ export type Proposal = {
   baseRelease: string;
   proposalId: string;
 };
-type Job = { status: string; jobId: string; spec?: Spec; revision: number };
+type Job = {
+  status: string;
+  jobId: string;
+  spec?: Spec;
+  revision: number;
+  // AI 수정에서 처리하지 못한 내용
+  reason?: string;
+  // 만든 뒤 알리는 확인할 점과 질문. 서버는 아직 보내지 않는다.
+  notes?: Note[];
+  questions?: Question[];
+  errorCode?: string;
+};
+type Edit = {
+  revision: number;
+  spec: Spec;
+  request: string;
+  // 고른 블록 id
+  selected?: string;
+};
 const b = demo.b;
+// 서버에 닿지 않으면 이 간격으로 다시 확인하고, 이 시간을 넘으면 멈춘다.
+export const RETRY_MS = 2000,
+  GIVE_UP_MS = 30_000;
 function publicOrigin() {
-  const value = process.env.NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN ?? "http://127.0.0.1:3001";
+  const value =
+    process.env.NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN ?? "http://127.0.0.1:3001";
   const url = new URL(value);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (
     (url.protocol !== "https:" && !(local && url.protocol === "http:")) ||
-    url.username || url.password || url.pathname !== "/" || url.search || url.hash
-  ) throw new Error("Invalid NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN");
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    throw new Error("Invalid NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN");
   return url.origin;
 }
-const publicSite = (site: string, version = "v1") =>
-  publicOrigin() + "/?site=founder-" +
-  site +
-  (offline ? "&preview=" + version : "");
+const publicSite = (site: string) => publicOrigin() + "/?site=founder-" + site;
+// 화면에 보여줄 사이트 주소. 모의 실행의 공개 주소에는 페이지 내용이 함께 붙어 있어 그대로 보여주지 않는다.
+export const addressOf = (site: string, publicUrl?: string) =>
+  offline || !publicUrl ? publicSite(site) : publicUrl;
 const control = () =>
-  (process.env.NEXT_PUBLIC_CONTROL_API || "http://127.0.0.1:8000").replace(/\/$/, "");
+  (process.env.NEXT_PUBLIC_CONTROL_API || "http://127.0.0.1:8000").replace(
+    /\/$/,
+    "",
+  );
 
 // 창업자 로그인. 관리 API의 GET /v1/auth/me 응답과 같은 모양이다.
 export type Provider = "google" | "kakao" | "naver";
@@ -69,10 +113,10 @@ export async function me(): Promise<Founder | null> {
   const res = await fetch(control() + "/v1/auth/me", {
     credentials: "include",
     cache: "no-store",
-    // 응답이 없으면 계속 기다리지 않고 확인 실패로 알린다.
-    signal: AbortSignal.timeout(10_000),
+    signal: patience(),
   });
-  if (!res.ok) throw Error(res.status + " · 로그인 상태를 확인하지 못했습니다.");
+  if (!res.ok)
+    throw Error(res.status + " · 로그인 상태를 확인하지 못했습니다.");
   const body = await res.json();
   return body.userId ? body : null;
 }
@@ -98,6 +142,8 @@ class ApiError extends Error {
 export const statusOf = (e: unknown) =>
   e instanceof ApiError ? e.status : undefined;
 
+// 응답이 없으면 계속 기다리지 않는다.
+const patience = () => AbortSignal.timeout(10_000);
 async function call(
   site: string,
   path: string,
@@ -135,7 +181,11 @@ async function call(
   return res.json();
 }
 // site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
-export const start = (site: string, prompt: string, key: string): Promise<Job> =>
+export const start = (
+  site: string,
+  prompt: string,
+  key: string,
+): Promise<Job> =>
   offline
     ? Promise.resolve({
         jobId: String(Date.now()),
@@ -143,20 +193,66 @@ export const start = (site: string, prompt: string, key: string): Promise<Job> =
         revision: 1,
       })
     : call(site, "generations", { prompt }, key);
+// FE 모의 실행의 수정 결과. 새로고침해도 이어서 조회할 수 있게 탭에 남긴다.
+const MOCK_EDIT = "grigo-mock-edit";
+// 결과는 새 작업이다. 화면의 현재 페이지를 보내므로 공개하지 않은 편집도 함께 고친다.
+export async function edit(
+  site: string,
+  jobId: string,
+  body: Edit,
+  key: string,
+): Promise<Job> {
+  if (!offline) return call(site, "generations/" + jobId + "/edits", body, key);
+  const id = String(Date.now());
+  sessionStorage.setItem(MOCK_EDIT, JSON.stringify({ id, body }));
+  return { jobId: id, status: "running", revision: 1 };
+}
+// 서버의 모의 모드처럼 고른 블록(없으면 첫 블록)의 글을 요청 문장으로 바꾼다. 색은 하지 못한 예로 쓴다.
+function mockResult(id: string): Partial<Job> {
+  const saved = JSON.parse(sessionStorage.getItem(MOCK_EDIT) || "null");
+  if (saved?.id !== id)
+    return { spec: demo.a.spec, notes: NOTES, questions: QUESTIONS };
+  const { spec, request, selected }: Edit = saved.body;
+  if (request === "mock:fail")
+    return { status: "failed", errorCode: "GENERATION_FAILED" };
+  if (request.includes("색"))
+    return { spec, reason: "색은 아직 바꿀 수 없어요." };
+  // 모아 보낸 답은 제목 대신 소개 글에 마지막 답을 넣어 바뀐 것만 보이게 한다.
+  const answers = request.startsWith(ANSWERS);
+  const text = answers
+    ? request.split("\n").at(-1)!.replace(/^- /, "")
+    : request;
+  const target =
+    selected ??
+    (spec.blocks.find((b) => !answers || b.type === "card") ?? spec.blocks[0])
+      .id;
+  return {
+    spec: {
+      ...spec,
+      blocks: spec.blocks.map((b) =>
+        b.id === target ? { ...b, text: text.slice(0, 60) } : b,
+      ),
+    },
+  };
+}
 export const poll = (site: string, id: string): Promise<Job> =>
   offline
     ? Promise.resolve({
         jobId: id,
-        status: Date.now() - Number(id) > 1800 ? "succeeded" : "running",
         revision: 1,
-        spec: demo.a.spec,
+        ...(Date.now() - Number(id) > 1800
+          ? { status: "succeeded", ...mockResult(id) }
+          : { status: "running" }),
       })
-    : call(
-        site,
-        "generations/" + id,
-        undefined,
-        undefined,
-        AbortSignal.timeout(10_000),
+    : call(site, "generations/" + id, undefined, undefined, patience());
+// 멈춘 작업을 서버에서도 취소한다. 이미 끝난 작업은 서버가 그대로 둔다.
+// 화면은 먼저 멈췄으므로 취소하지 못해도 알리지 않는다. 늦은 결과는 화면에서 버린다.
+export const cancel = (site: string, id: string): Promise<void> =>
+  offline
+    ? Promise.resolve()
+    : call(site, "generations/" + id + "/cancel", {}).then(
+        () => {},
+        () => {},
       );
 export const report = (site: string): Promise<Report> =>
   offline ? Promise.resolve(b) : call(site, "report");
@@ -170,17 +266,111 @@ export async function publish(site: string, body: object, key: string) {
       requestId: key,
       status: "live",
       publicUrl:
-        publicSite(site, "v2") +
+        publicSite(site) +
+        "&preview=v2" +
         (site === "a"
           ? "#" +
             encodeURIComponent(JSON.stringify((body as { spec: Spec }).spec))
           : ""),
     };
-  let result = await call(site, "releases", body, key);
+  let result = await call(site, "releases", body, key, patience());
   const deadline = Date.now() + 35_000;
   while (result.status === "pending" && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 300));
-    result = await call(site, "releases/" + result.requestId);
+    result = await call(
+      site,
+      "releases/" + result.requestId,
+      undefined,
+      undefined,
+      patience(),
+    );
   }
   return result;
+}
+// 지금 공개된 내용의 해시. 공개한 적이 없으면 undefined다. 이력은 최신순이라 첫 항목이 현재 공개본이다.
+async function latestHash(site: string): Promise<string | undefined> {
+  if (offline) return;
+  const history: { specHash: string }[] = await call(
+    site,
+    "releases",
+    undefined,
+    undefined,
+    patience(),
+  );
+  return history[0]?.specHash;
+}
+// 공개한 초안의 해시. 창업자 B의 이력은 개선안 적용 기록이고 초안 공개와 상관없어 조회하지 않는다.
+export const publishedHash = async (site: string) =>
+  site === "a" ? latestHash(site) : undefined;
+// 지금 공개된 내용이 개선 시안과 같으면 이미 적용한 것이다. 확인하지 못하면 적용하지 않은 것으로 본다.
+export const isApplied = (site: string, candidate: Spec) =>
+  Promise.all([latestHash(site), hashOf(candidate)]).then(
+    ([now, next]) => now === next,
+    () => false,
+  );
+// 서버의 spec_hash(apps/control-api/releases.py)와 같은 값. Python json.dumps(sort_keys=True)의 표기를 따른다.
+export async function hashOf(spec: Spec) {
+  const dump = (v: unknown): string =>
+    Array.isArray(v)
+      ? "[" + v.map(dump).join(", ") + "]"
+      : v && typeof v === "object"
+        ? "{" +
+          Object.entries(v)
+            .filter(([, x]) => x != null)
+            .sort(([a], [b]) => (a < b ? -1 : 1))
+            .map(([k, x]) => dump(k) + ": " + dump(x))
+            .join(", ") +
+          "}"
+        : JSON.stringify(v).replace(
+            /[\u007f-\uffff]/g,
+            (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+          );
+  const bytes = new TextEncoder().encode(dump(spec));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (x) =>
+    x.toString(16).padStart(2, "0"),
+  ).join("");
+}
+// 창업자가 자기 사이트를 볼 때 쓰는 주소. 공개 페이지는 이 표시가 있으면 방문자로 세지 않고 주소에서 지운다.
+export function ownerUrl(url: string) {
+  const next = new URL(url);
+  next.searchParams.set("owner", "1");
+  return next.href;
+}
+// 방문 기록을 모을지. 관리 API에 저장하는 곳이 아직 없어 이 브라우저에만 남긴다. 처음에는 켜져 있다.
+// 저장하는 API가 생기면 아래 두 함수에 연결한다. 방문은 공개 API가 collect: true로 답한 사이트에서만 센다.
+const COLLECT = "grigo-collect-";
+export function collects(site: string) {
+  try {
+    return localStorage.getItem(COLLECT + site) !== "off";
+  } catch {
+    return true;
+  }
+}
+export function setCollects(site: string, on: boolean) {
+  try {
+    if (on) localStorage.removeItem(COLLECT + site);
+    else localStorage.setItem(COLLECT + site, "off");
+  } catch {
+    // 저장할 수 없는 브라우저에서는 이 화면을 닫을 때까지만 기억한다.
+  }
+}
+// 관리 API에는 공개 내리기와 다시 열기가 아직 없다. 생기면 아래 두 함수에 연결하고 true로 바꾼다.
+// 그 전에는 FE 모의 실행에서만 동작하고, 실제 모드에서는 팝업의 공개 내리기 버튼을 막아 둔다.
+export const UNPUBLISH_READY = offline;
+const REOPEN_DAYS = 7;
+function mockOnly() {
+  if (!offline) throw Error("공개 내리기 API가 아직 없습니다.");
+  return new Promise((resolve) => setTimeout(resolve, 600));
+}
+// reopenUntil까지는 바로 다시 열 수 있다.
+export async function unpublish(): Promise<{ reopenUntil: string }> {
+  await mockOnly();
+  return {
+    reopenUntil: new Date(Date.now() + REOPEN_DAYS * 86_400_000).toISOString(),
+  };
+}
+// 마지막으로 공개한 내용을 그대로 다시 연다. 그 뒤에 고친 내용은 반영하지 않는다.
+export async function reopen() {
+  await mockOnly();
 }

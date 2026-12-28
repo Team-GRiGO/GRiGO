@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import { Landing, Brand, offline, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
+import { Closed } from "./closed";
+import { markOwner, useCollect } from "./collect";
 const api = (process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001").replace(/\/$/, "");
 const realLogin = !offline && process.env.NEXT_PUBLIC_AUTH_MODE === "oauth";
 export default function Runtime() {
@@ -9,9 +11,13 @@ export default function Runtime() {
     spec: Spec;
     releaseId: string;
     siteId: string;
+    // 창업자가 방문 기록을 켰는지. 공개 API가 알려주기 전에는 세지 않는다.
+    collect?: boolean;
   }>();
   const [member, user] = useState(""),
-    [message, say] = useState("");
+    [message, say] = useState(""),
+    [closed, close] = useState(false);
+  useCollect(api, site);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const id = params.get("site") || "founder-b";
@@ -19,9 +25,13 @@ export default function Runtime() {
       say("사이트를 찾을 수 없습니다.");
       return;
     }
+    markOwner(id);
     if (params.has("denied")) say("로그인 동의를 취소했습니다.");
     if (offline) {
       const releaseId = params.get("preview") || "v1";
+      // 공개 API에는 공개를 내린 상태가 아직 없어 모의 실행에서만 보여준다.
+      // 404는 공개한 적 없는 사이트에도 나오므로 점검 중으로 바꾸지 않는다.
+      if (releaseId === "closed") return close(true);
       let spec =
         id === "founder-b"
           ? releaseId === "v2"
@@ -62,14 +72,18 @@ export default function Runtime() {
       return;
     }
     fetch(api + "/sites/" + id, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then(set)
-      .catch(() => say("공개본이 없습니다."));
+      .then((r) => {
+        if (r.status === 404) return say("공개본이 없습니다.");
+        if (!r.ok) throw Error();
+        return r.json().then(set);
+      })
+      .catch(() => say("사이트를 불러오지 못했어요.\n잠시 후 다시 열어주세요."));
     if (id === "founder-b")
       fetch(api + "/auth/me", { credentials: "include" })
         .then((r) => r.json())
         .then((m) => user(m.provider || ""))
-        .catch(() => say("로그인 상태 확인 실패"));
+        // 사이트를 불러오지 못했다는 안내가 먼저다.
+        .catch(() => say((now) => now || "로그인 상태 확인 실패"));
   }, []);
   async function logout() {
     if (!offline)
@@ -79,6 +93,7 @@ export default function Runtime() {
       });
     user("");
   }
+  if (closed) return <Closed />;
   return (
     <>
       <nav>
@@ -122,7 +137,11 @@ export default function Runtime() {
               )}
             </section>
           )}
-          {message && <p role="status">{message}</p>}
+          {message && (
+            <p role="status" style={{ whiteSpace: "pre-line" }}>
+              {message}
+            </p>
+          )}
         </div>
       </main>
     </>

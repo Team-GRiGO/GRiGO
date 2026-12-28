@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Avatar, nameOf, HomeLink } from "./logo";
 import type { Founder } from "./api";
+import { Confirm } from "./confirm";
 import { Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
@@ -154,7 +155,7 @@ export function Home({
   onLogout: () => void;
   onMySite: () => void;
   onAccount: () => void;
-  onStart: (prompt: string) => void;
+  onStart: (prompt: string, attached: number) => void;
 }) {
   const [value, setValue] = useState(""),
     [focused, setFocused] = useState(false),
@@ -162,7 +163,7 @@ export function Home({
   const input = useRef<HTMLTextAreaElement>(null),
     // 새로 만들기 전에 묻는 팝업과, 그동안 기다리는 요청 문장
     ask = useRef<HTMLDialogElement>(null),
-    pending = useRef("");
+    pending = useRef({ text: "", attached: 0 });
   useEffect(() => {
     const calm = matchMedia("(prefers-reduced-motion: reduce)");
     const sync = () => setMotion(!calm.matches);
@@ -170,7 +171,6 @@ export function Home({
     calm.addEventListener("change", sync);
     return () => calm.removeEventListener("change", sync);
   }, []);
-  const signedIn = !!founder;
   const auto = motion && !focused && !value;
   return (
     <div className="g-home g-hero-bg">
@@ -213,19 +213,19 @@ export function Home({
         placeholder="어떤 홈페이지를 만들고 싶으세요?"
         value={value}
         onChange={setValue}
-        onSend={() => {
+        onSend={(attached) => {
           const text = value.trim() || EXAMPLE;
           // 만들던 초안이 있으면 덮어쓰기 전에 한 번 묻는다. 입력한 문장은 그대로 둔다.
           if (hasDraft) {
-            pending.current = text;
+            pending.current = { text, attached };
             ask.current?.showModal();
             return false;
           }
-          onStart(text);
+          onStart(text, attached);
           return true;
         }}
         busy={busy}
-        onBlocked={signedIn ? undefined : onLogin}
+        onBlocked={founder ? undefined : onLogin}
         typer={auto && <Typer />}
         onFocusChange={setFocused}
         input={input}
@@ -244,42 +244,24 @@ export function Home({
           </button>
         ))}
       </PromptBox>
-      <dialog
-        ref={ask}
-        className="g-dialog"
-        role="alertdialog"
-        aria-labelledby="g-renew-title"
+      <Confirm
+        pop={ask}
+        title="새로 만들까요?"
+        cancel="내 사이트 가기"
+        onCancel={onMySite}
+        action="새로 만들기"
+        onAction={() => {
+          ask.current?.close();
+          setValue("");
+          onStart(pending.current.text, pending.current.attached);
+        }}
       >
-        <h2 id="g-renew-title">새로 만들까요?</h2>
         <p>
           지금 만들던 사이트가 새 사이트로 바뀌어요.
           <br />
           이어서 고치려면 ‘내 사이트 가기’를 눌러 주세요.
         </p>
-        <div className="g-dialog-btns">
-          <button
-            type="button"
-            className="g-dialog-cancel"
-            onClick={() => {
-              ask.current?.close();
-              onMySite();
-            }}
-          >
-            내 사이트 가기
-          </button>
-          <button
-            type="button"
-            className="g-dialog-danger"
-            onClick={() => {
-              ask.current?.close();
-              setValue("");
-              onStart(pending.current);
-            }}
-          >
-            새로 만들기
-          </button>
-        </div>
-      </dialog>
+      </Confirm>
     </div>
   );
 }

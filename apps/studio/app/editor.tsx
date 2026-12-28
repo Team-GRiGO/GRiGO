@@ -1,9 +1,11 @@
 "use client";
-import { useEffect, useState } from "react";
+import { Dispatch, SetStateAction, useEffect, useState } from "react";
 import type { Editor, Spec } from "@grigo/renderer";
 import { Icon } from "./icons";
 
 export type Device = "pc" | "phone";
+// 페이지 내용과 그 내용을 만든 작업. 서버는 셋이 맞아야 공개와 수정을 받으므로 늘 함께 바꾼다.
+export type Draft = { spec: Spec; jobId: string; revision: number };
 type Tool = "select" | "text" | "ask";
 
 const TOOLS = [
@@ -28,32 +30,48 @@ const REDO =
 
 // 메인 페이지 편집 상태. 되돌리기 기록은 새로 만들거나 새로고침하면 사라진다.
 export function useEditor({
-  spec,
-  setSpec,
+  draft,
+  setDraft,
+  busy,
   say,
   onAsk,
 }: {
-  spec?: Spec;
-  setSpec: (spec: Spec) => void;
+  draft?: Draft;
+  setDraft: Dispatch<SetStateAction<Draft | undefined>>;
+  // 공개를 기다리는 중
+  busy: boolean;
   say: (text: string) => void;
   onAsk: (id: string) => void;
 }) {
   const [tool, setTool] = useState<Tool>("select"),
     [selected, setSelected] = useState(""),
     [editing, setEditing] = useState(""),
-    [past, setPast] = useState<Spec[]>([]),
-    [future, setFuture] = useState<Spec[]>([]);
+    [past, setPast] = useState<Draft[]>([]),
+    [future, setFuture] = useState<Draft[]>([]);
+  const spec = draft?.spec;
+  // 공개 결과는 지금 초안의 작업에 반영된다. 기다리는 동안 다른 작업의 초안으로 옮겨 가지 않게 한다.
+  const reachable = (to?: Draft) =>
+    !!to && !(busy && to.jobId !== draft?.jobId);
   function clear() {
     setSelected("");
     setEditing("");
   }
-  function change(next: Spec) {
-    if (!spec) return;
+  function replace(next: Draft) {
+    if (!draft) return;
     say("");
-    setPast([...past, spec]);
+    setPast([...past, draft]);
     setFuture([]);
-    setSpec(next);
+    setDraft(next);
   }
+  function travel(to: Draft | undefined, before: Draft[], after: Draft[]) {
+    if (!to || !reachable(to)) return;
+    setPast(before);
+    setFuture(after);
+    setDraft(to);
+    clear();
+    say("");
+  }
+  const change = (next: Spec) => draft && replace({ ...draft, spec: next });
   function use(next: Tool, id: string) {
     setSelected(id);
     setEditing(next === "text" ? id : "");
@@ -84,6 +102,19 @@ export function useEditor({
     editor,
     tool,
     clear,
+    select: setSelected,
+    // AI가 고친 결과로 바꾼다. 되돌리면 고치기 전의 작업으로 함께 돌아간다.
+    replace,
+    // 서버는 공개할 때마다 그 작업의 revision을 올리고, 다른 작업의 초안은 더 받지 않는다.
+    // 같은 작업의 기록은 새 번호로 맞추고 다른 작업의 기록은 지운다.
+    published(jobId: string) {
+      const bump = (d: Draft) => ({ ...d, revision: d.revision + 1 });
+      const own = (list: Draft[]) =>
+        list.filter((d) => d.jobId === jobId).map(bump);
+      setDraft((now) => (now?.jobId === jobId ? bump(now) : now));
+      setPast(own);
+      setFuture(own);
+    },
     reset() {
       clear();
       setTool("select");
@@ -104,25 +135,11 @@ export function useEditor({
       change({ ...spec, blocks: spec.blocks.filter((b) => b.id !== selected) });
       clear();
     },
-    canUndo: past.length > 0,
-    undo() {
-      const prev = past.at(-1);
-      if (!prev || !spec) return;
-      setPast(past.slice(0, -1));
-      setFuture([spec, ...future]);
-      setSpec(prev);
-      clear();
-      say("");
-    },
-    canRedo: future.length > 0,
-    redo() {
-      if (!future.length || !spec) return;
-      setPast([...past, spec]);
-      setFuture(future.slice(1));
-      setSpec(future[0]);
-      clear();
-      say("");
-    },
+    canUndo: reachable(past.at(-1)),
+    undo: () =>
+      draft && travel(past.at(-1), past.slice(0, -1), [draft, ...future]),
+    canRedo: reachable(future[0]),
+    redo: () => draft && travel(future[0], [...past, draft], future.slice(1)),
   };
 }
 
