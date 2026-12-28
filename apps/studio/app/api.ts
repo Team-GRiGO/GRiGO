@@ -381,12 +381,16 @@ async function changePublication(site: string, action: "unpublish" | "reopen") {
     const status = statusOf(error);
     if (status && status < 500) throw error;
     // 응답만 유실됐을 수 있으므로 변경을 재전송하지 않고 서버 상태를 확인한다.
-    try {
-      return await publication(site);
-    } catch (checkError) {
-      if (statusOf(checkError) === 401) throw checkError;
-      throw new PublicationUnknown();
-    }
+    return checkPublication(site);
+  }
+}
+
+async function checkPublication(site: string) {
+  try {
+    return await publication(site);
+  } catch (error) {
+    if (statusOf(error) === 401) throw error;
+    throw new PublicationUnknown();
   }
 }
 
@@ -405,7 +409,20 @@ export async function unpublish(site: string): Promise<string> {
 }
 // 마지막으로 공개한 내용을 그대로 다시 연다. 그 뒤에 고친 내용은 반영하지 않는다.
 export async function reopen(site: string) {
-  if (offline) await mocked();
-  else if ((await changePublication(site, "reopen")).status !== "live")
-    throw Error("사이트를 다시 열지 못했습니다.");
+  if (offline) {
+    await mocked();
+    return "";
+  }
+  try {
+    const now = await changePublication(site, "reopen");
+    if (now.status !== "live") throw Error("사이트를 다시 열지 못했습니다.");
+    return "";
+  } catch (error) {
+    if (statusOf(error) !== 409) throw error;
+    // 기한 만료와 게시 진행 중 모두 409다. 다른 탭에서 이미 열었을 수도 있다.
+    const now = await checkPublication(site);
+    if (now.status === "live") return "";
+    if (now.status === "unpublished" && now.reopenUntil) return now.reopenUntil;
+    throw new PublicationUnknown();
+  }
 }

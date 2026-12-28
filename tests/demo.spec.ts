@@ -1493,6 +1493,49 @@ test("공개 내리기 · 상태 재조회까지 실패하면 확인이 필요�
   await expect(dialog.getByRole("alert")).toContainText("공개 상태를 확인하지 못했어요");
 });
 
+async function closedTab(page: Page) {
+  const { held, button } = await drafted(page);
+  held.on = false;
+  await publish(page);
+  const deadline = (await page.evaluate(() => Date.now())) + 60_000;
+  const state = { status: "unpublished", reopenUntil: new Date(deadline).toISOString() };
+  await page.route("**/unpublish", (route) => route.fulfill(answer(state)));
+  await button("공개 내리기").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "공개 내리기" }).click();
+  await expect(button("다시 열기")).toBeVisible();
+  return { button, deadline, state };
+}
+
+test("공개 내리기 · 탭을 열어 둔 채 기한이 지나면 공개하기로 바뀐다", async ({ page }) => {
+  await page.clock.install();
+  const { button } = await closedTab(page);
+  await page.clock.fastForward(61_000);
+  await expect(button("다시 열기")).toHaveCount(0);
+  await expect(button("공개하기")).toBeEnabled();
+  await expect(page.getByText(/다시 열기 기한이 지났어요/)).toBeVisible();
+});
+
+for (const expired of [true, false]) {
+  test(`공개 내리기 · 다시 열기 409 후 ${expired ? "기한 만료" : "게시 진행 중"} 안내`, async ({ page }) => {
+    const { button, deadline, state } = await closedTab(page);
+    await page.route("**/reopen", (route) => route.fulfill(answer({}, 409)));
+    await page.route("**/publication", (route) => route.fulfill(answer(state)));
+    // 절전 탭처럼 타이머가 돌기 전에 시각만 바뀐 상황이다.
+    if (expired) await page.clock.setFixedTime(new Date(deadline));
+    const checked = page.waitForResponse("**/publication");
+    await button("다시 열기").click();
+    await checked;
+    if (expired) {
+      await expect(button("공개하기")).toBeEnabled();
+      await expect(page.getByText(/다시 열기 기한이 지났어요/)).toBeVisible();
+    } else {
+      await expect(button("다시 열기")).toBeEnabled();
+      await expect(page.getByText(/게시가 진행 중이에요/)).toBeVisible();
+    }
+    await expect(page.getByText(/잠시 후 다시 눌러주세요/)).toHaveCount(0);
+  });
+}
+
 test("공개 내리기 · 로그인이 풀렸으면 로그인 화면으로 보낸다", async ({ page }) => {
   const { held, button } = await drafted(page);
   held.on = false;

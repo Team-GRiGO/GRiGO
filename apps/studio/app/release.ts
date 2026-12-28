@@ -15,6 +15,8 @@ import { TAB } from "./tab";
 // new는 공개한 뒤 페이지를 새로 만든 것이다.
 export type Release = "draft" | "live" | "edited" | "new" | "closed";
 
+export const reopenExpired = (until: string) => Date.now() >= Date.parse(until);
+
 // spec은 지금 화면의 초안이다. 공개한 내용과 비교해 상태를 정한다.
 export function useRelease(site: string, spec?: Spec) {
   // 마지막으로 공개한 내용과 주소. 공개를 내려도 다시 열 수 있게 남겨 둔다.
@@ -31,8 +33,15 @@ export function useRelease(site: string, spec?: Spec) {
     [closed, setClosed] = useState(""),
     // 이 화면에서 공개하거나 내리거나 다시 열었는지. 그 뒤에 온 서버 조회는 더 오래된 것이다.
     acted = useRef(false);
+  // 열린 탭에서도 기한에 맞춰 다시 열기 대신 공개하기를 표시한다.
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    if (!closed || reopenExpired(closed)) return;
+    const timer = setTimeout(() => refresh(Date.now()), Date.parse(closed) - Date.now());
+    return () => clearTimeout(timer);
+  }, [closed]);
   const release: Release =
-    !published || (closed && Date.now() > Date.parse(closed))
+    !published || (closed && reopenExpired(closed))
       ? "draft"
       : closed
         ? "closed"

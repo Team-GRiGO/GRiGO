@@ -42,7 +42,7 @@ import { Login } from "./login";
 import { pitchOf } from "./proposal";
 import { LATER, LIMIT, useQuestions } from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
-import { useRelease } from "./release";
+import { reopenExpired, useRelease } from "./release";
 import {
   Account,
   Chat,
@@ -693,8 +693,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     lock(true);
     say("");
     try {
-      await reopen(site);
-      publication.reopen();
+      const until = await reopen(site);
+      if (until) {
+        publication.takeDown(until);
+        if (!reopenExpired(until))
+          say("게시가 진행 중이에요. 게시가 끝날 때까지 기다려 주세요.");
+      } else {
+        publication.reopen();
+      }
     } catch (e) {
       if (statusOf(e) === 401) return expire();
       say(
@@ -869,6 +875,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           <main>
             {view === "a" && release === "closed" && (
               <ClosedNotice until={closed} />
+            )}
+            {view === "a" && closed && release === "draft" && (
+              <div className="g-closed" role="status">
+                다시 열기 기한이 지났어요. ‘공개하기’로 현재 초안을 공개해 주세요.
+              </div>
             )}
             {/* 오른쪽 내용은 AI 생성 화면이 정해질 때까지 기존 것을 그대로 쓴다. */}
             {view === "a" ? (
