@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>주말 코딩 클래스 · 분석 시안</title>
+<link rel="stylesheet" href="../../apps/studio/app/design-system.css">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:15px/1.55 var(--g-font);color:var(--g-ink);letter-spacing:-.02em;word-break:keep-all}
+header{position:sticky;top:0;background:white;z-index:3;height:58px;border-bottom:1px solid var(--g-line);display:flex;align-items:center;padding:0 28px;gap:32px}
+header img{width:82px}header span{display:grid;align-items:center}
+main{max-width:940px;margin:auto;padding:32px 20px 60px}
+button,a{font:inherit;color:inherit;background:none;border:none;text-decoration:none;cursor:pointer}
+h1{font-size:var(--g-title);letter-spacing:-.04em;line-height:1.4}
+.meta,footer{font-size:13px;color:var(--g-mute)}
+.meta{margin:5px 0 24px}
+.row h2{font-size:20px;letter-spacing:-.03em}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:32px}
+.pick{display:flex;gap:8px;flex-wrap:wrap}
+button{font-size:14px;padding:7px 16px;border-radius:7px;color:var(--g-mute)}
+.pick button{position:relative;white-space:nowrap;background:var(--g-fill);border-radius:var(--g-r-full);color:var(--g-text-sub)}
+.pick button:enabled:hover{background:var(--g-lime-tint)}
+.pick button[aria-pressed=true]{background:var(--g-ink);color:white;font-weight:700}
+.pick button:disabled{cursor:default;color:var(--g-weak)}
+@media(max-width:860px),(pointer:coarse){.pick button:after,.help button:after{content:"";position:absolute;inset:50% 0 auto;height:44px;transform:translateY(-50%)}}
+.g-stat,.g-facts,footer{margin-top:16px}
+.g-stat p{margin-top:5px}
+.flow{margin-top:24px}
+.flow li{height:170px;padding-bottom:36px}
+.flow span{border-top:1px solid var(--g-line);width:100%}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:14px;font-variant-numeric:tabular-nums}
+caption{text-align:left;font-size:18px;font-weight:700;padding:28px 0 10px}
+th,td{padding:12px 8px;border-bottom:1px solid var(--g-line);font-weight:400}
+th:first-child{text-align:left}
+thead th{color:var(--g-mute);font-size:13px}
+tr.best{background:var(--g-lime-tint)}
+.best>*{font-weight:700}
+.g-cols--days{margin-top:14px}
+@media(max-width:620px){
+
+header{padding:0 16px;gap:20px}main{padding:18px 16px 36px}
+.flow span{white-space:normal;font-size:12px;line-height:1.35;padding:6px 2px 0;height:50px}
+.flow li{padding-bottom:50px}
+th,td{padding:11px 3px;font-size:13px}
+thead th{font-size:12px}
+.pick{width:100%;gap:6px}.pick button{flex:1 0 auto;padding:7px 9px;font-size:13px}
+.g-cols--days em{right:10px}
+.g-cols--days em:after{left:70%}
+}
+.highlight{background:linear-gradient(transparent 38%,var(--g-lime-tint) 38% 94%,transparent 94%);color:var(--g-ink);font-weight:700;white-space:nowrap}
+.report-meta{display:flex;align-items:center;gap:10px}
+.report-meta time{padding:2px 8px;border-radius:var(--g-r-tag);background:var(--g-lime);color:var(--g-ink);font-weight:700}
+ .help{position:relative;display:inline-block;vertical-align:middle}
+.help button{display:grid;place-items:center;width:32px;height:32px;min-height:0;padding:0;margin:-5px -6px -5px 0;color:var(--g-mute)}
+.help button:hover,.help button:focus-visible{color:var(--g-ink)}
+.help [role=tooltip]{position:absolute;right:-4px;bottom:calc(100% + 6px);z-index:2;width:max-content;max-width:calc(100vw - 48px);background:var(--g-ink);color:white;border-radius:var(--g-r-item);padding:10px 14px;text-align:left;font:400 13px/1.5 var(--g-font);letter-spacing:0}
+.help [role=tooltip]::after{content:"";position:absolute;top:100%;right:9px;border:5px solid transparent;border-top-color:var(--g-ink)}
+.help [role=tooltip]::before{content:"";position:absolute;inset:100% 0 auto;height:8px}
+.g-facts .delta{display:inline-block;color:var(--g-link);vertical-align:middle;margin-left:3px;padding:4px 8px;border-radius:var(--g-r-tag);background:var(--g-bg);line-height:16px;white-space:nowrap}
+.g-facts .delta.caution{color:var(--g-error-text)}
+main > .g-facts li{padding-inline:24px;justify-content:space-between;gap:8px}
+main > .g-facts b{display:flex;align-items:center;gap:10px}
+main > .g-facts b::before{content:"";width:18px;height:16px;clip-path:polygon(50% 0,100% 100%,0 100%);background:linear-gradient(#8f9cff,transparent)}
+main > .g-facts li:has(.caution) b::before{background:linear-gradient(#ff4141,transparent)}
+</style>
+<header><img src="logo_black.svg" alt="GRIGO"><div class="g-tabs"><span class="g-tab">사이트</span><span class="g-tab" aria-current="page">분석</span></div></header>
+<main>
+<h1>오늘 144명이 왔고, 18명이 버튼을 눌렀어요</h1>
+<p class="meta report-meta">주말 코딩 클래스 <time datetime="2026-12">2026년 12월</time></p>
+<section class="g-stat"><h2>오늘은 전날보다 20% 더 많이 왔어요</h2><p>최근 7일 동안 하루에 몇 명이 방문했는지 보여드려요.</p><ol id="days" class="g-cols g-cols--days"></ol></section>
+<ul class="g-facts"><li><div><span>끝까지 본 사람</span><small>전날보다 <em class="delta">+7명</em></small></div><b>52명</b></li><li><div><span>버튼을 누른 사람</span><small>전날보다 <em class="delta">+3명</em></small></div><b>18명</b></li><li><div><span>수업 소개 후 감소 인원</span><small>전날보다 <em class="delta caution">+9명</em></small></div><b>59명</b></li></ul>
+<div class="row"><h2>방문자는 어디까지 봤나요?</h2>
+<div class="pick" role="group" aria-label="구간 및 버튼 분석 날짜"><button aria-pressed="true" title="12월 29일">오늘</button><button aria-pressed="false" title="12월 28일">어제</button><button disabled title="기간별 상세 집계 준비 중">최근 7일</button><button disabled title="기간별 상세 집계 준비 중">최근 30일</button></div></div>
+<div id="report" aria-live="polite"></div>
+<footer>같은 브라우저에서 여러 번 보거나 눌러도 하루에 한 명으로 세요.</footer>
+</main>
+<script>
+// #58, #70 검토용. fixtures/demo.json의 창업자 B 예시만 사용한다.
+const names=['제목','수업 소개','이런 분께 맞아요','이렇게 배워요','수강 신청 버튼']
+const daily=[81,96,90,112,108,120,144]
+document.querySelector('#days').innerHTML=daily.map((n,i)=>`<li tabindex="0" class="${i===6?'on':''}">${i===6?'<em>+24명</em>':''}<b>${n}</b><i style="height:${n}px"></i><span>12.${23+i}</span><small><strong>${n}명 방문</strong>${i?'전날보다 '+Math.abs(n-daily[i-1])+'명 '+(n>daily[i-1]?'늘었어요':'줄었어요'):'첫날이에요'}</small></li>`).join('')
+const buttons=document.querySelectorAll('.pick button:enabled')
+function show(day){
+ buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===1-day))
+ const counts=day?[144,120,61,56,52]:[120,101,51,48,45]
+ const seen=counts[4],clicked=day?18:15
+ const pct=(a,b)=>+(100*a/b).toFixed(1)+'%'
+ document.querySelector('#report').innerHTML=`
+ <section class="g-stat"><h2>수업 소개 다음에 가장 많이 줄었어요</h2>
+ <p>수업 소개를 본 사람은 <b>${counts[1]}명</b>, 다음 구간을 본 사람은 <b>${counts[2]}명</b>으로 <mark class="highlight">${counts[1]-counts[2]}명 차이</mark>가 나요.</p>
+ <ol class="g-cols flow">${counts.map((n,i)=>`<li class="${i===1?'on':''}"><b>${n}명</b><i style="height:${100*n/counts[0]}px"></i><span>${names[i]}</span></li>`).join('')}</ol></section>
+ <table><caption>구간별로 본 사람</caption><thead><tr><th>페이지 구간</th><th>본 사람</th><th>방문자 중 비율</th><th>다음 구간과의 차이<span class="help"><button type="button" aria-label="구간 차이 설명" aria-describedby="gap-tip" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="M8 7v4.5M8 4.3v1.4"/></svg></button><span hidden role="tooltip" id="gap-tip">두 구간을 본 사람 수의 차이예요.<br>실제로 페이지를 떠난 사람 수와 다를 수 있어요.</span></span></th></tr></thead>
+ <tbody>${counts.map((n,i)=>`<tr class="${i===1?'best':''}"><th scope="row">${names[i]}</th><td>${n}명</td><td>${pct(n,counts[0])}</td><td>${i===4?'—':(n-counts[i+1])+'명'}</td></tr>`).join('')}</tbody></table>
+ <h2 style="font-size:18px;margin-top:28px">수강 신청 버튼</h2>
+ <ul class="g-facts"><li><div><span>버튼을 본 사람</span><small>전체 방문자의 ${pct(seen,counts[0])}</small></div><b>${seen}명</b></li>
+ <li><div><span>버튼을 누른 사람</span><small>전체 방문자의 ${pct(clicked,counts[0])}</small></div><b>${clicked}명</b></li>
+ <li><div><span>누른 비율</span><small>버튼을 본 사람 중</small></div><b class="highlight">${pct(clicked,seen)}</b></li></ul>`
+ const help=document.querySelector('.help')
+ const trigger=help.querySelector('button')
+ const tip=help.querySelector('[role=tooltip]')
+ let pinned=false
+ function reveal(open){
+   tip.hidden=!open
+   trigger.setAttribute('aria-expanded',String(open))
+   if(!open) pinned=false
+ }
+ help.onpointerenter=e=>{if(e.pointerType==='mouse') reveal(true)}
+ help.onpointerleave=()=>{if(!pinned&&!trigger.matches(':focus-visible')) reveal(false)}
+ trigger.onfocus=()=>{if(trigger.matches(':focus-visible')) reveal(true)}
+ trigger.onblur=()=>reveal(false)
+ trigger.onclick=()=>{pinned=!pinned;reveal(pinned)}
+ document.onkeydown=e=>{if(e.key==='Escape') reveal(false)}
+ document.onpointerdown=e=>{if(!help.contains(e.target)) reveal(false)}
+}
+buttons.forEach((b,i)=>b.onclick=()=>show(1-i))
+show(1)
+</script></html>
