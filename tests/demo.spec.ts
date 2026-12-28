@@ -424,6 +424,56 @@ test("새로고침 · 다시 만들기에 실패해도 이전 초안이 남는�
   await expect(button("공개하기")).toBeEnabled();
 });
 
+test("다시 만들기에 실패한 뒤 · 고른 부분은 새로 만들지 않고 고친다", async ({ page }) => {
+  const { chat, held, ask, title, about, retitle, button } = await drafted(page);
+  held.on = false;
+  await retitle("이전 초안");
+  await page.evaluate(() => (location.hash = ""));
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill("mock:fail");
+  await prompt.press("Enter");
+  await button("새로 만들기").click();
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  await title.click();
+  await expect(about).toContainText("제목");
+  const edits = page.waitForRequest(EDITS);
+  await ask.fill("고른 제목만 바꾸기");
+  await ask.press("Enter");
+  expect((await edits).postDataJSON().selected).toBe("title");
+  await expect(title).toContainText("고른 제목만 바꾸기");
+  // 새로고침해도 실패한 요청이 아니라 초안을 만든 요청이 남는다.
+  await page.reload();
+  await expect(title).toContainText("고른 제목만 바꾸기");
+  await expect(chat.getByText(demo.a.prompt)).toBeVisible();
+  await expect(chat.getByText("mock:fail")).toHaveCount(0);
+});
+
+test("로그인이 풀린 뒤 · 같은 계정이면 초안을 이어 쓰고 다른 계정이면 지운다", async ({ page }) => {
+  const { title, retitle, send } = await drafted(page);
+  await page.unroute(POLL);
+  await retitle("로그인이 풀리기 전 제목");
+  await expect(title).toContainText("로그인이 풀리기 전 제목");
+  const expired = async (route: Route) => {
+    await page.context().clearCookies();
+    await route.fulfill(answer({}, 401));
+  };
+  await page.route(EDITS, expired);
+  await send("제목을 바꿔줘");
+  await expect(page).toHaveURL(/#login$/);
+  await expect(page.getByText("로그인이 풀리기 전 제목")).toHaveCount(0);
+  await signIn(page);
+  await page.goto("http://127.0.0.1:3000/#make");
+  await expect(title).toContainText("로그인이 풀리기 전 제목");
+  // 로그인하지 않은 채 새로 열어도 남아 있다가, 다른 계정으로 로그인하면 지워진다.
+  await page.context().clearCookies();
+  await page.reload();
+  await expect(page).toHaveURL(/#login$/);
+  expect(await job(page)).not.toBeNull();
+  await signIn(page, "kakao");
+  expect(await job(page)).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem("grigo-draft"))).toBeNull();
+});
+
 test("로그인이 풀리면 만들기와 공개도 로그인 화면으로 보낸다", async ({ page }) => {
   const expired = async (route: Route) => {
     if (route.request().method() !== "POST") return route.fallback();
@@ -444,6 +494,8 @@ test("로그인이 풀리면 만들기와 공개도 로그인 화면으로 보�
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
   await prompt.fill(demo.a.prompt);
   await prompt.press("Enter");
+  // 다시 로그인하면 초안이 남아 있어 새로 만들기 전에 묻는다.
+  await button("새로 만들기").click();
   await expect(page).toHaveURL(/#login$/);
   await expect(page.getByText(/사이트를 만들지 못했어요/)).toHaveCount(0);
 });
@@ -865,7 +917,7 @@ test("만드는 중 · 서버가 실패라고 하거나 로그인이 풀리면 �
   await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
   await expect(chat.getByLabel("바꾸고 싶은 점")).toHaveValue(demo.a.prompt);
   expect(await job(page)).toBeNull();
-  // 만드는 중에 세션이 끝나면 로그인 화면으로 보내고 이전 내용을 남기지 않는다.
+  // 만드는 중에 세션이 끝나면 로그인 화면으로 보내고 화면에 이전 내용을 남기지 않는다.
   await page.unroute(POLL);
   await page.route(POLL, async (route) => {
     await page.context().clearCookies();
@@ -880,7 +932,14 @@ test("만드는 중 · 서버가 실패라고 하거나 로그인이 풀리면 �
   await chat.getByRole("button", { name: "보내기" }).click();
   await expect(page).toHaveURL(/#login$/);
   await expect(page.getByText(demo.a.prompt)).toHaveCount(0);
-  expect(await job(page)).toBeNull();
+  // 같은 계정으로 다시 로그인하면 만들던 작업을 이어 간다.
+  const running = await job(page);
+  expect(running).not.toBeNull();
+  await page.unroute(POLL);
+  await signIn(page);
+  await page.goto("http://127.0.0.1:3000/#make");
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  expect(await job(page)).toBe(running);
 });
 
 test("만드는 중 · 멈추고 고쳐서 다시 보낸다", async ({ page }) => {
@@ -1392,6 +1451,41 @@ test("공개 확인 · 새로 만든 페이지는 확인 목록을 다시 보여
   // 공개한 뒤에 고치면 같은 페이지를 고친 것이다.
   await retitle("공개한 뒤 고친 제목");
   await expect(button("다시 공개하기")).toBeEnabled();
+});
+
+test("공개 확인 · 공개 응답을 받지 못해도 그 뒤에 고친 내용이 남는다", async ({ page }) => {
+  const { held, title, button, retitle } = await drafted(page);
+  held.on = false;
+  await page.unroute(HISTORY);
+  await retitle("응답을 못 받은 공개");
+  const sheet = page.getByRole("region", { name: "미리보기" });
+  const top = page.getByRole("banner");
+  // 서버는 공개했지만 화면은 답을 받지 못한다.
+  await page.route(HISTORY, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fetch();
+    await route.abort();
+  });
+  await button("공개하기").click();
+  await sheet.getByLabel("내용을 모두 확인했어요").check();
+  await sheet.getByRole("button", { name: "공개하기", exact: true }).click();
+  await expect(sheet.getByText(/공개됐는지 확인하지 못했어요/)).toBeVisible();
+  await page.unroute(HISTORY);
+  await expect
+    .poll(async () => (await page.request.get("http://127.0.0.1:8001/sites/founder-a")).text())
+    .toContain("응답을 못 받은 공개");
+  // 고쳐서 다시 공개하면 번호가 달라 거절되고, 안내대로 새로고침해도 고친 내용이 남는다.
+  await sheet.getByRole("button", { name: "더 고치기" }).click();
+  await retitle("그 뒤에 고친 제목");
+  await top.getByRole("button", { name: "공개하기", exact: true }).click();
+  await sheet.getByLabel("내용을 모두 확인했어요").check();
+  await sheet.getByRole("button", { name: "공개하기", exact: true }).click();
+  await expect(sheet.getByText(/새로고침해도 안 되면/)).toBeVisible();
+  await page.reload();
+  await expect(title).toContainText("그 뒤에 고친 제목");
+  await publish(page, true);
+  await page.goto("http://127.0.0.1:3001/?site=founder-a");
+  await expect(page.getByText("그 뒤에 고친 제목")).toBeVisible();
 });
 
 test("공개 확인 · 새로고침해도 공개한 상태를 이어 간다", async ({ page }) => {
