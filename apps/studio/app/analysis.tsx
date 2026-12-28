@@ -317,6 +317,22 @@ function Visits({ report, stage }: { report: Report; stage: Stage }) {
   );
 }
 
+// 첫 방문자가 오기 전에는 그릴 선이 없어 눈금 없이 날짜만 보여준다.
+function Dates({ report }: { report: Report }) {
+  return (
+    <ol className="g-dates" aria-label="최근 7일">
+      {report.dailyVisitors.map((_, i, days) => {
+        const { month, date } = dayOf(report.asOf, days.length - 1 - i);
+        return (
+          <li key={i}>
+            {month}.{date}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 // 수집 중에는 0명 카드로 무엇을 보여줄지 미리 알린다.
 function Waiting({ labels, list }: { labels: string[]; list: string }) {
   if (!labels.length) return null;
@@ -630,6 +646,7 @@ function Share({ url }: { url?: string }) {
 }
 
 // 개선 제안 상자. 구간 결론 바로 아래에 두어 문제 다음에 할 일이 이어지게 한다.
+// 수집 중에는 링크 복사를 담아 제목 바로 아래에 둔다.
 function Advice({
   report,
   stage,
@@ -741,6 +758,8 @@ export function Analysis({
         </time>
         {!waiting && <HowCounted />}
       </p>
+      {/* 방문자가 없을 때 할 일은 링크를 알리는 것 하나라 맨 위에 둔다. */}
+      {waiting && advice}
       <Chapter title="몇 명이 왔나요?">
         <section className="g-stat g-visits">
           <h2>
@@ -757,7 +776,11 @@ export function Analysis({
                 ? "전날 방문자가 없어 비교할 수 없어요."
                 : "최근 7일 동안 하루에 몇 명이 방문했는지 보여드려요."}
           </p>
-          <Visits report={report} stage={stage} />
+          {waiting ? (
+            <Dates report={report} />
+          ) : (
+            <Visits report={report} stage={stage} />
+          )}
         </section>
         {!seenChapter && !buttonChapter && advice}
       </Chapter>
@@ -778,7 +801,7 @@ export function Analysis({
               />
             )
           )}
-          {advice}
+          {!waiting && advice}
         </Chapter>
       )}
       {buttonChapter && (
@@ -791,7 +814,8 @@ export function Analysis({
           {!seenChapter && advice}
         </Chapter>
       )}
-      {onStop && (
+      {/* 모은 기록이 없는 수집 중에는 그만 모으기를 권하지 않는다. */}
+      {onStop && !waiting && (
         <button className="g-data-stop" type="button" onClick={onStop}>
           방문 기록 그만 모으기
         </button>

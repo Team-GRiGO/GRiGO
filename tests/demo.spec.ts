@@ -1931,6 +1931,16 @@ test("분석 화면 · 공개 전, 수집 중, 첫날을 구분한다", async ({
   await expect(data).toContainText(demo.a.spec.blocks[0].text);
   await expect(data).not.toContainText(/합성 데이터|개선 시안/);
   await expect(chat.getByText(/지금 방문 기록을 모으고 있어요/)).toBeVisible();
+  // 할 일인 링크 복사가 맨 위에 오고, 방문자가 없으면 눈금 없이 날짜만 보여준다.
+  await expect(data.getByRole("heading", { level: 2 })).toHaveText([
+    "먼저 사이트를 알려보세요",
+    "몇 명이 왔나요?",
+    "아직 방문자가 없어요",
+    "어디까지 봤나요?",
+    "버튼은 몇 명이 눌렀나요?",
+  ]);
+  await expect(data.getByRole("list", { name: "최근 7일" }).getByRole("listitem")).toHaveCount(7);
+  await expect(data.locator(".g-line")).toHaveCount(0);
   await expect(button("개선 시안 보기")).toHaveCount(0);
   await button("링크 복사").click();
   await expect(data.getByText(/링크를 복사했어요/)).toBeVisible();
@@ -1958,6 +1968,7 @@ test("분석 화면 · 공개 전, 수집 중, 첫날을 구분한다", async ({
   await button("사이트").click();
   await button("분석").click();
   await expect(title).toHaveText("오늘 6명이 왔고, 3명이 버튼을 눌렀어요수집 중");
+  await expect(data.locator(".g-line")).toBeVisible();
   // 짧은 페이지라 "어디까지 봤나요?" 장 없이 버튼 장만 보여준다.
   await expect(facts).toHaveCount(0);
   await expect(data.getByRole("img", { name: "버튼을 본 6명 중 3명이 눌렀어요" })).toBeVisible();
@@ -2157,6 +2168,15 @@ test("방문 기록 모으기 · 공개할 때 켜고 끄고 분석에서 바꾼
   await expect(data.getByRole("heading", { level: 1 })).toContainText("방문 기록을 모으고 있어요");
   // 창업자가 여는 주소에만 표시가 붙는다.
   await expect(page.getByRole("banner").getByRole("link", { name: "사이트 보기" })).toHaveAttribute("href", /[?&]owner=1/);
+  // 모은 기록이 없을 때는 그만 모으기를 보여주지 않고, 첫 방문자가 온 뒤부터 보여준다.
+  await expect(button("방문 기록 그만 모으기")).toHaveCount(0);
+  await page.route("**/report", (route) =>
+    route.fulfill(
+      answer({ reportId: "first", asOf: "2026-12-29", dailyVisitors: [0, 0, 0, 0, 0, 0, 1] }),
+    ),
+  );
+  await button("사이트").click();
+  await button("분석").click();
   await button("방문 기록 그만 모으기").click();
   await expect(data.getByText("방문 기록을 모으고 있지 않아요")).toBeVisible();
 });

@@ -632,6 +632,19 @@
   left: auto;
   right: 0;
 }
+/* 수집 중에는 눈금과 선 없이 날짜 줄만 둔다. */
+.g-data .g-dates {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  margin-top: 20px;
+  padding-top: 8px;
+  border-top: 1px solid var(--g-line);
+  font-size: 13px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--g-mute);
+}
 /* 기준일 옆 세는 법 툴팁(Tabler info-circle) */
 .g-data .g-tip {
   position: relative;
@@ -694,7 +707,7 @@
   color: var(--g-error-text);
 }
 /* 질문 하나가 제목인 장. 구역 제목 위 32px, 위쪽 1px 선으로 나눈다(DESIGN.md 간격). */
-.g-data .g-chapter + .g-chapter {
+.g-data :is(.g-chapter, .g-advice) + .g-chapter {
   margin-top: 32px;
   padding-top: 32px;
   border-top: 1px solid var(--g-line);
@@ -1022,6 +1035,10 @@
 }
 .g-data .g-advice p {
   color: var(--g-text-sub);
+}
+/* 수집 중에는 제목 바로 아래에 두고 왼쪽 끝을 맞춘다. */
+.g-data .g-data-from + .g-advice {
+  padding: 0;
 }
 /* 공개하기 전의 빈 화면 */
 .g-view .g-empty {
