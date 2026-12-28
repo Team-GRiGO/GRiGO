@@ -2,8 +2,9 @@ import { RefObject, useEffect, useRef, useState } from "react";
 import { Landing, Spec } from "@grigo/renderer";
 import { ownerUrl, UNPUBLISH_READY } from "./api";
 
-// 창업자 사이트의 공개 상태. edited는 공개한 뒤 고친 내용이 아직 반영되지 않은 것이다.
-export type Release = "draft" | "live" | "edited" | "closed";
+// 창업자 사이트의 공개 상태. edited는 공개한 뒤 고친 내용이 아직 반영되지 않은 것이고,
+// new는 공개한 뒤 페이지를 새로 만든 것이다.
+export type Release = "draft" | "live" | "edited" | "new" | "closed";
 
 // 화면이 바뀐 것을 화면 읽기 프로그램도 알 수 있게 제목으로 옮긴다.
 export function useTitle() {
@@ -16,7 +17,7 @@ export function useTitle() {
 export function PublishCheck({
   spec,
   address,
-  again,
+  release,
   busy,
   notice,
   collect,
@@ -27,8 +28,7 @@ export function PublishCheck({
 }: {
   spec: Spec;
   address: string;
-  // 이미 공개한 사이트를 고쳐서 다시 공개하는 것인지
-  again: boolean;
+  release: Release;
   busy: boolean;
   notice: string;
   // 방문 기록을 모을지
@@ -39,13 +39,24 @@ export function PublishCheck({
   onTakeDown: () => void;
 }) {
   const [checked, check] = useState(false);
+  // 같은 페이지를 고쳐서 다시 공개할 때만 확인 목록을 생략한다. 새로 만든 페이지는 처음처럼 확인한다.
+  const again = release === "edited",
+    fresh = release === "new";
   const title = useTitle();
   return (
     <div className="g-pub">
       <h1 ref={title} tabIndex={-1}>
-        {again ? "바뀐 내용을 다시 공개할까요?" : "이대로 공개할까요?"}
+        {again
+          ? "바뀐 내용을 다시 공개할까요?"
+          : fresh
+            ? "새 페이지를 공개할까요?"
+            : "이대로 공개할까요?"}
       </h1>
-      <p>공개하면 주소를 아는 누구나 볼 수 있어요.</p>
+      <p>
+        {fresh
+          ? "지금 공개 중인 페이지가 이 페이지로 바뀌어요."
+          : "공개하면 주소를 아는 누구나 볼 수 있어요."}
+      </p>
       <h2>공개할 화면</h2>
       <div className="g-pub-shot" inert>
         <Landing spec={spec} label="공개할 화면" />
@@ -113,7 +124,7 @@ export function PublishCheck({
           {notice}
         </p>
       )}
-      {again && (
+      {(again || fresh) && (
         <div className="g-pub-down">
           <button type="button" disabled={busy} onClick={onTakeDown}>
             공개 내리기
@@ -128,11 +139,14 @@ export function PublishDone({
   address,
   url,
   collect,
+  requestId,
   onBack,
 }: {
   address: string;
   url: string;
   collect: boolean;
+  // 새로고침한 뒤에는 알 수 없어 비어 있다.
+  requestId?: string;
   onBack: () => void;
 }) {
   const title = useTitle();
@@ -151,6 +165,7 @@ export function PublishDone({
         )}
       </p>
       <div className="g-pub-address">{address}</div>
+      {requestId && <p className="g-pub-receipt">접수 번호 {requestId}</p>}
       <div className="g-pub-acts">
         <a
           className="g-btn g-btn--xl g-btn--primary"

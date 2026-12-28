@@ -1,8 +1,10 @@
 import json
 import logging
 import multiprocessing
+import os
 import re
 import socket
+import subprocess
 import traceback
 from http.client import IncompleteRead
 from io import BytesIO
@@ -985,3 +987,133 @@ def test_edit_missing_setting(monkeypatch, real, draft, missing):
         editing.edit(draft, PROMPT)
     safe_error(error)
     assert not real[0]
+
+
+# CLI 모드 — 내 PC의 Claude Code로 시험할 때만 쓴다
+
+
+@pytest.fixture
+def cli(monkeypatch, network):
+    monkeypatch.setenv("GRIGO_AI_MODE", "cli")
+    monkeypatch.setattr(provider.shutil, "which", lambda name: name)
+    calls = []
+    replies = []
+
+    def run(command, **options):
+        with open(os.path.join(options["cwd"], "rules.txt"), encoding="utf-8") as file:
+            options["rules"] = file.read()
+        calls.append((command, options))
+        if not replies:
+            pytest.fail("unexpected model call")
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, subprocess.CompletedProcess):
+            return reply
+        return subprocess.CompletedProcess(command, 0, cli_reply(reply), "")
+
+    monkeypatch.setattr(provider.subprocess, "run", run)
+    return calls, replies
+
+
+def cli_reply(text, is_error=False):
+    return json.dumps(
+        {
+            "result": text,
+            "is_error": is_error,
+            "stop_reason": "end_turn",
+            "duration_ms": 5,
+            "usage": {
+                "input_tokens": 1,
+                "cache_creation_input_tokens": 2,
+                "cache_read_input_tokens": 3,
+                "output_tokens": 4,
+            },
+        }
+    )
+
+
+def test_cli_generate(monkeypatch, cli, network, caplog):
+    # 셸이나 .env에 있는 키로 따로 과금되지 않게 CLI의 로그인만 쓴다.
+    paid = ("ANTHROPIC_API_KEY", "AWS_BEARER_TOKEN_BEDROCK", "CLAUDE_CODE_USE_BEDROCK")
+    for name in paid:
+        monkeypatch.setenv(name, KEY)
+    caplog.set_level(logging.INFO)
+    calls, replies = cli
+    replies.append(VALID)
+    assert provider.generate(PROMPT) == PAGE
+    [(command, options)] = calls
+    # 요청 문장은 명령 인자가 아니라 표준 입력으로만 보내고, 도구와 설정을 모두 끈다.
+    assert options["input"].endswith(PROMPT)
+    assert options["rules"] == provider.RULES
+    assert PROMPT not in " ".join(command)
+    assert command[command.index("--tools") + 1] == ""
+    assert {"--safe-mode", "--strict-mcp-config"} <= set(command)
+    assert not set(paid) & set(options["env"])
+    assert options["env"]["PATH"]
+    assert options["cwd"] != os.getcwd()
+    assert not os.path.exists(options["cwd"])
+    assert 0 < options["timeout"] <= provider.TIMEOUT
+    assert "tokens input=6 output=4 latency_ms=5" in caplog.text
+    assert not network[0]
+
+
+def test_cli_retry(cli):
+    calls, replies = cli
+    replies.extend([BAD_FIELD, BAD_FIELD])
+    with pytest.raises(provider.InvalidOutput):
+        provider.generate(PROMPT)
+    first, second = (options["input"] for _, options in calls)
+    assert second.startswith(first) and "거절됐다" in second
+
+
+@pytest.mark.parametrize("prompt", ["/context", "이거 봐줘 @C:/secret.txt"])
+def test_cli_untrusted_input(cli, prompt):
+    # CLI는 도구를 꺼도 @경로의 파일을 붙이고 맨 앞의 /명령을 실행한다.
+    calls, replies = cli
+    replies.append(VALID)
+    provider.generate(prompt)
+    sent = calls[0][1]["input"]
+    assert not sent.startswith("/")
+    assert "@" not in sent
+    assert json.loads(f'"{sent.splitlines()[-1]}"') == prompt
+
+
+def test_cli_edit(cli, draft):
+    cli[1].append(reply(TEXT))
+    result = editing.edit(draft, PROMPT)
+    assert result == expected([{**BLOCK, "text": TEXT["text"]}, *BLOCKS[1:]])
+
+
+def test_cli_timeout(cli):
+    cli[1].append(subprocess.TimeoutExpired(LEAK, 1))
+    with pytest.raises(provider.GenerationTimeout, match="^provider timeout$") as error:
+        provider.generate(PROMPT)
+    assert PROMPT not in "".join(traceback.format_exception(error.value))
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        OSError(LEAK),
+        subprocess.CompletedProcess([], 1, cli_reply(LEAK), LEAK),
+        subprocess.CompletedProcess([], 0, cli_reply(LEAK, is_error=True), LEAK),
+        subprocess.CompletedProcess([], 0, LEAK, LEAK),
+    ],
+)
+def test_cli_failure(cli, caplog, failure):
+    cli[1].append(failure)
+    check_error("provider call failed: claude ")
+    assert len(cli[0]) == 1
+    assert "provider call failed: claude" in caplog.text
+    assert PROMPT not in caplog.text
+
+
+def test_cli_refused(monkeypatch, cli):
+    # 실제 로그인을 쓰는 서비스에서는 개인 계정으로 남의 요청을 처리하지 않는다.
+    monkeypatch.setenv("GRIGO_FOUNDER_AUTH_MODE", "oauth")
+    check_error("provider not configured: cli mode")
+    monkeypatch.setenv("GRIGO_FOUNDER_AUTH_MODE", "mock")
+    monkeypatch.setattr(provider.shutil, "which", lambda name: None)
+    check_error("provider not configured: claude$")
+    assert not cli[0]

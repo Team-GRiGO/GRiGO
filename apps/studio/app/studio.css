@@ -292,6 +292,15 @@
 .g-pub-address + .g-pub-acts {
   margin-top: 28px;
 }
+/* 문의할 때 알려줄 공개 접수 번호 */
+.g-pub > .g-pub-receipt {
+  margin-top: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.g-pub-receipt + .g-pub-acts {
+  margin-top: 28px;
+}
 .g-pub-acts .g-btn {
   display: inline-flex;
   align-items: center;
@@ -305,6 +314,8 @@
 }
 .g-pub > .g-pub-notice {
   margin-top: 14px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   font-size: 14px;
   color: var(--g-error-text);
 }
