@@ -29,6 +29,7 @@ import {
 import {
   Analysis,
   briefing,
+  canAdvise,
   emptyReport,
   NotCollecting,
   NotOpen,
@@ -212,7 +213,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     add({
       who: "ai",
       text: briefing(stage, r),
-      briefing: stage === "ready",
+      briefing: !!r && stage === "ready" && canAdvise(r),
     });
   }, [view, stage, r]);
   // 만든 뒤 AI가 묻는 것. 요소를 골라 둔 동안에는 입력창이 그 요소를 고치는 데 쓰인다.

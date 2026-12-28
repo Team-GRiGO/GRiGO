@@ -1902,6 +1902,32 @@ test("비교 화면 · 다른 사이트의 시안도 받은 내용대로 보여�
   await expect(view).not.toContainText(/V\d/);
 });
 
+test("분석 화면 · 최근 7일 방문자가 10명이 되면 개선 제안을 보여준다", async ({ page }) => {
+  await signIn(page, "kakao");
+  const visit = async (days: number[]) => {
+    await page.route("**/report", (route) =>
+      route.fulfill(answer({ reportId: "few", asOf: "2026-12-29", dailyVisitors: days })),
+    );
+    await page.goto("http://127.0.0.1:3000/#make");
+    await page.reload();
+    await page.getByRole("button", { name: "분석", exact: true }).click();
+  };
+  const data = page.getByLabel("미리보기", { exact: true });
+  const chat = page.getByLabel("채팅", { exact: true });
+  const see = { name: "개선 시안 보기" };
+
+  await visit([0, 0, 0, 0, 2, 4, 3]);
+  await expect(data.getByText(/조금 더 모인 뒤에/)).toBeVisible();
+  await expect(chat).toContainText("12월 29일 방문자는 3명이에요");
+  await expect(chat).not.toContainText("개선 시안도 보시겠어요?");
+  await expect(page.getByRole("button", see)).toHaveCount(0);
+
+  await visit([0, 0, 0, 0, 2, 4, 4]);
+  await expect(data.getByRole("button", see)).toBeVisible();
+  await expect(chat).toContainText("개선 시안도 보시겠어요?");
+  await expect(chat.getByRole("button", see)).toBeVisible();
+});
+
 test("분석 화면 · 공개 전, 수집 중, 첫날을 구분한다", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const { chat, held, button } = await drafted(page);

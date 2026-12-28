@@ -58,6 +58,12 @@ export const stageOf = (r: Report): Stage => {
   return days.at(-1) && !days.slice(0, -1).some(Boolean) ? "first" : "ready";
 };
 
+// 개선 제안은 최근 7일 방문자를 더해 10명부터 한다(2026-12-29 사용자 확정). 첫날에는 하지 않는다.
+const ENOUGH = 10;
+export const canAdvise = (r: Report) =>
+  stageOf(r) === "ready" &&
+  r.dailyVisitors.reduce((sum, count) => sum + count, 0) >= ENOUGH;
+
 // 서버에 아직 기록이 없는 사이트의 보고. 모두 0명이고, 버튼이 없는 페이지는 버튼을 말하지 않는다.
 export const emptyReport = (spec?: Spec): Report => ({
   reportId: "",
@@ -165,7 +171,7 @@ export function briefing(stage: Stage, r?: Report) {
       : [
           `반갑습니다. ${month}월 ${date}일 방문자는 ${today}명이에요. ${change(today, prev)}.`,
           ...seen,
-          "개선 시안도 보시겠어요?",
+          canAdvise(r) && "개선 시안도 보시겠어요?",
         ]
   )
     .filter(Boolean)
@@ -663,7 +669,7 @@ function Advice({
       <Star />
       {stage === "waiting" ? (
         <Share url={url} />
-      ) : stage === "first" ? (
+      ) : !canAdvise(report) ? (
         <div>
           <h2>개선 제안은 조금 더 모인 뒤에 보여드릴게요</h2>
           <p>지금은 방문자가 적어 무엇을 고칠지 판단하기 어려워요.</p>
