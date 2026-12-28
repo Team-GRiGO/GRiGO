@@ -43,7 +43,7 @@ npm.cmd run dev
 
 | 요청 | 입력과 확인 |
 |---|---|
-| POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(모델 호출 120초 초과 또는 접수 후 기본 130초 초과. 서버 중단으로 남은 작업도 130초가 지난 뒤 조회하면 해당) |
+| POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실제 AI 모드에서 요청에 빠진 정보가 있으면 succeeded에 questions(최대 3개) 포함. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(모델 호출 120초 초과 또는 접수 후 기본 130초 초과. 서버 중단으로 남은 작업도 130초가 지난 뒤 조회하면 해당) |
 | POST generations/{jobId}/edits → GET generations/{새 jobId} | A의 완성된 jobId와 edit 예제 → 202 running과 새 jobId → succeeded의 spec과 revision 1. 처리하지 못한 내용이 있으면 reason 포함. spec은 화면의 현재 페이지 전체, selected는 고른 블록 id(선택). 오래된 revision이나 완성되지 않은 작업은 409, 원본에 없는 블록은 422. 실패해도 원본 작업은 그대로이며 errorCode와 mock:fail은 생성과 같다 |
 | POST generations/{jobId}/cancel | 실행 중인 생성이나 수정을 멈춘다. 본문과 Idempotency-Key는 없다. 200으로 작업의 최종 상태를 반환하며 취소되면 failed와 CANCELLED, 이미 끝난 작업은 그 결과 그대로다. 다시 보내도 같다. 없는 작업은 404. 취소한 뒤 도착한 결과는 버린다. 이미 시작한 모델 호출은 끊지 않고, 취소와 거의 동시에 시작되는 호출은 막지 못할 수 있어 그 비용은 든다. 다시 만들 때는 새 Idempotency-Key를 쓴다 |
 | GET report → GET reports/report-b-01/proposal | B의 고정 집계와 사전 제작한 시안. 수치에서 이탈 원인을 단정하지 않는다 |

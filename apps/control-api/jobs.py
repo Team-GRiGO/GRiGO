@@ -46,6 +46,14 @@ class Running(Strict):
     status: Literal["running"]
 
 
+class Question(Strict):
+    id: str
+    label: str
+    text: str
+    example: str | None = None
+    type: Literal["text", "photo"]
+
+
 class Done(Strict):
     jobId: str
     status: Literal["succeeded"]
@@ -53,6 +61,8 @@ class Done(Strict):
     revision: int
     # Only for edits: what the model could not do, in its own words.
     reason: str | None = None
+    # Only for a new page: what the first request left out.
+    questions: list[Question] | None = None
 
 
 class Failed(Strict):
@@ -121,6 +131,7 @@ def finish(site, job, prompt, base_release, edit=None):
         with db() as c:
             return current(c, site, job)["status"] != "running"
 
+    asks = []
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
         # Do not pay for a model call whose result would be discarded.
@@ -137,13 +148,19 @@ def finish(site, job, prompt, base_release, edit=None):
             edited = edit_page(**edit, prompt=prompt, stopped=stopped)
             raw, reason = edited["spec"], edited["reason"]
         else:
-            from workers.ai.provider import generate
+            from workers.ai.provider import LIVE, generate
+            from workers.ai.questions import questions
 
             raw, reason = generate(prompt, stopped=stopped), None
+            # The mock page is a fixed example, so nothing is missing from it.
+            if os.getenv("GRIGO_AI_MODE") in LIVE:
+                asks = questions(prompt)
         spec = Landing.model_validate(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         if reason:
             result["reason"] = reason
+        if asks:
+            result["questions"] = asks
     except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
     except GenerationTimeout:
