@@ -5,6 +5,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import traceback
 from http.client import IncompleteRead
 from io import BytesIO
@@ -635,20 +636,125 @@ def test_json_fence(real):
     assert len(calls) == 1
 
 
+def token_lines(caplog):
+    """The token log lines as dicts. Only the known fields may appear."""
+    rows = [
+        dict(part.split("=") for part in record.getMessage().split()[1:])
+        for record in caplog.records
+        if record.getMessage().startswith("tokens call=")
+    ]
+    fields = "call kind try model result input cached cache_write output latency_ms"
+    assert all(" ".join(row) == fields for row in rows)
+    return rows
+
+
+def picked(row, names="kind try model result input cached cache_write output"):
+    return " ".join(row[name] for name in names.split())
+
+
 def test_usage_log(real, caplog):
     # C4 C10 토큰 사용량만 INFO에 기록하고 민감 정보 보호
-    logger = "workers.ai.provider"
     real[1].append(VALID)
-    with caplog.at_level(logging.INFO, logger=logger):
+    with caplog.at_level(logging.INFO, logger="workers.ai.provider"):
         provider.generate(PROMPT)
     assert KEY not in caplog.text and PROMPT not in caplog.text
-    assert any(
-        name == logger
-        and level == logging.INFO
-        and re.search(r"token|usage|토큰", message, re.IGNORECASE)
-        and re.search(r"\b[12]\b", message)
-        for name, level, message in caplog.record_tuples
+    assert BLOCK["text"] not in caplog.text
+    [row] = token_lines(caplog)
+    # 캐시 값이 없는 답이다. 0으로 짐작하지 않는다.
+    assert picked(row) == "generate 1 test.model-v1:0 ok 1 unknown unknown 1"
+    assert re.fullmatch(r"[0-9a-f]{8}", row["call"]) and row["latency_ms"].isdecimal()
+
+
+def test_token_visible():
+    # 서버가 로그를 따로 설정하지 않아도 토큰 로그만 보이고, 다른 로그의 INFO는 그대로 숨긴다.
+    code = (
+        "import logging; from workers.ai import provider;"
+        "provider.log.info('TOKENS'); logging.getLogger('other').info('OTHER')"
     )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert "INFO workers.ai.provider: TOKENS" in done.stderr, done.stderr
+    assert "OTHER" not in done.stderr
+
+
+def test_token_retry(real, caplog, draft):
+    # 재요청은 call이 같고 try가 다르다. 다음 요청은 call이 다르다.
+    caplog.set_level(logging.INFO)
+    real[1].extend([BAD_FIELD, VALID, reply(TEXT)])
+    provider.generate(PROMPT)
+    editing.edit(draft, PROMPT)
+    first, second, edit = token_lines(caplog)
+    names = "kind try result"
+    assert picked(first, names) == "generate 1 invalid"
+    assert picked(second, names) == "generate 2 ok"
+    assert picked(edit, names) == "edit 1 ok"
+    assert first["call"] == second["call"] != edit["call"]
+
+
+@pytest.mark.parametrize(
+    "stop,result",
+    [
+        ("end_turn", "ok"),
+        ("max_tokens", "incomplete"),
+        ("content_filtered", "refused"),
+        ("guardrail_intervened", "refused"),
+        ("private stop", "invalid"),
+    ],
+)
+def test_token_cache(monkeypatch, real, caplog, stop, result):
+    # Bedrock은 캐시를 입력에서 빼고 준다. ARN에 든 계정 번호는 남기지 않는다.
+    caplog.set_level(logging.INFO)
+    arn = "arn:aws:bedrock:ap-northeast-2:123456789012:application-inference-profile/p1"
+    monkeypatch.setenv("GRIGO_AI_MODEL", arn)
+
+    def cached():
+        body = json.loads(response(VALID, stop).read())
+        body["usage"] |= {"cacheReadInputTokens": 20, "cacheWriteInputTokens": 300}
+        return BytesIO(json.dumps(body).encode())
+
+    real[1].extend([cached, VALID])
+    provider.generate(PROMPT)
+    assert picked(token_lines(caplog)[0]) == f"generate 1 p1 {result} 321 20 300 1"
+    assert "123456789012" not in caplog.text and "private" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "failure,result",
+    [
+        (TimeoutError(LEAK), "timeout"),
+        (URLError(LEAK), "error"),
+        (HTTPError("u", 500, LEAK, {}, None), "error"),
+        (lambda: BytesIO(b"not json"), "invalid"),
+        (lambda: BytesIO(b'{"usage": {"inputTokens": "x"}}'), "invalid"),
+    ],
+)
+def test_token_unknown(real, caplog, failure, result):
+    # 답이나 사용량이 없는 호출도 한 줄이고, 모르는 토큰은 unknown이다.
+    caplog.set_level(logging.INFO)
+    real[1].extend([failure, VALID])
+    try:
+        provider.generate(PROMPT)
+    except RuntimeError:
+        pass
+    row = token_lines(caplog)[0]
+    assert picked(row, "try result input") == f"1 {result} unknown"
+    assert KEY not in caplog.text and PROMPT not in caplog.text
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_token_unsent(monkeypatch, real, caplog, late):
+    # 보내지 않은 호출은 세지 않는다. 설정이 없거나, 재요청 전에 시간이 지난 경우다.
+    caplog.set_level(logging.INFO)
+
+    def slow_invalid():
+        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + 121)
+        return response("invalid")
+
+    real[1].append(slow_invalid)
+    if not late:
+        monkeypatch.delenv("GRIGO_AI_MODEL")
+    with pytest.raises(RuntimeError):
+        provider.generate(PROMPT)
+    assert len(token_lines(caplog)) == len(real[0]) == late
 
 
 def check_warning(caplog, expected):
@@ -1308,7 +1414,8 @@ def test_cli_generate(monkeypatch, cli, network, caplog):
     assert options["cwd"] != os.getcwd()
     assert not os.path.exists(options["cwd"])
     assert 0 < options["timeout"] <= provider.TIMEOUT
-    assert "tokens input=6 output=4 latency_ms=5" in caplog.text
+    [row] = token_lines(caplog)
+    assert picked(row) == "generate 1 claude-cli ok 6 3 2 4"
     assert not network[0]
 
 

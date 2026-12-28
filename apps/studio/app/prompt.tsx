@@ -45,6 +45,7 @@ export function PromptBox({
   value,
   onChange,
   onSend,
+  sent = 0,
   busy,
   onStop,
   stopLabel,
@@ -62,6 +63,8 @@ export function PromptBox({
   onChange: (value: string) => void;
   // attached는 첨부한 파일 수다. 보내지 않았으면 false를 돌려준다. 그때는 첨부를 남긴다.
   onSend: (attached: number) => boolean;
+  // 팝업에서 확인한 뒤 보낸 횟수. 늘면 첨부를 비운다.
+  sent?: number;
   busy: boolean;
   // 있으면 보내기 자리에 멈추기를 보여준다.
   onStop?: () => void;
@@ -100,6 +103,7 @@ export function PromptBox({
       return [...now, ...picked.filter((f) => !seen.has(fileKey(f)))];
     });
   }
+  useEffect(() => setFiles([]), [sent]);
   // 파일을 더하면 방금 넣은 칩이 보이게 끝으로 넘긴다. 지울 때는 그대로 둔다.
   useEffect(() => {
     if (files.length > count.current)

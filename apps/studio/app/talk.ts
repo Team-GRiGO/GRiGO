@@ -64,6 +64,9 @@ export const FIX_REASONS: Record<string, string> = {
   409: "이 페이지는 최신 상태가 아니에요. 새로고침한 뒤 다시 보내주세요.",
   422: "지금 페이지에 고칠 수 없는 내용이 있어요. 되돌리기를 누른 뒤 다시 보내주세요.",
 };
+// 다른 창에서 공개했고 새로고침하면 두 내용 중에서 고를 수 있을 때 409 대신 쓴다.
+export const FIX_CHOICE =
+  "다른 창에서 공개한 내용이 있어요. 새로고침하면 어떤 내용으로 이어서 고칠지 고를 수 있어요.";
 export const FIX_FAILED =
   "잠시 문제가 생겨서 고치지 못했어요. 다시 한번 보내주세요.";
 export const TOO_LONG =
@@ -79,6 +82,8 @@ export const PUBLISH_REASONS: Record<string, string> = {
   409: "다른 창에서 이미 공개했어요.\n새로고침해도 안 되면 새로 만들어주세요.",
   422: "지금 페이지에 공개할 수 없는 내용이 있어요.\n내용을 고친 뒤 다시 공개해주세요.",
 };
+export const PUBLISH_CHOICE =
+  "다른 창에서 이미 공개했어요.\n새로고침하면 어떤 내용을 공개할지 고를 수 있어요.";
 // 답을 받지 못했으면 이미 공개됐을 수도 있다. 다시 누르면 같은 요청으로 이어진다.
 export const PUBLISH_UNSURE =
   "공개됐는지 확인하지 못했어요.\n공개하기를 다시 눌러 확인해주세요.";

@@ -388,17 +388,161 @@ test("새로고침 · 공개하지 않은 직접 편집을 이어서 고친다",
   await publish(page);
   await page.goto("http://127.0.0.1:3001/?site=founder-a");
   await expect(page.getByText("직접 고친 제목")).toBeVisible();
-  // 다른 창에서 공개해 번호가 달라졌으면 서버의 최신 내용을 보여준다.
-  await page.goto("http://127.0.0.1:3000/#make");
-  await expect(title).toContainText("직접 고친 제목");
-  await retitle("다른 창에 밀린 제목");
-  await expect(title).toContainText("다른 창에 밀린 제목");
-  await page.evaluate(() => {
-    const kept = JSON.parse(sessionStorage.getItem("grigo-draft")!);
-    sessionStorage.setItem("grigo-draft", JSON.stringify({ ...kept, revision: kept.revision - 1 }));
-  });
+});
+
+// 같은 초안을 두 창에서 열고 다른 창에서 먼저 공개한다. 탭에 남는 값은 창마다 따로라 옮겨 넣는다.
+async function twoWindows(page: Page) {
+  const here = await drafted(page);
+  here.held.on = false;
+  await here.retitle("이 창에서 고친 제목");
+  const kept = await page.evaluate(() => JSON.stringify(sessionStorage));
+  const other = await page.context().newPage();
+  await other.route(HISTORY, (route) =>
+    route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
+  );
+  await other.addInitScript((saved) => {
+    if (sessionStorage.length) return;
+    for (const [key, value] of Object.entries(JSON.parse(saved)))
+      sessionStorage.setItem(key, String(value));
+  }, kept);
+  await other.goto("http://127.0.0.1:3000/#make");
+  const title = other.locator('[data-block="title"]');
+  await expect(title).toContainText("이 창에서 고친 제목");
+  return {
+    ...here,
+    other,
+    async retitleOther(text: string) {
+      await title.dblclick();
+      await other.getByLabel("제목", { exact: true }).fill(text);
+      await other.keyboard.press("Enter");
+      await expect(title).toContainText(text);
+    },
+    pop: page.getByRole("alertdialog", { name: "다른 창에서 공개한 내용이 있어요" }),
+  };
+}
+const live = "http://127.0.0.1:8001/sites/founder-a";
+
+test("다른 창에서 공개한 뒤 · 새로고침하면 이 창에서 고친 내용을 골라 다시 공개한다", async ({ page }) => {
+  const { chat, ask, title, button, send, other, retitleOther, pop } = await twoWindows(page);
+  await retitleOther("다른 창에서 공개한 제목");
+  await publish(other);
+  // 채팅과 공개 모두 거절되고, 새로고침하면 고를 수 있다고 알린다.
+  await send("부제를 바꿔줘");
+  await expect(chat.getByText("새로고침하면 어떤 내용으로 이어서 고칠지 고를 수 있어요.")).toBeVisible();
+  await expect(ask).toHaveValue("부제를 바꿔줘");
+  const sheet = page.getByRole("region", { name: "미리보기" });
+  await button("공개하기").click();
+  await sheet.getByLabel("내용을 모두 확인했어요").check();
+  await sheet.getByRole("button", { name: "공개하기", exact: true }).click();
+  await expect(sheet.getByRole("status")).toHaveText(
+    "다른 창에서 이미 공개했어요.\n새로고침하면 어떤 내용을 공개할지 고를 수 있어요.",
+    { useInnerText: true },
+  );
+  // 고르기 전에는 Esc로 닫히지 않고, 다시 새로고침해도 묻는다.
   await page.reload();
-  await expect(title).toContainText("직접 고친 제목");
+  await expect(pop).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(pop).toBeVisible();
+  await page.reload();
+  await expect(pop).toBeVisible();
+  // 좁은 화면에서는 버튼을 위아래로 쌓는다.
+  await page.setViewportSize({ width: 375, height: 740 });
+  const [top, bottom] = await Promise.all(
+    (await pop.getByRole("button").all()).map((b) => b.boundingBox()),
+  );
+  expect(bottom!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  // 첫 화면에 다녀와도 다시 묻는다.
+  await page.evaluate(() => (location.hash = ""));
+  await expect(pop).toBeHidden();
+  await page.evaluate(() => (location.hash = "make"));
+  await pop.getByRole("button", { name: "이 창에서 고친 내용 쓰기" }).click();
+  await expect(pop).toBeHidden();
+  await expect(title).toContainText("이 창에서 고친 제목");
+  // 고르기만 해서는 공개된 사이트가 바뀌지 않는다.
+  expect(await (await page.request.get(live)).text()).toContain("다른 창에서 공개한 제목");
+  await publish(page);
+  expect(await (await page.request.get(live)).text()).toContain("이 창에서 고친 제목");
+});
+
+test("다른 창에서 공개한 뒤 · 공개된 내용을 고르거나 두 내용이 같으면 묻지 않는다", async ({ page }) => {
+  const { title, other, retitleOther, pop } = await twoWindows(page);
+  await publish(other);
+  // 두 내용이 같으면 묻지 않는다.
+  await page.reload();
+  await expect(title).toContainText("이 창에서 고친 제목");
+  await expect(pop).toHaveCount(0);
+  await retitleOther("다른 창에서 공개한 제목");
+  await publish(other, true);
+  await page.reload();
+  await pop.getByRole("button", { name: "공개된 내용 쓰기" }).click();
+  await expect(title).toContainText("다른 창에서 공개한 제목");
+  // 고른 뒤에는 새로고침해도 다시 묻지 않는다.
+  await page.reload();
+  await expect(title).toContainText("다른 창에서 공개한 제목");
+  await expect(pop).toHaveCount(0);
+});
+
+test("다른 창에서 AI로 고쳐 공개한 뒤 · 고를 수 없으면 고를 수 있다고 하지 않는다", async ({ page }) => {
+  const { chat, title, send, other, pop } = await twoWindows(page);
+  const ask = other.getByLabel("바꾸고 싶은 점");
+  await ask.fill("다른 창의 AI 제목");
+  await ask.press("Enter");
+  await expect(other.locator('[data-block="title"]')).toContainText("다른 창의 AI 제목");
+  await publish(other);
+  await send("제목을 바꿔줘");
+  await expect(chat.getByText("이 페이지는 최신 상태가 아니에요. 새로고침한 뒤 다시 보내주세요.")).toBeVisible();
+  await page.reload();
+  await expect(title).toContainText("이 창에서 고친 제목");
+  await expect(pop).toHaveCount(0);
+});
+
+test("다시 만들기에 실패한 뒤 · 고른 부분이 없으면 새로 만들기 전에 묻는다", async ({ page }) => {
+  const { chat, held, ask, title, retitle, button, send } = await drafted(page);
+  held.on = false;
+  await retitle("이전 초안");
+  await page.evaluate(() => (location.hash = ""));
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill("mock:fail");
+  await prompt.press("Enter");
+  await button("새로 만들기").click();
+  const failed = chat.getByText(/사이트를 만들지 못했어요/);
+  await expect(failed).toBeVisible();
+  const posts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/(generations|edits)$/.test(r.url())) posts.push(r.url());
+  });
+  const pop = page.getByRole("alertdialog", { name: "새로 만들까요?" });
+  const file = page.getByRole("button", { name: "메모.txt 삭제" });
+  await chat.locator('input[type="file"]').setInputFiles({
+    name: "메모.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("메모"),
+  });
+  // Esc로 닫으면 보내지 않고 쓴 글과 첨부가 남는다.
+  await send("mock:fail");
+  await expect(pop).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(pop).toBeHidden();
+  await expect(ask).toHaveValue("mock:fail");
+  await expect(file).toBeVisible();
+  expect(posts).toEqual([]);
+  // 새로 만들기를 골라 또 실패해도 이전 초안은 남는다.
+  await ask.press("Enter");
+  await pop.getByRole("button", { name: "새로 만들기" }).click();
+  await expect(failed).toHaveCount(2);
+  await expect(file).toHaveCount(0);
+  await expect(title).toContainText("이전 초안");
+  // 지금 사이트 고치기를 고르면 쓴 글로 이전 초안을 고친다.
+  await send("제목을 짧게 줄여줘");
+  await pop.getByRole("button", { name: "지금 사이트 고치기" }).click();
+  await expect(title).toContainText("제목을 짧게 줄여줘");
+  await expect(ask).toHaveValue("");
+  expect(posts.map((url) => EDITS.test(url))).toEqual([false, true]);
+  await page.reload();
+  await expect(chat.getByText(demo.a.prompt)).toBeVisible();
+  await expect(chat.getByText("mock:fail")).toHaveCount(0);
 });
 
 test("새로고침 · 다시 만들기에 실패해도 이전 초안이 남는다", async ({ page }) => {

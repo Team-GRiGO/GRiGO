@@ -471,6 +471,7 @@ export function Chat({
   value,
   onChange,
   onSend,
+  sent,
   input,
   about,
   onAboutClear,
@@ -497,6 +498,8 @@ export function Chat({
   onChange: (value: string) => void;
   // 보내지 않았으면 false
   onSend: (text: string, attached: number) => boolean;
+  // 팝업에서 확인한 뒤 보낸 횟수
+  sent: number;
   input: RefObject<HTMLTextAreaElement | null>;
   about?: string;
   onAboutClear: () => void;
@@ -629,6 +632,7 @@ export function Chat({
         value={value}
         onChange={onChange}
         onSend={send}
+        sent={sent}
         input={input}
         about={about}
         onAboutClear={onAboutClear}
