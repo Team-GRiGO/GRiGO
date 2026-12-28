@@ -297,6 +297,29 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await expect(files).toBeHidden();
 });
 
+test("분석 · 만들기에 실패한 뒤 질문해도 새 사이트를 만들지 않는다", async ({ page }) => {
+  await signIn(page);
+  let sent = 0;
+  await page.route("**/generations", (route) => {
+    sent++;
+    return route.abort();
+  });
+  await make(page);
+  const ask = page.getByLabel("바꾸고 싶은 점");
+  await expect(ask).toHaveValue(demo.a.prompt);
+  expect(sent).toBe(1);
+  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await ask.fill("방문자가 왜 줄었어?");
+  await ask.press("Enter");
+  await expect(page.getByText("채팅으로 요청하는 기능은 준비하고 있어요.")).toBeVisible();
+  expect(sent).toBe(1);
+  // 내 사이트로 돌아가 보낸 글은 그대로 새로 만드는 요청이다.
+  await page.getByRole("button", { name: "사이트", exact: true }).click();
+  await ask.fill("꽃집 홈페이지를 만들어줘");
+  await ask.press("Enter");
+  await expect.poll(() => sent).toBe(2);
+});
+
 test("제작 화면 · 다시 만들기가 실패해도 이전 초안을 공개한다", async ({
   page,
 }) => {

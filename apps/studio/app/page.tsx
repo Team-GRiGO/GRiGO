@@ -501,7 +501,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   function ask(text: string) {
     if (answering) return questions.answer(text);
-    if (phase === "failed" || (view === "a" && !spec)) return generate(text);
+    // 분석 화면에서 쓴 글은 질문이다. 만들지 못해 돌려놓은 요청을 다시 보낼 때만 새로 만든다.
+    const again =
+      phase === "failed" &&
+      (!analysis || (!!asked.current && text.includes(asked.current)));
+    if (again || (view === "a" && !spec)) return generate(text);
     if (made && !analysis)
       return improve(made, {
         text,
