@@ -758,9 +758,7 @@
 .g-data .g-cols--parts i {
   width: min(56px, 70%);
 }
-/* 다른 막대에 마우스를 올려도 말풍선을 숨기지 않는다. */
-.g-data .g-funnel .g-cols.g-cols--parts em {
-  visibility: visible;
+.g-data .g-cols--parts em {
   background: var(--g-error);
 }
 .g-data .g-cols--parts em::after {
