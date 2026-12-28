@@ -72,14 +72,18 @@ export default function Runtime() {
       return;
     }
     fetch(api + "/sites/" + id, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then(set)
-      .catch(() => say("공개본이 없습니다."));
+      .then((r) => {
+        if (r.status === 404) return say("공개본이 없습니다.");
+        if (!r.ok) throw Error();
+        return r.json().then(set);
+      })
+      .catch(() => say("사이트를 불러오지 못했어요.\n잠시 후 다시 열어주세요."));
     if (id === "founder-b")
       fetch(api + "/auth/me", { credentials: "include" })
         .then((r) => r.json())
         .then((m) => user(m.provider || ""))
-        .catch(() => say("로그인 상태 확인 실패"));
+        // 사이트를 불러오지 못했다는 안내가 먼저다.
+        .catch(() => say((now) => now || "로그인 상태 확인 실패"));
   }, []);
   async function logout() {
     if (!offline)
@@ -133,7 +137,11 @@ export default function Runtime() {
               )}
             </section>
           )}
-          {message && <p role="status">{message}</p>}
+          {message && (
+            <p role="status" style={{ whiteSpace: "pre-line" }}>
+              {message}
+            </p>
+          )}
         </div>
       </main>
     </>

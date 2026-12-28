@@ -313,6 +313,7 @@
   font-weight: 700;
 }
 .g-pub > .g-pub-notice {
+  scroll-margin-bottom: 20px;
   margin-top: 14px;
   white-space: pre-line;
   overflow-wrap: anywhere;
