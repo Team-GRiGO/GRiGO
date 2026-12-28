@@ -116,6 +116,16 @@ def view(result):
     return result
 
 
+def save_draft(c, site, job, spec):
+    """Replace the site's only draft. The same content keeps its version."""
+    draft = get(c, site, "draft", "current") or dict(version=0)
+    if (draft.get("jobId"), draft.get("spec")) != (job, spec):
+        now = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
+        draft = dict(jobId=job, spec=spec, version=draft["version"] + 1, savedAt=now)
+        put(c, site, "draft", "current", draft)
+    return draft
+
+
 def finish(site, job, prompt, base_release, edit=None):
     def stopped():
         with db() as c:
@@ -154,6 +164,12 @@ def finish(site, job, prompt, base_release, edit=None):
         # Late results must not replace a job that timed out or was cancelled.
         if current(c, site, job)["status"] == "running":
             put(c, site, "job", job, {**result, "baseRelease": base_release})
+            active = get(c, site, "active", "current")
+            # After another publish this result can no longer be published or saved.
+            if result["status"] == "succeeded" and base_release == (
+                active["releaseId"] if active else None
+            ):
+                save_draft(c, site, job, result["spec"])
 
 
 @router.post("/generations", status_code=202, response_model=Running)
@@ -250,6 +266,59 @@ def cancel(siteId: str, jobId: str):
             job = dict(jobId=jobId, status="failed", errorCode="CANCELLED")
             put(c, siteId, "job", jobId, job)
         return view(job)
+
+
+class DraftSave(Strict):
+    jobId: str
+    revision: int = Field(ge=1)
+    spec: Landing
+    # The number this screen last received, or 0 when the site has no draft.
+    version: int = Field(ge=0)
+
+
+class Draft(DraftSave):
+    savedAt: datetime
+
+
+@router.get("/draft", response_model=Draft, response_model_exclude_none=True)
+def draft(siteId: str):
+    """The site's draft, with the revision to publish it with now."""
+    if siteId != A["siteId"]:
+        raise HTTPException(403)
+    with db() as c:
+        saved = get(c, siteId, "draft", "current")
+        if not saved:
+            raise HTTPException(404)
+        return {**saved, "revision": get(c, siteId, "job", saved["jobId"])["revision"]}
+
+
+@router.post("/draft", response_model=Draft, response_model_exclude_none=True)
+def update_draft(siteId: str, body: DraftSave):
+    """Save edits made on the screen. Sending the same content again is safe."""
+    if siteId != A["siteId"]:
+        raise HTTPException(403)
+    page = body.spec.model_dump(exclude_none=True)
+    with db() as c:
+        source = current(c, siteId, body.jobId)
+        if not source:
+            raise HTTPException(404)
+        active = get(c, siteId, "active", "current")
+        if (
+            source["status"] != "succeeded"
+            or body.revision != source["revision"]
+            or source.get("baseRelease") != (active["releaseId"] if active else None)
+        ):
+            raise HTTPException(409, "invalid job or revision")
+        if not within_edits(source["spec"], page):
+            raise HTTPException(422, "unexpected edit")
+        saved = get(c, siteId, "draft", "current") or dict(version=0)
+        same = (saved.get("jobId"), saved.get("spec")) == (body.jobId, page)
+        if not same and body.version != saved["version"]:
+            raise HTTPException(409, "draft changed elsewhere")
+        return {
+            **save_draft(c, siteId, body.jobId, page),
+            "revision": source["revision"],
+        }
 
 
 @router.get("/report", response_model=Report)
