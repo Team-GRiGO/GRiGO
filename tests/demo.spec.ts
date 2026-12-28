@@ -1453,6 +1453,46 @@ test("공개 내리기 · 방문자에게 점검 중을 보여주고 새로고�
   await expect(visitor.getByText("내렸다가 다시 여는 제목")).toBeVisible();
 });
 
+test("공개 내리기 · 변경 응답만 유실되면 서버 상태로 내리기와 다시 열기를 확인한다", async ({ page }) => {
+  const { held, button, retitle } = await drafted(page);
+  held.on = false;
+  await page.unroute(HISTORY);
+  await retitle("응답이 유실된 공개본");
+  await publish(page);
+  const visitor = await page.context().newPage();
+  const visit = () => visitor.goto("http://127.0.0.1:3001/?site=founder-a");
+  const changes: string[] = [];
+  await page.route(/\/(unpublish|reopen)$/, async (route) => {
+    changes.push(route.request().url().split("/").pop()!);
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    await route.abort("failed");
+  });
+  await button("공개 내리기").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "공개 내리기" }).click();
+  await expect(button("다시 열기")).toBeVisible();
+  await visit();
+  await expect(visitor.getByRole("heading", { name: "잠시 점검 중이에요" })).toBeVisible();
+
+  await button("다시 열기").click();
+  await expect(button("공개 내리기")).toBeVisible();
+  await visit();
+  await expect(visitor.getByText("응답이 유실된 공개본")).toBeVisible();
+  expect(changes).toEqual(["unpublish", "reopen"]);
+});
+
+test("공개 내리기 · 상태 재조회까지 실패하면 확인이 필요하다고 알린다", async ({ page }) => {
+  const { held, button } = await drafted(page);
+  held.on = false;
+  await publish(page);
+  await page.route("**/unpublish", (route) => route.abort("timedout"));
+  await page.route("**/publication", (route) => route.abort("failed"));
+  await button("공개 내리기").click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByRole("button", { name: "공개 내리기" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("공개 상태를 확인하지 못했어요");
+});
+
 test("공개 내리기 · 로그인이 풀렸으면 로그인 화면으로 보낸다", async ({ page }) => {
   const { held, button } = await drafted(page);
   held.on = false;

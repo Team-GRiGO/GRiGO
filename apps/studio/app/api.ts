@@ -359,18 +359,37 @@ type Publication = {
   status: "never" | "live" | "unpublished";
   reopenUntil: string | null;
 };
+async function publication(site: string): Promise<Publication> {
+  return call(site, "publication", undefined, undefined, patience());
+}
 // 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각. 아니면 빈 값이다.
 export async function closedUntil(site: string): Promise<string> {
   if (offline) return "";
-  const now: Publication = await call(
-    site,
-    "publication",
-    undefined,
-    undefined,
-    patience(),
-  );
-  return now.reopenUntil ?? "";
+  return (await publication(site)).reopenUntil ?? "";
 }
+
+export class PublicationUnknown extends Error {
+  constructor() {
+    super("공개 상태를 확인하지 못했어요. 새로고침해서 확인해 주세요.");
+  }
+}
+
+async function changePublication(site: string, action: "unpublish" | "reopen") {
+  try {
+    return (await call(site, action, {}, undefined, patience())) as Publication;
+  } catch (error) {
+    const status = statusOf(error);
+    if (status && status < 500) throw error;
+    // 응답만 유실됐을 수 있으므로 변경을 재전송하지 않고 서버 상태를 확인한다.
+    try {
+      return await publication(site);
+    } catch (checkError) {
+      if (statusOf(checkError) === 401) throw checkError;
+      throw new PublicationUnknown();
+    }
+  }
+}
+
 const REOPEN_DAYS = 7;
 const mocked = () => new Promise((resolve) => setTimeout(resolve, 600));
 // 돌려준 시각까지는 바로 다시 열 수 있다. 이미 내린 사이트면 서버가 처음 정한 시각을 돌려준다.
@@ -379,18 +398,14 @@ export async function unpublish(site: string): Promise<string> {
     await mocked();
     return new Date(Date.now() + REOPEN_DAYS * 86_400_000).toISOString();
   }
-  const now: Publication = await call(
-    site,
-    "unpublish",
-    {},
-    undefined,
-    patience(),
-  );
-  if (!now.reopenUntil) throw Error("공개를 내리지 못했습니다.");
+  const now = await changePublication(site, "unpublish");
+  if (now.status !== "unpublished" || !now.reopenUntil)
+    throw Error("공개를 내리지 못했습니다.");
   return now.reopenUntil;
 }
 // 마지막으로 공개한 내용을 그대로 다시 연다. 그 뒤에 고친 내용은 반영하지 않는다.
 export async function reopen(site: string) {
   if (offline) await mocked();
-  else await call(site, "reopen", {}, undefined, patience());
+  else if ((await changePublication(site, "reopen")).status !== "live")
+    throw Error("사이트를 다시 열지 못했습니다.");
 }

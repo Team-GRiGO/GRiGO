@@ -13,6 +13,7 @@ import {
   setCollects,
   isApplied,
   unpublish,
+  PublicationUnknown,
   reopen,
   addressOf,
   me,
@@ -696,7 +697,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       publication.reopen();
     } catch (e) {
       if (statusOf(e) === 401) return expire();
-      say("사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.");
+      say(
+        e instanceof PublicationUnknown
+          ? e.message
+          : "사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.",
+      );
     } finally {
       lock(false);
     }
