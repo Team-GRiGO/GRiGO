@@ -484,19 +484,30 @@ test("다른 창에서 공개한 뒤 · 공개된 내용을 고르거나 두 내
   await expect(pop).toHaveCount(0);
 });
 
-test("다른 창에서 AI로 고쳐 공개한 뒤 · 고를 수 없으면 고를 수 있다고 하지 않는다", async ({ page }) => {
-  const { chat, title, send, other, pop } = await twoWindows(page);
-  const ask = other.getByLabel("바꾸고 싶은 점");
-  await ask.fill("다른 창의 AI 제목");
-  await ask.press("Enter");
-  await expect(other.locator('[data-block="title"]')).toContainText("다른 창의 AI 제목");
-  await publish(other);
-  await send("제목을 바꿔줘");
-  await expect(chat.getByText("이 페이지는 최신 상태가 아니에요. 새로고침한 뒤 다시 보내주세요.")).toBeVisible();
-  await page.reload();
-  await expect(title).toContainText("이 창에서 고친 제목");
-  await expect(pop).toHaveCount(0);
-});
+for (const useMine of [true, false]) {
+  test("다른 창에서 AI로 고쳐 공개한 뒤 · " + (useMine ? "내 초안" : "공개본"), async ({ page }) => {
+    const { chat, title, send, other, pop } = await twoWindows(page);
+    const ask = other.getByLabel("바꾸고 싶은 점");
+    await ask.fill("다른 창의 AI 제목");
+    await ask.press("Enter");
+    await expect(other.locator('[data-block="title"]')).toContainText("다른 창의 AI 제목");
+    await publish(other);
+    await send("제목을 바꿔줘");
+    await expect(chat.getByText("새로고침하면 어떤 내용으로 이어서 고칠지 고를 수 있어요.")).toBeVisible();
+    await page.reload();
+    await pop.getByRole("button", { name: useMine ? "이 창에서 고친 내용 쓰기" : "공개된 내용 쓰기" }).click();
+    const expected = useMine ? "이 창에서 고친 제목" : "다른 창의 AI 제목";
+    await expect(title).toContainText(expected);
+    await page.reload();
+    await expect(title).toContainText(expected);
+    if (!useMine) {
+      await send("선택 후 다시 고친 제목");
+      await expect(title).toContainText("선택 후 다시 고친 제목");
+    }
+    await publish(page);
+    expect(await (await page.request.get(live)).text()).toContain(useMine ? expected : "선택 후 다시 고친 제목");
+  });
+}
 
 test("다시 만들기에 실패한 뒤 · 고른 부분이 없으면 새로 만들기 전에 묻는다", async ({ page }) => {
   const { chat, held, ask, title, retitle, button, send } = await drafted(page);

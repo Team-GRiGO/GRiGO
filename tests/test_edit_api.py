@@ -210,3 +210,40 @@ def test_be1_alone_never_calls_the_model(draft, monkeypatch):
     failed = read(edit(draft, "fail", request="mock:fail").json()["jobId"])
     assert failed["errorCode"] == "GENERATION_FAILED"
     assert calls == []
+
+
+def test_other_tab_must_confirm_latest_release(draft):
+    other = read(edit(draft).json()["jobId"])
+    assert publish(other, "other").status_code == 202
+    assert publish(draft, "stale").status_code == 409
+    assert edit(draft, "stale-edit").status_code == 409
+    path = a + "releases"
+    latest = control.get(path, headers={"Authorization": "Bearer dev-a"}).json()[0]
+    assert latest["jobId"] == other["jobId"]
+    assert read(latest["jobId"])["revision"] == 2
+    base = latest["releaseId"]
+    assert read(draft["jobId"])["conflict"] == {
+        "jobId": other["jobId"],
+        "releaseId": base,
+    }
+    assert "conflict" not in read(other["jobId"])
+    chosen = {k: draft[k] for k in ("jobId", "revision", "spec")}
+    chosen["baseRelease"] = base
+    assert edit(draft, "bad-rev", revision=9, baseRelease=base).status_code == 409
+    assert post(path, "bad-rev", {**chosen, "revision": 9}).status_code == 409
+    changed = json.loads(json.dumps(draft["spec"]))
+    changed["blocks"][0]["id"] = "forbidden"
+    assert edit(draft, "bad", spec=changed, baseRelease=base).status_code == 422
+    assert post(path, "bad", {**chosen, "spec": changed}).status_code == 422
+    result = edit(draft, "confirmed", baseRelease=base)
+    assert result.status_code == 202
+    pending_draft = read(result.json()["jobId"])
+    response = post(path, "confirmed", chosen)
+    assert response.status_code == 202
+    assert post(path, "confirmed", chosen).json() == response.json()
+    assert publish(pending_draft, "changed-again").status_code == 409
+    newer = read(draft["jobId"])
+    assert edit(newer, "late", baseRelease=base).status_code == 409
+    assert (
+        post(path, "late", {**chosen, "revision": newer["revision"]}).status_code == 409
+    )

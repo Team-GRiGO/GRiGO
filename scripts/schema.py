@@ -30,6 +30,18 @@ for name, schema in [
                 selected=A["spec"]["blocks"][0]["id"],
             ),
             publishA=dict(jobId=A["jobId"], revision=1, spec=A["spec"]),
+            confirmedPublishA={
+                "jobId": A["jobId"],
+                "revision": 1,
+                "spec": A["spec"],
+                "baseRelease": "a-7c1e",
+            },
+            confirmedEdit={
+                "revision": 1,
+                "spec": A["spec"],
+                "request": "제목을 더 짧게 바꿔줘.",
+                "baseRelease": "a-7c1e",
+            },
             publishB=dict(
                 proposalId=B["proposalId"],
                 baseRelease=B["baseRelease"],

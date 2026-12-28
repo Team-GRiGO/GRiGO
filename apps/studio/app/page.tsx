@@ -432,10 +432,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     publication.shipped();
     land(next, job);
   }
-  // 409를 받았을 때, 새로고침하면 두 내용 중에서 고를 수 있는지. 다른 창에서 다른 작업을 공개했으면 고를 수 없다.
+  // 같은 작업의 새 revision과 다른 작업의 새 공개본을 모두 확인한다.
   async function canChoose(draft: Draft) {
     try {
       const j = await poll(site, draft.jobId);
+      if (j.conflict && j.conflict.releaseId !== draft.baseRelease) return true;
       return !!j.spec && whose(draft, { ...j, spec: j.spec }) === "ask";
     } catch {
       return false;
@@ -472,13 +473,32 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         if (j.status === "succeeded" && j.spec) {
           const job = { ...j, spec: j.spec },
             next = { spec: j.spec, jobId: id, revision: j.revision };
-          wait(false);
-          if (phase === "fixing" && fix) return fixed(fix, next, j.reason);
+          if (phase === "fixing" && fix) {
+            wait(false);
+            return fixed(fix, next, j.reason);
+          }
           // 이 탭에서 직접 고친 내용이 있으면 이어 쓴다.
           const kept = keptDraft(),
             from = whose(kept, job);
-          if (!kept || from === "server") return land(next, job);
-          const mine = { ...next, spec: kept.spec };
+          if (!kept || from === "server") {
+            wait(false);
+            return land(next, job);
+          }
+          const mine: Draft = { ...next, spec: kept.spec };
+          if (j.conflict) {
+            mine.baseRelease = j.conflict.releaseId;
+            if (kept.baseRelease !== j.conflict.releaseId) {
+              const live = await poll(site, j.conflict.jobId).catch(() => undefined);
+              if (stopped) return;
+              wait(false);
+              if (!live?.spec || live.conflict) {
+                say("공개본이 바뀌었어요. 새로고침해 주세요.");
+                return land({ ...mine, baseRelease: undefined }, job);
+              }
+              return choose({ mine, job: { ...live, spec: live.spec } });
+            }
+          }
+          wait(false);
           if (from === "ask") return choose({ mine, job });
           if (from === "shipped") publication.shipped();
           land(mine, job);
@@ -580,7 +600,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     editing.clear();
     add(...fixOpening(next));
     const { spec, jobId, revision } = from;
-    const body = { revision, spec, request: next.text, selected: next.id };
+    const body = { revision, spec, baseRelease: from.baseRelease, request: next.text, selected: next.id };
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = JSON.stringify({ jobId, ...body });
     const key = keyFor(hash);
@@ -1074,7 +1094,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             [
               "공개된 내용 쓰기",
               () =>
-                pick({ ...choice.mine, spec: choice.job.spec }, choice.job),
+                pick({ jobId: choice.job.jobId, revision: choice.job.revision, spec: choice.job.spec }, choice.job),
             ],
             [
               "이 창에서 고친 내용 쓰기",

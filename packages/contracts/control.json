@@ -73,6 +73,16 @@
       "Done": {
         "additionalProperties": false,
         "properties": {
+          "conflict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublishedDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "jobId": {
             "title": "Jobid",
             "type": "string"
@@ -113,6 +123,18 @@
       "Edit": {
         "additionalProperties": false,
         "properties": {
+          "baseRelease": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baserelease"
+          },
           "request": {
             "maxLength": 2000,
             "minLength": 1,
@@ -151,6 +173,18 @@
       "Edited": {
         "additionalProperties": false,
         "properties": {
+          "baseRelease": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baserelease"
+          },
           "jobId": {
             "title": "Jobid",
             "type": "string"
@@ -281,6 +315,17 @@
           "generation": {
             "title": "Generation",
             "type": "integer"
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jobid"
           },
           "releaseId": {
             "title": "Releaseid",
@@ -487,6 +532,25 @@
           "reopenUntil"
         ],
         "title": "Publication",
+        "type": "object"
+      },
+      "PublishedDraft": {
+        "additionalProperties": false,
+        "properties": {
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "releaseId": {
+            "title": "Releaseid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "releaseId",
+          "jobId"
+        ],
+        "title": "PublishedDraft",
         "type": "object"
       },
       "Report": {

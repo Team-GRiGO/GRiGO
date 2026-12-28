@@ -24,7 +24,13 @@ class Running(Strict):
     status: Literal["running"]
 
 
+class PublishedDraft(Strict):
+    releaseId: str
+    jobId: str
+
+
 class Done(Strict):
+    conflict: PublishedDraft | None = None
     jobId: str
     status: Literal["succeeded"]
     spec: Landing
@@ -66,6 +72,7 @@ class Prompt(Strict):
 
 
 class Edit(Strict):
+    baseRelease: str | None = Field(default=None, min_length=1)
     revision: int = Field(ge=1)
     spec: Landing
     request: str = Field(min_length=1, max_length=2000)
@@ -180,7 +187,7 @@ def edit(
         if (
             source["status"] != "succeeded"
             or body.revision != source["revision"]
-            or source.get("baseRelease") != base_release
+            or (body.baseRelease or source.get("baseRelease")) != base_release
         ):
             raise HTTPException(409, "invalid job or revision")
         if not within_edits(source["spec"], page):
@@ -197,7 +204,11 @@ def edit(
         return result
 
     with db() as c:
-        key_body = {"jobId": jobId, **body.model_dump()}
+        # Preserve the idempotency digest of clients predating baseRelease.
+        fields = body.model_dump()
+        if body.baseRelease is None:
+            fields.pop("baseRelease")
+        key_body = {"jobId": jobId, **fields}
         return once(c, siteId, "job", idempotency_key, key_body, create)
 
 
@@ -208,7 +219,26 @@ def edit(
 )
 def status(siteId: str, jobId: str):
     with db() as c:
-        return view(current(c, siteId, jobId))
+        job = current(c, siteId, jobId)
+        if job and job["status"] == "succeeded":
+            generation = get(c, siteId, "release-generation", "current")
+            latest = (
+                get(c, siteId, "release-history", str(generation))
+                if generation
+                else None
+            )
+            if (
+                latest
+                and latest.get("jobId")
+                and latest["jobId"] != jobId
+                and latest["releaseId"] != job.get("baseRelease")
+            ):
+                # Only this response carries the conflict. Never advance the stored base on read.
+                job["conflict"] = {
+                    "jobId": latest["jobId"],
+                    "releaseId": latest["releaseId"],
+                }
+        return view(job)
 
 
 @router.post(
