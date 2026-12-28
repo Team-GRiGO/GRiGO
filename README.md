@@ -122,3 +122,5 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
 - API 모델이나 예제를 바꾸면 `npm.cmd run contracts`로 명세와 요청 예제를 재생성한다. 소비자와 함께 변경하고 PR에서 한 명의 승인을 받는다.
 - `npm.cmd run check:contracts`, `npm.cmd test`, `npm.cmd run typecheck`, `npm.cmd run build` 순서로 확인한다.
 - 브라우저 시험은 개발 서버를 종료하고 빌드한 뒤 실행한다. 설치된 Edge는 PowerShell에서 `$env:BROWSER_CHANNEL='msedge'`를 설정한다. 기본 Chromium을 쓸 경우 `npx.cmd playwright install chromium`을 한 번 실행한다. 이후 `npm.cmd run e2e`가 독립 DB로 4개 서버를 실행한다.
+
+OpenAI 서버 배포에서는 `GRIGO_OPENAI_SECRET_ARN`을 지정하면 같은 리전의 Secrets Manager JSON에서 `OPENAI_API_KEY`를 읽는다. EC2 역할에는 해당 비밀의 `secretsmanager:GetSecretValue`만 허용한다. 값은 프로세스에 캐시되므로 교체 후 재시작한다. 조회 실패 시 환경변수로 대체하지 않는다. 비밀 ARN 없이 로컬 `OPENAI_API_KEY`를 사용할 수 있다.

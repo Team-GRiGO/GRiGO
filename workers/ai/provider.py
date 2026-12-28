@@ -9,6 +9,7 @@ import subprocess
 from collections.abc import Callable
 from concurrent.futures import Future
 from copy import deepcopy
+from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -98,9 +99,31 @@ def ask(
     raise InvalidOutput(f"invalid provider response: {reason}")
 
 
+@lru_cache(maxsize=1)
+def openai_secret(secret_id: str, region: str) -> str:
+    """Read once per process; restart after rotating the secret."""
+    try:
+        import boto3
+        from botocore.config import Config
+
+        client = boto3.client("secretsmanager", region_name=region,
+                              config=Config(connect_timeout=3, read_timeout=5,
+                                            retries={"max_attempts": 1}))
+        value = json.loads(client.get_secret_value(SecretId=secret_id)["SecretString"])
+        key = value["OPENAI_API_KEY"]
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("missing key")
+        return key.strip()
+    except Exception:
+        # SDK errors can include sensitive details; never propagate them to API logs.
+        raise RuntimeError("unable to load OpenAI secret from Secrets Manager") from None
+
+
 def openai() -> Callable[[str, list[str], float], bytes]:
     """Call OpenAI Responses and adapt its response to the existing validator."""
-    key = os.getenv("OPENAI_API_KEY", "").strip()
+    secret_id = os.getenv("GRIGO_OPENAI_SECRET_ARN", "").strip()
+    key = (openai_secret(secret_id, os.getenv("AWS_REGION", "ap-northeast-2"))
+           if secret_id else os.getenv("OPENAI_API_KEY", "").strip())
     model = os.getenv("GRIGO_AI_MODEL", "gpt-6.1-terra").strip()
     if not key or not model:
         raise RuntimeError("provider not configured: OPENAI_API_KEY or GRIGO_AI_MODEL")

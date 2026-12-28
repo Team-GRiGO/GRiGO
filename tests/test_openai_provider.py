@@ -80,3 +80,44 @@ def test_missing_key_fails_without_call(openai_env, monkeypatch):
     monkeypatch.setattr(provider, "send", lambda *args: pytest.fail("unexpected request"))
     with pytest.raises(RuntimeError, match="provider not configured"):
         provider.generate("꽃집")
+
+
+def test_secrets_manager_key_used_and_cached(openai_env, monkeypatch):
+    import boto3
+
+    calls = []
+    class Client:
+        def get_secret_value(self, **kwargs):
+            calls.append(kwargs)
+            return {"SecretString": json.dumps({"OPENAI_API_KEY": "secret-test-value"})}
+    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: Client())
+    monkeypatch.setenv("GRIGO_OPENAI_SECRET_ARN", "arn:example")
+    monkeypatch.setenv("AWS_REGION", "ap-northeast-2")
+    provider.openai_secret.cache_clear()
+    try:
+        first = provider.openai()
+        second = provider.openai()
+        requests = []
+        monkeypatch.setattr(provider, "send", lambda request, seconds:
+                            requests.append(request) or openai_reply("{}"))
+        first("rules", ["hello"], 2)
+        second("rules", ["hello"], 2)
+        assert calls == [{"SecretId": "arn:example"}]
+        assert all(req.get_header("Authorization") == "Bearer secret-test-value" for req in requests)
+    finally:
+        provider.openai_secret.cache_clear()
+
+
+def test_secret_failure_never_falls_back_or_leaks(openai_env, monkeypatch):
+    import boto3
+
+    class Client:
+        def get_secret_value(self, **kwargs):
+            raise RuntimeError("sensitive-error")
+    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: Client())
+    monkeypatch.setenv("GRIGO_OPENAI_SECRET_ARN", "arn:example")
+    provider.openai_secret.cache_clear()
+    with pytest.raises(RuntimeError, match="unable to load OpenAI secret") as failure:
+        provider.openai()
+    assert "sensitive-error" not in str(failure.value)
+    assert failure.value.__cause__ is None
