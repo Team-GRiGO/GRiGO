@@ -104,8 +104,8 @@ def test_secrets_manager_key_used_and_cached(openai_env, monkeypatch):
         requests = []
         monkeypatch.setattr(provider, "send", lambda request, seconds:
                             requests.append(request) or openai_reply("{}"))
-        first("rules", ["hello"], 2)
-        second("rules", ["hello"], 2)
+        first("rules", ["hello"], 2, {})
+        second("rules", ["hello"], 2, {})
         assert calls == [{"SecretId": "arn:example"}]
         assert all(req.get_header("Authorization") == "Bearer secret-test-value" for req in requests)
     finally:
@@ -278,3 +278,30 @@ def test_openai_split_edit(model_send, flower_page):
     result = edit.edit(flower_page, "제목을 봄꽃으로 바꿔줘")
     assert result["spec"]["blocks"][0]["text"] == "봄꽃"
     model_send.assert_called_once()
+
+
+# 거절되거나 끊긴 답도 토큰이 남고, OpenAI의 입력에는 캐시가 이미 들어 있다.
+@pytest.mark.parametrize("status,part,result", [
+    ("completed", None, "ok"),
+    ("completed", {"type": "refusal", "refusal": "PRIVATE_REFUSAL"}, "refused"),
+    ("completed", {"type": "output_text"}, "invalid"),
+    ("incomplete", None, "incomplete"),
+    ("failed", None, "error"),
+])
+def test_openai_token_log(model_send, flower_page, caplog, status, part, result):
+    caplog.set_level(logging.INFO, logger=provider.log.name)
+    reply = json.loads(openai_reply(json.dumps(flower_page), status))
+    reply["usage"] = {"input_tokens": 2000, "output_tokens": 30,
+                      "input_tokens_details": {"cached_tokens": 1024, "cache_write_tokens": 900}}
+    if part:
+        reply["output"][-1]["content"] = [part]
+    model_send.return_value = json.dumps(reply).encode()
+    if result == "ok":
+        provider.generate("PRIVATE_PROMPT")
+    else:
+        with pytest.raises(RuntimeError):
+            provider.generate("PRIVATE_PROMPT")
+    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith("tokens call=")]
+    assert (f" kind=generate try=1 model=gpt-6.1-terra result={result} "
+            "input=2000 cached=1024 cache_write=900 output=30 latency_ms=") in line
+    assert "PRIVATE_" not in caplog.text and "꽃집" not in caplog.text
