@@ -14,7 +14,7 @@ from packages.local import db, get, put
 from packages.sitespec import B, Strict
 
 StudentProvider = Literal["kakao", "google", "naver"]
-FounderProvider = Literal["kakao", "google"]
+FounderProvider = Literal["kakao", "google", "naver"]
 
 
 class Founder(Strict):
@@ -56,6 +56,14 @@ def login_store():
         yield conn
 
 
+def provider_enabled(provider):
+    return provider != "naver" or getenv("GRIGO_ENABLE_NAVER") == "1"
+
+
+def mock_founder_site(provider):
+    return "founder-b" if provider == "kakao" else "founder-a"
+
+
 def founder_session(request: Request):
     sid = request.cookies.get("grigo_founder")
     if not sid:
@@ -70,12 +78,12 @@ def founder_session(request: Request):
     if not row:
         return None
     profile = Founder.model_validate_json(row[0])
+    if not provider_enabled(profile.provider):
+        return None
     if not real:
         # Sessions created before mock site selection used provider defaults.
         if profile.siteId is None:
-            profile.siteId = (
-                "founder-a" if profile.provider == "google" else "founder-b"
-            )
+            profile.siteId = mock_founder_site(profile.provider)
         return profile
     owners = {
         "founder-a": getenv("GRIGO_FOUNDER_A_USER_ID", ""),
@@ -111,9 +119,6 @@ def login_router(*, founder: bool):
     def login_key(value):
         mode = "oauth" if real_login() else "mock"
         return digest(mode + ":" + value)
-
-    def provider_enabled(provider: Provider):
-        return provider != "naver" or getenv("GRIGO_ENABLE_NAVER") == "1"
 
     def set_cookie(response, name, value, ttl):
         response.set_cookie(
@@ -221,7 +226,7 @@ def login_router(*, founder: bool):
             if founder:
                 mock_site = None
                 if not real:
-                    default = "founder-a" if provider == "google" else "founder-b"
+                    default = mock_founder_site(provider)
                     mock_site = state.split(".", 1)[0] if "." in state else default
                     if mock_site != default:
                         member = f"{member}-{mock_site}"
