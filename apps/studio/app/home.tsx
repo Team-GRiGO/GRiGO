@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Avatar, nameOf, HomeLink } from "./logo";
 import type { Founder } from "./api";
+import { Confirm } from "./confirm";
 import { Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
@@ -170,7 +171,6 @@ export function Home({
     calm.addEventListener("change", sync);
     return () => calm.removeEventListener("change", sync);
   }, []);
-  const signedIn = !!founder;
   const auto = motion && !focused && !value;
   return (
     <div className="g-home g-hero-bg">
@@ -225,7 +225,7 @@ export function Home({
           return true;
         }}
         busy={busy}
-        onBlocked={signedIn ? undefined : onLogin}
+        onBlocked={founder ? undefined : onLogin}
         typer={auto && <Typer />}
         onFocusChange={setFocused}
         input={input}
@@ -244,42 +244,24 @@ export function Home({
           </button>
         ))}
       </PromptBox>
-      <dialog
-        ref={ask}
-        className="g-dialog"
-        role="alertdialog"
-        aria-labelledby="g-renew-title"
+      <Confirm
+        pop={ask}
+        title="새로 만들까요?"
+        cancel="내 사이트 가기"
+        onCancel={onMySite}
+        action="새로 만들기"
+        onAction={() => {
+          ask.current?.close();
+          setValue("");
+          onStart(pending.current);
+        }}
       >
-        <h2 id="g-renew-title">새로 만들까요?</h2>
         <p>
           지금 만들던 사이트가 새 사이트로 바뀌어요.
           <br />
           이어서 고치려면 ‘내 사이트 가기’를 눌러 주세요.
         </p>
-        <div className="g-dialog-btns">
-          <button
-            type="button"
-            className="g-dialog-cancel"
-            onClick={() => {
-              ask.current?.close();
-              onMySite();
-            }}
-          >
-            내 사이트 가기
-          </button>
-          <button
-            type="button"
-            className="g-dialog-danger"
-            onClick={() => {
-              ask.current?.close();
-              setValue("");
-              onStart(pending.current);
-            }}
-          >
-            새로 만들기
-          </button>
-        </div>
-      </dialog>
+      </Confirm>
     </div>
   );
 }

@@ -9,8 +9,6 @@ import {
   report,
   proposal,
   publish,
-  publishedHash,
-  hashOf,
   unpublish,
   reopen,
   addressOf,
@@ -18,6 +16,8 @@ import {
   login,
   logout,
   statusOf,
+  GIVE_UP_MS,
+  RETRY_MS,
   Founder,
   Report,
   Proposal,
@@ -26,13 +26,8 @@ import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
 import { LATER, useQuestions } from "./questions";
-import {
-  ClosedNotice,
-  PublishCheck,
-  PublishDone,
-  Release,
-  TakeDown,
-} from "./publish";
+import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
+import { useRelease } from "./release";
 import {
   Account,
   Chat,
@@ -44,83 +39,27 @@ import {
   STEPS,
   ViewBar,
 } from "./studio";
+import { forget, TAB } from "./tab";
+import {
+  finish,
+  Fix,
+  FIX_FAILED,
+  FIX_REASONS,
+  fixOpening,
+  object,
+  opening,
+  ready,
+} from "./talk";
 
-// 진행 상황을 확인하지 못하면 이 간격으로 다시 확인하고, 이 시간을 넘으면 멈추고 알린다.
-const RETRY_MS = 2000,
-  GIVE_UP_MS = 30_000;
-const opening = (text: string): Message[] => [
-  ...(text ? [{ who: "me" as const, text }] : []),
-  {
-    who: "ai",
-    text: "좋아요, 사이트를 그려볼게요.",
-    steps: STEPS,
-  },
-];
-const ready: Message = {
-  who: "ai",
-  card: true,
-  text: "첫 화면이 완성됐어요. 바꾸고 싶은 점이 있으면 편하게 말해주세요.",
-};
-// 채팅으로 보낸 수정 요청. 끝나지 않으면 보낸 그대로 입력창에 돌려놓는다.
-type Fix = {
-  text: string;
-  // 미리보기에서 고른 요소. 없으면 페이지 전체를 고친다.
-  id?: string;
-  kind?: string;
-  about?: string;
-  // 질문에 답한 내용을 모아 보낸 것이면 그 개수
-  answers?: number;
-};
-const fixOpening = ({
-  text,
-  kind = "페이지",
-  about,
-  answers,
-}: Fix): Message[] => {
-  if (answers)
-    return [
-      {
-        who: "ai",
-        text: "네, 답한 내용을 넣어볼게요.",
-        steps: ["답한 내용 넣기"],
-      },
-    ];
-  return [
-    { who: "me", text, about },
-    {
-      who: "ai",
-      text: "네, " + object(kind) + " 고쳐볼게요.",
-      steps: [kind + " 고치기"],
-    },
-  ];
-};
-const object = (kind: string) => kind + (kind === "페이지" ? "를" : "을");
-// 마지막 단계 목록을 끝까지 마친 것으로 표시한다. 뒤에 다른 요청이 와도 그대로 남는다.
-const finish = (messages: Message[]) => {
-  const last = messages.findLastIndex((m) => m.steps);
-  return messages.map((m, i) => (i === last ? { ...m, done: true } : m));
-};
 // 서버와 화면은 블록의 필드 순서가 다를 수 있어 값만 비교한다.
 const same = (a: Spec, b: Spec) => {
   const flat = (s: Spec) =>
     JSON.stringify(s.blocks.map((x) => [x.id, x.type, x.text, x.targetId]));
   return flat(a) === flat(b);
 };
-// 그대로 다시 보내도 또 실패할 수 있는 경우에는 할 일을 알려준다. 서버의 상태 코드나 실패 코드로 찾는다.
-const FIX_REASONS: Record<string, string> = {
-  INVALID_OUTPUT:
-    "AI가 요청을 제대로 이해하지 못했어요. 조금 더 자세히 적어서 보내주세요.",
-  GENERATION_TIMEOUT:
-    "시간이 너무 오래 걸려서 고치지 못했어요. 한 번에 한 가지씩 나눠서 보내주세요.",
-  403: "로그인한 계정이 바뀌어서 고치지 못했어요. 새로고침한 뒤 계정을 확인해주세요.",
-  409: "이 페이지는 최신 상태가 아니에요. 새로고침한 뒤 다시 보내주세요.",
-  422: "지금 페이지에 고칠 수 없는 내용이 있어요. 되돌리기를 누른 뒤 다시 보내주세요.",
-};
-const FIX_FAILED = "잠시 문제가 생겨서 고치지 못했어요. 다시 한번 보내주세요.";
-// 고치던 요청과 고치기 전 초안을 탭에 남기는 이름. 새로고침하면 여기서 이어 간다.
-const FIX_KEY = "grigo-edit";
-// 지금 초안이 새로 만든 뒤 아직 공개하지 않은 페이지라는 표시. AI가 고치면 작업 번호가 바뀌어 번호로는 알 수 없다.
-const NEW_KEY = "grigo-new";
+
+// 미리보기에서 고른 요소를 채팅에서 부르는 말. 나머지는 글이다.
+const KINDS: Record<string, string> = { heading: "제목", button: "버튼" };
 
 // 로그아웃하면 key를 바꿔 화면을 새로 만든다. 이전 계정의 초안, 대화, 보고서가 메모리에 남지 않는다.
 export default function Page() {
@@ -160,32 +99,15 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [selected, select] = useState(false),
     [notice, say] = useState(""),
     [busy, lock] = useState(false);
-  const [url, link] = useState(""),
-    // 마지막으로 공개한 내용과 주소. 공개를 내려도 다시 열 수 있게 남겨 둔다.
-    // 새로고침한 뒤에는 서버의 이력에서 해시만 알 수 있고, 같은 초안을 찾으면 spec을 채운다.
-    [published, setPublished] = useState<{
-      url: string;
-      spec?: Spec;
-      hash?: string;
-      requestId?: string;
-    }>(),
-    // 새로 만든 뒤 아직 공개하지 않은 페이지인지
-    [fresh, setFresh] = useState(false),
-    // 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각
-    [closed, setClosed] = useState("");
-  const release: Release =
-    !published || (closed && Date.now() > Date.parse(closed))
-      ? "draft"
-      : closed
-        ? "closed"
-        : published.spec === spec
-          ? "live"
-          : fresh
-            ? "new"
-            : "edited";
+  const [url, link] = useState("");
+  const { published, closed, release, open, ...publication } = useRelease(
+    site,
+    spec,
+  );
   const shipping = view === "check" || view === "done";
   const takeDown = useRef<HTMLDialogElement>(null),
     viewBox = useRef<HTMLElement>(null);
+  const askTakeDown = () => takeDown.current?.showModal();
   // 좁은 화면은 채팅(#make)과 화면(#view)을 따로 보여준다. 넓은 화면은 둘 다 나란히 보인다.
   const [narrow, setNarrow] = useState(false);
   // 만드는 중에 진행 상황을 확인하지 못한 상태. lost는 멈추고 다시 시도를 기다리는 것, checking은 다시 확인하는 것이다.
@@ -216,13 +138,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     view === "a" && page === 0
       ? spec?.blocks.find((b) => b.id === editing.editor.selected)
       : undefined;
-  const kind =
-    picked &&
-    (picked.type === "heading"
-      ? "제목"
-      : picked.type === "button"
-        ? "버튼"
-        : "글");
+  const kind = picked && (KINDS[picked.type] ?? "글");
   // 만든 뒤 AI가 묻는 것. 요소를 골라 둔 동안에는 입력창이 그 요소를 고치는 데 쓰인다.
   const questions = useQuestions({
     draft,
@@ -289,7 +205,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 고치지 못하면 페이지와 되돌리기 기록은 그대로 두고, 보낸 문장과 고른 부분을 돌려놓는다.
   function unfixed(from: Fix, text = FIX_FAILED) {
-    sessionStorage.removeItem(FIX_KEY);
+    sessionStorage.removeItem(TAB.fix);
     setPhase("done");
     // 모아 보낸 답은 확인하는 자리에 그대로 있다. 새로고침해 질문이 없으면 문장으로 돌려놓는다.
     if (!from.answers || !questions.state) setDraft((now) => now || from.text);
@@ -297,7 +213,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     add({ who: "ai", text });
   }
   function fixed(from: Fix, next: Draft, reason?: string) {
-    sessionStorage.removeItem(FIX_KEY);
+    sessionStorage.removeItem(TAB.fix);
     setPhase("done");
     // 바뀐 내용이 없으면 되돌릴 것도 없으니 지금 초안을 그대로 쓴다.
     if (!made || same(made.spec, next.spec))
@@ -326,44 +242,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     query.addEventListener("change", sync);
     return () => query.removeEventListener("change", sync);
   }, []);
-  // 새로고침하거나 다시 로그인해도 공개한 상태를 잊지 않게 서버의 공개 이력에서 되살린다.
-  useEffect(() => {
-    if (!site) return;
-    const since = Date.now();
-    let stopped = false,
-      timer: ReturnType<typeof setTimeout>;
-    async function restore() {
-      try {
-        const hash = await publishedHash(site);
-        // 그사이 이 화면에서 공개했으면 그 기록이 더 새것이다.
-        if (hash && !stopped)
-          setPublished((now) => now ?? { url: addressOf(site), hash });
-      } catch (e) {
-        const status = statusOf(e);
-        if (stopped || (status && status < 500)) return;
-        if (Date.now() - since < GIVE_UP_MS)
-          timer = setTimeout(restore, RETRY_MS);
-      }
-    }
-    restore();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [site]);
-  // 되살린 공개본이 지금 초안과 같은 내용이면 고친 것이 없는 상태다.
-  useEffect(() => {
-    if (!spec || !published?.hash || published.spec) return;
-    let stopped = false;
-    hashOf(spec).then((hash) => {
-      if (stopped || hash !== published.hash) return;
-      setPublished({ ...published, spec });
-      settled();
-    });
-    return () => {
-      stopped = true;
-    };
-  }, [spec, published]);
   // 공개 확인·완료 화면은 늘 처음부터 보여준다.
   useEffect(() => {
     if (shipping) viewBox.current?.scrollTo(0, 0);
@@ -405,11 +283,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     sign(who);
     setSession("ready");
     // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었거나 로그인하지 않았으면 버린다.
-    if (!who || sessionStorage.getItem("grigo-user") !== who.userId) forget();
-    if (who) sessionStorage.setItem("grigo-user", who.userId);
-    setFresh(!!sessionStorage.getItem(NEW_KEY));
-    const last = sessionStorage.getItem("grigo-job");
-    const saved = sessionStorage.getItem(FIX_KEY);
+    if (!who || sessionStorage.getItem(TAB.user) !== who.userId) forget();
+    if (who) sessionStorage.setItem(TAB.user, who.userId);
+    publication.readFresh();
+    const last = sessionStorage.getItem(TAB.job);
+    const saved = sessionStorage.getItem(TAB.fix);
     if (saved) {
       // 고치던 중이었으면 고치기 전 초안을 되살리고 결과를 이어서 기다린다.
       const { job, fix, from } = JSON.parse(saved);
@@ -419,7 +297,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       wait(true);
       setPhase("fixing");
       setMessages([
-        ...finish(opening(sessionStorage.getItem("grigo-prompt") || "")),
+        ...finish(opening(sessionStorage.getItem(TAB.prompt) || "")),
         ready,
         ...fixOpening(fix),
       ]);
@@ -427,7 +305,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       setId(last);
       wait(true);
       setPhase("making");
-      asked.current = sessionStorage.getItem("grigo-prompt") || "";
+      asked.current = sessionStorage.getItem(TAB.prompt) || "";
       setMessages(opening(asked.current));
     }
   }
@@ -438,21 +316,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       location.hash = "";
       onSignedOut();
     });
-  }
-  function forget() {
-    for (const key of [
-      "grigo-user",
-      "grigo-job",
-      "grigo-prompt",
-      FIX_KEY,
-      NEW_KEY,
-    ])
-      sessionStorage.removeItem(key);
-  }
-  // 지금 초안을 공개했으니 다음부터는 같은 페이지를 고친 것이다.
-  function settled() {
-    setFresh(false);
-    sessionStorage.removeItem(NEW_KEY);
   }
   // 로그인이 풀렸으면 화면을 비우고 로그인 화면으로 보낸다.
   function expire() {
@@ -467,7 +330,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 새로고침하면 지금 초안의 작업을 다시 연다. AI가 고치거나 되돌리면 작업이 바뀐다.
   const madeId = made?.jobId;
   useEffect(() => {
-    if (madeId && phase === "done") sessionStorage.setItem("grigo-job", madeId);
+    if (madeId && phase === "done") sessionStorage.setItem(TAB.job, madeId);
   }, [madeId, phase]);
   useEffect(() => {
     if (!id || !waiting || lost) return;
@@ -490,7 +353,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           if (phase === "fixing" && fix) return fixed(fix, next, j.reason);
           setMade(next);
           // 실패하면 이전 초안이 남으므로 다 만든 뒤에 표시한다.
-          setFresh(!!sessionStorage.getItem(NEW_KEY));
+          publication.readFresh();
           editing.reset();
           setPhase("done");
           setMessages(finish);
@@ -516,7 +379,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     function giveUp(why: string | number = "") {
       settle();
       if (phase === "fixing" && fix) return unfixed(fix, FIX_REASONS[why]);
-      sessionStorage.removeItem("grigo-job");
+      sessionStorage.removeItem(TAB.job);
       failed(asked.current);
     }
     // 바로 실패해도 다시 확인한 것이 보이도록 잠깐 둔다.
@@ -541,7 +404,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 만들던 중에 새로 시작하면 이전 작업은 쓰지 않는다.
     if (waiting) cancel(site, id);
     asked.current = text;
-    sessionStorage.removeItem(FIX_KEY);
+    sessionStorage.removeItem(TAB.fix);
     lock(true);
     settle();
     say("");
@@ -563,9 +426,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       }
       setId(j.jobId);
       wait(true);
-      sessionStorage.setItem("grigo-job", j.jobId);
-      sessionStorage.setItem("grigo-prompt", text);
-      sessionStorage.setItem(NEW_KEY, "1");
+      sessionStorage.setItem(TAB.job, j.jobId);
+      sessionStorage.setItem(TAB.prompt, text);
+      sessionStorage.setItem(TAB.fresh, "1");
     } catch {
       if (turn === run.current) failed(text);
     } finally {
@@ -600,7 +463,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       setId(j.jobId);
       wait(true);
       sessionStorage.setItem(
-        FIX_KEY,
+        TAB.fix,
         JSON.stringify({ job: j.jobId, fix: next, from }),
       );
     } catch (e) {
@@ -628,7 +491,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (phase === "fixing" && fix) unfixed(fix, "고치기를 멈췄어요.");
     else {
       // 접수 전이면 이 탭에 남은 작업은 이전 초안의 것이다.
-      if (waiting) sessionStorage.removeItem("grigo-job");
+      if (waiting) sessionStorage.removeItem(TAB.job);
       failed(
         asked.current,
         "만들기를 멈췄어요. 내용을 고쳐서 다시 보내주세요.",
@@ -678,13 +541,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       }
       // 개선안 적용은 초안과 상관없으니 공개본으로 기록하지 않는다.
       if (own && result.status === "live") {
-        setPublished({
-          spec: spec!,
-          url: result.publicUrl,
-          requestId: result.requestId,
-        });
-        settled();
-        setClosed("");
+        publication.done(result.publicUrl, result.requestId);
         editing.published(made!.jobId);
         setView((now) => (now === "check" ? "done" : now));
         return;
@@ -703,7 +560,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     say("");
     try {
       await reopen();
-      setClosed("");
+      publication.reopen();
     } catch {
       say("사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.");
     } finally {
@@ -783,17 +640,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         onTab={onTab}
         locked={busy}
         release={release}
-        siteUrl={
-          !shipping && ["live", "edited", "new"].includes(release)
-            ? published?.url
-            : undefined
-        }
+        siteUrl={!shipping && open ? published?.url : undefined}
         checking={view === "check"}
-        publishing={busy}
         canPublish={!!spec && !busy && !working}
         // 바로 공개하지 않고 공개할 화면을 먼저 보여준다.
         onPublish={() => go("check")}
-        onTakeDown={() => takeDown.current?.showModal()}
+        onTakeDown={askTakeDown}
         onReopen={reopenSite}
       />
       <div className="g-studio" data-pane={pane}>
@@ -904,7 +756,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   notice={notice}
                   onPublish={() => made && send(site, made)}
                   onBack={() => go("a")}
-                  onTakeDown={() => takeDown.current?.showModal()}
+                  onTakeDown={askTakeDown}
                 />
               )
             ) : view === "done" ? (
@@ -1051,7 +903,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         pop={takeDown}
         onTakeDown={async () => {
           const { reopenUntil } = await unpublish();
-          setClosed(reopenUntil);
+          publication.takeDown(reopenUntil);
           go("a");
         }}
       />

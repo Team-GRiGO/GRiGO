@@ -2,11 +2,12 @@
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
 import type { Founder } from "./api";
+import { Confirm } from "./confirm";
 import { Ask, Find } from "./find";
 import { Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
-import type { Release } from "./publish";
+import type { Release } from "./release";
 import {
   LATER,
   lines,
@@ -46,6 +47,7 @@ export const STEPS = [
 const CHIPS = ["고객 후기를 추가해줘", "배너 문구를 바꿔줘"];
 
 // 공개 확인·완료 화면에서는 선택된 탭이 없다.
+// locked는 공개나 접수 요청을 보내고 기다리는 중이다.
 type TabProps = { tab?: Tab; onTab: (tab: Tab) => void; locked: boolean };
 
 function Tabs({ tab, onTab, locked }: TabProps) {
@@ -87,7 +89,6 @@ export function StudioNav({
   release,
   siteUrl,
   checking,
-  publishing,
   canPublish,
   onPublish,
   onTakeDown,
@@ -98,13 +99,12 @@ export function StudioNav({
   onChat: () => void;
   // 볼 화면이 만들어졌는지
   ready: boolean;
-  founder: Founder | null;
+  founder: Founder;
   release: Release;
   // 방문자가 보는 주소. 보러 갈 사이트가 없으면 비어 있다.
   siteUrl?: string;
   // 공개 확인 화면을 보는 중
   checking: boolean;
-  publishing: boolean;
   canPublish: boolean;
   onPublish: () => void;
   onTakeDown: () => void;
@@ -112,11 +112,11 @@ export function StudioNav({
 }) {
   const [label, press, off] =
     release === "live"
-      ? (["공개 내리기", onTakeDown, publishing] as const)
+      ? (["공개 내리기", onTakeDown, locked] as const)
       : release === "closed"
-        ? (["다시 열기", onReopen, publishing] as const)
+        ? (["다시 열기", onReopen, locked] as const)
         : ([
-            checking && publishing
+            checking && locked
               ? "공개 중…"
               : release === "edited"
                 ? "다시 공개하기"
@@ -135,18 +135,16 @@ export function StudioNav({
         <Tabs tab={tab} onTab={onTab} locked={locked} />
       </div>
       <div className="g-nav-right">
-        {founder && (
-          <button
-            className="g-tab g-tab--me"
-            type="button"
-            aria-current={tab === "me" ? "page" : undefined}
-            disabled={locked}
-            onClick={() => onTab("me")}
-          >
-            <Avatar founder={founder} />
-            <span>{nameOf(founder)}</span>
-          </button>
-        )}
+        <button
+          className="g-tab g-tab--me"
+          type="button"
+          aria-current={tab === "me" ? "page" : undefined}
+          disabled={locked}
+          onClick={() => onTab("me")}
+        >
+          <Avatar founder={founder} />
+          <span>{nameOf(founder)}</span>
+        </button>
         <button
           className={"g-btn g-open" + (ready ? " g-btn--primary" : "")}
           type="button"
@@ -348,13 +346,12 @@ export function Account({
   founder,
   onLogout,
 }: {
-  founder: Founder | null;
+  founder: Founder;
   onLogout: () => Promise<void>;
 }) {
   const [failed, fail] = useState(false),
     [agreed, agree] = useState(false);
   const pop = useRef<HTMLDialogElement>(null);
-  if (!founder) return null;
   const via = PROVIDERS[founder.provider];
   // 사이트 ID(founder-a)를 화면 이름(창업자 A)으로 바꾼다. 등록되지 않은 계정은 null이다.
   const site = founder.siteId
@@ -409,13 +406,12 @@ export function Account({
           회원탈퇴
         </button>
       </div>
-      <dialog
-        ref={pop}
-        className="g-dialog"
-        role="alertdialog"
-        aria-labelledby="g-leave-title"
+      <Confirm
+        pop={pop}
+        title="정말 탈퇴할까요?"
+        action="탈퇴하기"
+        disabled={!LEAVE_READY || !agreed}
       >
-        <h2 id="g-leave-title">정말 탈퇴할까요?</h2>
         <p>
           탈퇴하면 아래 내용이 함께 삭제돼요.
           <br />
@@ -441,23 +437,7 @@ export function Account({
           />
           위 내용을 모두 확인했어요
         </label>
-        <div className="g-dialog-btns">
-          <button
-            type="button"
-            className="g-dialog-cancel"
-            onClick={() => pop.current?.close()}
-          >
-            취소
-          </button>
-          <button
-            type="button"
-            className="g-dialog-danger"
-            disabled={!LEAVE_READY || !agreed}
-          >
-            탈퇴하기
-          </button>
-        </div>
-      </dialog>
+      </Confirm>
     </div>
   );
 }
