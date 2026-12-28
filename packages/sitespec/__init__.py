@@ -9,6 +9,14 @@ A, B = DEMO["a"], DEMO["b"]
 ID = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")]
 
 
+class InvalidOutput(RuntimeError):
+    """The model answered, but no answer matched Landing."""
+
+
+class GenerationTimeout(RuntimeError):
+    """The model did not answer in time."""
+
+
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -38,6 +46,14 @@ class Landing(Strict):
             if b.type != "button" and b.targetId is not None:
                 raise ValueError("only buttons link")
         return self
+
+
+def within_edits(original: dict, spec: dict) -> bool:
+    """Whether spec only moves, removes or rewords blocks of original."""
+    allowed = {b["id"]: (b["type"], b.get("targetId")) for b in original["blocks"]}
+    return all(
+        allowed.get(b["id"]) == (b["type"], b.get("targetId")) for b in spec["blocks"]
+    )
 
 
 class ExistingPage(Strict):

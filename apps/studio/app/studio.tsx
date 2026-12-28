@@ -1,0 +1,645 @@
+"use client";
+import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
+import { Avatar, HomeLink, nameOf } from "./logo";
+import { ownerUrl, type Founder } from "./api";
+import { Confirm } from "./confirm";
+import { Ask, Find } from "./find";
+import { Icon } from "./icons";
+import { usePopup } from "./popup";
+import { PromptBox } from "./prompt";
+import type { Release } from "./release";
+import {
+  LATER,
+  lines,
+  Note,
+  Notes,
+  QuestionCard,
+  Questions,
+} from "./questions";
+
+export type Tab = "me" | "site" | "data";
+export type Message = {
+  who: "me" | "ai";
+  text: string;
+  // 진행 단계의 이름. 끝까지 마치면 done
+  steps?: string[];
+  done?: boolean;
+  // 질문에 대한 답이나 AI가 하지 못한 부분
+  reason?: string;
+  // 완성된 화면을 여는 카드
+  card?: boolean;
+  // 공개하기 전에 확인할 점
+  notes?: Note[];
+  // 미리보기에서 고른 요소의 종류와 글
+  about?: string;
+  // 분석 보고. 마지막 메시지일 때 개선 시안을 여는 칩을 붙인다.
+  briefing?: boolean;
+  // 대화 찾기에서 묶는 이름. 없으면 만들기다.
+  stage?: string;
+};
+
+// 대화에 보이는 단계
+export const STEPS = [
+  "화면 구조 그리기",
+  "색 입히기",
+  "글 채우기",
+  "버튼 연결하기",
+];
+// 색은 아직 바꿀 수 없어 권하지 않는다.
+const CHIPS = ["고객 후기를 추가해줘", "배너 문구를 바꿔줘"];
+
+// 공개 확인·완료 화면에서는 선택된 탭이 없다.
+// locked는 공개나 접수 요청을 보내고 기다리는 중이다.
+type TabProps = { tab?: Tab; onTab: (tab: Tab) => void; locked: boolean };
+
+function Tabs({ tab, onTab, locked }: TabProps) {
+  return (
+    <>
+      {(
+        [
+          ["site", "사이트"],
+          ["data", "분석"],
+        ] as const
+      ).map(([key, label]) => (
+        <button
+          className="g-tab"
+          type="button"
+          key={key}
+          aria-current={tab === key ? "page" : undefined}
+          disabled={locked}
+          onClick={() => onTab(key)}
+        >
+          {label}
+        </button>
+      ))}
+    </>
+  );
+}
+
+// 860px 이하에서는 채팅과 화면을 하나씩 보여준다. 어느 쪽인지는 pane이 정한다.
+type Pane = "chat" | "view";
+
+export function StudioNav({
+  pane,
+  onView,
+  onChat,
+  ready,
+  founder,
+  tab,
+  onTab,
+  locked,
+  release,
+  siteUrl,
+  checking,
+  canPublish,
+  onPublish,
+  onTakeDown,
+  onReopen,
+}: TabProps & {
+  pane: Pane;
+  onView: () => void;
+  onChat: () => void;
+  // 볼 화면이 만들어졌는지
+  ready: boolean;
+  founder: Founder;
+  release: Release;
+  // 방문자가 보는 주소. 보러 갈 사이트가 없으면 비어 있다.
+  siteUrl?: string;
+  // 공개 확인 화면을 보는 중
+  checking: boolean;
+  canPublish: boolean;
+  onPublish: () => void;
+  onTakeDown: () => void;
+  onReopen: () => void;
+}) {
+  const [label, press, off] =
+    release === "live"
+      ? (["공개 내리기", onTakeDown, locked] as const)
+      : release === "closed"
+        ? (["다시 열기", onReopen, locked] as const)
+        : ([
+            checking && locked
+              ? "공개 중…"
+              : release === "edited"
+                ? "다시 공개하기"
+                : "공개하기",
+            onPublish,
+            checking || !canPublish,
+          ] as const);
+  return (
+    <header className="g-nav g-nav--studio g-nav--fixed" data-pane={pane}>
+      <HomeLink />
+      <button className="g-back" type="button" onClick={onChat}>
+        <Icon size={18} d="m15 18-6-6 6-6" />
+        채팅
+      </button>
+      <div className="g-tabs">
+        <Tabs tab={tab} onTab={onTab} locked={locked} />
+      </div>
+      <div className="g-nav-right">
+        <button
+          className="g-tab g-tab--me"
+          type="button"
+          aria-current={tab === "me" ? "page" : undefined}
+          disabled={locked}
+          onClick={() => onTab("me")}
+        >
+          <Avatar founder={founder} />
+          <span>{nameOf(founder)}</span>
+        </button>
+        <button
+          className={"g-btn g-open" + (ready ? " g-btn--primary" : "")}
+          type="button"
+          onClick={onView}
+        >
+          화면 보기
+        </button>
+        {siteUrl && (
+          <a
+            className="g-btn g-see"
+            href={ownerUrl(siteUrl)}
+            target="_blank"
+            rel="noreferrer"
+          >
+            사이트 보기 ↗
+          </a>
+        )}
+        <button
+          className={
+            "g-btn g-publish " +
+            (release === "live" ? "g-btn--live" : "g-btn--primary")
+          }
+          type="button"
+          disabled={off}
+          onClick={press}
+        >
+          {label}
+        </button>
+      </div>
+    </header>
+  );
+}
+
+// 확인에 실패했을 때 다시 해 보는 버튼. 누르면 확인하는 중으로 바뀐다.
+function RetryButton({
+  checking,
+  large,
+  onClick,
+}: {
+  checking: boolean;
+  large?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      className={
+        "g-btn g-btn--primary g-retry " + (large ? "g-btn--lg" : "g-btn--md")
+      }
+      type="button"
+      disabled={checking}
+      onClick={onClick}
+    >
+      <Icon
+        d={
+          checking
+            ? "M18 11a7 7 0 1 1-14 0a7 7 0 0 1 14 0M16 16l5 5"
+            : "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"
+        }
+      />
+      {checking ? (
+        <span>
+          확인하는 중
+          <span className="g-dots" aria-hidden="true">
+            <i>.</i>
+            <i>.</i>
+            <i>.</i>
+          </span>
+        </span>
+      ) : (
+        "다시 시도"
+      )}
+    </button>
+  );
+}
+
+// 제작 화면을 열기 전에 로그인 상태를 확인하는 화면. 확인하지 못하면 다시 시도하게 한다.
+export function SessionCheck({
+  failed,
+  onRetry,
+}: {
+  failed: boolean;
+  onRetry: () => Promise<void>;
+}) {
+  const [busy, lock] = useState(false);
+  return (
+    <>
+      <header className="g-nav g-nav--studio g-nav--fixed">
+        <HomeLink />
+      </header>
+      <main className="g-empty g-session">
+        {failed ? (
+          <div role="alert">
+            <h2>로그인 상태를 확인하지 못했어요</h2>
+            <p>잠시 후 다시 시도해 주세요.</p>
+            <RetryButton
+              large
+              checking={busy}
+              onClick={() => {
+                lock(true);
+                onRetry().finally(() => lock(false));
+              }}
+            />
+          </div>
+        ) : (
+          <p className="g-wait" role="status">
+            로그인 상태를 확인하고 있어요
+          </p>
+        )}
+      </main>
+    </>
+  );
+}
+
+// 모의 사이트 이름과 페이지. 생성 결과에 페이지 목록이 생기면 응답 값으로 바꾼다.
+const SITE = "weekend";
+export const PAGES = ["메인 페이지", "상세페이지 1", "상세페이지 2"];
+
+// 미리보기 위의 바. 860px 이하에서는 상단 바에 자리가 없어 사이트·분석 탭도 여기에 둔다.
+export function ViewBar({
+  pages,
+  page,
+  onPage,
+  ...tabs
+}: TabProps & {
+  pages: boolean;
+  page: number;
+  onPage: (page: number) => void;
+}) {
+  return (
+    <div className={"g-pages" + (pages ? "" : " g-pages--tabs")}>
+      <div className="g-tabs">
+        <Tabs {...tabs} />
+      </div>
+      {pages && <PagePicker page={page} onPage={onPage} />}
+    </div>
+  );
+}
+
+// 사이트 이름을 눌러 볼 페이지를 고른다.
+function PagePicker({
+  page,
+  onPage,
+}: {
+  page: number;
+  onPage: (page: number) => void;
+}) {
+  const { open, setOpen, box, button } = usePopup();
+  return (
+    <div
+      ref={box}
+      className="g-pages-box"
+      role="navigation"
+      aria-label="페이지 이동"
+    >
+      <button
+        ref={button}
+        className="g-pages-btn"
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <b>{SITE}</b>
+        {page > 0 && <span>{PAGES[page]}</span>}
+        <Icon d="m6 9 6 6 6-6" />
+      </button>
+      {open && (
+        <ul className="g-pages-list">
+          {PAGES.map((name, i) => (
+            <li key={name}>
+              <button
+                type="button"
+                aria-current={page === i ? "page" : undefined}
+                onClick={() => {
+                  onPage(i);
+                  setOpen(false);
+                  button.current?.focus();
+                }}
+              >
+                {name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+const PROVIDERS: Record<Founder["provider"], string> = {
+  google: "구글",
+  kakao: "카카오",
+  naver: "네이버",
+};
+// 관리 API에 회원탈퇴가 생기면 true로 바꾸고 탈퇴 요청을 연결한다. 그 전에는 탈퇴하기 버튼을 막아 둔다.
+const LEAVE_READY = false;
+
+// 프로필 탭의 계정 페이지. 로그인 정보와 로그아웃, 회원탈퇴를 둔다.
+export function Account({
+  founder,
+  onLogout,
+}: {
+  founder: Founder;
+  onLogout: () => Promise<void>;
+}) {
+  const [failed, fail] = useState(false),
+    [agreed, agree] = useState(false);
+  const pop = useRef<HTMLDialogElement>(null);
+  const via = PROVIDERS[founder.provider];
+  // 사이트 ID(founder-a)를 화면 이름(창업자 A)으로 바꾼다. 등록되지 않은 계정은 null이다.
+  const site = founder.siteId
+    ? "창업자 " + founder.siteId.replace(/^founder-/, "").toUpperCase()
+    : "아직 없어요";
+  return (
+    <div className="g-account-page">
+      <h1>계정</h1>
+      <div className="g-account-card">
+        <Avatar founder={founder} />
+        <div>
+          <strong>{nameOf(founder)}</strong>
+          <small>{via}로 로그인했어요</small>
+        </div>
+        <button
+          type="button"
+          className="g-btn g-logout"
+          onClick={() => {
+            fail(false);
+            onLogout().catch(() => fail(true));
+          }}
+        >
+          로그아웃
+        </button>
+      </div>
+      {failed && (
+        <p className="g-account-error" role="alert">
+          로그아웃하지 못했어요. 잠시 후 다시 눌러 주세요.
+        </p>
+      )}
+      <h2>로그인 정보</h2>
+      <dl className="g-account-list">
+        <div>
+          <dt>로그인 방법</dt>
+          <dd>{via}</dd>
+        </div>
+        <div>
+          <dt>내 사이트</dt>
+          <dd>{site}</dd>
+        </div>
+      </dl>
+      {/* 회원탈퇴는 로그아웃과 떨어뜨려 잘못 누르지 않게 한다. */}
+      <div className="g-account-acts">
+        <button
+          type="button"
+          className="g-leave"
+          onClick={() => {
+            agree(false);
+            pop.current?.showModal();
+          }}
+        >
+          회원탈퇴
+        </button>
+      </div>
+      <Confirm
+        pop={pop}
+        title="정말 탈퇴할까요?"
+        action="탈퇴하기"
+        disabled={!LEAVE_READY || !agreed}
+      >
+        <p>
+          탈퇴하면 아래 내용이 함께 삭제돼요.
+          <br />
+          신중하게 결정해 주세요.
+        </p>
+        <ul>
+          <li>
+            지금까지 <b>만든 사이트와 편집 내용</b>이 모두 삭제돼요.
+          </li>
+          <li>
+            <b>공개된 페이지</b>도 내려가서 공개 주소로 들어와도 보이지 않아요.
+          </li>
+          <li>
+            탈퇴 신청 후 <b>14일이 지나면 계정이 완전히 삭제</b>되고 되돌릴 수
+            없어요.
+          </li>
+        </ul>
+        <label>
+          <input
+            type="checkbox"
+            checked={agreed}
+            onChange={(e) => agree(e.target.checked)}
+          />
+          위 내용을 모두 확인했어요
+        </label>
+      </Confirm>
+    </div>
+  );
+}
+
+// 보낸 요청마다 다음 요청 전까지의 마지막 답변을 붙인다.
+function asksOf(messages: Message[]): Ask[] {
+  const asks: Ask[] = [];
+  messages.forEach((m, at) => {
+    const last = asks.at(-1);
+    if (m.who === "me")
+      asks.push({ at, stage: m.stage ?? "만들기", text: m.text, reply: "" });
+    else if (last && m.text !== LATER) last.reply = m.text;
+  });
+  return asks;
+}
+
+// step: 마지막 단계 목록에서 진행 중인 번호. -1이면 멈춤
+export function Chat({
+  messages,
+  step,
+  suggest,
+  busy,
+  onStop,
+  stopLabel,
+  signal,
+  onRetry,
+  label,
+  placeholder,
+  value,
+  onChange,
+  onSend,
+  sent,
+  input,
+  about,
+  onAboutClear,
+  shown,
+  preview,
+  onView,
+  onProposal,
+  questions,
+  onAnswers,
+}: {
+  messages: Message[];
+  step: number;
+  suggest: boolean;
+  busy: boolean;
+  // 만들거나 고치는 중에만 넘긴다.
+  onStop?: () => void;
+  stopLabel: string;
+  // 진행 상황을 확인하지 못했으면 lost, 다시 확인하는 중이면 checking
+  signal: "" | "lost" | "checking";
+  onRetry: () => void;
+  label: string;
+  placeholder: string;
+  value: string;
+  onChange: (value: string) => void;
+  // 보내지 않았으면 false
+  onSend: (text: string, attached: number) => boolean;
+  // 팝업에서 확인한 뒤 보낸 횟수
+  sent: number;
+  input: RefObject<HTMLTextAreaElement | null>;
+  about?: string;
+  onAboutClear: () => void;
+  shown: boolean;
+  // 860px 이하에서만 넘긴다. PC는 화면이 바로 옆에 있다.
+  preview?: ReactNode;
+  onView: () => void;
+  onProposal: () => void;
+  // 물어볼 것이 있을 때만 넘긴다.
+  questions?: Questions;
+  onAnswers: () => void;
+}) {
+  const log = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    log.current?.scrollTo({ top: log.current.scrollHeight });
+  }, [messages, suggest, shown, !preview, !!signal, questions?.state]);
+  // 다시 만들면 단계 목록이 여러 개가 된다. 마지막 것만 진행 상태를 따른다.
+  const current = messages.findLastIndex((m) => m.steps);
+  const card = messages.findLastIndex((m) => m.card);
+  function send(attached: number) {
+    const text = value.trim();
+    if (!text) return false;
+    onChange("");
+    return onSend(text, attached);
+  }
+  return (
+    <section className="g-side" aria-label="채팅">
+      <div className="g-log-box">
+        <div ref={log} className="g-log" aria-live="polite">
+          {messages.map((m, i) => (
+            <div
+              className={m.who === "me" ? "g-me" : "g-ai"}
+              data-ask={m.who === "me" ? i : undefined}
+              key={i}
+            >
+              {m.about && <span className="g-about">{m.about}</span>}
+              {m.who === "me" ? (
+                m.text
+              ) : (
+                <span className="g-lines">{lines(m.text)}</span>
+              )}
+              {m.briefing && i === messages.length - 1 && (
+                <div className="g-chips">
+                  <button
+                    className="g-chip"
+                    type="button"
+                    disabled={busy}
+                    onClick={onProposal}
+                  >
+                    개선 시안 보기
+                  </button>
+                </div>
+              )}
+              {m.reason && (
+                <div className="g-reason">
+                  <b>안내</b>
+                  {m.reason}
+                </div>
+              )}
+              {preview && i === card && (
+                <div className="g-card">
+                  <div className="g-card-shot" inert>
+                    {preview}
+                  </div>
+                  <button
+                    className="g-btn g-btn--md"
+                    type="button"
+                    onClick={onView}
+                  >
+                    완성된 화면 보기
+                  </button>
+                </div>
+              )}
+              {m.notes && <Notes notes={m.notes} />}
+              {m.steps && (
+                <ul className="g-steps">
+                  {m.steps.map((label, n) => {
+                    const at = m.done ? n + 1 : i === current ? step : -1;
+                    return (
+                      <li
+                        className={n < at ? "ok" : n === at ? "run" : undefined}
+                        key={label}
+                      >
+                        {label}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          ))}
+          {signal && (
+            <div className="g-ai">
+              <span className="g-lines">
+                {lines(
+                  "진행 상황을 확인하지 못했어요. 만들던 작업은 남아 있으니 다시 시도해 주세요.",
+                )}
+              </span>
+              <RetryButton checking={signal === "checking"} onClick={onRetry} />
+            </div>
+          )}
+          {questions && (
+            <QuestionCard
+              questions={questions}
+              busy={busy}
+              onSubmit={onAnswers}
+            />
+          )}
+          {suggest && (
+            <div className="g-chips">
+              {CHIPS.map((text) => (
+                <button
+                  className="g-chip"
+                  type="button"
+                  key={text}
+                  disabled={busy}
+                  onClick={() => onSend(text, 0)}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <Find asks={asksOf(messages)} log={log} />
+      </div>
+      <PromptBox
+        label={label}
+        placeholder={placeholder}
+        value={value}
+        onChange={onChange}
+        onSend={send}
+        sent={sent}
+        input={input}
+        about={about}
+        onAboutClear={onAboutClear}
+        busy={busy}
+        onStop={onStop}
+        stopLabel={stopLabel}
+      />
+    </section>
+  );
+}

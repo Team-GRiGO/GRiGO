@@ -1,0 +1,89 @@
+import { Message, STEPS } from "./studio";
+
+// 만들고 고치는 동안 채팅에 남기는 말
+export const opening = (text: string): Message[] => [
+  ...(text ? [{ who: "me" as const, text }] : []),
+  {
+    who: "ai",
+    text: "좋아요, 사이트를 그려볼게요.",
+    steps: STEPS,
+  },
+];
+export const ready: Message = {
+  who: "ai",
+  card: true,
+  text: "첫 화면이 완성됐어요. 바꾸고 싶은 점이 있으면 편하게 말해주세요.",
+};
+// 채팅으로 보낸 수정 요청. 끝나지 않으면 보낸 그대로 입력창에 돌려놓는다.
+export type Fix = {
+  text: string;
+  // 미리보기에서 고른 요소. 없으면 페이지 전체를 고친다.
+  id?: string;
+  kind?: string;
+  about?: string;
+  // 질문에 답한 내용을 모아 보낸 것이면 그 개수
+  answers?: number;
+};
+export const fixOpening = ({
+  text,
+  kind = "페이지",
+  about,
+  answers,
+}: Fix): Message[] => {
+  if (answers)
+    return [
+      {
+        who: "ai",
+        text: "네, 답한 내용을 넣어볼게요.",
+        steps: ["답한 내용 넣기"],
+      },
+    ];
+  return [
+    { who: "me", text, about },
+    {
+      who: "ai",
+      text: "네, " + object(kind) + " 고쳐볼게요.",
+      steps: [kind + " 고치기"],
+    },
+  ];
+};
+export const object = (kind: string) =>
+  kind + (kind === "페이지" ? "를" : "을");
+// 마지막 단계 목록을 끝까지 마친 것으로 표시한다. 뒤에 다른 요청이 와도 그대로 남는다.
+export const finish = (messages: Message[]) => {
+  const last = messages.findLastIndex((m) => m.steps);
+  return messages.map((m, i) => (i === last ? { ...m, done: true } : m));
+};
+// 그대로 다시 보내도 또 실패할 수 있는 경우에는 할 일을 알려준다. 서버의 상태 코드나 실패 코드로 찾는다.
+export const FIX_REASONS: Record<string, string> = {
+  INVALID_OUTPUT:
+    "AI가 요청을 제대로 이해하지 못했어요. 조금 더 자세히 적어서 보내주세요.",
+  GENERATION_TIMEOUT:
+    "시간이 너무 오래 걸려서 고치지 못했어요. 한 번에 한 가지씩 나눠서 보내주세요.",
+  403: "로그인한 계정이 바뀌어서 고치지 못했어요. 새로고침한 뒤 계정을 확인해주세요.",
+  409: "이 페이지는 최신 상태가 아니에요. 새로고침한 뒤 다시 보내주세요.",
+  422: "지금 페이지에 고칠 수 없는 내용이 있어요. 되돌리기를 누른 뒤 다시 보내주세요.",
+};
+// 다른 창에서 공개했고 새로고침하면 두 내용 중에서 고를 수 있을 때 409 대신 쓴다.
+export const FIX_CHOICE =
+  "다른 창에서 공개한 내용이 있어요. 새로고침하면 어떤 내용으로 이어서 고칠지 고를 수 있어요.";
+export const FIX_FAILED =
+  "잠시 문제가 생겨서 고치지 못했어요. 다시 한번 보내주세요.";
+export const TOO_LONG =
+  "글이 너무 길어요. 2000자 안으로 줄여서 다시 보내주세요.";
+export const NO_SITE =
+  "이 계정에는 아직 연결된 사이트가 없어요. 다른 계정으로 로그인하거나 담당자에게 문의해주세요.";
+// 파일을 보내는 API가 아직 없다. 생기면 onSend의 개수 대신 파일을 넘기고 지운다.
+export const FILES_UNSENT =
+  "첨부한 파일은 아직 전달되지 않아요. 필요한 내용은 글로 적어주세요.";
+// 공개하지 못한 이유. 서버의 상태 코드로 찾는다.
+export const PUBLISH_REASONS: Record<string, string> = {
+  403: "로그인한 계정이 바뀌어서 공개하지 못했어요.\n새로고침한 뒤 계정을 확인해주세요.",
+  409: "다른 창에서 이미 공개했어요.\n새로고침해도 안 되면 새로 만들어주세요.",
+  422: "지금 페이지에 공개할 수 없는 내용이 있어요.\n내용을 고친 뒤 다시 공개해주세요.",
+};
+export const PUBLISH_CHOICE =
+  "다른 창에서 이미 공개했어요.\n새로고침하면 어떤 내용을 공개할지 고를 수 있어요.";
+// 답을 받지 못했으면 이미 공개됐을 수도 있다. 다시 누르면 같은 요청으로 이어진다.
+export const PUBLISH_UNSURE =
+  "공개됐는지 확인하지 못했어요.\n공개하기를 다시 눌러 확인해주세요.";

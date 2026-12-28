@@ -1,0 +1,12 @@
+account_id = "ACCOUNT_ID"
+instance_id = "INSTANCE_ID"
+app_security_group_id = "SECURITY_GROUP_ID"
+
+# Optional. Keep enable_postgres false until provisioning is approved.
+postgres = {
+  subnet_group_name = "SUBNET_GROUP_NAME"
+  security_group_name = "DB_SECURITY_GROUP_NAME"
+  identifier = "DB_IDENTIFIER"
+  username = "DB_USERNAME"
+  final_snapshot_identifier = "FINAL_SNAPSHOT_IDENTIFIER"
+}

@@ -23,6 +23,12 @@ for name, schema in [
         "requests",
         dict(
             generate=dict(prompt=A["prompt"]),
+            edit=dict(
+                revision=1,
+                spec=A["spec"],
+                request="제목을 더 짧게 바꿔줘.",
+                selected=A["spec"]["blocks"][0]["id"],
+            ),
             publishA=dict(jobId=A["jobId"], revision=1, spec=A["spec"]),
             publishB=dict(
                 proposalId=B["proposalId"],

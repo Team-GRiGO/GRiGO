@@ -121,6 +121,19 @@
         "title": "Landing",
         "type": "object"
       },
+      "Maintenance": {
+        "additionalProperties": false,
+        "properties": {
+          "errorCode": {
+            "const": "SITE_UNPUBLISHED",
+            "default": "SITE_UNPUBLISHED",
+            "title": "Errorcode",
+            "type": "string"
+          }
+        },
+        "title": "Maintenance",
+        "type": "object"
+      },
       "Member": {
         "additionalProperties": false,
         "properties": {
@@ -131,6 +144,7 @@
           "provider": {
             "enum": [
               "kakao",
+              "google",
               "naver"
             ],
             "title": "Provider",
@@ -287,6 +301,7 @@
             "schema": {
               "enum": [
                 "kakao",
+                "google",
                 "naver"
               ],
               "title": "Provider",
@@ -299,6 +314,26 @@
             "required": true,
             "schema": {
               "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Error",
               "type": "string"
             }
           },
@@ -342,6 +377,7 @@
             "schema": {
               "enum": [
                 "kakao",
+                "google",
                 "naver"
               ],
               "title": "Provider",
@@ -418,6 +454,9 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "description": "No public release"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -427,6 +466,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Maintenance"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         },
         "summary": "Public"

@@ -1,15 +1,19 @@
 """Loopback development only. No production identity or secrets."""
 
-from contextlib import contextmanager
 import hashlib
+import ipaddress
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
+from typing import Annotated
 from uuid import uuid4
+
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import HTTPBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
 from packages.sitespec import ROOT, B
 
 load_dotenv(ROOT / ".env")
@@ -19,18 +23,36 @@ CANDIDATE_HASH = hashlib.sha256(
 tokens = HTTPBearer(auto_error=False)
 
 
-def owner(siteId: str, auth=Depends(tokens)):
-    if not auth:
-        raise HTTPException(401, "local token required")
-    if {"dev-a": "founder-a", "dev-b": "founder-b"}.get(auth.credentials) != siteId:
-        raise HTTPException(403, "wrong site")
+def owner(
+    siteId: str,
+    request: Request,
+    auth: Annotated[HTTPAuthorizationCredentials | None, Depends(tokens)],
+):
+    from packages.login import founder_session
+    from packages.oauth import real_login
+
+    real = real_login(True)
+    if auth and not real:
+        if {"dev-a": "founder-a", "dev-b": "founder-b"}.get(auth.credentials) != siteId:
+            raise HTTPException(403, "wrong site")
+        return
+    founder = founder_session(request)
+    if not founder:
+        raise HTTPException(401, "Founder login required")
+    if auth or founder.siteId != siteId:
+        raise HTTPException(403, "Site access denied")
 
 
 def app_for(name):
     app = FastAPI(title=f"GRiGO {name} · LOCAL MOCK", version="0.3.0")
+    origins = ["http://127.0.0.1:3000", "http://127.0.0.1:3001"]
+    if name == "runtime" and os.getenv("GRIGO_AUTH_MODE") == "oauth":
+        origins = [os.getenv("GRIGO_PUBLIC_ORIGIN", "").rstrip("/")]
+    if name == "control" and os.getenv("GRIGO_FOUNDER_AUTH_MODE") == "oauth":
+        origins = [os.getenv("GRIGO_STUDIO_ORIGIN", "").rstrip("/")]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://127.0.0.1:3000", "http://127.0.0.1:3001"],
+        allow_origins=origins,
         allow_credentials=True,
         allow_methods=["GET", "POST"],
         allow_headers=["Authorization", "Idempotency-Key", "Content-Type"],
@@ -44,7 +66,16 @@ def app_for(name):
 
 
 @contextmanager
-def db():
+def db(scope="control"):
+    storage = os.getenv("GRIGO_STORAGE", "sqlite")
+    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and storage != "postgres-test":
+        raise RuntimeError("Split test mode requires local PostgreSQL")
+    if storage == "postgres-test":
+        with postgres_test_db(scope) as conn:
+            yield conn
+        return
+    if storage != "sqlite":
+        raise RuntimeError("Invalid GRIGO_STORAGE")
     path = ROOT / os.getenv("GRIGO_DATA", ".local-data")
     path.mkdir(exist_ok=True, parents=True)
     conn = sqlite3.connect(path / "mock.sqlite", timeout=5)
@@ -59,6 +90,73 @@ def db():
         conn.close()
 
 
+class TestPostgresConnection:
+    """Translate this mock's simple positional queries for local testing only."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def execute(self, query, params=()):
+        return self.conn.execute(query.replace("?", "%s"), params)
+
+
+@contextmanager
+def postgres_test_db(scope="control"):
+    """Serialize mock transactions in a disposable loopback PostgreSQL instance.
+
+    This preserves the SQLite mock's global write lock. It does not implement
+    production tenant isolation, migrations, scalable locking, or RLS.
+    """
+    import psycopg
+    from psycopg.conninfo import conninfo_to_dict
+
+    if scope not in {"control", "runtime"}:
+        raise RuntimeError("Invalid database scope")
+    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+        target = os.getenv("GRIGO_RUNTIME_TARGET", "live")
+        if target not in {"live", "sandbox"}:
+            raise RuntimeError("Invalid runtime target")
+        variable = "GRIGO_TEST_CONTROL_URL" if scope == "control" else f"GRIGO_TEST_{target.upper()}_URL"
+        try:
+            configured = [conninfo_to_dict(os.getenv(name, "")) for name in
+                          ("GRIGO_TEST_CONTROL_URL", "GRIGO_TEST_SANDBOX_URL", "GRIGO_TEST_LIVE_URL")]
+            if len({item.get("dbname", "") for item in configured}) != 3 or any(not item.get("dbname") for item in configured):
+                raise ValueError()
+            for item in configured:
+                host = item.get("host", "")
+                try:
+                    local = ipaddress.ip_address(host).is_loopback
+                except ValueError:
+                    local = host.lower() == "localhost"
+                if not local or item.get("hostaddr") or item.get("service"):
+                    raise ValueError()
+        except (ValueError, psycopg.Error):
+            raise RuntimeError("Split test requires three distinct loopback databases") from None
+    else:
+        variable = "GRIGO_TEST_POSTGRES_URL"
+    dsn = os.getenv(variable, "")
+    try:
+        opts = conninfo_to_dict(dsn)
+        host = opts.get("host", "")
+        try:
+            local = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            local = host.lower() == "localhost"
+        if not local or opts.get("hostaddr") or opts.get("service"):
+            raise ValueError()
+    except (ValueError, psycopg.Error):
+        raise RuntimeError("PostgreSQL test storage requires a loopback URL") from None
+    with psycopg.connect(dsn, connect_timeout=5) as raw:
+        # SQLite BEGIN IMMEDIATE serializes all mock transactions. Lock before
+        # creating/reading rows so missing-row checks and once() stay atomic.
+        raw.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
+        raw.execute(
+            "CREATE TABLE IF NOT EXISTS records "
+            "(site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))"
+        )
+        yield TestPostgresConnection(raw)
+
+
 def get(c, site, kind, key):
     row = c.execute(
         "SELECT data FROM records WHERE site=? AND kind=? AND id=?", (site, kind, key)
@@ -67,10 +165,12 @@ def get(c, site, kind, key):
 
 
 def put(c, site, kind, key, data):
-    c.execute(
-        "INSERT OR REPLACE INTO records VALUES(?,?,?,?)",
-        (site, kind, key, json.dumps(data)),
-    )
+    if isinstance(c, TestPostgresConnection):
+        sql = ("INSERT INTO records VALUES(?,?,?,?) "
+               "ON CONFLICT (site,kind,id) DO UPDATE SET data=EXCLUDED.data")
+    else:
+        sql = "INSERT OR REPLACE INTO records VALUES(?,?,?,?)"
+    c.execute(sql, (site, kind, key, json.dumps(data)))
 
 
 def once(c, site, kind, key, body, create):
@@ -81,5 +181,5 @@ def once(c, site, kind, key, body, create):
             raise HTTPException(409, "key reused")
         return old["result"]
     result = create(uuid4().hex)
-    put(c, site, kind + "-key", key, dict(digest=digest, result=result))
+    put(c, site, kind + "-key", key, {"digest": digest, "result": result})
     return result

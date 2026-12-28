@@ -1,0 +1,59 @@
+# EC2 isolated backend trial
+
+## 2026-12-28: active internal test service
+
+The trial server uses `grigo-backend-test.service`, bound to `127.0.0.1:8002`.
+It starts on boot and has been restarted and health-checked; a full EC2 reboot
+has not been tested. The example service file uses placeholders and is not the
+exact installed unit. It requires a separately configured environment file.
+Never put a secret value in that file: use the Secrets Manager ARN. This is a
+mock-auth, SQLite test service, not a public or production deployment. The
+currently deployed PR code has no verified generation quota; each generation
+may call the paid OpenAI API more than once due to output-repair retries.
+
+An authorized teammate can use Session Manager to run a test from this host:
+
+```sh
+curl -fsS http://127.0.0.1:8002/health
+curl -sS -X POST http://127.0.0.1:8002/v1/sites/founder-a/generations \
+  -H 'Authorization: Bearer dev-a' \
+  -H 'Idempotency-Key: replace-with-a-new-unique-test-id' \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"동네 꽃집 소개 페이지를 만들어줘"}'
+```
+
+Use the returned jobId in the GET URL `/v1/sites/founder-a/generations/JOB_ID`
+with the same Authorization header. The `dev-a` token is a public mock value,
+not a real credential. SSM users with sufficient OS access can retrieve the
+server's OpenAI key, so grant access only to trusted testers.
+
+This is a temporary, local-only mock-auth test, not a public deployment. The
+EC2 security group should have no inbound rules. The server must reach SSM,
+PyPI and `api.openai.com` through outbound HTTPS. The EC2 role does not need
+OpenAI credentials or permission to read S3 when using a presigned URL.
+
+`make_test_bundle.py` creates an explicitly allowlisted ZIP without `.env`,
+credentials, local SQLite data, Git metadata, or team KB. It includes uncommitted
+working-tree code; review and compare the displayed SHA-256 before using it.
+The generated file is ignored by Git. Do not upload it to a public bucket or an
+existing CloudFront origin bucket. A presigned URL is a bearer credential:
+keep it private and short-lived.
+
+After the ZIP reaches the EC2 instance and its hash is verified, extract into a
+fresh private directory, install Python 3.12 and uv, then run `uv sync --frozen
+--no-dev`. Set a limited OpenAI trial project key in the current shell using a
+hidden prompt and launch `bash infra/ec2/run_local_test.sh`. It listens only on
+127.0.0.1:8000, uses mock authentication and a local SQLite daily job limit of 5.
+The limit is per site and UTC day, not an OpenAI account spending cap; retries
+may call the model twice. It is not safe to expose to the internet.
+
+Linux users sharing the same Session Manager OS account, and users with sudo,
+can access environment variables and server files. A `.env` file, shell
+permissions, or Secrets Manager cannot hide a usable secret from them. Root EBS
+encryption is also disabled on the currently reported instance. Use a separate
+restricted test key, do not store customer data, and revoke or rotate the key
+when the test ends. Session output/logging settings can also affect secrecy.
+
+The team user's existing SSM permissions do not grant EC2 start/stop. An owner
+must stop the instance after testing to reduce compute charges; EBS charges
+continue. Stop is distinct from terminate, which currently deletes the root disk.

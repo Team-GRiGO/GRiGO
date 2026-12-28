@@ -1,7 +1,12 @@
+import time
+
 import pytest
 from fastapi.testclient import TestClient
+from jobs import finish
 from main import app
 from runtime import app as runtime
+from packages.local import db, get, put
+from workers.ai.provider import SETTINGS
 from packages.sitespec import A, B, Landing
 from workers.ai.provider import generate
 
@@ -17,6 +22,9 @@ hb = {"Authorization": "Bearer dev-b", "Idempotency-Key": "request"}
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.delenv("GRIGO_AI_MODE", raising=False)
+    monkeypatch.delenv("GRIGO_TIMEOUT", raising=False)
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
     public.cookies.clear()
 
 
@@ -48,6 +56,83 @@ def test_bad_generation():
     )
 
 
+def generation(key, prompt="new page"):
+    headers = {**ha, "Idempotency-Key": key}
+    job = control.post(
+        a + "generations", headers=headers, json={"prompt": prompt}
+    ).json()
+    return control.get(a + "generations/" + job["jobId"], headers=ha).json()
+
+
+def test_error_codes(monkeypatch):
+    assert generation("model", "mock:fail")["errorCode"] == "GENERATION_FAILED"
+    monkeypatch.setattr("workers.ai.provider.generate", lambda *_, **__: {"blocks": []})
+    assert generation("output")["errorCode"] == "INVALID_OUTPUT"
+
+
+def test_rejected_model_output_is_invalid_output(monkeypatch):
+    monkeypatch.setenv("GRIGO_AI_MODE", "real")
+    for name in SETTINGS:
+        monkeypatch.setenv(name, "test")
+    calls = []
+    monkeypatch.setattr(
+        "workers.ai.provider.send", lambda *args: calls.append(args) or b"{}"
+    )
+    assert generation("rejected")["errorCode"] == "INVALID_OUTPUT"
+    assert len(calls) == 2
+
+
+def test_interrupted_job_times_out():
+    path = a + "generations/interrupted"
+    job = dict(jobId="interrupted", status="running")
+    with db() as c:
+        # The AI provider may use its full 120 seconds.
+        put(
+            c, "founder-a", "job", "interrupted", dict(job, startedAt=time.time() - 122)
+        )
+    assert control.get(path, headers=ha).json() == job
+    with db() as c:
+        put(
+            c, "founder-a", "job", "interrupted", dict(job, startedAt=time.time() - 131)
+        )
+    failed = dict(jobId="interrupted", status="failed", errorCode="GENERATION_TIMEOUT")
+    assert control.get(path, headers=ha).json() == failed
+    finish("founder-a", "interrupted", A["prompt"], None)
+    assert control.get(path, headers=ha).json() == failed
+
+
+def test_expired_job_does_not_call_the_model(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "workers.ai.provider.generate", lambda prompt, **_: calls.append(prompt)
+    )
+    expired = dict(jobId="expired", status="running", startedAt=time.time() - 131)
+    with db() as c:
+        put(c, "founder-a", "job", "expired", expired)
+    finish("founder-a", "expired", A["prompt"], None)
+    assert calls == []
+    # Read the row itself: a GET would also mark the job as expired.
+    with db() as c:
+        job = get(c, "founder-a", "job", "expired")
+    assert job["errorCode"] == "GENERATION_TIMEOUT"
+
+
+def test_late_result_is_discarded(monkeypatch):
+    calls = []
+
+    def slow(prompt, **_):
+        calls.append(prompt)
+        monkeypatch.setenv("GRIGO_TIMEOUT", "0")
+        return A["spec"]
+
+    monkeypatch.setattr("workers.ai.provider.generate", slow)
+    for _ in range(2):
+        assert generation("late")["errorCode"] == "GENERATION_TIMEOUT"
+    monkeypatch.setenv("GRIGO_TIMEOUT", "60")
+    assert generation("late")["errorCode"] == "GENERATION_TIMEOUT"
+    assert len(calls) == 1
+
+
 def test_proposal():
     assert control.get(b + "report").status_code == 401
     assert control.get(b + "report", headers=ha).status_code == 403
@@ -75,8 +160,9 @@ def test_proposal():
     assert public.get("/sites/founder-b").json()["spec"] == B["candidate"]
 
 
-@pytest.mark.parametrize("provider", ["kakao", "naver"])
-def test_auth(provider):
+@pytest.mark.parametrize("provider", ["kakao", "google", "naver"])
+def test_auth(provider, monkeypatch):
+    monkeypatch.setenv("GRIGO_ENABLE_NAVER", "1" if provider == "naver" else "0")
     path = "/auth/" + provider + "/start"
     redirect = public.get(path, follow_redirects=False).headers["location"]
     assert public.get(redirect, follow_redirects=False).status_code == 307

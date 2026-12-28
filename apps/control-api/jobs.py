@@ -1,12 +1,44 @@
 from typing import Literal
 import os
 import time
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
-from pydantic import Field
+from pydantic import Field, ValidationError
 from packages.local import db, get, put, once, owner, CANDIDATE_HASH
-from packages.sitespec import ExistingPage, A, B, Strict, Landing
+from packages.sitespec import (
+    A,
+    B,
+    ID,
+    ExistingPage,
+    GenerationTimeout,
+    InvalidOutput,
+    Landing,
+    Strict,
+    within_edits,
+)
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
+
+
+def consume_generation(c, site):
+    """Limit new model jobs in the same transaction as the idempotency key.
+
+    This local SQLite implementation is not a distributed production quota.
+    """
+    configured = os.getenv("GRIGO_DAILY_JOB_LIMIT")
+    if configured is None:
+        return
+    try:
+        limit = int(configured)
+        if limit < 0:
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(503, "Invalid generation limit") from None
+    day = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
+    used = get(c, site, "daily-job-count", day) or 0
+    if used >= limit:
+        raise HTTPException(429, "Daily generation limit reached")
+    put(c, site, "daily-job-count", day, used + 1)
 
 
 class Running(Strict):
@@ -19,12 +51,16 @@ class Done(Strict):
     status: Literal["succeeded"]
     spec: Landing
     revision: int
+    # Only for edits: what the model could not do, in its own words.
+    reason: str | None = None
 
 
 class Failed(Strict):
     jobId: str
     status: Literal["failed"]
-    errorCode: str
+    errorCode: Literal[
+        "GENERATION_FAILED", "INVALID_OUTPUT", "GENERATION_TIMEOUT", "CANCELLED"
+    ]
 
 
 class Report(Strict):
@@ -51,23 +87,73 @@ class Prompt(Strict):
     prompt: str = Field(min_length=1, max_length=2000)
 
 
-def finish(site, job, prompt):
+class Edit(Strict):
+    revision: int = Field(ge=1)
+    spec: Landing
+    request: str = Field(min_length=1, max_length=2000)
+    selected: ID | None = None
+
+
+def current(c, site, job):
+    """Fail an overdue job on read, so a stopped server cannot leave it running."""
+    result = get(c, site, "job", job)
+    if result and result["status"] == "running":
+        started = result.pop("startedAt", 0)
+        if time.time() - started >= float(os.getenv("GRIGO_TIMEOUT", "130")):
+            result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
+            put(c, site, "job", job, result)
+    return result
+
+
+def view(result):
+    """The API response for a stored job."""
+    if not result:
+        raise HTTPException(404)
+    result.pop("baseRelease", None)
+    # A reloaded screen continues from the last published edit.
+    if published := result.pop("published", None):
+        result["spec"] = published
+    return result
+
+
+def finish(site, job, prompt, base_release, edit=None):
+    def stopped():
+        with db() as c:
+            return current(c, site, job)["status"] != "running"
+
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
+        # Do not pay for a model call whose result would be discarded.
+        if stopped():
+            return
         if os.getenv("GRIGO_ROLE") == "be1":
-            if prompt == "mock:fail":
+            if (edit["request"] if edit else prompt) == "mock:fail":
                 raise ValueError()
-            raw = A["spec"]
+            raw = edit["spec"] if edit else A["spec"]
+            reason = "BE1 단독 모드에서는 페이지를 고치지 않습니다." if edit else None
+        elif edit:
+            from workers.ai.edit import edit as edit_page
+
+            edited = edit_page(**edit, prompt=prompt, stopped=stopped)
+            raw, reason = edited["spec"], edited["reason"]
         else:
             from workers.ai.provider import generate
 
-            raw = generate(prompt)
+            raw, reason = generate(prompt, stopped=stopped), None
         spec = Landing.model_validate(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
+        if reason:
+            result["reason"] = reason
+    except (ValidationError, InvalidOutput):
+        result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
+    except GenerationTimeout:
+        result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
     except Exception:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
     with db() as c:
-        put(c, site, "job", job, result)
+        # Late results must not replace a job that timed out or was cancelled.
+        if current(c, site, job)["status"] == "running":
+            put(c, site, "job", job, {**result, "baseRelease": base_release})
 
 
 @router.post("/generations", status_code=202, response_model=Running)
@@ -81,13 +167,62 @@ def generate(
         raise HTTPException(403)
 
     def create(job):
+        consume_generation(c, siteId)
         result = dict(jobId=job, status="running")
-        put(c, siteId, "job", job, result)
-        background.add_task(finish, siteId, job, body.prompt)
+        put(c, siteId, "job", job, dict(result, startedAt=time.time()))
+        # Edits need the first request. Kept apart: job rows are API responses.
+        put(c, siteId, "job-prompt", job, body.prompt)
+        active = get(c, siteId, "active", "current")
+        base_release = active["releaseId"] if active else None
+        background.add_task(finish, siteId, job, body.prompt, base_release)
         return result
 
     with db() as c:
         return once(c, siteId, "job", idempotency_key, body.model_dump(), create)
+
+
+@router.post("/generations/{jobId}/edits", status_code=202, response_model=Running)
+def edit(
+    siteId: str,
+    jobId: str,
+    body: Edit,
+    background: BackgroundTasks,
+    idempotency_key: str = Header(min_length=1),
+):
+    """Edit an A draft from a request in words. The result is a new job."""
+    if siteId != A["siteId"]:
+        raise HTTPException(403)
+    page = body.spec.model_dump(exclude_none=True)
+
+    def create(new):
+        source = current(c, siteId, jobId)
+        if not source:
+            raise HTTPException(404)
+        active = get(c, siteId, "active", "current")
+        base_release = active["releaseId"] if active else None
+        if (
+            source["status"] != "succeeded"
+            or body.revision != source["revision"]
+            or source.get("baseRelease") != base_release
+        ):
+            raise HTTPException(409, "invalid job or revision")
+        if not within_edits(source["spec"], page):
+            raise HTTPException(422, "unexpected edit")
+        if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
+            raise HTTPException(422, "unknown selected block")
+        consume_generation(c, siteId)
+        result = dict(jobId=new, status="running")
+        put(c, siteId, "job", new, dict(result, startedAt=time.time()))
+        # Drafts saved before this API have no prompt.
+        prompt = get(c, siteId, "job-prompt", jobId) or ""
+        put(c, siteId, "job-prompt", new, prompt)
+        change = dict(spec=page, request=body.request, selected=body.selected)
+        background.add_task(finish, siteId, new, prompt, base_release, change)
+        return result
+
+    with db() as c:
+        key_body = {"jobId": jobId, **body.model_dump()}
+        return once(c, siteId, "job", idempotency_key, key_body, create)
 
 
 @router.get(
@@ -97,10 +232,24 @@ def generate(
 )
 def status(siteId: str, jobId: str):
     with db() as c:
-        result = get(c, siteId, "job", jobId)
-    if not result:
-        raise HTTPException(404)
-    return result
+        return view(current(c, siteId, jobId))
+
+
+@router.post(
+    "/generations/{jobId}/cancel",
+    response_model=Done | Failed,
+    response_model_exclude_none=True,
+)
+def cancel(siteId: str, jobId: str):
+    """Stop a running generation or edit. A finished job is returned unchanged."""
+    with db() as c:
+        job = current(c, siteId, jobId)
+        if job and job["status"] == "running":
+            # shortcut: a model call already sent is not aborted, only its result is
+            # dropped. Abort it if real calls show that this lowers the cost.
+            job = dict(jobId=jobId, status="failed", errorCode="CANCELLED")
+            put(c, siteId, "job", jobId, job)
+        return view(job)
 
 
 @router.get("/report", response_model=Report)

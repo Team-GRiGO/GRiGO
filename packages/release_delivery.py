@@ -1,0 +1,88 @@
+"""Local prototype of durable cross-database delivery; not wired to live APIs.
+
+Callers must authenticate approval and guard access to both databases. A hash
+detects accidental mutation; it does not authenticate a publisher.
+"""
+
+import hashlib
+import json
+from typing import Literal
+
+import psycopg
+from psycopg.pq import TransactionStatus
+from psycopg.types.json import Jsonb
+from pydantic import Field
+
+from packages.sitespec import ExistingPage, Landing, Strict
+
+
+class ReleaseEvent(Strict):
+    request_id: str = Field(min_length=1, max_length=128)
+    site_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z][a-zA-Z0-9_-]*$")
+    target: Literal["sandbox", "live"]
+    expected_generation: int = Field(strict=True, ge=0)
+    generation: int = Field(strict=True, ge=1)
+    release_id: str = Field(min_length=1, max_length=128)
+    spec: Landing | ExistingPage
+
+
+def checksum(event: ReleaseEvent) -> str:
+    payload = json.dumps(event.model_dump(exclude_none=True), sort_keys=True,
+                         separators=(",", ":"), ensure_ascii=False).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def enqueue(conn: psycopg.Connection, event: ReleaseEvent) -> None:
+    """Insert into the caller's control transaction, without committing it."""
+    if event.generation != event.expected_generation + 1:
+        raise ValueError("invalid generation")
+    digest = checksum(event)
+    conn.execute(
+        "INSERT INTO grigo_delivery.outbox (request_id, payload, digest) VALUES (%s,%s,%s) "
+        "ON CONFLICT (request_id) DO NOTHING",
+        (event.request_id, Jsonb(event.model_dump(exclude_none=True)), digest),
+    )
+    row = conn.execute("SELECT digest FROM grigo_delivery.outbox WHERE request_id=%s", (event.request_id,)).fetchone()
+    if row is None or row[0] != digest:
+        raise ValueError("request id already used for another release")
+
+
+def apply(conn: psycopg.Connection, event: ReleaseEvent, digest: str, *, target: str) -> None:
+    """Apply in one target transaction; repeated identical events are harmless."""
+    if conn.info.transaction_status != TransactionStatus.IDLE:
+        raise RuntimeError("runtime connection must not have an open transaction")
+    if target != event.target or checksum(event) != digest:
+        raise ValueError("release target or checksum mismatch")
+    if event.generation != event.expected_generation + 1:
+        raise ValueError("invalid generation")
+    with conn.transaction():
+        configured = conn.execute("SELECT target FROM grigo_delivery.environment WHERE singleton=true").fetchone()
+        if not configured or configured[0] != target:
+            raise ValueError("runtime database environment mismatch")
+        # The initial row lock also serializes the first release for this site.
+        conn.execute("INSERT INTO grigo_delivery.active(site_id,generation) VALUES (%s,0) ON CONFLICT DO NOTHING", (event.site_id,))
+        current = conn.execute("SELECT generation FROM grigo_delivery.active WHERE site_id=%s FOR UPDATE", (event.site_id,)).fetchone()[0]
+        receipt = conn.execute("SELECT digest FROM grigo_delivery.receipts WHERE request_id=%s", (event.request_id,)).fetchone()
+        if receipt:
+            if receipt[0] != digest:
+                raise ValueError("conflicting receipt")
+            return
+        if current != event.expected_generation:
+            raise ValueError("stale generation")
+        conn.execute("UPDATE grigo_delivery.active SET generation=%s,release_id=%s,spec=%s,digest=%s WHERE site_id=%s",
+                     (event.generation, event.release_id, Jsonb(event.spec.model_dump(exclude_none=True)), digest, event.site_id))
+        conn.execute("INSERT INTO grigo_delivery.receipts(request_id,digest) VALUES (%s,%s)", (event.request_id, digest))
+
+
+def deliver(control: psycopg.Connection, runtime: psycopg.Connection, request_id: str, *, target: str) -> None:
+    """Apply before acknowledging; a crash between steps can be retried."""
+    if control.info.transaction_status != TransactionStatus.IDLE:
+        raise RuntimeError("control connection must not have an open transaction")
+    row = control.execute("SELECT payload,digest FROM grigo_delivery.outbox WHERE request_id=%s", (request_id,)).fetchone()
+    if not row:
+        raise LookupError("release not found")
+    event = ReleaseEvent.model_validate(row[0])
+    if event.request_id != request_id:
+        raise ValueError("request id mismatch")
+    apply(runtime, event, row[1], target=target)
+    control.execute("UPDATE grigo_delivery.outbox SET delivered=true WHERE request_id=%s AND digest=%s", (request_id, row[1]))

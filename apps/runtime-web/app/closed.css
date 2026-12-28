@@ -1,0 +1,27 @@
+.closed {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  width: auto;
+  min-height: 100vh;
+  min-height: 100svh;
+  margin: 0;
+  padding: 24px;
+  text-align: center;
+  color: #17181c;
+  background: #fff;
+}
+.closed svg {
+  margin-bottom: 18px;
+  color: #6b6f7b;
+}
+.closed h1 {
+  margin: 0 0 8px;
+  font-size: 26px;
+  letter-spacing: -0.03em;
+}
+.closed p {
+  margin: 0;
+  line-height: 1.6;
+  color: #555a64;
+}

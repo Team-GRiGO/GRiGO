@@ -7,6 +7,10 @@ const env = {
   GRIGO_DATA: ".local-data/e2e-" + Date.now(),
   GRIGO_DELAY: "1",
   GRIGO_ROLE: "all",
+  // Never inherit real modes from the shell or .env.
+  GRIGO_AI_MODE: "mock",
+  GRIGO_AUTH_MODE: "mock",
+  GRIGO_FOUNDER_AUTH_MODE: "mock",
 };
 export default defineConfig({
   testDir: "tests",

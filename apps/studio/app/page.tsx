@@ -1,313 +1,1102 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
-import { Brand, Landing, Spec } from "@grigo/renderer";
+import { Landing, offline, Spec } from "@grigo/renderer";
 import {
   start,
+  edit,
+  cancel,
   poll,
   report,
   proposal,
   publish,
-  publicSite,
+  collects,
+  setCollects,
+  isApplied,
+  unpublish,
+  reopen,
+  addressOf,
+  me,
+  login,
+  logout,
+  statusOf,
+  GIVE_UP_MS,
+  RETRY_MS,
+  Founder,
+  Job,
   Report,
   Proposal,
 } from "./api";
-import demo from "../../../fixtures/demo.json";
+import {
+  Analysis,
+  briefing,
+  emptyReport,
+  NotCollecting,
+  NotOpen,
+  type Stage,
+  stageOf,
+} from "./analysis";
+import { Compare } from "./compare";
+import { Choose, Confirm } from "./confirm";
+import { Home } from "./home";
+import { Device, Draft, EditBar, useEditor } from "./editor";
+import { Login } from "./login";
+import { pitchOf } from "./proposal";
+import { LATER, LIMIT, useQuestions } from "./questions";
+import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
+import { useRelease } from "./release";
+import {
+  Account,
+  Chat,
+  Message,
+  PAGES,
+  SessionCheck,
+  StudioNav,
+  Tab,
+  STEPS,
+  ViewBar,
+} from "./studio";
+import { forget, keepDraft, keepSent, keptDraft, sentDrafts, TAB } from "./tab";
+import {
+  finish,
+  FILES_UNSENT,
+  Fix,
+  FIX_FAILED,
+  FIX_CHOICE,
+  FIX_REASONS,
+  fixOpening,
+  NO_SITE,
+  object,
+  opening,
+  PUBLISH_CHOICE,
+  PUBLISH_REASONS,
+  PUBLISH_UNSURE,
+  ready,
+  TOO_LONG,
+} from "./talk";
 
-export default function Studio() {
+// 서버와 화면은 블록의 필드 순서가 다를 수 있어 값만 비교한다.
+const same = (a: Spec, b: Spec) => {
+  const flat = (s: Spec) =>
+    JSON.stringify(s.blocks.map((x) => [x.id, x.type, x.text, x.targetId]));
+  return flat(a) === flat(b);
+};
+
+type Built = Job & { spec: Spec };
+// 탭에 남은 초안과 서버의 초안 중 무엇을 이어 쓸지. ask는 다른 창에서 공개해 둘의 내용이 다른 것이다.
+function whose(kept: Draft | null, job: Built) {
+  if (!kept || kept.jobId !== job.jobId) return "server";
+  if (kept.revision === job.revision) return "kept";
+  // 응답을 받지 못했지만 이 탭의 공개가 끝난 것이면 그 뒤에 고친 내용을 새 번호로 이어 쓴다.
+  const shipped =
+    kept.revision + 1 === job.revision &&
+    sentDrafts().some(
+      (d) =>
+        d.jobId === kept.jobId &&
+        d.revision === kept.revision &&
+        same(d.spec, job.spec),
+    );
+  if (shipped) return "shipped";
+  return same(kept.spec, job.spec) ? "server" : "ask";
+}
+
+// 미리보기에서 고른 요소를 채팅에서 부르는 말. 나머지는 글이다.
+const KINDS: Record<string, string> = { heading: "제목", button: "버튼" };
+
+// 로그아웃하면 key를 바꿔 화면을 새로 만든다. 이전 계정의 초안, 대화, 보고서가 메모리에 남지 않는다.
+export default function Page() {
+  const [turn, next] = useState(0);
+  return <Studio key={turn} onSignedOut={() => next((now) => now + 1)} />;
+}
+
+function Studio({ onSignedOut }: { onSignedOut: () => void }) {
+  const [screen, show] = useState(""),
+    [founder, sign] = useState<Founder | null>(null),
+    // 관리 API에서 로그인 상태를 확인했는지. ready가 아닐 때 founder의 null은 비로그인이 아니라 아직 모르는 것이다.
+    [session, setSession] = useState<"checking" | "failed" | "ready">(
+      "checking",
+    );
+  // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
+  const site = founder?.siteId?.replace(/^founder-/, "") || "";
+  // a: 내 사이트, me: 계정, b·review: 분석, check·done: 공개 확인·완료
   const [view, setView] = useState("a"),
-    [prompt, setPrompt] = useState(demo.a.prompt);
+    [device, setDevice] = useState<Device>("pc"),
+    [page, setPage] = useState(0);
+  // 채팅 화면의 자리. API 명세가 정해지면 대화와 진행 단계를 응답 값으로 바꾼다.
+  const [messages, setMessages] = useState<Message[]>([]),
+    [draft, setDraft] = useState(""),
+    [phase, setPhase] = useState<
+      "idle" | "making" | "fixing" | "done" | "failed"
+    >("idle"),
+    [step, setStep] = useState(0);
   const [id, setId] = useState(""),
     [waiting, wait] = useState(false),
-    [spec, edit] = useState<Spec>();
-  const [revision, rev] = useState(1),
-    [r, stats] = useState<Report>(),
+    // 지금 화면의 초안. 다시 만들거나 고치는 중이면 작업 번호가 id와 다르다.
+    [made, setMade] = useState<Draft>(),
+    [fix, setFix] = useState<Fix>();
+  const spec = made?.spec,
+    working = phase === "making" || phase === "fixing";
+  // null은 서버에 아직 이 사이트의 분석이 없는 것이다.
+  const [found, stats] = useState<Report | null>(),
     [p, compare] = useState<Proposal>();
-  const [selected, select] = useState(false),
-    [notice, say] = useState(""),
+  // 적용을 마친 시안. 화면을 나갔다 와도 다시 적용하지 않게 남겨 둔다.
+  const [applied, setApplied] = useState<{ id: string; url: string }>();
+  const [notice, say] = useState(""),
     [busy, lock] = useState(false);
-  const [url, link] = useState(""),
-    [version, active] = useState("v1");
+  const { published, closed, release, open, ...publication } = useRelease(
+    site,
+    spec,
+  );
+  // 방문 기록을 모으는지
+  const [collect, setCollect] = useState(true);
+  const shipping = view === "check" || view === "done";
+  // 분석이 없는 사이트는 공개했으면 기록을 모으는 중으로, 아니면 공개 전으로 보여준다.
+  const shown = published?.spec ?? spec,
+    r =
+      found ??
+      (found === null && open
+        ? emptyReport(shown)
+        : undefined),
+    stage: Stage | undefined = r
+      ? open && !collect
+        ? "off"
+        : stageOf(r)
+      : found === null
+        ? "closed"
+        : undefined;
+  // 이전 초안이 있는데 새로 만들게 되는 글. 팝업에서 고를 때까지 보내지 않는다.
+  const renew = useRef<HTMLDialogElement>(null),
+    pending = useRef({ text: "", attached: 0 }),
+    [sent, clearFiles] = useState(0);
+  // 다른 창에서 공개한 내용과 이 창에서 고친 내용. 고를 때까지 탭에 남은 초안을 바꾸지 않는다.
+  const [choice, choose] = useState<{ mine: Draft; job: Built }>();
+  const takeDown = useRef<HTMLDialogElement>(null),
+    viewBox = useRef<HTMLElement>(null);
+  const askTakeDown = () => takeDown.current?.showModal();
+  // 좁은 화면은 채팅(#make)과 화면(#view)을 따로 보여준다. 넓은 화면은 둘 다 나란히 보인다.
+  const [narrow, setNarrow] = useState(false);
+  // 만드는 중에 진행 상황을 확인하지 못한 상태. lost는 멈추고 다시 시도를 기다리는 것, checking은 다시 확인하는 것이다.
+  const [signal, setSignal] = useState<"" | "lost" | "checking">("");
+  const lost = signal === "lost";
+  // 마지막으로 보낸 요청 문장과 그 순번. 멈춘 요청의 늦은 응답은 순번이 달라 버려진다.
+  const asked = useRef(""),
+    run = useRef(0);
+  const briefed = useRef<Stage>(undefined),
+    proposed = useRef(false);
+  const opened = useRef(false),
+    focusChat = useRef(false);
+  const making = screen === "#make" || screen === "#view";
+  const pane = screen === "#view" ? "view" : "chat";
+  const chat = useRef<HTMLTextAreaElement>(null);
+  const editing = useEditor({
+    draft: made,
+    setDraft: setMade,
+    busy,
+    say,
+    onAsk: () => {
+      if (narrow && pane === "view") {
+        focusChat.current = true;
+        openChat();
+      } else chat.current?.focus();
+    },
+  });
+  // 미리보기에서 고른 요소는 채팅에도 담긴다. 메인 페이지를 보고 있을 때만 고른 것으로 본다.
+  const picked =
+    view === "a" && page === 0
+      ? spec?.blocks.find((b) => b.id === editing.editor.selected)
+      : undefined;
+  const kind = picked && (KINDS[picked.type] ?? "글");
+  // 분석을 열면 채팅으로 보고한다. 기록이 모인 정도가 바뀔 때만 다시 말한다.
+  useEffect(() => {
+    if (view !== "b" || !stage || briefed.current === stage) return;
+    briefed.current = stage;
+    add({
+      who: "ai",
+      text: briefing(stage, r),
+      briefing: stage === "ready",
+    });
+  }, [view, stage, r]);
+  // 만든 뒤 AI가 묻는 것. 요소를 골라 둔 동안에는 입력창이 그 요소를 고치는 데 쓰인다.
+  const questions = useQuestions({
+    draft,
+    setDraft,
+    input: chat,
+    // 좁은 화면에서는 누를 때마다 자판이 올라오지 않게 둔다.
+    onFocus: () => {
+      if (!narrow) chat.current?.focus();
+    },
+    onLater: () => add({ who: "ai", text: LATER }),
+  });
+  // 분석 화면을 보는 중. 나머지 화면의 채팅은 내 사이트를 고친다.
+  const analysis = view === "b" || view === "review";
+  const asking = phase === "done" && !analysis && !!questions.state;
+  const answering =
+    asking && !picked && questions.now?.type === "text"
+      ? questions.now
+      : undefined;
   const writes = useRef(new Map<string, string>());
+  // 같은 내용을 다시 보내면 같은 키를 쓴다. 끝난 요청은 writes에서 지운다.
+  function keyFor(hash: string) {
+    const key = writes.current.get(hash) || crypto.randomUUID();
+    writes.current.set(hash, key);
+    return key;
+  }
+  // 늦은 응답이 그사이 새로 만든 키를 지우지 않게 자기 키일 때만 지운다.
+  function dropKey(hash: string, key: string) {
+    if (writes.current.get(hash) === key) writes.current.delete(hash);
+  }
+  // 접수 응답을 기다리는 수정 요청
+  const sending = useRef("");
+  function openView() {
+    if (!narrow || pane === "view") return;
+    opened.current = true;
+    location.hash = "view";
+  }
+  // 채팅에서 열었으면 뒤로 가서 기록이 쌓이지 않게 한다.
+  function openChat() {
+    if (opened.current) history.back();
+    else location.replace("#make");
+  }
+  function record(on: boolean) {
+    setCollect(on);
+    setCollects(site, on);
+  }
   function go(next: string) {
     setView(next);
     say("");
-    link("");
   }
   function error(e: unknown) {
+    if (statusOf(e) === 401) return expire();
     say(String(e));
   }
+  function add(...next: Message[]) {
+    setMessages((now) => [...now, ...next]);
+  }
+  function failed(
+    text: string,
+    reason = "사이트를 만들지 못했어요. 내용을 확인하고 다시 보내주세요.",
+  ) {
+    setPhase("failed");
+    // 다시 보낼 수 있게 요청 문장을 입력창에 돌려놓는다. 다시 보내면 처음부터 새로 만들므로
+    // 기다리며 써 둔 글이 있으면 그 앞에 붙여 원래 요청이 빠지지 않게 한다.
+    setDraft((now) =>
+      !now.trim() ? text : now.includes(text) ? now : text + "\n" + now,
+    );
+    add({ who: "ai", text: reason });
+  }
+  // 고치지 못하면 페이지와 되돌리기 기록은 그대로 두고, 보낸 문장과 고른 부분을 돌려놓는다.
+  function unfixed(from: Fix, text = FIX_FAILED) {
+    sessionStorage.removeItem(TAB.fix);
+    setPhase("done");
+    // 모아 보낸 답은 확인하는 자리에 그대로 있다. 새로고침해 질문이 없으면 문장으로 돌려놓는다.
+    if (!from.answers || !questions.state) setDraft((now) => now || from.text);
+    if (from.id) editing.select(from.id);
+    add({ who: "ai", text });
+  }
+  function fixed(from: Fix, next: Draft, reason?: string) {
+    sessionStorage.removeItem(TAB.fix);
+    setPhase("done");
+    // 바뀐 내용이 없으면 되돌릴 것도 없으니 지금 초안을 그대로 쓴다.
+    if (!made || same(made.spec, next.spec))
+      return add({
+        who: "ai",
+        text: "페이지는 그대로 두었어요.",
+        reason,
+      });
+    editing.replace(next);
+    setMessages(finish);
+    if (from.answers) questions.close();
+    add({
+      who: "ai",
+      text: reason
+        ? "고칠 수 있는 부분만 바꿨어요."
+        : from.answers
+          ? "답한 내용 " + from.answers + "개를 넣었어요."
+          : object(from.kind || "페이지") + " 바꿨어요.",
+      reason,
+    });
+  }
   useEffect(() => {
-    const last = sessionStorage.getItem("grigo-job");
-    if (last) {
-      setId(last);
-      wait(true);
-    }
+    const query = matchMedia("(max-width:860px)");
+    const sync = () => setNarrow(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
   }, []);
   useEffect(() => {
-    if (!id || !waiting) return;
+    if (site) setCollect(collects(site));
+  }, [site]);
+  // 공개 확인·완료 화면과 비교 화면은 늘 처음부터 보여준다.
+  useEffect(() => {
+    if (shipping || view === "review") viewBox.current?.scrollTo(0, 0);
+  }, [view]);
+  // 채팅이 화면에 나온 뒤에 입력창으로 옮긴다. 숨어 있을 때는 포커스가 가지 않는다.
+  useEffect(() => {
+    if (screen !== "#view") opened.current = false;
+    if (screen === "#make" && focusChat.current) chat.current?.focus();
+    focusChat.current = false;
+  }, [screen]);
+  // 로그인하지 않은 채 제작 화면에 있으면 로그인 화면으로 보낸다. 뒤로 가기로 다시 걸리지 않게 주소를 바꿔 넣는다.
+  useEffect(() => {
+    if (session === "ready" && !founder && making) location.replace("#login");
+  }, [session, founder, making]);
+  // 주소의 #login, #make, #view로 첫 화면과 로그인, 제작 화면을 나눠 브라우저 뒤로 가기가 동작하게 한다.
+  useEffect(() => {
+    const route = () => show(location.hash);
+    route();
+    addEventListener("hashchange", route);
+    return () => removeEventListener("hashchange", route);
+  }, []);
+  // 처음 열 때와 로그인하고 돌아왔을 때, 새로고침할 때 관리 API에서 로그인 상태를 확인한다.
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    // 동의를 취소하고 돌아온 주소(/?denied=1)는 로그인 전 상태로 두고 주소만 정리한다.
+    if (params.has("denied"))
+      history.replaceState(null, "", location.pathname + location.hash);
+    verify();
+  }, []);
+  async function verify() {
+    let who: Founder | null;
+    try {
+      who = await me();
+    } catch {
+      // 확인하지 못한 것은 비로그인이 아니다. 이어서 볼 작업을 남겨 두고 다시 시도하게 한다.
+      setSession("failed");
+      return;
+    }
+    sign(who);
+    setSession("ready");
+    // 로그인이 풀린 것이면 같은 계정으로 다시 로그인했을 때 이어 가도록 탭에 남은 것을 그대로 둔다.
+    if (!who) return;
+    // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었으면 버린다.
+    if (sessionStorage.getItem(TAB.user) !== who.userId) forget();
+    sessionStorage.setItem(TAB.user, who.userId);
+    publication.readFresh();
+    const last = sessionStorage.getItem(TAB.job);
+    const saved = sessionStorage.getItem(TAB.fix);
+    if (saved) {
+      // 고치던 중이었으면 고치기 전 초안을 되살리고 결과를 이어서 기다린다.
+      const { job, fix, from } = JSON.parse(saved);
+      setMade(from);
+      setFix(fix);
+      setId(job);
+      wait(true);
+      setPhase("fixing");
+      asked.current = sessionStorage.getItem(TAB.prompt) || "";
+      setMessages([
+        ...finish(opening(asked.current)),
+        ready,
+        ...fixOpening(fix),
+      ]);
+    } else if (last) {
+      // 새로 만들던 중이었으면 그동안 보이던 이전 초안도 되살린다.
+      const kept = keptDraft();
+      if (kept && kept.jobId !== last) setMade(kept);
+      setId(last);
+      wait(true);
+      setPhase("making");
+      asked.current = sessionStorage.getItem(TAB.prompt) || "";
+      setMessages(opening(asked.current));
+    }
+  }
+  // 서버에서 로그아웃이 끝난 뒤에만 화면을 비우고 첫 화면(메인 홈)으로 보낸다. 실패하면 로그인 상태를 유지한다.
+  function signOut() {
+    return logout().then(() => {
+      forget();
+      location.hash = "";
+      onSignedOut();
+    });
+  }
+  // 로그인이 풀렸으면 화면을 비우고 로그인 화면으로 보낸다. 탭에 남은 초안은 다시 로그인하면 이어 쓴다.
+  function expire() {
+    onSignedOut();
+  }
+  // 결과를 더 기다리지 않는다.
+  function settle() {
+    wait(false);
+    setSignal("");
+  }
+  // 만들기를 마친 초안을 화면에 연다.
+  function land(next: Draft, job: Built) {
+    setMade(next);
+    // 실패하면 이전 초안이 남으므로 다 만든 뒤에 표시한다.
+    publication.readFresh();
+    editing.reset();
+    setPhase("done");
+    setMessages(finish);
+    add({ ...ready, notes: job.notes });
+    questions.open(job.questions);
+  }
+  // 다른 창에서 이미 공개한 페이지라 어느 쪽을 골라도 새로 만든 페이지가 아니다.
+  function pick(next: Draft, job: Built) {
+    choose(undefined);
+    publication.shipped();
+    land(next, job);
+  }
+  // 409를 받았을 때, 새로고침하면 두 내용 중에서 고를 수 있는지. 다른 창에서 다른 작업을 공개했으면 고를 수 없다.
+  async function canChoose(draft: Draft) {
+    try {
+      const j = await poll(site, draft.jobId);
+      return !!j.spec && whose(draft, { ...j, spec: j.spec }) === "ask";
+    } catch {
+      return false;
+    }
+  }
+  // 새로고침하면 지금 초안을 직접 고친 내용까지 다시 연다. AI가 고치거나 되돌리면 작업이 바뀐다.
+  useEffect(() => {
+    if (!made || (phase !== "done" && phase !== "failed")) return;
+    let prompt = asked.current;
+    if (phase === "failed") {
+      // 새로 만들지 못했으면 남아 있는 것은 이전 초안이다.
+      prompt = keptDraft()?.prompt ?? "";
+      publication.keepFresh();
+    }
+    keepDraft({ ...made, prompt });
+    sessionStorage.setItem(TAB.job, made.jobId);
+    sessionStorage.setItem(TAB.prompt, prompt);
+  }, [made, phase]);
+  useEffect(() => {
+    if (!id || !waiting || lost) return;
+    // 사용자가 다시 시도한 첫 확인은 실패하면 기다리지 않고 바로 알린다.
+    const manual = signal === "checking";
     let stopped = false,
-      timer: ReturnType<typeof setTimeout>;
+      timer: ReturnType<typeof setTimeout>,
+      // 확인에 실패하기 시작한 시각. 성공하면 비운다.
+      since: number | undefined = manual ? -Infinity : undefined;
     async function refresh() {
+      const now = Date.now();
       try {
-        const j = await poll(id);
+        const j = await poll(site, id);
         if (stopped) return;
-        if (j.status === "succeeded") {
-          edit(j.spec);
-          rev(j.revision);
+        since = undefined;
+        setSignal("");
+        if (j.status === "succeeded" && j.spec) {
+          const job = { ...j, spec: j.spec },
+            next = { spec: j.spec, jobId: id, revision: j.revision };
           wait(false);
-        } else if (j.status === "failed")
-          throw Error("생성 실패 · 입력을 확인하고 다시 시도하세요.");
+          if (phase === "fixing" && fix) return fixed(fix, next, j.reason);
+          // 이 탭에서 직접 고친 내용이 있으면 이어 쓴다.
+          const kept = keptDraft(),
+            from = whose(kept, job);
+          if (!kept || from === "server") return land(next, job);
+          const mine = { ...next, spec: kept.spec };
+          if (from === "ask") return choose({ mine, job });
+          if (from === "shipped") publication.shipped();
+          land(mine, job);
+        } else if (j.status === "failed") giveUp(j.errorCode);
         else timer = setTimeout(refresh, 500);
       } catch (e) {
-        if (!stopped) {
-          wait(false);
-          sessionStorage.removeItem("grigo-job");
-          error(e);
+        if (stopped) return;
+        const status = statusOf(e);
+        // 로그인이 풀렸으면 로그인 화면으로, 볼 수 없는 작업이면 실패로 끝낸다.
+        if (status === 401) {
+          expire();
+        } else if (status && status < 500) giveUp(status);
+        else {
+          // 연결이 끊겼거나 서버가 잠깐 답하지 못한 것은 생성 실패가 아니다. 작업을 남기고 다시 확인한다.
+          since ??= now;
+          if (Date.now() - since >= GIVE_UP_MS) setSignal("lost");
+          else timer = setTimeout(refresh, RETRY_MS);
         }
       }
     }
-    refresh();
+    function giveUp(why: string | number = "") {
+      settle();
+      if (phase === "fixing" && fix) return unfixed(fix, FIX_REASONS[why]);
+      sessionStorage.removeItem(TAB.job);
+      // 다시 열려던 초안이 서버에 없으면 이어 쓸 수 없다.
+      if (keptDraft()?.jobId === id) sessionStorage.removeItem(TAB.draft);
+      failed(asked.current);
+    }
+    // 바로 실패해도 다시 확인한 것이 보이도록 잠깐 둔다.
+    if (manual) timer = setTimeout(refresh, 600);
+    else refresh();
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [id, waiting]);
-  async function generate() {
+  }, [id, waiting, site, lost]);
+  // 모의 화면에서만 단계를 시간에 맞춰 넘긴다. 실제 API에는 아직 단계 정보가 없어 첫 단계에 머문다.
+  useEffect(() => {
+    if (!offline || !waiting || phase !== "making") return;
+    const timer = setInterval(
+      () => setStep((now) => Math.min(now + 1, STEPS.length - 1)),
+      450,
+    );
+    return () => clearInterval(timer);
+  }, [id, waiting, phase]);
+  async function generate(text: string, fresh = false) {
+    if (fresh) setMessages([]);
+    if (!site) return add({ who: "me", text }, { who: "ai", text: NO_SITE });
+    const turn = ++run.current;
+    // 만들던 중에 새로 시작하면 이전 작업은 쓰지 않는다.
+    if (waiting) cancel(site, id);
+    asked.current = text;
+    sessionStorage.removeItem(TAB.fix);
+    // 고르지 않고 첫 화면에서 새로 만들면 실패했을 때 이 창의 초안이 남게 한다.
+    if (choice) {
+      choose(undefined);
+      publication.shipped();
+      setMade(choice.mine);
+    }
     lock(true);
+    settle();
     say("");
-    link("");
+    setView((now) => (now === "check" || now === "done" ? "a" : now));
+    setPage(0);
+    editing.reset();
+    questions.close();
+    setPhase("making");
+    setStep(0);
+    add(...opening(text));
     try {
-      const j = await start(prompt, crypto.randomUUID());
+      const j = await start(site, text, crypto.randomUUID());
+      // 접수되기 전에 멈췄으면 작업 번호를 받은 지금 취소한다.
+      if (turn !== run.current) {
+        cancel(site, j.jobId);
+        return;
+      }
       setId(j.jobId);
       wait(true);
-      sessionStorage.setItem("grigo-job", j.jobId);
+      sessionStorage.setItem(TAB.job, j.jobId);
+      sessionStorage.setItem(TAB.prompt, text);
+      sessionStorage.setItem(TAB.fresh, "1");
     } catch (e) {
-      error(e);
+      if (turn !== run.current) return;
+      if (statusOf(e) === 401) expire();
+      else failed(text);
     } finally {
-      lock(false);
+      if (turn === run.current) lock(false);
     }
+  }
+  // 지금 화면의 페이지를 채팅 요청대로 고친다. 결과가 올 때까지 편집과 공개를 잠근다.
+  async function improve(from: Draft, next: Fix) {
+    const turn = ++run.current;
+    lock(true);
+    setSignal("");
+    go("a");
+    setPage(0);
+    setFix(next);
+    setPhase("fixing");
+    editing.clear();
+    add(...fixOpening(next));
+    const { spec, jobId, revision } = from;
+    const body = { revision, spec, request: next.text, selected: next.id };
+    // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
+    const hash = JSON.stringify({ jobId, ...body });
+    const key = keyFor(hash);
+    sending.current = hash;
+    try {
+      const j = await edit(site, jobId, body, key);
+      // 접수된 뒤에 다시 보내는 것은 새 요청이다.
+      dropKey(hash, key);
+      if (turn !== run.current) {
+        cancel(site, j.jobId);
+        return;
+      }
+      setId(j.jobId);
+      wait(true);
+      sessionStorage.setItem(
+        TAB.fix,
+        JSON.stringify({ job: j.jobId, fix: next, from }),
+      );
+    } catch (e) {
+      const status = statusOf(e);
+      if (status && status < 500) dropKey(hash, key);
+      if (turn !== run.current) return;
+      if (status === 401) return expire();
+      const other = status === 409 && (await canChoose(from));
+      if (turn !== run.current) return;
+      unfixed(next, other ? FIX_CHOICE : FIX_REASONS[status ?? ""]);
+    } finally {
+      if (turn === run.current) lock(false);
+    }
+  }
+  // 화면을 바로 멈추고 서버에도 취소를 요청한다. 접수 전이면 번호를 받은 뒤에 취소한다.
+  function stop() {
+    run.current++;
+    // 아직 접수 응답을 기다리는 중이면 보내면서 잠근 것을 푼다.
+    if (waiting) cancel(site, id);
+    else {
+      lock(false);
+      // 멈춘 요청은 접수되는 대로 취소한다. 같은 문장을 다시 보내면 새 작업이 되도록 키를 버린다.
+      if (phase === "fixing") writes.current.delete(sending.current);
+    }
+    settle();
+    if (phase === "fixing" && fix) unfixed(fix, "고치기를 멈췄어요.");
+    else {
+      // 접수 전이면 이 탭에 남은 작업은 이전 초안의 것이다.
+      if (waiting) sessionStorage.removeItem(TAB.job);
+      failed(
+        asked.current,
+        "만들기를 멈췄어요. 내용을 고쳐서 다시 보내주세요.",
+      );
+    }
+    chat.current?.focus();
+  }
+  function ask(text: string, attached: number) {
+    if (!answering && text.length > LIMIT) {
+      setDraft(text);
+      add({ who: "ai", text: TOO_LONG });
+      return false;
+    }
+    // 이전 초안이 있으면 새로 만들기 전에 묻는다. 닫으면 쓴 글과 첨부가 그대로 남는다.
+    if (!answering && made && renews(text)) {
+      setDraft(text);
+      pending.current = { text, attached };
+      renew.current?.showModal();
+      return false;
+    }
+    submit(text);
+    if (attached) add({ who: "ai", text: FILES_UNSENT });
+    return true;
+  }
+  // 팝업에서 고른 대로 보낸다.
+  function answerRenew(run: (text: string) => void) {
+    const { text, attached } = pending.current;
+    renew.current?.close();
+    setDraft("");
+    clearFiles((now) => now + 1);
+    run(text);
+    if (attached) add({ who: "ai", text: FILES_UNSENT });
+  }
+  // 보내면 새로 만들게 되는 글인지
+  function renews(text: string) {
+    // 만들지 못해도 이전 초안은 남는다. 그 초안에서 고른 부분이 있으면 새로 만들지 않고 고친다.
+    // 분석 화면에서 쓴 글은 질문이다. 만들지 못해 돌려놓은 요청을 다시 보낼 때만 새로 만든다.
+    return (
+      phase === "failed" &&
+      !(made && picked) &&
+      (!analysis || (!!asked.current && text.includes(asked.current)))
+    );
+  }
+  // 남아 있는 초안을 채팅 요청대로 고친다.
+  function revise(from: Draft, text: string) {
+    // 만들지 못한 요청이 아니라 남아 있는 초안의 요청으로 되돌린다.
+    if (phase === "failed") asked.current = keptDraft()?.prompt ?? "";
+    return improve(from, {
+      text,
+      id: picked?.id,
+      kind,
+      about: picked && kind + " · " + picked.text,
+    });
+  }
+  function submit(text: string) {
+    if (answering) return questions.answer(text);
+    if (renews(text) || (view === "a" && !spec)) return generate(text);
+    if (made && !analysis) return revise(made, text);
+    // 분석에 대한 질문은 아직 받는 API가 없다.
+    add(
+      { who: "me", text, stage: "분석" },
+      { who: "ai", text: "채팅으로 요청하는 기능은 준비하고 있어요." },
+    );
   }
   async function send(site: string, body: object) {
+    // 내 사이트 공개는 확인·완료 화면이, 개선 시안 적용은 비교 화면이 진행을 보여준다.
+    const own = "jobId" in body;
     lock(true);
     say("");
-    link("");
     const hash = JSON.stringify(body);
-    const key = writes.current.get(hash) || crypto.randomUUID();
-    writes.current.set(hash, key);
+    const key = keyFor(hash);
+    if (own && made) keepSent(made);
     try {
       const result = await publish(site, body, key);
-      say("배포 요청 " + result.requestId + " · " + result.status);
-      if (result.status === "live") {
-        link(result.publicUrl);
-        if (site === "b") active("v2");
+      if (result.status === "failed") {
+        writes.current.delete(hash);
+        say(
+          own
+            ? "공개하지 못했어요.\n방문자에게 보이는 화면은 바뀌지 않았어요.\n접수 번호 " +
+                result.requestId
+            : "공개 실패 · 기존 공개본 유지 · " + result.requestId,
+        );
+        return;
       }
+      if (result.status === "pending") {
+        say(
+          own
+            ? PUBLISH_UNSURE + "\n접수 번호 " + result.requestId
+            : "공개 확인 대기 중 · 다시 눌러 조회하세요 · " + result.requestId,
+        );
+        return;
+      }
+      // 개선안 적용은 초안과 상관없으니 공개본으로 기록하지 않는다.
+      if (own && result.status === "live") {
+        sessionStorage.removeItem(TAB.sent);
+        publication.done(result.publicUrl, result.requestId);
+        editing.published(made!.jobId);
+        setView((now) => (now === "check" ? "done" : now));
+        return;
+      }
+      if ("proposalId" in body && result.status === "live") {
+        setApplied({ id: String(body.proposalId), url: result.publicUrl });
+        return;
+      }
+      say("공개 요청 " + result.requestId + " · " + result.status);
     } catch (e) {
-      error(e);
+      const status = statusOf(e);
+      // 다른 창에서 먼저 적용했으면 오류가 아니라 적용한 상태로 보여준다.
+      if (
+        "proposalId" in body &&
+        status === 409 &&
+        p &&
+        (await isApplied(site, p.candidate))
+      )
+        setApplied({ id: p.proposalId, url: addressOf(site) });
+      else if (own && status !== 401)
+        say(
+          status === 409 && made && (await canChoose(made))
+            ? PUBLISH_CHOICE
+            : (PUBLISH_REASONS[status ?? ""] ?? PUBLISH_UNSURE),
+        );
+      else error(e);
     } finally {
       lock(false);
     }
   }
-  const series = r?.dailyVisitors || [],
-    today = series.at(-1) ?? 0,
-    prev = series.at(-2) ?? 0;
+  // 다시 열면 마지막으로 공개한 내용이 보인다. 고친 내용이 있으면 다시 공개할 수 있게 남는다.
+  async function reopenSite() {
+    lock(true);
+    say("");
+    try {
+      await reopen();
+      publication.reopen();
+    } catch {
+      say("사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.");
+    } finally {
+      lock(false);
+    }
+  }
+  if (screen === "#login")
+    return (
+      <Login
+        onLogin={(provider) => {
+          login(provider);
+          // FE 모의 실행은 페이지를 떠나지 않으니 여기서 상태를 다시 읽는다.
+          if (offline) me().then(sign);
+        }}
+      />
+    );
+  if (!making)
+    return (
+      <Home
+        busy={busy}
+        founder={founder}
+        onLogin={() => {
+          location.hash = "login";
+        }}
+        onLogout={() => signOut().catch(() => {})}
+        hasDraft={!!spec || phase === "making"}
+        onMySite={() => {
+          go("a");
+          location.hash = "make";
+        }}
+        onAccount={() => {
+          go("me");
+          // 좁은 화면에서는 계정 페이지가 화면 쪽에 열린다.
+          location.hash = narrow ? "view" : "make";
+        }}
+        onStart={(text, attached) => {
+          setView("a");
+          setDraft("");
+          location.hash = "make";
+          generate(text, true);
+          if (attached) add({ who: "ai", text: FILES_UNSENT });
+        }}
+      />
+    );
+  // 로그인한 계정을 알기 전에는 제작 화면을 보여주지 않는다.
+  if (!founder)
+    return <SessionCheck failed={session === "failed"} onRetry={verify} />;
+  const tab = shipping
+    ? undefined
+    : view === "a"
+      ? "site"
+      : view === "me"
+        ? "me"
+        : "data";
+  function onTab(next: Tab) {
+    openView();
+    if (next === "site") return go("a");
+    if (next === "me") return go("me");
+    go("b");
+    report(site)
+      .then(stats)
+      .catch((e) => (statusOf(e) === 404 ? stats(null) : error(e)));
+  }
+  function openProposal() {
+    if (!r) return;
+    proposal(site, r.reportId)
+      .then(async (value) => {
+        // 새로고침하면 적용한 기록이 사라지므로 공개 이력에서 되살린다.
+        if (await isApplied(site, value.candidate))
+          setApplied({ id: value.proposalId, url: addressOf(site) });
+        compare(value);
+        openView();
+        go("review");
+        // 채팅에는 처음 볼 때 한 번만 남긴다.
+        if (proposed.current) return;
+        proposed.current = true;
+        add(
+          { who: "me", text: "개선 시안 보기", stage: "분석" },
+          {
+            who: "ai",
+            text: pitchOf(value, r).said + " 지금 화면과 번갈아 보면서 비교해 보세요.",
+          },
+        );
+      })
+      .catch(error);
+  }
+  function showView() {
+    if (view === "me") go("a");
+    openView();
+  }
   return (
     <>
-      <nav>
-        <Brand />
-        <div className="tabs">
-          <button
-            disabled={busy}
-            className={view === "a" ? "active" : ""}
-            onClick={() => go("a")}
-          >
-            A · 제작 {waiting ? "…" : ""}
-          </button>
-          <a href={publicSite("b", version)} target="_blank" rel="noreferrer">
-            B · 공개 사이트 ↗
-          </a>
-          <button
-            disabled={busy}
-            className={view !== "a" ? "active" : ""}
-            onClick={() => {
-              go("b");
-              report().then(stats).catch(error);
-            }}
-          >
-            B · 대시보드
-          </button>
-        </div>
-      </nav>
-      <main>
-        {view === "a" ? (
-          <>
-            <small>01 / STUDIO　·　창업자 A</small>
-            <h1>어떤 수업을 소개할까요?</h1>
-            <div className="grid">
-              <section className="panel">
-                <b>랜딩페이지 한 장 만들기</b>
-                <textarea
-                  aria-label="생성 요청"
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                />
-                <button
-                  className="primary"
-                  disabled={busy || waiting || !prompt.trim()}
-                  onClick={generate}
-                >
-                  {waiting ? "생성 중…" : "페이지 생성 →"}
-                </button>
-                <p>
-                  로컬 예제 응답을 사용합니다. 생성 중에 B 사이트를 둘러보세요.
-                </p>
-                {id && <small>JOB　{id.slice(0, 12)}</small>}
-                {spec && (
-                  <>
-                    <p>
-                      제목을 편집하고 카드를 드래그하거나 ↕ 버튼으로 옮기세요.
-                    </p>
-                    <button
-                      className="primary"
-                      disabled={busy || waiting}
-                      onClick={() => send("a", { jobId: id, revision, spec })}
-                    >
-                      배포
-                    </button>
-                  </>
-                )}
-              </section>
-              <div>
-                {spec ? (
-                  <Landing spec={spec} edit={edit} label="A / 편집 중" />
+      <StudioNav
+        pane={pane}
+        onView={showView}
+        onChat={openChat}
+        ready={!!spec}
+        founder={founder}
+        tab={tab}
+        onTab={onTab}
+        locked={busy}
+        release={release}
+        siteUrl={!shipping && open ? published?.url : undefined}
+        checking={view === "check"}
+        canPublish={!!spec && !busy && !working}
+        // 바로 공개하지 않고 공개할 화면을 먼저 보여준다.
+        onPublish={() => go("check")}
+        onTakeDown={askTakeDown}
+        onReopen={reopenSite}
+      />
+      <div className="g-studio" data-pane={pane}>
+        <Chat
+          messages={messages}
+          step={signal || !working ? -1 : phase === "making" ? step : 0}
+          suggest={phase === "done" && !analysis && !asking}
+          busy={busy || working}
+          onStop={working ? stop : undefined}
+          stopLabel={phase === "fixing" ? "고치기 멈추기" : "만들기 멈추기"}
+          signal={signal}
+          onRetry={() => setSignal("checking")}
+          label={answering ? answering.label + " 답" : "바꾸고 싶은 점"}
+          placeholder={
+            answering
+              ? "여기에 답을 써주세요"
+              : analysis
+                ? "궁금한 점이나 적용할 방법을 말해보세요"
+                : "바꾸고 싶은 점을 말해보세요"
+          }
+          value={draft}
+          onChange={setDraft}
+          onSend={ask}
+          sent={sent}
+          input={chat}
+          about={answering ? answering.label + " 답하기" : kind}
+          onAboutClear={answering ? questions.later : editing.clear}
+          questions={asking ? questions : undefined}
+          onAnswers={() => {
+            if (made)
+              improve(made, {
+                text: questions.request,
+                answers: questions.count,
+              });
+          }}
+          shown={pane === "chat"}
+          preview={
+            narrow && spec ? (
+              <Landing spec={spec} label="미리보기" />
+            ) : undefined
+          }
+          onView={() => {
+            go("a");
+            setPage(0);
+            openView();
+          }}
+          onProposal={openProposal}
+        />
+        <section ref={viewBox} className="g-view" aria-label="미리보기">
+          {!shipping && (
+            <ViewBar
+              tab={tab}
+              onTab={onTab}
+              locked={busy}
+              pages={view === "a" && !!spec}
+              page={page}
+              onPage={setPage}
+            />
+          )}
+          <main>
+            {view === "a" && release === "closed" && (
+              <ClosedNotice until={closed} />
+            )}
+            {/* 오른쪽 내용은 AI 생성 화면이 정해질 때까지 기존 것을 그대로 쓴다. */}
+            {view === "a" ? (
+              <div
+                className={
+                  "g-sheet" +
+                  (device === "phone" ? " g-sheet--phone" : "") +
+                  (phase === "fixing" ? " g-sheet--fixing" : "")
+                }
+                data-tool={editing.tool}
+                onClick={(e) => {
+                  if (!(e.target as HTMLElement).closest("[data-block]"))
+                    editing.clear();
+                }}
+              >
+                {spec && page > 0 ? (
+                  // 하위 페이지는 아직 생성하지 않는다. 이동만 확인하는 자리다.
+                  <div className="g-page-empty">
+                    <h1>{PAGES[page]}</h1>
+                    <p>이 페이지의 내용은 아직 없어요.</p>
+                  </div>
+                ) : spec ? (
+                  <Landing
+                    spec={spec}
+                    editor={working ? undefined : editing.editor}
+                    fixing={phase === "fixing" ? { id: fix?.id } : undefined}
+                    label="A / 편집 중"
+                  />
                 ) : (
                   <div className="hero">
                     <small>PREVIEW</small>
-                    <h2>{waiting ? "초안을 만들고 있어요" : "미리보기"}</h2>
+                    <h2>
+                      {phase === "making" ? "초안을 만들고 있어요" : "미리보기"}
+                    </h2>
                     <p>생성이 끝나면 이곳에서 바로 수정할 수 있어요.</p>
                   </div>
                 )}
               </div>
-            </div>
-          </>
-        ) : view === "b" ? (
-          r && (
-            <>
-              <small>
-                02 / DASHBOARD　·　창업자 B　·　합성 데이터 {r.asOf}
-              </small>
-              <h1>주말 코딩 클래스</h1>
-              <div className="hero">
-                <small>GRiGO ASSISTANT</small>
-                <h2>반갑습니다. 오늘 방문자는 {today}명입니다.</h2>
-                <p>
-                  전일 {prev}명 대비{" "}
-                  {prev
-                    ? (((today - prev) / prev) * 100).toFixed(0) + "%"
-                    : "비교 불가"}{" "}
-                  · 결제 {r.payments}건입니다. 가장 많이 기록된 신청 코드 오류를
-                  살펴볼까요?
-                </p>
-                <button
-                  className="primary"
-                  onClick={() =>
-                    proposal(r.reportId)
-                      .then((value) => {
-                        compare(value);
-                        select(false);
-                        go("review");
-                      })
-                      .catch(error)
+            ) : view === "me" ? (
+              <Account founder={founder} onLogout={signOut} />
+            ) : view === "check" ? (
+              spec && (
+                <PublishCheck
+                  spec={spec}
+                  address={addressOf(site, published?.url)}
+                  release={release}
+                  busy={busy}
+                  notice={notice}
+                  collect={collect}
+                  onCollect={record}
+                  onPublish={() => made && send(site, made)}
+                  onBack={() => go("a")}
+                  onTakeDown={askTakeDown}
+                />
+              )
+            ) : view === "done" ? (
+              published && (
+                <PublishDone
+                  address={addressOf(site, published.url)}
+                  url={published.url}
+                  collect={collect}
+                  requestId={published.requestId}
+                  onBack={() => go("a")}
+                />
+              )
+            ) : view === "b" ? (
+              stage === "off" ? (
+                <NotCollecting onStart={() => record(true)} />
+              ) : r ? (
+                <Analysis
+                  report={r}
+                  url={open ? published?.url : undefined}
+                  onProposal={openProposal}
+                  onStop={open ? () => record(false) : undefined}
+                />
+              ) : (
+                stage === "closed" && (
+                  <NotOpen
+                    onPublish={
+                      release === "draft" && spec && !busy && !working
+                        ? () => go("check")
+                        : undefined
+                    }
+                  />
+                )
+              )
+            ) : (
+              p &&
+              r && (
+                <Compare
+                  proposal={p}
+                  report={r}
+                  busy={busy}
+                  notice={notice}
+                  appliedUrl={
+                    applied?.id === p.proposalId ? applied.url : undefined
                   }
-                >
-                  개선 시안 보기 →
-                </button>
-              </div>
-              <div className="grid">
-                <section className="panel">
-                  <b>최근 7일 방문자 · 명</b>
-                  <div className="chart">
-                    {series.map((v, i) => (
-                      <div
-                        key={i}
-                        style={{
-                          height:
-                            Math.max(18, (100 * v) / Math.max(...series, 1)) +
-                            "%",
-                        }}
-                      >
-                        {v}
-                      </div>
-                    ))}
-                  </div>
-                </section>
-                <section className="panel">
-                  <b>유형별 발생 건수</b>
-                  {Object.entries(r.incidents).map(([k, v]) => (
-                    <p className="row" key={k}>
-                      {
-                        (
-                          {
-                            CODE_FORMAT_INVALID: "신청 코드 형식 오류",
-                            PAGE_TIMEOUT: "페이지 응답 지연",
-                            PAYMENT_FAILED: "결제 실패",
-                          } as Record<string, string>
-                        )[k]
-                      }
-                      <b>{v}건</b>
-                    </p>
-                  ))}
-                </section>
-              </div>
-            </>
-          )
-        ) : (
-          p && (
-            <>
-              <small>03 / REVIEW　·　B　·　사전 준비 후보</small>
-              <h1>신청 전에 코드 형식을 알려주세요</h1>
-              <p>
-                형식 오류 {r?.incidents.CODE_FORMAT_INVALID}건이 기록됐어요.
-                버튼 앞에 예시를 보여주는 안입니다. 실제 효과는 적용 후 확인해야
-                합니다.
-              </p>
-              <div className="grid">
-                <Landing spec={p.current} label="V1 / 기존" />
-                <div className={selected ? "selected" : ""}>
-                  <Landing spec={p.candidate} label="V2 / 후보" />
-                </div>
-              </div>
-              <div className="row">
-                <button onClick={() => go("b")}>← 보고서</button>
-                <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() =>
-                    selected
-                      ? send("b", {
-                          proposalId: p.proposalId,
-                          candidateHash: p.candidateHash,
-                          baseRelease: p.baseRelease,
-                        })
-                      : select(true)
+                  onApply={() =>
+                    send(site, {
+                      proposalId: p.proposalId,
+                      candidateHash: p.candidateHash,
+                      baseRelease: p.baseRelease,
+                    })
                   }
-                >
-                  {selected ? "V2 적용" : "개선안 선택"}
-                </button>
-              </div>
-            </>
-          )
-        )}
-        {notice && (
-          <div className="notice" role="status">
-            {notice}{" "}
-            {url && (
-              <a href={url} target="_blank" rel="noreferrer">
-                공개 페이지 확인 ↗
-              </a>
+                  onBack={() => go("b")}
+                />
+              )
             )}
-          </div>
-        )}
-      </main>
+            {notice && view !== "check" && view !== "review" && (
+              <div className="notice" role="status">
+                {notice}
+              </div>
+            )}
+          </main>
+          {view === "a" && spec && (
+            <EditBar
+              on={editing}
+              tools={page === 0 && !working}
+              device={device}
+              onDevice={setDevice}
+            />
+          )}
+        </section>
+      </div>
+      <Confirm
+        pop={renew}
+        title="새로 만들까요?"
+        cancel="지금 사이트 고치기"
+        onCancel={() =>
+          answerRenew((text) => {
+            if (made) revise(made, text);
+          })
+        }
+        action="새로 만들기"
+        onAction={() => answerRenew(generate)}
+      >
+        <p>지금 만들던 사이트가 새 사이트로 바뀌어요.</p>
+      </Confirm>
+      {choice && (
+        <Choose
+          title="다른 창에서 공개한 내용이 있어요"
+          options={[
+            [
+              "공개된 내용 쓰기",
+              () =>
+                pick({ ...choice.mine, spec: choice.job.spec }, choice.job),
+            ],
+            [
+              "이 창에서 고친 내용 쓰기",
+              () => pick(choice.mine, choice.job),
+            ],
+          ]}
+        >
+          <p>
+            어떤 내용으로 이어서 고칠지 골라주세요.
+            <br />
+            고르지 않은 내용은 이 창에서 사라져요.
+          </p>
+        </Choose>
+      )}
+      <TakeDown
+        pop={takeDown}
+        onTakeDown={async () => {
+          const { reopenUntil } = await unpublish();
+          publication.takeDown(reopenUntil);
+          go("a");
+        }}
+      />
     </>
   );
 }
