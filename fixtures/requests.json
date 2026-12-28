@@ -59,5 +59,32 @@
     "baseRelease": "v1",
     "candidateHash": "33efb7c3b322d0077de6ca5d9684ca06eca8378de258fa9e1066a2037e81cd36",
     "proposalId": "hint-b-01"
+  },
+  "saveDraft": {
+    "jobId": "job-a-01",
+    "revision": 1,
+    "spec": {
+      "blocks": [
+        {
+          "id": "title",
+          "text": "토요일 파이썬 입문",
+          "type": "heading"
+        },
+        {
+          "id": "details",
+          "targetId": "course",
+          "text": "수업 내용 보기",
+          "type": "button"
+        },
+        {
+          "id": "course",
+          "text": "토요일 오전, 파이썬 기초 문법을 배우고 첫 프로그램을 직접 만들어 봅니다.",
+          "type": "card"
+        }
+      ],
+      "pageType": "landing",
+      "schemaVersion": 1
+    },
+    "version": 1
   }
 }
