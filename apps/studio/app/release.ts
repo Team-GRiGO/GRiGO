@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Spec } from "@grigo/renderer";
 import {
   addressOf,
+  closedUntil,
   GIVE_UP_MS,
   hashOf,
   publishedHash,
@@ -27,7 +28,9 @@ export function useRelease(site: string, spec?: Spec) {
     // 새로 만든 뒤 아직 공개하지 않은 페이지인지
     [fresh, setFresh] = useState(false),
     // 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각
-    [closed, setClosed] = useState("");
+    [closed, setClosed] = useState(""),
+    // 이 화면에서 공개하거나 내리거나 다시 열었는지. 그 뒤에 온 서버 조회는 더 오래된 것이다.
+    acted = useRef(false);
   const release: Release =
     !published || (closed && Date.now() > Date.parse(closed))
       ? "draft"
@@ -52,9 +55,11 @@ export function useRelease(site: string, spec?: Spec) {
     async function restore() {
       try {
         const hash = await publishedHash(site);
-        // 그사이 이 화면에서 공개했으면 그 기록이 더 새것이다.
-        if (hash && !stopped)
-          setPublished((now) => now ?? { url: addressOf(site), hash });
+        if (!hash || stopped) return;
+        const until = await closedUntil(site);
+        if (stopped || acted.current) return;
+        setPublished({ url: addressOf(site), hash });
+        setClosed(until);
       } catch (e) {
         const status = statusOf(e);
         if (stopped || (status && status < 500)) return;
@@ -95,11 +100,18 @@ export function useRelease(site: string, spec?: Spec) {
       else sessionStorage.removeItem(TAB.fresh);
     },
     done(url: string, requestId: string) {
+      acted.current = true;
       setPublished({ spec, url, requestId });
       settle();
       setClosed("");
     },
-    takeDown: setClosed,
-    reopen: () => setClosed(""),
+    takeDown(until: string) {
+      acted.current = true;
+      setClosed(until);
+    },
+    reopen() {
+      acted.current = true;
+      setClosed("");
+    },
   };
 }

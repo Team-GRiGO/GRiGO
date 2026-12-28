@@ -1,6 +1,6 @@
 import { RefObject, useEffect, useRef, useState } from "react";
 import { Landing, Spec } from "@grigo/renderer";
-import { ownerUrl, UNPUBLISH_READY } from "./api";
+import { ownerUrl } from "./api";
 import { Confirm } from "./confirm";
 import type { Release } from "./release";
 
@@ -230,7 +230,6 @@ export function TakeDown({
       title="공개를 내릴까요?"
       action={busy ? "내리는 중…" : "공개 내리기"}
       onAction={run}
-      disabled={!UNPUBLISH_READY}
       busy={busy}
       onClose={() => fail(false)}
     >

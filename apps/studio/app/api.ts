@@ -355,22 +355,42 @@ export function setCollects(site: string, on: boolean) {
     // 저장할 수 없는 브라우저에서는 이 화면을 닫을 때까지만 기억한다.
   }
 }
-// 관리 API에는 공개 내리기와 다시 열기가 아직 없다. 생기면 아래 두 함수에 연결하고 true로 바꾼다.
-// 그 전에는 FE 모의 실행에서만 동작하고, 실제 모드에서는 팝업의 공개 내리기 버튼을 막아 둔다.
-export const UNPUBLISH_READY = offline;
-const REOPEN_DAYS = 7;
-function mockOnly() {
-  if (!offline) throw Error("공개 내리기 API가 아직 없습니다.");
-  return new Promise((resolve) => setTimeout(resolve, 600));
+type Publication = {
+  status: "never" | "live" | "unpublished";
+  reopenUntil: string | null;
+};
+// 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각. 아니면 빈 값이다.
+export async function closedUntil(site: string): Promise<string> {
+  if (offline) return "";
+  const now: Publication = await call(
+    site,
+    "publication",
+    undefined,
+    undefined,
+    patience(),
+  );
+  return now.reopenUntil ?? "";
 }
-// reopenUntil까지는 바로 다시 열 수 있다.
-export async function unpublish(): Promise<{ reopenUntil: string }> {
-  await mockOnly();
-  return {
-    reopenUntil: new Date(Date.now() + REOPEN_DAYS * 86_400_000).toISOString(),
-  };
+const REOPEN_DAYS = 7;
+const mocked = () => new Promise((resolve) => setTimeout(resolve, 600));
+// 돌려준 시각까지는 바로 다시 열 수 있다. 이미 내린 사이트면 서버가 처음 정한 시각을 돌려준다.
+export async function unpublish(site: string): Promise<string> {
+  if (offline) {
+    await mocked();
+    return new Date(Date.now() + REOPEN_DAYS * 86_400_000).toISOString();
+  }
+  const now: Publication = await call(
+    site,
+    "unpublish",
+    {},
+    undefined,
+    patience(),
+  );
+  if (!now.reopenUntil) throw Error("공개를 내리지 못했습니다.");
+  return now.reopenUntil;
 }
 // 마지막으로 공개한 내용을 그대로 다시 연다. 그 뒤에 고친 내용은 반영하지 않는다.
-export async function reopen() {
-  await mockOnly();
+export async function reopen(site: string) {
+  if (offline) await mocked();
+  else await call(site, "reopen", {}, undefined, patience());
 }

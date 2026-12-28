@@ -621,6 +621,12 @@ test("방문자 화면 · 서버 오류를 공개본이 없는 것과 구분한�
   await page.route("**/sites/*", (route) => route.fulfill({ status: 404, json: {}, headers }));
   await page.reload();
   await expect(message).toHaveText("공개본이 없습니다.");
+  // 공개를 내린 것이 아닌 503은 점검 중으로 보여주지 않는다.
+  await page.unroute("**/sites/*");
+  await page.route("**/sites/*", (route) => route.fulfill({ status: 503, json: {}, headers }));
+  await page.reload();
+  await expect(message).toHaveText(failed, { useInnerText: true });
+  await expect(page.getByText("잠시 점검 중이에요")).toHaveCount(0);
 });
 
 test("첫 화면 · 파일 첨부", async ({ page }) => {
@@ -1379,11 +1385,11 @@ test("공개 확인 · 두 번 눌러야 공개되고 실패하면 확인 화면
   ]);
   await expect(visitor.getByText("채팅으로 고친 제목")).toBeVisible();
 
-  // 관리 API에 공개 내리기가 생기기 전까지 팝업의 실행 버튼은 막아 둔다.
+  // 취소하면 공개한 채로 남는다.
   const down = page.getByRole("alertdialog", { name: "공개를 내릴까요?" });
   await top.getByRole("button", { name: "공개 내리기" }).click();
   await expect(down).toContainText("일주일 동안은 바로 다시 열 수 있어요.");
-  await expect(down.getByRole("button", { name: "공개 내리기" })).toBeDisabled();
+  await expect(down.getByRole("button", { name: "공개 내리기" })).toBeEnabled();
   await down.getByRole("button", { name: "취소" }).click();
   await expect(down).toBeHidden();
 
@@ -1399,6 +1405,68 @@ test("공개 확인 · 두 번 눌러야 공개되고 실패하면 확인 화면
   // 다시 공개하기 전에는 방문자에게 이전 내용이 보인다.
   await visitor.reload();
   await expect(visitor.getByText("채팅으로 고친 제목")).toBeVisible();
+});
+
+test("공개 내리기 · 방문자에게 점검 중을 보여주고 새로고침한 뒤에도 다시 연다", async ({ page }) => {
+  const { held, title, button, retitle } = await drafted(page);
+  held.on = false;
+  await page.unroute(HISTORY);
+  await retitle("내렸다가 다시 여는 제목");
+  await publish(page);
+  const top = page.getByRole("banner");
+  const down = page.getByRole("alertdialog", { name: "공개를 내릴까요?" });
+  const run = down.getByRole("button", { name: "공개 내리기" });
+  const closed = page.getByRole("status").filter({ hasText: "공개를 내렸어요" });
+  const visitor = await page.context().newPage();
+  const visit = () => visitor.goto("http://127.0.0.1:3001/?site=founder-a");
+
+  // 실패하면 팝업에 알리고 공개한 채로 남는다.
+  await page.route("**/unpublish", (route) => route.fulfill(answer({}, 500)));
+  await top.getByRole("button", { name: "공개 내리기" }).click();
+  await run.click();
+  await expect(down.getByRole("alert")).toContainText("공개를 내리지 못했어요.");
+  await visit();
+  await expect(visitor.getByText("내렸다가 다시 여는 제목")).toBeVisible();
+  await page.unroute("**/unpublish");
+  await run.click();
+  await expect(down).toBeHidden();
+  await expect(closed).toBeVisible();
+  await expect(top.getByRole("link", { name: "사이트 보기" })).toHaveCount(0);
+  await visit();
+  await expect(visitor.getByRole("heading", { name: "잠시 점검 중이에요" })).toBeVisible();
+  await expect(visitor.getByText("내렸다가 다시 여는 제목")).toHaveCount(0);
+
+  // 새로고침해도 내린 상태가 이어지고, 고친 내용은 다시 열어도 반영되지 않는다.
+  await page.reload();
+  await expect(closed).toBeVisible();
+  await retitle("내린 뒤에 고친 제목");
+  await page.route("**/reopen", (route) => route.fulfill(answer({}, 500)));
+  await button("다시 열기").click();
+  await expect(page.getByText(/사이트를 다시 열지 못했어요/)).toBeVisible();
+  await expect(closed).toBeVisible();
+  await page.unroute("**/reopen");
+  await button("다시 열기").click();
+  await expect(closed).toHaveCount(0);
+  await expect(button("다시 공개하기")).toBeEnabled();
+  await expect(title).toContainText("내린 뒤에 고친 제목");
+  await visit();
+  await expect(visitor.getByText("내렸다가 다시 여는 제목")).toBeVisible();
+});
+
+test("공개 내리기 · 로그인이 풀렸으면 로그인 화면으로 보낸다", async ({ page }) => {
+  const { held, button } = await drafted(page);
+  held.on = false;
+  await publish(page);
+  await page.route("**/unpublish", async (route) => {
+    await page.context().clearCookies();
+    await route.fulfill(answer({}, 401));
+  });
+  await button("공개 내리기").click();
+  await page
+    .getByRole("alertdialog", { name: "공개를 내릴까요?" })
+    .getByRole("button", { name: "공개 내리기" })
+    .click();
+  await expect(page).toHaveURL(/#login$/);
 });
 
 test("공개 확인 · 새로 만든 페이지는 확인 목록을 다시 보여준다", async ({ page }) => {

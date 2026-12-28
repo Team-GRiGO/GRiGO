@@ -692,9 +692,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     lock(true);
     say("");
     try {
-      await reopen();
+      await reopen(site);
       publication.reopen();
-    } catch {
+    } catch (e) {
+      if (statusOf(e) === 401) return expire();
       say("사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.");
     } finally {
       lock(false);
@@ -990,9 +991,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       <TakeDown
         pop={takeDown}
         onTakeDown={async () => {
-          const { reopenUntil } = await unpublish();
-          publication.takeDown(reopenUntil);
-          go("a");
+          try {
+            publication.takeDown(await unpublish(site));
+            go("a");
+          } catch (e) {
+            // 로그인이 풀렸으면 로그인 화면으로 보내고, 나머지는 팝업이 알린다.
+            if (statusOf(e) === 401) return expire();
+            throw e;
+          }
         }}
       />
     </>
