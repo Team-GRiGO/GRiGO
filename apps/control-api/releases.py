@@ -195,6 +195,11 @@ def change_visibility(site, key, action):
     if site != A["siteId"]:
         raise HTTPException(403, "visibility changes only supported for founder-a")
 
+    # Split delivery only carries releases. A control-only change would leave
+    # the visitor copy and queued deliveries untouched. Reject before once().
+    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+        raise HTTPException(501, "Visibility changes are unavailable in split DB test mode")
+
     def change(_):
         pending = pending_request(conn, site)
         state = publication_state(conn, site)
@@ -219,7 +224,10 @@ def change_visibility(site, key, action):
         return once(conn, site, "publication", key, {"action": action}, change)
 
 
-@router.post("/unpublish", response_model=Publication)
+VISIBILITY_ERRORS = {501: {"description": "Visibility changes unavailable in split DB test mode"}}
+
+
+@router.post("/unpublish", response_model=Publication, responses=VISIBILITY_ERRORS)
 def unpublish(siteId: str, idempotency_key: str = Header(min_length=1)):
     return change_visibility(siteId, idempotency_key, "unpublish")
 
@@ -227,7 +235,7 @@ def unpublish(siteId: str, idempotency_key: str = Header(min_length=1)):
 @router.post(
     "/reopen",
     response_model=Publication,
-    responses={409: {"description": "Publish required or pending"}},
+    responses={409: {"description": "Publish required or pending"}, **VISIBILITY_ERRORS},
 )
 def reopen(siteId: str, idempotency_key: str = Header(min_length=1)):
     return change_visibility(siteId, idempotency_key, "reopen")

@@ -319,6 +319,8 @@ def send_iam(model: str, region: str, body: dict, seconds: float) -> bytes:
     """Use the standard AWS credential chain, with one overall deadline."""
     if seconds <= 0:
         raise GenerationTimeout("provider timeout")
+    from botocore.exceptions import ClientError, ConnectTimeoutError, ReadTimeoutError
+
     future = Future()
 
     def run():
@@ -338,11 +340,17 @@ def send_iam(model: str, region: str, body: dict, seconds: float) -> bytes:
     Thread(target=run, daemon=True).start()
     try:
         return future.result(seconds)
-    except TimeoutError:
+    except (TimeoutError, ConnectTimeoutError, ReadTimeoutError):
         raise GenerationTimeout("provider timeout") from None
     except Exception as error:  # noqa: BLE001 - sanitize provider errors
-        log.warning("provider IAM call failed: %s", type(error).__name__)
-        raise RuntimeError(f"provider IAM call failed: {type(error).__name__}") from None
+        if isinstance(error, ClientError) and (
+            error.response.get("Error", {}).get("Code") == "ModelTimeoutException"
+            or error.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 408
+        ):
+            raise GenerationTimeout("provider timeout") from None
+        kind = type(error).__name__
+        log.warning("provider IAM call failed: %s", kind)
+        raise RuntimeError(f"provider IAM call failed: {kind}") from None
 
 
 def claude(rules: str, parts: list[str], seconds: float, used: dict) -> bytes:

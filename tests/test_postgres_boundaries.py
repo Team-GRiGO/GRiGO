@@ -326,6 +326,15 @@ def test_split_app_publishes_only_after_worker_delivery(isolated_databases, monk
         request_id = request.json()["requestId"]
         assert api.get(base_path + "/releases/" + request_id, headers=headers).json()["status"] == "pending"
         assert runtime.get("/sites/founder-a").status_code == 404
+
+        def reject_visibility():
+            for action in ("unpublish", "reopen"):
+                response = api.post(base_path + "/" + action,
+                                    headers={**headers, "Idempotency-Key": "visibility"})
+                assert response.status_code == 501
+
+        reject_visibility()
+        assert api.get(base_path + "/releases/" + request_id, headers=headers).json()["status"] == "pending"
         with psycopg.connect(urls["control"], autocommit=True) as worker:
             def unavailable(_):
                 raise RuntimeError("database unavailable")
@@ -337,6 +346,9 @@ def test_split_app_publishes_only_after_worker_delivery(isolated_databases, monk
             assert run_once(worker, lambda target: psycopg.connect(urls[target])) == (1, 0)
         assert runtime.get("/sites/founder-a").json()["spec"] == job["spec"]
         assert api.get(base_path + "/releases/" + request_id, headers=headers).json()["status"] == "live"
+        reject_visibility()
+        assert api.get(base_path + "/publication", headers=headers).json() == {"status": "live", "reopenUntil": None}
+        assert runtime.get("/sites/founder-a").json()["spec"] == job["spec"]
         with psycopg.connect(urls["sandbox"]) as sandbox:
             assert sandbox.execute("SELECT count(*) FROM grigo_delivery.active WHERE site_id='founder-a'").fetchone()[0] == 0
         start = runtime.get("/auth/google/start", follow_redirects=False)

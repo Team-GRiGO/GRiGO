@@ -383,6 +383,16 @@ SITE = "/v1/sites/founder-a"
 VISITOR = "/sites/founder-a"
 
 
+@pytest.mark.parametrize("action", ["unpublish", "reopen"])
+def test_split_visibility_rejected_before_storage(clients, monkeypatch, action):
+    control, _ = clients
+    monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "1")
+    response = control.post(SITE + "/" + action, headers=headers("visibility"))
+    assert response.status_code == 501
+    assert control.post(SITE + "/" + action, headers=headers("other", "b")).status_code == 403
+    assert control.post(SITE + "/" + action).status_code == 401
+
+
 def test_visibility_and_retry(clients):
     control, public = clients
     h = headers("read")

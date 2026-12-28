@@ -117,6 +117,45 @@ def test_iam_role_converse(monkeypatch):
     assert calls[0]["modelId"] == "global.amazon.nova-2-lite-v1:0"
 
 
+@pytest.mark.parametrize("kind", ["model", "http408", "read", "connect", "denied"])
+def test_iam_errors(monkeypatch, caplog, kind):
+    import boto3
+    from botocore.exceptions import ClientError, ConnectTimeoutError, ReadTimeoutError
+
+    class Client:
+        def converse(self, **kwargs):
+            if kind == "read":
+                raise ReadTimeoutError(endpoint_url=PROMPT)
+            if kind == "connect":
+                raise ConnectTimeoutError(endpoint_url=PROMPT)
+            status, code = {
+                "model": (408, "ModelTimeoutException"),
+                "http408": (408, "RequestTimeout"),
+                "denied": (403, "AccessDeniedException"),
+            }[kind]
+            raise ClientError(
+                {"Error": {"Code": code, "Message": PROMPT},
+                 "ResponseMetadata": {"HTTPStatusCode": status}},
+                "Converse",
+            )
+
+    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: Client())
+    monkeypatch.setenv("GRIGO_AI_MODE", "real")
+    monkeypatch.setenv("GRIGO_AI_AUTH", "iam")
+    monkeypatch.setenv("GRIGO_AI_MODEL", "global.amazon.nova-2-lite-v1:0")
+    monkeypatch.setenv("GRIGO_AI_REGION", "ap-northeast-2")
+    expected = RuntimeError if kind == "denied" else provider.GenerationTimeout
+    with caplog.at_level(logging.INFO), pytest.raises(expected) as error:
+        provider.generate(PROMPT)
+    assert type(error.value) is expected
+    if kind != "denied":
+        assert str(error.value) == "provider timeout"
+    assert PROMPT not in str(error.value) + caplog.text
+    rows = [r.getMessage() for r in caplog.records if r.getMessage().startswith("tokens call=")]
+    assert len(rows) == 1
+    assert ("result=error" if kind == "denied" else "result=timeout") in rows[0]
+
+
 def test_iam_rejects_bearer_token(monkeypatch, real):
     monkeypatch.setenv("GRIGO_AI_AUTH", "iam")
     with pytest.raises(RuntimeError, match="remove AWS_BEARER_TOKEN_BEDROCK"):

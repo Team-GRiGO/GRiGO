@@ -1450,6 +1450,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "501": {
+            "description": "Visibility changes unavailable in split DB test mode"
           }
         },
         "security": [
@@ -1601,6 +1604,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "501": {
+            "description": "Visibility changes unavailable in split DB test mode"
           }
         },
         "security": [

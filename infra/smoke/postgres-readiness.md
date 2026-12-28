@@ -71,7 +71,11 @@ requirements and does not wire the three connections into the application.
 `packages.release_delivery` and `infra/postgres/prototype/` implement a local-only
 outbox, target name and checksum validation, per-site generation fencing and an
 idempotent receipt. `GRIGO_SPLIT_DB_TEST=1` connects the mock HTTP publish path to
-three separate loopback-only PostgreSQL databases; source writes stay pending until
+three separate loopback-only PostgreSQL databases. In this mode, unpublish and
+reopen return HTTP 501 before recording an idempotency key or changing a pending
+release. Only publish events reach the runtime. Do not rely on this test mode
+to take a public site offline. The default SQLite path still supports both actions.
+Source writes stay pending until
 the worker commits the target and acknowledges it. Status polling finalizes the
 control record. The worker at `python -m workers.release.worker --loop` retries
 with backoff, using separate `GRIGO_TEST_WORKER_CONTROL_URL`,
