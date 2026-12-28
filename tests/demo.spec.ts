@@ -1122,3 +1122,50 @@ test("질문 · 나중에 하기로 하고 고칠 점을 보낸 뒤 이어서 �
   await expect(chat.getByText("답한 내용을 페이지에 넣을까요?")).toBeVisible();
   await expect(chat.getByRole("button", { name: /답 고치기$/ })).toHaveCount(1);
 });
+
+test("대화 찾기 · 긴 대화에서 예전 요청으로 돌아간다", async ({ page }) => {
+  const { chat, held, send } = await drafted(page);
+  held.on = false;
+  const rail = page.getByRole("button", { name: "대화 찾기" });
+  const list = page.getByRole("group", { name: "대화 목록" });
+  const now = () => rail.locator("i").evaluateAll((x) => x.findIndex((i) => i.classList.contains("now")));
+  async function ask(text: string) {
+    const count = await chat.getByText("페이지를 바꿨어요.").count();
+    await send(text);
+    await expect(chat.getByText("페이지를 바꿨어요.")).toHaveCount(count + 1);
+  }
+  // 스크롤이 없으면 줄도 없다.
+  await page.setViewportSize({ width: 1200, height: 1600 });
+  await ask("둘째 제목");
+  await expect(rail).toHaveCount(0);
+  await page.setViewportSize({ width: 1200, height: 560 });
+  await ask("셋째 제목");
+  await expect(rail.locator("i")).toHaveCount(3);
+  await expect.poll(now).toBe(2);
+
+  // 올리면 열리고 벗어나면 닫힌다.
+  await rail.hover();
+  await expect(list.getByRole("button")).toHaveCount(3);
+  await expect(list.getByRole("button", { name: /^둘째 제목/ })).toContainText("페이지를 바꿨어요.");
+  await page.mouse.move(900, 300);
+  await expect(list).toHaveCount(0);
+
+  await rail.hover();
+  await list.getByRole("button", { name: /^둘째 제목/ }).click();
+  await expect(list).toHaveCount(0);
+  await expect.poll(now).toBe(1);
+  await expect(chat.locator(".g-me").nth(1)).toBeInViewport({ ratio: 1 });
+
+  // 키보드로 열고 고르고 닫는다.
+  await page.mouse.move(900, 300);
+  await rail.focus();
+  await page.keyboard.press("Enter");
+  await expect(list.getByRole("button", { name: /^둘째 제목/ })).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect.poll(now).toBe(0);
+  await expect(rail).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+});
