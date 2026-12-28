@@ -1,0 +1,18 @@
+[Unit]
+Description=GRIGO internal backend test (mock authentication)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=ssm-user
+# Set these paths to the dedicated test deployment directory before use.
+WorkingDirectory=/home/ssm-user/REPLACE_WITH_TEST_DIRECTORY
+EnvironmentFile=/home/ssm-user/REPLACE_WITH_TEST_DIRECTORY/service.env
+ExecStart=/home/ssm-user/REPLACE_WITH_TEST_DIRECTORY/.venv/bin/python -m uvicorn main:app --app-dir apps/control-api --host 127.0.0.1 --port 8002 --no-access-log
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

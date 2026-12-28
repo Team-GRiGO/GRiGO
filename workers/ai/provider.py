@@ -218,13 +218,20 @@ def openai() -> Callable[[str, list[str], float], bytes]:
 
 
 def bedrock() -> Callable[[str, list[str], float], bytes]:
-    settings = [os.getenv(name, "").strip() for name in SETTINGS]
-    missing = [name for name, value in zip(SETTINGS, settings) if not value]
+    auth = os.getenv("GRIGO_AI_AUTH", "bearer").strip()
+    if auth not in ("bearer", "iam"):
+        raise RuntimeError("invalid GRIGO_AI_AUTH")
+    required = SETTINGS if auth == "bearer" else SETTINGS[:2]
+    settings = [os.getenv(name, "").strip() for name in required]
+    missing = [name for name, value in zip(required, settings) if not value]
     if missing:
         names = ", ".join(missing)
         log.warning("provider not configured: %s", names)
         raise RuntimeError(f"provider not configured: {names}")
-    model, region, key = settings
+    model, region = settings[:2]
+    key = settings[2] if auth == "bearer" else ""
+    if auth == "iam" and os.getenv("AWS_BEARER_TOKEN_BEDROCK", "").strip():
+        raise RuntimeError("remove AWS_BEARER_TOKEN_BEDROCK when using IAM")
     url = (
         f"https://bedrock-runtime.{region}.amazonaws.com"
         f"/model/{quote(model, safe='')}/converse"
@@ -237,9 +244,41 @@ def bedrock() -> Callable[[str, list[str], float], bytes]:
             "messages": [{"role": "user", "content": [{"text": p} for p in parts]}],
             "inferenceConfig": {"maxTokens": 4096},
         }
+        if auth == "iam":
+            return send_iam(model, region, body, seconds)
         return send(Request(url, json.dumps(body).encode(), headers), seconds)
 
     return call
+
+
+def send_iam(model: str, region: str, body: dict, seconds: float) -> bytes:
+    """Use the standard AWS credential chain, with one overall deadline."""
+    if seconds <= 0:
+        raise GenerationTimeout("provider timeout")
+    future = Future()
+
+    def run():
+        try:
+            import boto3
+            from botocore.config import Config
+
+            client = boto3.client(
+                "bedrock-runtime", region_name=region,
+                config=Config(signature_version="v4", connect_timeout=seconds,
+                              read_timeout=seconds, retries={"total_max_attempts": 1}),
+            )
+            future.set_result(json.dumps(client.converse(modelId=model, **body)).encode())
+        except BaseException as error:  # noqa: BLE001 - transfer worker failures to caller
+            future.set_exception(error)
+
+    Thread(target=run, daemon=True).start()
+    try:
+        return future.result(seconds)
+    except TimeoutError:
+        raise GenerationTimeout("provider timeout") from None
+    except Exception as error:  # noqa: BLE001 - sanitize provider errors
+        log.warning("provider IAM call failed: %s", type(error).__name__)
+        raise RuntimeError(f"provider IAM call failed: {type(error).__name__}") from None
 
 
 def claude(rules: str, parts: list[str], seconds: float) -> bytes:
@@ -300,7 +339,7 @@ def claude(rules: str, parts: list[str], seconds: float) -> bytes:
         return json.dumps(converse).encode()
     except subprocess.TimeoutExpired:
         raise GenerationTimeout("provider timeout") from None
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - sanitize subprocess errors
         kind = type(error).__name__
         log.warning("provider call failed: claude %s", kind)
         raise RuntimeError(f"provider call failed: claude {kind}") from None
@@ -316,7 +355,7 @@ def send(request: Request, seconds: float) -> bytes:
         try:
             with urlopen(request, timeout=seconds) as response:
                 future.set_result(response.read())
-        except BaseException as error:
+        except BaseException as error:  # noqa: BLE001 - transfer worker failures to caller
             future.set_exception(error)
 
     Thread(target=run, daemon=True).start()
@@ -335,7 +374,7 @@ def send(request: Request, seconds: float) -> bytes:
         if error.code == 408:  # Bedrock ModelTimeoutException
             raise GenerationTimeout("provider timeout") from None
         raise RuntimeError(f"provider call failed: HTTP {error.code}") from None
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - sanitize provider errors
         cause = getattr(error, "reason", error)
         if isinstance(cause, TimeoutError):
             raise GenerationTimeout("provider timeout") from None

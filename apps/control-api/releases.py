@@ -158,6 +158,10 @@ def pending_request(conn, site):
     result = get(conn, site, "release", request_id)
     if result["status"] != "pending":
         return None
+    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+        queued = conn.execute("SELECT delivered FROM grigo_delivery.outbox WHERE request_id=?", (request_id,)).fetchone()
+        if queued:
+            return request_id
     snapshot = get(conn, site, "release-input", request_id)
     if time.time() >= snapshot["deadline"]:
         fail(conn, site, request_id, "PUBLISH_TIMEOUT")
@@ -229,7 +233,7 @@ def reopen(siteId: str, idempotency_key: str = Header(min_length=1)):
     return change_visibility(siteId, idempotency_key, "reopen")
 
 
-def activate(conn, site, request_id, snapshot):
+def activate(conn, site, request_id, snapshot, *, delivered=False):
     spec = snapshot["spec"]
     version = snapshot["releaseId"]
     if spec_hash(spec) != snapshot["specHash"]:
@@ -240,6 +244,18 @@ def activate(conn, site, request_id, snapshot):
         "baseRelease"
     ] or generation != snapshot.get("baseGeneration"):
         fail(conn, site, request_id, "STALE_BASE")
+        return
+    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and not delivered:
+        from packages.release_delivery import ReleaseEvent, enqueue
+
+        target = os.getenv("GRIGO_DELIVERY_TARGET", "live")
+        if target != os.getenv("GRIGO_RUNTIME_TARGET", "live"):
+            raise RuntimeError("delivery target does not match runtime")
+        event = ReleaseEvent(request_id=request_id, site_id=site,
+                             target=target,
+                             expected_generation=generation, generation=generation + 1,
+                             release_id=version, spec=spec)
+        enqueue(conn.conn, event)
         return
     archive(
         conn,
@@ -407,6 +423,12 @@ def status(siteId: str, requestId: str):
     with db() as c:
         pending_request(c, siteId)
         result = get(c, siteId, "release", requestId)
+        if result and result["status"] == "pending" and os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+            receipt = c.execute("SELECT delivered FROM grigo_delivery.outbox WHERE request_id=?", (requestId,)).fetchone()
+            if receipt and receipt[0]:
+                snapshot = get(c, siteId, "release-input", requestId)
+                activate(c, siteId, requestId, snapshot, delivered=True)
+                result = get(c, siteId, "release", requestId)
     if not result:
         raise HTTPException(404)
     if result["status"] == "live":
