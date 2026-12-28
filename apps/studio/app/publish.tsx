@@ -32,6 +32,11 @@ export function PublishCheck({
   onTakeDown: () => void;
 }) {
   const [checked, check] = useState(false);
+  // 안내는 버튼 아래에 생겨 좁은 화면에서는 가려진다. 가려졌을 때만 보이는 곳까지 내린다.
+  const said = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (notice) said.current?.scrollIntoView({ block: "nearest" });
+  }, [notice]);
   // 같은 페이지를 고쳐서 다시 공개할 때만 확인 목록을 생략한다. 새로 만든 페이지는 처음처럼 확인한다.
   const again = release === "edited",
     fresh = release === "new";
@@ -94,7 +99,7 @@ export function PublishCheck({
         </button>
       </div>
       {notice && (
-        <p className="g-pub-notice" role="status">
+        <p ref={said} className="g-pub-notice" role="status">
           {notice}
         </p>
       )}

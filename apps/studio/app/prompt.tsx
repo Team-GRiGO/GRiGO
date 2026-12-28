@@ -60,8 +60,8 @@ export function PromptBox({
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
-  // 보내지 않았으면 false를 돌려준다. 그때는 첨부를 남긴다.
-  onSend: () => boolean;
+  // attached는 첨부한 파일 수다. 보내지 않았으면 false를 돌려준다. 그때는 첨부를 남긴다.
+  onSend: (attached: number) => boolean;
   busy: boolean;
   // 있으면 보내기 자리에 멈추기를 보여준다.
   onStop?: () => void;
@@ -114,7 +114,7 @@ export function PromptBox({
     else attach(Array.from(e.dataTransfer.files));
   }
   function send() {
-    if (!busy && onSend()) setFiles([]);
+    if (!busy && onSend(files.length)) setFiles([]);
   }
   function onKeyDown(e: KeyboardEvent) {
     if (onBlocked) {

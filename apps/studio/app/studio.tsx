@@ -492,7 +492,8 @@ export function Chat({
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
-  onSend: (text: string) => void;
+  // 보내지 않았으면 false
+  onSend: (text: string, attached: number) => boolean;
   input: RefObject<HTMLTextAreaElement | null>;
   about?: string;
   onAboutClear: () => void;
@@ -511,12 +512,11 @@ export function Chat({
   // 다시 만들면 단계 목록이 여러 개가 된다. 마지막 것만 진행 상태를 따른다.
   const current = messages.findLastIndex((m) => m.steps);
   const card = messages.findLastIndex((m) => m.card);
-  function send() {
+  function send(attached: number) {
     const text = value.trim();
     if (!text) return false;
     onChange("");
-    onSend(text);
-    return true;
+    return onSend(text, attached);
   }
   return (
     <section className="g-side" aria-label="채팅">
@@ -597,7 +597,7 @@ export function Chat({
                   type="button"
                   key={text}
                   disabled={busy}
-                  onClick={() => onSend(text)}
+                  onClick={() => onSend(text, 0)}
                 >
                   {text}
                 </button>

@@ -66,3 +66,19 @@ export const FIX_REASONS: Record<string, string> = {
 };
 export const FIX_FAILED =
   "잠시 문제가 생겨서 고치지 못했어요. 다시 한번 보내주세요.";
+export const TOO_LONG =
+  "글이 너무 길어요. 2000자 안으로 줄여서 다시 보내주세요.";
+export const NO_SITE =
+  "이 계정에는 아직 연결된 사이트가 없어요. 다른 계정으로 로그인하거나 담당자에게 문의해주세요.";
+// 파일을 보내는 API가 아직 없다. 생기면 onSend의 개수 대신 파일을 넘기고 지운다.
+export const FILES_UNSENT =
+  "첨부한 파일은 아직 전달되지 않아요. 필요한 내용은 글로 적어주세요.";
+// 공개하지 못한 이유. 서버의 상태 코드로 찾는다.
+export const PUBLISH_REASONS: Record<string, string> = {
+  403: "로그인한 계정이 바뀌어서 공개하지 못했어요.\n새로고침한 뒤 계정을 확인해주세요.",
+  409: "다른 창에서 이미 공개했어요.\n새로고침해도 안 되면 새로 만들어주세요.",
+  422: "지금 페이지에 공개할 수 없는 내용이 있어요.\n내용을 고친 뒤 다시 공개해주세요.",
+};
+// 답을 받지 못했으면 이미 공개됐을 수도 있다. 다시 누르면 같은 요청으로 이어진다.
+export const PUBLISH_UNSURE =
+  "공개됐는지 확인하지 못했어요.\n공개하기를 다시 눌러 확인해주세요.";

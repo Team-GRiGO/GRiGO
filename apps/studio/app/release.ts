@@ -89,6 +89,11 @@ export function useRelease(site: string, spec?: Spec) {
     open: release !== "draft" && release !== "closed",
     // 초안이 바뀌면 새로 만든 페이지인지 탭에 남긴 표시를 다시 읽는다.
     readFresh: () => setFresh(!!sessionStorage.getItem(TAB.fresh)),
+    // 새로 만들지 못해 이전 초안이 남으면 표시도 그 초안의 것으로 되돌린다.
+    keepFresh() {
+      if (fresh) sessionStorage.setItem(TAB.fresh, "1");
+      else sessionStorage.removeItem(TAB.fresh);
+    },
     done(url: string, requestId: string) {
       setPublished({ spec, url, requestId });
       settle();

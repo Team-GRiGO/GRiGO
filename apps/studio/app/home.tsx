@@ -155,7 +155,7 @@ export function Home({
   onLogout: () => void;
   onMySite: () => void;
   onAccount: () => void;
-  onStart: (prompt: string) => void;
+  onStart: (prompt: string, attached: number) => void;
 }) {
   const [value, setValue] = useState(""),
     [focused, setFocused] = useState(false),
@@ -163,7 +163,7 @@ export function Home({
   const input = useRef<HTMLTextAreaElement>(null),
     // 새로 만들기 전에 묻는 팝업과, 그동안 기다리는 요청 문장
     ask = useRef<HTMLDialogElement>(null),
-    pending = useRef("");
+    pending = useRef({ text: "", attached: 0 });
   useEffect(() => {
     const calm = matchMedia("(prefers-reduced-motion: reduce)");
     const sync = () => setMotion(!calm.matches);
@@ -213,15 +213,15 @@ export function Home({
         placeholder="어떤 홈페이지를 만들고 싶으세요?"
         value={value}
         onChange={setValue}
-        onSend={() => {
+        onSend={(attached) => {
           const text = value.trim() || EXAMPLE;
           // 만들던 초안이 있으면 덮어쓰기 전에 한 번 묻는다. 입력한 문장은 그대로 둔다.
           if (hasDraft) {
-            pending.current = text;
+            pending.current = { text, attached };
             ask.current?.showModal();
             return false;
           }
-          onStart(text);
+          onStart(text, attached);
           return true;
         }}
         busy={busy}
@@ -253,7 +253,7 @@ export function Home({
         onAction={() => {
           ask.current?.close();
           setValue("");
-          onStart(pending.current);
+          onStart(pending.current.text, pending.current.attached);
         }}
       >
         <p>

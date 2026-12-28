@@ -101,8 +101,7 @@ export async function me(): Promise<Founder | null> {
   const res = await fetch(control() + "/v1/auth/me", {
     credentials: "include",
     cache: "no-store",
-    // 응답이 없으면 계속 기다리지 않고 확인 실패로 알린다.
-    signal: AbortSignal.timeout(10_000),
+    signal: patience(),
   });
   if (!res.ok)
     throw Error(res.status + " · 로그인 상태를 확인하지 못했습니다.");
@@ -131,6 +130,8 @@ class ApiError extends Error {
 export const statusOf = (e: unknown) =>
   e instanceof ApiError ? e.status : undefined;
 
+// 응답이 없으면 계속 기다리지 않는다.
+const patience = () => AbortSignal.timeout(10_000);
 async function call(
   site: string,
   path: string,
@@ -231,13 +232,7 @@ export const poll = (site: string, id: string): Promise<Job> =>
           ? { status: "succeeded", ...mockResult(id) }
           : { status: "running" }),
       })
-    : call(
-        site,
-        "generations/" + id,
-        undefined,
-        undefined,
-        AbortSignal.timeout(10_000),
-      );
+    : call(site, "generations/" + id, undefined, undefined, patience());
 // 멈춘 작업을 서버에서도 취소한다. 이미 끝난 작업은 서버가 그대로 둔다.
 // 화면은 먼저 멈췄으므로 취소하지 못해도 알리지 않는다. 늦은 결과는 화면에서 버린다.
 export const cancel = (site: string, id: string): Promise<void> =>
@@ -266,11 +261,17 @@ export async function publish(site: string, body: object, key: string) {
             encodeURIComponent(JSON.stringify((body as { spec: Spec }).spec))
           : ""),
     };
-  let result = await call(site, "releases", body, key);
+  let result = await call(site, "releases", body, key, patience());
   const deadline = Date.now() + 35_000;
   while (result.status === "pending" && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 300));
-    result = await call(site, "releases/" + result.requestId);
+    result = await call(
+      site,
+      "releases/" + result.requestId,
+      undefined,
+      undefined,
+      patience(),
+    );
   }
   return result;
 }
@@ -283,7 +284,7 @@ export async function publishedHash(site: string): Promise<string | undefined> {
     "releases",
     undefined,
     undefined,
-    AbortSignal.timeout(10_000),
+    patience(),
   );
   return history[0]?.specHash;
 }
