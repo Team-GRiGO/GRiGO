@@ -101,7 +101,7 @@ Control API에 `GRIGO_ENABLE_NAVER=1`, Studio에 `NEXT_PUBLIC_ENABLE_NAVER=1`을
 
 ## 이전 공개본 복원 · 로컬 관리 API
 
-위 예제로 B의 V2 게시가 완료된 뒤 같은 PowerShell 창에서 실행한다. GET releases는 소유자에게 성공한 세대를 최신순으로 반환한다. 첫 항목이 현재 공개본이다. 아래 예제는 V2 상태에서만 V1 내용을 V3로 복원한다.
+위 예제로 B의 V2 게시가 완료된 뒤 같은 PowerShell 창에서 실행한다. GET releases는 소유자에게 성공한 세대를 최신순으로 반환한다. 첫 항목은 마지막 성공본이며 현재 노출 여부는 GET publication으로 확인한다. 아래 예제는 V2 상태에서만 V1 내용을 V3로 복원한다.
 
 ```powershell
 $versions = @(Invoke-RestMethod -Uri $url -Headers $headers | ForEach-Object { $_ })
@@ -130,3 +130,17 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
 - 브라우저 시험은 개발 서버를 종료하고 빌드한 뒤 실행한다. 설치된 Edge는 PowerShell에서 `$env:BROWSER_CHANNEL='msedge'`를 설정한다. 기본 Chromium을 쓸 경우 `npx.cmd playwright install chromium`을 한 번 실행한다. 이후 `npm.cmd run e2e`가 독립 DB로 4개 서버를 실행한다.
 
 OpenAI 서버 배포에서는 `GRIGO_OPENAI_SECRET_ARN`을 지정하면 같은 리전의 Secrets Manager JSON에서 `OPENAI_API_KEY`를 읽는다. EC2 역할에는 해당 비밀의 `secretsmanager:GetSecretValue`만 허용한다. 값은 프로세스에 캐시되므로 교체 후 재시작한다. 조회 실패 시 환경변수로 대체하지 않는다. 비밀 ARN 없이 로컬 `OPENAI_API_KEY`를 사용할 수 있다.
+
+### A 사이트 공개 내리기와 다시 열기
+
+소유자 인증 후 `/v1/sites/{siteId}` 아래에서 다음 경로를 사용한다. 두 POST는 본문 없이 `Idempotency-Key` 헤더를 보낸다. 같은 동작의 재전송에만 같은 키를 쓰고 새 동작에는 새 키를 쓴다.
+
+| 요청 | 동작 |
+|---|---|
+| GET /publication | 현재 상태 조회. 최초 게시 전은 `never`, 공개 중은 `live`, 내렸으면 `unpublished` |
+| POST /unpublish | 진행 중 게시를 `failed` / `PUBLISH_CANCELLED`로 종료하고 마지막 공개본을 숨긴다. 첫 게시 취소 시 `never` 유지 |
+| POST /reopen | 내린 시각부터 7일 미만에 마지막 성공본을 그대로 노출한다. 기한 만료·공개본 없음은 409 |
+
+응답 예시 `{"status":"unpublished","reopenUntil":"2027-01-04T00:00:00Z"}`. 나머지 상태에서는 기한이 null이다. 재전송은 이전 응답을 돌려주므로 화면을 복구할 때는 GET으로 다시 조회한다. B의 공개 상태 변경은 403이다.
+
+Runtime의 GET /sites/{siteId}는 내린 동안 503과 `{"errorCode":"SITE_UNPUBLISHED"}`만 반환한다. 이 조합에서만 점검 화면을 표시한다. 최초 공개 전은 404다. 기한이 지나도 계속 숨기며 초안과 이력을 보관한다. 최신 revision과 새 키로 POST /releases가 성공하면 다시 공개된다. 내리기와 다시 열기는 revision과 세대를 바꾸지 않는다.

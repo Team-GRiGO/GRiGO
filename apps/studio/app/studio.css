@@ -191,6 +191,210 @@
   font-size: 13px;
   color: var(--g-error-text);
 }
+/* 공개한 사이트를 새 탭으로 여는 상단 링크 */
+.g-nav--studio .g-see {
+  display: inline-flex;
+  align-items: center;
+  background: none;
+  box-shadow: none;
+}
+.g-nav--studio .g-see:hover {
+  background: var(--g-fill);
+}
+.g-see + .g-publish {
+  margin-left: 0;
+}
+@media (max-width: 860px) {
+  .g-nav--studio[data-pane="chat"] .g-see {
+    display: none;
+  }
+  .g-nav--studio .g-see {
+    padding: 0 8px;
+  }
+}
+/* 공개 확인·완료 화면. 오른쪽에 남아 있는 기존 태그 스타일을 여기서만 덮어쓴다. */
+.g-pub {
+  max-width: 620px;
+  margin: 0 auto;
+  font-family: var(--g-font);
+  color: var(--g-ink);
+}
+.g-pub > h1 {
+  margin: 0 0 8px;
+  font-size: var(--g-title);
+  line-height: 1.35;
+  letter-spacing: -0.035em;
+  outline: none;
+}
+.g-pub > p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--g-text-sub);
+}
+.g-pub > h2 {
+  margin: 28px 0 8px;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+/* 긴 페이지는 윗부분만 보인다. */
+.g-pub-shot {
+  height: 200px;
+  overflow: hidden;
+  border-radius: var(--g-r-field);
+  box-shadow: 0 0 0 1px var(--g-line);
+}
+.g-pub-shot > * {
+  width: 200%;
+  transform: scale(0.5);
+  transform-origin: 0 0;
+}
+.g-pub-address {
+  padding: 12px 16px;
+  border-radius: var(--g-r-item);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  background: var(--g-fill-panel);
+}
+.g-pub > ul {
+  margin: 0;
+  padding: 14px 16px 14px 34px;
+  border-radius: var(--g-r-item);
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--g-text-sub);
+  background: var(--g-fill-panel);
+}
+.g-pub > .g-switch {
+  margin-top: 28px;
+}
+.g-pub > label:not(.g-switch) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  min-height: 44px;
+  margin-top: 16px;
+  font-size: 15px;
+  cursor: pointer;
+}
+.g-pub > label:not(.g-switch) input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--g-ink);
+}
+.g-pub-acts {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+.g-pub-address + .g-pub-acts {
+  margin-top: 28px;
+}
+/* 문의할 때 알려줄 공개 접수 번호 */
+.g-pub > .g-pub-receipt {
+  margin-top: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.g-pub-receipt + .g-pub-acts {
+  margin-top: 28px;
+}
+.g-pub-acts .g-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  font-family: inherit;
+  font-weight: 400;
+}
+.g-pub-acts .g-btn--primary {
+  font-weight: 700;
+}
+.g-pub > .g-pub-notice {
+  scroll-margin-bottom: 20px;
+  margin-top: 14px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  color: var(--g-error-text);
+}
+.g-pub-down {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--g-line);
+}
+.g-pub-down button {
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--g-text-sub);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+}
+.g-pub-down button:hover:not(:disabled) {
+  color: var(--g-ink);
+}
+.g-pub-down button:focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+.g-pub--done {
+  padding-top: 48px;
+  text-align: center;
+}
+.g-pub--done .g-pub-address {
+  margin-top: 20px;
+}
+.g-pub--done .g-pub-acts {
+  justify-content: center;
+}
+@media (max-width: 860px) {
+  .g-pub-acts {
+    flex-direction: column;
+  }
+  .g-pub-down {
+    text-align: center;
+  }
+  .g-pub--done {
+    padding-top: 28px;
+  }
+}
+/* 공개를 내린 동안 미리보기 위에 보이는 안내 */
+.g-closed {
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border-radius: var(--g-r-item);
+  font-family: var(--g-font);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--g-text-sub);
+  background: var(--g-fill-panel);
+}
+.g-closed b {
+  display: block;
+  font-size: 15px;
+  color: var(--g-ink);
+}
+/* 공개 내리기 팝업의 강조 상자와 실패 안내 */
+.g-dialog .g-dialog-box {
+  padding: 14px 16px;
+  border-radius: var(--g-r-item);
+  background: var(--g-fill-panel);
+}
+.g-dialog-box b {
+  color: var(--g-ink);
+}
+.g-dialog .g-dialog-error {
+  margin: 0;
+  color: var(--g-error-text);
+}
 /* 카드 속 미리보기에는 위의 초기화 대신 packages/renderer/style.css의 버튼 모양을 쓴다. */
 .g-card-shot .primary {
   padding: 10px 17px;
@@ -200,6 +404,120 @@
 }
 .g-edit button:disabled {
   opacity: 1;
+}
+/* 분석 화면. 오른쪽에 남아 있는 기존 태그 스타일을 여기서만 덮어쓴다. */
+.g-data {
+  max-width: 900px;
+  margin: 0 auto;
+  font-family: var(--g-font);
+  line-height: 1.5;
+  color: var(--g-ink);
+}
+.g-data :is(h1, h2, p, ol, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.g-data h1 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: var(--g-title);
+  line-height: 1.35;
+  letter-spacing: -0.035em;
+}
+.g-data .g-data-stop {
+  min-height: 44px;
+  margin-top: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font: 400 14px var(--g-font);
+  color: var(--g-text-sub);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+}
+.g-data .g-data-stop:hover {
+  color: var(--g-ink);
+}
+.g-data .g-data-stop:focus-visible {
+  outline: 2px solid var(--g-focus);
+}
+.g-data .g-data-from {
+  margin: 8px 0 24px;
+  font-size: 13px;
+  color: var(--g-mute);
+}
+.g-data > .g-stat ~ :is(.g-stat, .g-facts) {
+  margin-top: 16px;
+}
+.g-data h2 + p {
+  margin-top: 4px;
+}
+.g-data .g-cols--days {
+  margin-top: 20px;
+}
+/* GRIGO가 직접 제안하는 상자 */
+.g-data > .g-advice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px;
+}
+.g-data .g-advice h2 {
+  font-size: 16px;
+  line-height: 1.5;
+  letter-spacing: -0.02em;
+}
+.g-data .g-advice .g-advice-why {
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: var(--g-mute);
+}
+.g-advice > div {
+  flex: 1;
+}
+.g-data .g-advice p {
+  color: var(--g-text-sub);
+}
+/* 공개하기 전의 빈 화면 */
+.g-view .g-empty {
+  font-family: var(--g-font);
+  color: var(--g-ink);
+}
+.g-view .g-empty h2 {
+  margin: 0;
+}
+.g-view .g-empty p {
+  margin: 8px 0 0;
+}
+.g-view .g-empty .g-btn {
+  border: 0;
+}
+.g-star {
+  flex: none;
+  align-self: flex-start;
+  width: 24px;
+  height: 24px;
+  fill: var(--g-lime);
+}
+.g-advice .g-btn {
+  flex: none;
+  border: 0;
+}
+.g-ai .g-chips {
+  margin-top: 12px;
+}
+@media (max-width: 860px) {
+  .g-data > .g-advice {
+    flex-wrap: wrap;
+  }
+  .g-advice .g-btn {
+    width: 100%;
+    margin-top: 8px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .g-studio,

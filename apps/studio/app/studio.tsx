@@ -1,11 +1,13 @@
 "use client";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
-import type { Founder } from "./api";
+import { ownerUrl, type Founder } from "./api";
+import { Confirm } from "./confirm";
 import { Ask, Find } from "./find";
 import { Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
+import type { Release } from "./release";
 import {
   LATER,
   lines,
@@ -22,7 +24,7 @@ export type Message = {
   // 진행 단계의 이름. 끝까지 마치면 done
   steps?: string[];
   done?: boolean;
-  // AI가 하지 못한 부분
+  // 질문에 대한 답이나 AI가 하지 못한 부분
   reason?: string;
   // 완성된 화면을 여는 카드
   card?: boolean;
@@ -30,6 +32,8 @@ export type Message = {
   notes?: Note[];
   // 미리보기에서 고른 요소의 종류와 글
   about?: string;
+  // 분석 보고. 마지막 메시지일 때 개선 시안을 여는 칩을 붙인다.
+  briefing?: boolean;
   // 대화 찾기에서 묶는 이름. 없으면 만들기다.
   stage?: string;
 };
@@ -44,7 +48,9 @@ export const STEPS = [
 // 색은 아직 바꿀 수 없어 권하지 않는다.
 const CHIPS = ["고객 후기를 추가해줘", "배너 문구를 바꿔줘"];
 
-type TabProps = { tab: Tab; onTab: (tab: Tab) => void; locked: boolean };
+// 공개 확인·완료 화면에서는 선택된 탭이 없다.
+// locked는 공개나 접수 요청을 보내고 기다리는 중이다.
+type TabProps = { tab?: Tab; onTab: (tab: Tab) => void; locked: boolean };
 
 function Tabs({ tab, onTab, locked }: TabProps) {
   return (
@@ -82,20 +88,44 @@ export function StudioNav({
   tab,
   onTab,
   locked,
-  live,
+  release,
+  siteUrl,
+  checking,
   canPublish,
   onPublish,
+  onTakeDown,
+  onReopen,
 }: TabProps & {
   pane: Pane;
   onView: () => void;
   onChat: () => void;
   // 볼 화면이 만들어졌는지
   ready: boolean;
-  founder: Founder | null;
-  live: boolean;
+  founder: Founder;
+  release: Release;
+  // 방문자가 보는 주소. 보러 갈 사이트가 없으면 비어 있다.
+  siteUrl?: string;
+  // 공개 확인 화면을 보는 중
+  checking: boolean;
   canPublish: boolean;
   onPublish: () => void;
+  onTakeDown: () => void;
+  onReopen: () => void;
 }) {
+  const [label, press, off] =
+    release === "live"
+      ? (["공개 내리기", onTakeDown, locked] as const)
+      : release === "closed"
+        ? (["다시 열기", onReopen, locked] as const)
+        : ([
+            checking && locked
+              ? "공개 중…"
+              : release === "edited"
+                ? "다시 공개하기"
+                : "공개하기",
+            onPublish,
+            checking || !canPublish,
+          ] as const);
   return (
     <header className="g-nav g-nav--studio g-nav--fixed" data-pane={pane}>
       <HomeLink />
@@ -107,18 +137,16 @@ export function StudioNav({
         <Tabs tab={tab} onTab={onTab} locked={locked} />
       </div>
       <div className="g-nav-right">
-        {founder && (
-          <button
-            className="g-tab g-tab--me"
-            type="button"
-            aria-current={tab === "me" ? "page" : undefined}
-            disabled={locked}
-            onClick={() => onTab("me")}
-          >
-            <Avatar founder={founder} />
-            <span>{nameOf(founder)}</span>
-          </button>
-        )}
+        <button
+          className="g-tab g-tab--me"
+          type="button"
+          aria-current={tab === "me" ? "page" : undefined}
+          disabled={locked}
+          onClick={() => onTab("me")}
+        >
+          <Avatar founder={founder} />
+          <span>{nameOf(founder)}</span>
+        </button>
         <button
           className={"g-btn g-open" + (ready ? " g-btn--primary" : "")}
           type="button"
@@ -126,15 +154,26 @@ export function StudioNav({
         >
           화면 보기
         </button>
+        {siteUrl && (
+          <a
+            className="g-btn g-see"
+            href={ownerUrl(siteUrl)}
+            target="_blank"
+            rel="noreferrer"
+          >
+            사이트 보기 ↗
+          </a>
+        )}
         <button
           className={
-            "g-btn g-publish " + (live ? "g-btn--live" : "g-btn--primary")
+            "g-btn g-publish " +
+            (release === "live" ? "g-btn--live" : "g-btn--primary")
           }
           type="button"
-          disabled={!canPublish || live}
-          onClick={onPublish}
+          disabled={off}
+          onClick={press}
         >
-          {live ? "공개 완료" : "공개하기"}
+          {label}
         </button>
       </div>
     </header>
@@ -309,13 +348,12 @@ export function Account({
   founder,
   onLogout,
 }: {
-  founder: Founder | null;
+  founder: Founder;
   onLogout: () => Promise<void>;
 }) {
   const [failed, fail] = useState(false),
     [agreed, agree] = useState(false);
   const pop = useRef<HTMLDialogElement>(null);
-  if (!founder) return null;
   const via = PROVIDERS[founder.provider];
   // 사이트 ID(founder-a)를 화면 이름(창업자 A)으로 바꾼다. 등록되지 않은 계정은 null이다.
   const site = founder.siteId
@@ -370,13 +408,12 @@ export function Account({
           회원탈퇴
         </button>
       </div>
-      <dialog
-        ref={pop}
-        className="g-dialog"
-        role="alertdialog"
-        aria-labelledby="g-leave-title"
+      <Confirm
+        pop={pop}
+        title="정말 탈퇴할까요?"
+        action="탈퇴하기"
+        disabled={!LEAVE_READY || !agreed}
       >
-        <h2 id="g-leave-title">정말 탈퇴할까요?</h2>
         <p>
           탈퇴하면 아래 내용이 함께 삭제돼요.
           <br />
@@ -402,23 +439,7 @@ export function Account({
           />
           위 내용을 모두 확인했어요
         </label>
-        <div className="g-dialog-btns">
-          <button
-            type="button"
-            className="g-dialog-cancel"
-            onClick={() => pop.current?.close()}
-          >
-            취소
-          </button>
-          <button
-            type="button"
-            className="g-dialog-danger"
-            disabled={!LEAVE_READY || !agreed}
-          >
-            탈퇴하기
-          </button>
-        </div>
-      </dialog>
+      </Confirm>
     </div>
   );
 }
@@ -456,6 +477,7 @@ export function Chat({
   shown,
   preview,
   onView,
+  onProposal,
   questions,
   onAnswers,
 }: {
@@ -473,7 +495,8 @@ export function Chat({
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
-  onSend: (text: string) => void;
+  // 보내지 않았으면 false
+  onSend: (text: string, attached: number) => boolean;
   input: RefObject<HTMLTextAreaElement | null>;
   about?: string;
   onAboutClear: () => void;
@@ -481,6 +504,7 @@ export function Chat({
   // 860px 이하에서만 넘긴다. PC는 화면이 바로 옆에 있다.
   preview?: ReactNode;
   onView: () => void;
+  onProposal: () => void;
   // 물어볼 것이 있을 때만 넘긴다.
   questions?: Questions;
   onAnswers: () => void;
@@ -492,12 +516,11 @@ export function Chat({
   // 다시 만들면 단계 목록이 여러 개가 된다. 마지막 것만 진행 상태를 따른다.
   const current = messages.findLastIndex((m) => m.steps);
   const card = messages.findLastIndex((m) => m.card);
-  function send() {
+  function send(attached: number) {
     const text = value.trim();
     if (!text) return false;
     onChange("");
-    onSend(text);
-    return true;
+    return onSend(text, attached);
   }
   return (
     <section className="g-side" aria-label="채팅">
@@ -515,9 +538,21 @@ export function Chat({
               ) : (
                 <span className="g-lines">{lines(m.text)}</span>
               )}
+              {m.briefing && i === messages.length - 1 && (
+                <div className="g-chips">
+                  <button
+                    className="g-chip"
+                    type="button"
+                    disabled={busy}
+                    onClick={onProposal}
+                  >
+                    개선 시안 보기
+                  </button>
+                </div>
+              )}
               {m.reason && (
                 <div className="g-reason">
-                  <b>하지 못한 부분</b>
+                  <b>안내</b>
                   {m.reason}
                 </div>
               )}
@@ -578,7 +613,7 @@ export function Chat({
                   type="button"
                   key={text}
                   disabled={busy}
-                  onClick={() => onSend(text)}
+                  onClick={() => onSend(text, 0)}
                 >
                   {text}
                 </button>

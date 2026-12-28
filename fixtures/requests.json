@@ -57,7 +57,7 @@
   },
   "publishB": {
     "baseRelease": "v1",
-    "candidateHash": "0c3751397780d7329b6cbe463cdad9b0dcbf7267d3a5012683545d8551af246a",
+    "candidateHash": "33efb7c3b322d0077de6ca5d9684ca06eca8378de258fa9e1066a2037e81cd36",
     "proposalId": "hint-b-01"
   }
 }

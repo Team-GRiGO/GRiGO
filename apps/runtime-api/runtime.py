@@ -1,4 +1,7 @@
+from typing import Literal
+
 from fastapi import HTTPException, Response
+from fastapi.responses import JSONResponse
 
 from packages.local import app_for, db, get
 from packages.login import login_router
@@ -14,10 +17,25 @@ class Public(Strict):
     spec: Landing | ExistingPage
 
 
-@app.get("/sites/{siteId}", response_model=Public, response_model_exclude_none=True)
+class Maintenance(Strict):
+    errorCode: Literal["SITE_UNPUBLISHED"] = "SITE_UNPUBLISHED"
+
+
+@app.get(
+    "/sites/{siteId}",
+    response_model=Public,
+    response_model_exclude_none=True,
+    responses={503: {"model": Maintenance}, 404: {"description": "No public release"}},
+)
 def public(siteId: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
     with db() as c:
+        if get(c, siteId, "publication", "reopenUntil") is not None:
+            return JSONResponse(
+                Maintenance().model_dump(),
+                status_code=503,
+                headers={"Cache-Control": "no-store"},
+            )
         active = get(c, siteId, "active", "current")
     if active:
         return active

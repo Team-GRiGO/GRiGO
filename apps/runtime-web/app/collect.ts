@@ -1,0 +1,103 @@
+import { useEffect } from "react";
+
+// 같은 사람을 하루에 한 번만 세려고 쓰는 임의의 번호와 날짜. 다음 날에는 새 번호로 바꿔 날짜끼리 이어지지 않게 한다.
+// 사이트마다 따로 둬서 다른 사이트의 방문과도 이어지지 않는다. 사이트 주인이면 번호 대신 "owner"를 둔다.
+const keyOf = (site: string) => "grigo-visit-" + site;
+const OWNER = "owner";
+
+// 제작 화면의 ‘사이트 보기’로 연 창업자는 방문자가 아니다. 이 브라우저에서는 앞으로도 세지 않는다.
+// 창업자가 주소를 복사해 보내도 받은 사람은 방문자로 세도록 표시를 주소에서 지운다.
+export function markOwner(site: string) {
+  const url = new URL(location.href);
+  if (!url.searchParams.has(OWNER)) return;
+  url.searchParams.delete(OWNER);
+  history.replaceState(null, "", url);
+  try {
+    localStorage.setItem(keyOf(site), OWNER);
+  } catch {
+    // 저장할 수 없는 브라우저에서는 누구도 세지 않는다.
+  }
+}
+
+// 오늘 쓸 방문자 번호. 세지 않을 사람이면 undefined다.
+function visitorOf(site: string) {
+  try {
+    const saved = localStorage.getItem(keyOf(site));
+    if (saved === OWNER) return;
+    const today = new Date().toLocaleDateString("sv-SE", {
+        timeZone: "Asia/Seoul",
+      }),
+      [day, id] = saved?.split(" ") ?? [];
+    if (day === today && id) return id;
+    const next = crypto.randomUUID();
+    localStorage.setItem(keyOf(site), today + " " + next);
+    return next;
+  } catch {
+    // 저장할 수 없는 브라우저에서는 같은 사람을 알 수 없으니 세지 않는다.
+  }
+}
+
+// 화면에 절반 이상 나타났거나, 화면보다 긴 부분이 화면의 절반을 채우면 본 것으로 센다.
+const isSeen = (e: IntersectionObserverEntry) =>
+  e.isIntersecting &&
+  (e.intersectionRatio >= 0.5 ||
+    e.intersectionRect.height >= (e.rootBounds?.height ?? Infinity) / 2);
+
+// 페이지를 한 번 여는 동안의 기록을 보낸다. 보내지 못해도 페이지에는 영향을 주지 않는다.
+function watch(api: string, site: string, releaseId: string, visitorId: string) {
+  const sent = new Set<string>();
+  function send(type: "visit" | "seen" | "click", blockId?: string) {
+    const what = type + ":" + (blockId ?? "");
+    if (sent.has(what)) return;
+    sent.add(what);
+    fetch(api + "/sites/" + site + "/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // 버튼을 눌러 다른 페이지로 가도 끝까지 보낸다.
+      keepalive: true,
+      body: JSON.stringify({
+        eventId: crypto.randomUUID(),
+        visitorId,
+        releaseId,
+        type,
+        blockId,
+      }),
+    }).catch(() => {});
+  }
+  const blockOf = (e: Element) =>
+    e.closest<HTMLElement>("[data-block]")?.dataset.block;
+  const eye = new IntersectionObserver(
+    (list) => {
+      for (const e of list)
+        if (isSeen(e)) {
+          send("seen", blockOf(e.target));
+          eye.unobserve(e.target);
+        }
+    },
+    { threshold: [0, 0.25, 0.5, 0.75, 1] },
+  );
+  const onClick = (e: MouseEvent) => {
+    const button = (e.target as Element).closest?.("[data-block] button");
+    if (button) send("click", blockOf(button));
+  };
+  send("visit");
+  document.querySelectorAll("[data-block]").forEach((e) => eye.observe(e));
+  // 버튼의 동작보다 먼저 기록한다.
+  document.addEventListener("click", onClick, true);
+  return () => {
+    eye.disconnect();
+    document.removeEventListener("click", onClick, true);
+  };
+}
+
+// 창업자가 방문 기록을 켠 사이트의 방문을 보낸다. 켰는지 모르면 보내지 않는다.
+export function useCollect(
+  api: string,
+  site?: { siteId: string; releaseId: string; collect?: boolean },
+) {
+  useEffect(() => {
+    if (!site?.collect) return;
+    const visitorId = visitorOf(site.siteId);
+    if (visitorId) return watch(api, site.siteId, site.releaseId, visitorId);
+  }, [api, site]);
+}

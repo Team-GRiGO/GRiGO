@@ -132,6 +132,14 @@ export function Landing({
     from.current = -1;
     editor.change({ ...spec, blocks });
   }
+  // 만드는 화면에서는 버튼이 동작하지 않는다.
+  function press(b: Block) {
+    if (editor || fixing) return;
+    if (!b.targetId) return onApply?.();
+    Array.from(container.current!.querySelectorAll<HTMLElement>("[data-block]"))
+      .find((x) => x.dataset.block === b.targetId)
+      ?.scrollIntoView({ behavior: "smooth" });
+  }
   return (
     <section className="landing" ref={container}>
       <div className="poster">
@@ -202,19 +210,7 @@ export function Landing({
             <button
               className="primary"
               tabIndex={editor || fixing ? -1 : undefined}
-              onClick={() =>
-                editor || fixing
-                  ? undefined
-                  : b.targetId
-                    ? Array.from(
-                        container.current!.querySelectorAll<HTMLElement>(
-                          "[data-block]",
-                        ),
-                      )
-                        .find((x) => x.dataset.block === b.targetId)
-                        ?.scrollIntoView({ behavior: "smooth" })
-                    : onApply?.()
-              }
+              onClick={() => press(b)}
             >
               {b.text} ↗
             </button>

@@ -260,6 +260,84 @@ def test_repair_feedback(real):
     assert repairs[0] != repairs[1]
 
 
+def retry_hint(calls):
+    first, second = map(json.loads, check_retry(calls))
+    assert first["system"] == second["system"]
+    [message] = second["messages"]
+    assert message["role"] == "user"
+    original, hint = message["content"]
+    assert first["messages"] == [{"role": "user", "content": [original]}]
+    return hint["text"]
+
+
+LINK = {"type": "button", "id": "irisLink", "text": "비공개 모델 문구"}
+PEER = {**LINK, "id": "roseMenu", "targetId": "lilyPanel"}
+PANEL = {**BLOCK, "id": "lilyPanel"}
+target_cases = pytest.mark.parametrize(
+    "target,reason",
+    [
+        ({"targetId": "roseMenu"}, ("다른 버튼", "roseMenu")),
+        ({"targetId": "irisLink"}, ("자기 자신",)),
+        ({"targetId": "lostGarden"}, ("없는 블록", "lostGarden")),
+        ({}, ("targetId가 없음",)),
+    ],
+)
+
+
+@target_cases
+def test_target_feedback(real, target, reason):
+    # 핵심 — 잘못된 버튼과 이유를 한 줄에 표시하고 가능한 대상 모두 안내
+    calls, replies = real
+    blocks = [PANEL, NEW, PEER, {**LINK, **target}]
+    replies.extend([json.dumps({**PAGE, "blocks": blocks}), VALID])
+    assert provider.generate(PROMPT) == PAGE
+    hint = retry_hint(calls)
+    [line] = [line for line in hint.splitlines() if "irisLink" in line]
+    assert all(word in line for word in reason)
+    assert "lilyPanel" in hint and "fresh" in hint
+
+
+def test_multiple_targets(real):
+    # 핵심 — 틀린 버튼마다 한 줄씩 안내하고 정상 버튼은 제외
+    calls, replies = real
+    other = {**LINK, "id": "tulipJump", "targetId": "lostGarden"}
+    blocks = [PANEL, PEER, LINK, other]
+    replies.extend([json.dumps({**PAGE, "blocks": blocks}), VALID])
+    assert provider.generate(PROMPT) == PAGE
+    hint = retry_hint(calls)
+    assert "roseMenu" not in hint
+    assert "lilyPanel" in hint
+    [missing] = [line for line in hint.splitlines() if "irisLink" in line]
+    [broken] = [line for line in hint.splitlines() if "tulipJump" in line]
+    assert missing != broken
+    assert "targetId가 없음" in missing
+    assert "없는 블록" in broken and "lostGarden" in broken
+
+
+@pytest.mark.parametrize("mode", ["generate", "edit"])
+def test_target_failure(real, draft, caplog, mode):
+    # 핵심 — 사용자 메시지에만 안내하고 두 번 실패해도 비밀과 모델 문구 보호
+    calls, replies = real
+    button = {**LINK, "targetId": "lostGarden"}
+    bad = (
+        reply(add(button))
+        if mode == "edit"
+        else json.dumps({**PAGE, "blocks": [BLOCK, button]}, ensure_ascii=False)
+    )
+    replies.extend([bad, bad])
+    with caplog.at_level(logging.DEBUG), pytest.raises(provider.InvalidOutput) as error:
+        if mode == "edit":
+            editing.edit(draft, PROMPT)
+        else:
+            provider.generate(PROMPT)
+    safe_error(error)
+    assert LINK["text"] not in str(error.value)
+    for secret in (KEY, PROMPT, LINK["text"]):
+        assert secret not in caplog.text
+    hint = retry_hint(calls)
+    assert "irisLink" in hint and "없는 블록" in hint and "lostGarden" in hint
+
+
 def test_repair(real):
     # C8 두 번째 요청에 잘못된 숫자에 대한 피드백 포함
     calls, replies = real
@@ -342,6 +420,44 @@ def test_local_failure(monkeypatch, real, mode, prompt):
 
 
 # 추가 — 경계 사례
+
+
+def test_no_available_target(real):
+    # 추가 — 자기 자신을 가리키는 버튼만 있으면 가능한 대상 없음
+    calls, replies = real
+    button = {**LINK, "targetId": "irisLink"}
+    replies.extend([json.dumps({**PAGE, "blocks": [button]}), VALID])
+    assert provider.generate(PROMPT) == PAGE
+    hint = retry_hint(calls)
+    assert "자기 자신" in hint and "없음" in hint
+
+
+@pytest.mark.parametrize(
+    "bad,reason",
+    [
+        (BAD_FIELD, r"unexpectedColor|extra|필드|속성"),
+        (json.dumps({**PAGE, "blocks": [BLOCK, BLOCK]}), "duplicate block"),
+    ],
+)
+def test_non_target_feedback(real, bad, reason):
+    # 추가 — 버튼 대상과 무관한 오류는 기존 안내 유지
+    calls, replies = real
+    replies.extend([bad, VALID])
+    assert provider.generate(PROMPT) == PAGE
+    assert re.search(reason, retry_hint(calls), re.I)
+
+
+def test_target_whitespace(real):
+    # 추가 — id와 targetId 앞뒤 공백을 빼고 정상 연결과 자기 참조 구분
+    calls, replies = real
+    panel = {**PANEL, "id": " lilyPanel "}
+    peer = {**PEER, "targetId": "  lilyPanel"}
+    link = {**LINK, "id": " irisLink ", "targetId": "irisLink  "}
+    replies.extend([json.dumps({**PAGE, "blocks": [panel, peer, link]}), VALID])
+    assert provider.generate(PROMPT) == PAGE
+    hint = retry_hint(calls)
+    assert "irisLink" in hint and "자기 자신" in hint
+    assert "roseMenu" not in hint and "lilyPanel" in hint
 
 
 @pytest.mark.parametrize("stop_reason", ["max_tokens", "content_filtered"])
@@ -879,6 +995,56 @@ def test_edit_invalid(real, draft, bad):
     check_retry(calls)
 
 
+@target_cases
+def test_edit_target_feedback(real, draft, target, reason):
+    # 핵심 — 새 버튼과 대상은 발급 전 모델이 쓴 id로 안내
+    calls, replies = real
+    replies.extend([reply(add(PANEL, PEER, {**LINK, **target})), reply(TEXT)])
+    assert editing.edit(draft, PROMPT) == expected(
+        [{**BLOCK, "text": TEXT["text"]}, COURSE, GO, NOTE]
+    )
+    hint = retry_hint(calls)
+    [line] = [line for line in hint.splitlines() if "irisLink" in line]
+    assert all(word in line for word in reason)
+    assert "b-" not in hint
+    assert all(key in hint for key in ("title", "course", "note", "lilyPanel"))
+
+
+@pytest.mark.parametrize(
+    "bad,reason",
+    [
+        (
+            reply({**TEXT, "text": ""}, add({**LINK, "targetId": "lostGarden"})),
+            "string_too_short",
+        ),
+        (
+            reply(add(*({**LINK, "id": f"link{i}"} for i in range(20)))),
+            "too_long",
+        ),
+    ],
+)
+def test_edit_other_error(real, draft, bad, reason):
+    # 추가 — 버튼 대상 오류가 글자 수나 블록 수 오류를 가리지 않아야 한다
+    calls, replies = real
+    replies.extend([bad, reply(TEXT)])
+    assert editing.edit(draft, PROMPT) == expected(
+        [{**BLOCK, "text": TEXT["text"]}, COURSE, GO, NOTE]
+    )
+    assert reason in retry_hint(calls)
+
+
+def test_edit_removed_target(real, draft):
+    # 핵심 — 대상 삭제 후 남은 버튼과 사라진 블록을 함께 안내
+    calls, replies = real
+    page = {**draft, "blocks": [BLOCK, PANEL, PEER]}
+    remove = {"op": "remove", "id": "lilyPanel"}
+    replies.extend([reply(remove), reply(remove, {"op": "remove", "id": "roseMenu"})])
+    assert editing.edit(page, PROMPT) == expected([BLOCK])
+    hint = retry_hint(calls)
+    [line] = [line for line in hint.splitlines() if "roseMenu" in line]
+    assert "없는 블록" in line and "lilyPanel" in line
+
+
 def test_edit_repair(real, draft):
     # E2 E5 E6 첫 변경을 버리고 사용자 메시지에만 숫자 오류 안내
     calls, replies = real
@@ -925,6 +1091,48 @@ def test_edit_reason(real, draft):
     # E8 변경 없이 사유만 있으면 원본 반환
     real[1].append(reply(reason="이미 반영됨"))
     assert editing.edit(draft, PROMPT) == expected(BLOCKS, "이미 반영됨")
+
+
+def test_edit_question_rules(real, draft):
+    # Q1 수정 지시문에만 질문 규칙과 두 응답 필드를 명시한다.
+    calls, replies = real
+    replies.extend([VALID, reply(reason="카드는 1개 있어요.")])
+    provider.generate(PROMPT)
+    editing.edit(draft, "카드는 몇 개야?")
+    generate, edit = (json.loads(req.data)["system"][0]["text"] for req, _ in calls)
+    assert "질문 규칙" not in generate
+    assert "질문 규칙" in edit
+    section = edit.split("질문 규칙", 1)[1].strip().split("\n\n", 1)[0]
+    assert "changes" in section and "reason" in section
+
+
+@pytest.mark.parametrize(
+    "request_text,changes,blocks",
+    [
+        ("카드는 몇 개야?", [], BLOCKS),
+        (
+            "제목을 꽃 수업으로 바꿔줘. 카드는 몇 개야?",
+            [TEXT],
+            [{**BLOCK, "text": TEXT["text"]}, COURSE, GO, NOTE],
+        ),
+    ],
+)
+def test_edit_question(real, draft, request_text, changes, blocks):
+    # Q2 Q3 가짜 응답의 답은 reason으로, 변경은 페이지로만 전달한다. 질문 구분은 실제 모델로 확인한다.
+    calls, replies = real
+    answer = "카드는 1개 있어요."
+    replies.append(reply(*changes, reason=answer))
+    assert editing.edit(draft, request_text) == expected(blocks, answer)
+    assert len(calls) == 1
+
+
+def test_edit_question_number(real, draft):
+    # Q4 답에 허용한 숫자도 페이지에 넣으면 한 번 다시 요청한다.
+    calls, replies = real
+    answer = "카드는 1개 있어요."
+    replies.extend([reply({**TEXT, "text": answer}, reason=answer), reply(reason=answer)])
+    assert editing.edit(draft, "카드는 몇 개야?") == expected(BLOCKS, answer)
+    check_retry(calls)
 
 
 @pytest.mark.parametrize("mode", [None, "mock", "REAL", " real", "real ", "true"])
@@ -1117,3 +1325,88 @@ def test_cli_refused(monkeypatch, cli):
     monkeypatch.setattr(provider.shutil, "which", lambda name: None)
     check_error("provider not configured: claude$")
     assert not cli[0]
+
+
+WALLET = (
+    "토요일 오후 두 시에 서울 성수동 공방에서 진행하는 가죽 지갑 수업 신청 페이지를 만들어 주세요. "
+    "처음 바느질을 해 보는 분도 직접 고른 가죽으로 지갑을 완성할 수 있다는 점을 강조해 주세요. 참가비는 5만 원입니다."
+)
+
+
+@pytest.mark.parametrize(
+    "prompt, ids",
+    [
+        (A["prompt"], ["content", "place", "price"]),
+        ("1:1 원데이클래스 신청 페이지가 필요해요", ["content", "schedule", "place"]),
+        ("온라인 의류 쇼핑몰을 만들고 싶어요", ["content", "schedule", "price"]),
+        ("동네 카페 예약·주문 사이트를 만들어줘", ["content", "schedule", "place"]),
+        (WALLET, ["reviews"]),
+        (WALLET + " 참가자들이 남긴 평균 별점은 4.9점이에요.", []),
+        (WALLET + " 후기는 넣지 마.", []),
+        ("온라인 상담 예약 페이지 만들어 줘. 가격은 아직 안 정했어.", ["content", "schedule", "reviews"]),
+        ("일요일에 공방에서 열리는 1:1 원데이클래스 신청 페이지", ["content", "price", "reviews"]),
+        ("꽃다발, 꽃바구니, 화환을 팔아요. 홈페이지 부탁해요.", ["schedule", "place", "price"]),
+        ("서울 공방 예약 홈페이지 만들어 줘. 시간은 아직 안 정했어.", ["content", "price", "reviews"]),
+        ("홈페이지에서 예약을 받고 싶어요", ["content", "schedule", "place"]),
+        ("서울, 매주 토요일, 5만 원", ["content", "reviews"]),
+        ("매주 온라인으로 진행하는 행사 홈페이지야. 목표 인원은 1만 명이야", ["content", "price", "reviews"]),
+        ("홍보문구 넣어서 꽃집 홈페이지 만들어 줘", ["content", "schedule", "place"]),
+    ],
+)
+def test_question_ids(prompt, ids):
+    # N1·N2 빠진 정보만 순서대로 묻고 거절, 미정, 비슷한 글자를 구분한다.
+    from workers.ai.questions import questions
+
+    assert [q["id"] for q in questions(prompt)] == ids
+
+
+def test_question_format():
+    # N3 다섯 질문의 순서와 형식, 업종에 관계없이 쓸 수 있는 문구를 확인한다.
+    from workers.ai.questions import questions
+
+    items = questions("꽃집 홈페이지 만들어 줘") + questions("토요일에 매장에서 꽃다발, 꽃바구니, 화환을 팔아요.")
+    assert [(q["id"], q["label"]) for q in items] == [
+        ("content", "내용"),
+        ("schedule", "일정"),
+        ("place", "장소"),
+        ("price", "가격"),
+        ("reviews", "후기"),
+    ]
+    for q in items:
+        assert set(q) == {"id", "label", "text", "example", "type"}
+        assert q["type"] == "text"
+        assert all(isinstance(v, str) and v.strip() for v in q.values())
+        assert not re.search("수업|강사|수강|강의|강좌|학생", q["text"] + " " + q["example"])
+
+
+@pytest.mark.parametrize("prompt", ["", " \t\n", "🌷", "가" * 100_000, "1만" * 50_000], ids=["empty", "space", "emoji", "long", "numbers"])
+def test_question_inputs(prompt):
+    # N4 특이한 입력에도 예외 없이 목록을 반환한다.
+    from workers.ai.questions import questions
+
+    assert isinstance(questions(prompt), list)
+
+
+def test_question_isolation():
+    # N4 목록과 질문을 수정해도 다음 호출에 영향을 주지 않는다.
+    from workers.ai.questions import questions
+
+    items = questions(PROMPT)
+    original = [q.copy() for q in items]
+    items[0]["text"] = "수정"
+    items.clear()
+    fresh = questions(PROMPT)
+    assert fresh is not items and fresh == original
+
+
+def test_questions_offline(monkeypatch, network):
+    # N5 모드와 관계없이 네트워크 호출 없이 같은 질문을 반환한다.
+    from workers.ai.questions import questions
+
+    with patch.object(socket.socket, "connect", side_effect=AssertionError) as connect:
+        baseline = questions(PROMPT)
+        for mode in ("mock", "real", "cli"):
+            monkeypatch.setenv("GRIGO_AI_MODE", mode)
+            assert questions(PROMPT) == baseline
+        connect.assert_not_called()
+    assert not network[0]
