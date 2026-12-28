@@ -55,4 +55,10 @@ def test_https_launch(tmp_path, monkeypatch):
         assert c.get("/v1/sites/founder-a/report", headers={"Authorization": "Bearer dev-a"}).status_code in (401, 403)
         assert c.post("/v1/sites/founder-a/generations", headers={"Origin":"https://bad.example"}).status_code == 403
         assert c.get("/sites/founder-b").status_code == 200
-        assert gateway.os.environ["GRIGO_DAILY_JOB_LIMIT"] == "5"
+        assert "GRIGO_DAILY_JOB_LIMIT" not in gateway.os.environ
+        from jobs import consume_generation
+        from packages.local import db
+        with db() as conn:
+            for _ in range(6):
+                consume_generation(conn, "founder-a")
+            assert conn.execute("SELECT count(*) FROM records WHERE kind='daily-job-count'").fetchone()[0] == 0

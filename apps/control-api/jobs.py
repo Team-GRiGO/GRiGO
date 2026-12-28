@@ -27,9 +27,7 @@ def consume_generation(c, site):
     """
     configured = os.getenv("GRIGO_DAILY_JOB_LIMIT")
     if configured is None:
-        if os.getenv("GRIGO_FOUNDER_AUTH_MODE") != "oauth":
-            return
-        configured = "5"
+        return
     try:
         limit = int(configured)
         if limit < 0:
