@@ -97,6 +97,9 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await expect(owner.getByLabel("채팅").getByText(/방문자는 144명/)).toBeVisible();
   const data = owner.getByLabel("미리보기", { exact: true });
   await expect(data.getByRole("heading", { level: 1 })).toHaveText("오늘 144명이 왔고, 18명이 버튼을 눌렀어요");
+  // 발표일(12월 30일)에 열었을 때 제목의 ‘오늘’과 기준일이 맞는다.
+  await expect(data.locator(".g-data-from")).toContainText("2026년 12월 30일 기준");
+  await expect(owner.getByLabel("채팅")).toContainText("12월 30일 방문자는 144명");
   // 예시 기록이어도 합성 데이터라고 따로 적지 않는다.
   await expect(data).not.toContainText("합성 데이터");
   // 몇 명이 왔나요, 어디까지 봤나요, 버튼은 몇 명이 눌렀나요 세 장으로 나눈다.
