@@ -158,6 +158,10 @@ def pending_request(conn, site):
     result = get(conn, site, "release", request_id)
     if result["status"] != "pending":
         return None
+    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+        queued = conn.execute("SELECT delivered FROM grigo_delivery.outbox WHERE request_id=?", (request_id,)).fetchone()
+        if queued:
+            return request_id
     snapshot = get(conn, site, "release-input", request_id)
     if time.time() >= snapshot["deadline"]:
         fail(conn, site, request_id, "PUBLISH_TIMEOUT")
@@ -191,6 +195,11 @@ def change_visibility(site, key, action):
     if site != A["siteId"]:
         raise HTTPException(403, "visibility changes only supported for founder-a")
 
+    # Split delivery only carries releases. A control-only change would leave
+    # the visitor copy and queued deliveries untouched. Reject before once().
+    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+        raise HTTPException(501, "Visibility changes are unavailable in split DB test mode")
+
     def change(_):
         pending = pending_request(conn, site)
         state = publication_state(conn, site)
@@ -215,7 +224,10 @@ def change_visibility(site, key, action):
         return once(conn, site, "publication", key, {"action": action}, change)
 
 
-@router.post("/unpublish", response_model=Publication)
+VISIBILITY_ERRORS = {501: {"description": "Visibility changes unavailable in split DB test mode"}}
+
+
+@router.post("/unpublish", response_model=Publication, responses=VISIBILITY_ERRORS)
 def unpublish(siteId: str, idempotency_key: str = Header(min_length=1)):
     return change_visibility(siteId, idempotency_key, "unpublish")
 
@@ -223,13 +235,13 @@ def unpublish(siteId: str, idempotency_key: str = Header(min_length=1)):
 @router.post(
     "/reopen",
     response_model=Publication,
-    responses={409: {"description": "Publish required or pending"}},
+    responses={409: {"description": "Publish required or pending"}, **VISIBILITY_ERRORS},
 )
 def reopen(siteId: str, idempotency_key: str = Header(min_length=1)):
     return change_visibility(siteId, idempotency_key, "reopen")
 
 
-def activate(conn, site, request_id, snapshot):
+def activate(conn, site, request_id, snapshot, *, delivered=False):
     spec = snapshot["spec"]
     version = snapshot["releaseId"]
     if spec_hash(spec) != snapshot["specHash"]:
@@ -240,6 +252,18 @@ def activate(conn, site, request_id, snapshot):
         "baseRelease"
     ] or generation != snapshot.get("baseGeneration"):
         fail(conn, site, request_id, "STALE_BASE")
+        return
+    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and not delivered:
+        from packages.release_delivery import ReleaseEvent, enqueue
+
+        target = os.getenv("GRIGO_DELIVERY_TARGET", "live")
+        if target != os.getenv("GRIGO_RUNTIME_TARGET", "live"):
+            raise RuntimeError("delivery target does not match runtime")
+        event = ReleaseEvent(request_id=request_id, site_id=site,
+                             target=target,
+                             expected_generation=generation, generation=generation + 1,
+                             release_id=version, spec=spec)
+        enqueue(conn.conn, event)
         return
     archive(
         conn,
@@ -407,6 +431,12 @@ def status(siteId: str, requestId: str):
     with db() as c:
         pending_request(c, siteId)
         result = get(c, siteId, "release", requestId)
+        if result and result["status"] == "pending" and os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+            receipt = c.execute("SELECT delivered FROM grigo_delivery.outbox WHERE request_id=?", (requestId,)).fetchone()
+            if receipt and receipt[0]:
+                snapshot = get(c, siteId, "release-input", requestId)
+                activate(c, siteId, requestId, snapshot, delivered=True)
+                result = get(c, siteId, "release", requestId)
     if not result:
         raise HTTPException(404)
     if result["status"] == "live":

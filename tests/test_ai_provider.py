@@ -57,7 +57,7 @@ def response(text, stop_reason="end_turn"):
 
 @pytest.fixture(autouse=True)
 def network(monkeypatch):
-    for name in ("GRIGO_AI_MODE", *SETTINGS):
+    for name in ("GRIGO_AI_MODE", "GRIGO_AI_AUTH", *SETTINGS):
         monkeypatch.delenv(name, raising=False)
     calls = []
     replies = []
@@ -89,6 +89,77 @@ def check_error(prefix, prompt=PROMPT):
     assert KEY not in str(error.value)
     assert PROMPT not in str(error.value)
     assert prompt not in str(error.value)
+
+
+def test_iam_role_converse(monkeypatch):
+    import boto3
+
+    calls = []
+
+    class Client:
+        def converse(self, **kwargs):
+            calls.append(kwargs)
+            return json.loads(response(VALID).read())
+
+    def client(service, *, region_name, config):
+        assert service == "bedrock-runtime"
+        assert region_name == "ap-northeast-2"
+        assert config.signature_version == "v4"
+        assert config.retries["total_max_attempts"] == 1
+        return Client()
+
+    monkeypatch.setattr(boto3, "client", client)
+    monkeypatch.setenv("GRIGO_AI_MODE", "real")
+    monkeypatch.setenv("GRIGO_AI_AUTH", "iam")
+    monkeypatch.setenv("GRIGO_AI_MODEL", "global.amazon.nova-2-lite-v1:0")
+    monkeypatch.setenv("GRIGO_AI_REGION", "ap-northeast-2")
+    assert provider.generate(PROMPT) == PAGE
+    assert calls[0]["modelId"] == "global.amazon.nova-2-lite-v1:0"
+
+
+@pytest.mark.parametrize("kind", ["model", "http408", "read", "connect", "denied"])
+def test_iam_errors(monkeypatch, caplog, kind):
+    import boto3
+    from botocore.exceptions import ClientError, ConnectTimeoutError, ReadTimeoutError
+
+    class Client:
+        def converse(self, **kwargs):
+            if kind == "read":
+                raise ReadTimeoutError(endpoint_url=PROMPT)
+            if kind == "connect":
+                raise ConnectTimeoutError(endpoint_url=PROMPT)
+            status, code = {
+                "model": (408, "ModelTimeoutException"),
+                "http408": (408, "RequestTimeout"),
+                "denied": (403, "AccessDeniedException"),
+            }[kind]
+            raise ClientError(
+                {"Error": {"Code": code, "Message": PROMPT},
+                 "ResponseMetadata": {"HTTPStatusCode": status}},
+                "Converse",
+            )
+
+    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: Client())
+    monkeypatch.setenv("GRIGO_AI_MODE", "real")
+    monkeypatch.setenv("GRIGO_AI_AUTH", "iam")
+    monkeypatch.setenv("GRIGO_AI_MODEL", "global.amazon.nova-2-lite-v1:0")
+    monkeypatch.setenv("GRIGO_AI_REGION", "ap-northeast-2")
+    expected = RuntimeError if kind == "denied" else provider.GenerationTimeout
+    with caplog.at_level(logging.INFO), pytest.raises(expected) as error:
+        provider.generate(PROMPT)
+    assert type(error.value) is expected
+    if kind != "denied":
+        assert str(error.value) == "provider timeout"
+    assert PROMPT not in str(error.value) + caplog.text
+    rows = [r.getMessage() for r in caplog.records if r.getMessage().startswith("tokens call=")]
+    assert len(rows) == 1
+    assert ("result=error" if kind == "denied" else "result=timeout") in rows[0]
+
+
+def test_iam_rejects_bearer_token(monkeypatch, real):
+    monkeypatch.setenv("GRIGO_AI_AUTH", "iam")
+    with pytest.raises(RuntimeError, match="remove AWS_BEARER_TOKEN_BEDROCK"):
+        provider.generate(PROMPT)
 
 
 def body_text(request):
@@ -152,6 +223,20 @@ def test_converse(real):
     assert request.get_header("Authorization") == f"Bearer {KEY}"
     assert {"messages", "system", "inferenceConfig"} <= json.loads(request.data).keys()
     assert 0 < timeout <= provider.TIMEOUT + 1e-6  # float rounding
+
+
+def test_nova_global_profile_routes_converse_in_seoul(real, monkeypatch):
+    calls, replies = real
+    monkeypatch.setenv("GRIGO_AI_MODEL", "global.amazon.nova-2-lite-v1:0")
+    monkeypatch.setenv("GRIGO_AI_REGION", "ap-northeast-2")
+    replies.append(VALID)
+    provider.generate(PROMPT)
+    request, _ = calls[0]
+    assert request.full_url == (
+        "https://bedrock-runtime.ap-northeast-2.amazonaws.com/"
+        "model/global.amazon.nova-2-lite-v1%3A0/converse"
+    )
+    assert json.loads(request.data)["messages"][0]["content"] == [{"text": PROMPT}]
 
 
 def test_full_prompt(real):

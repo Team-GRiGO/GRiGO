@@ -31,7 +31,7 @@ npm.cmd run dev
 | 값 | 동작 |
 |---|---|
 | `mock` (기본) | 모델을 부르지 않고 정해진 결과를 돌려준다 |
-| `real` | Amazon Bedrock을 부른다. `GRIGO_AI_MODEL`, `GRIGO_AI_REGION`, `AWS_BEARER_TOKEN_BEDROCK`이 필요하고 비용이 든다 |
+| `real` | Amazon Bedrock을 부른다. `GRIGO_AI_MODEL`, `GRIGO_AI_REGION`과 기본 bearer 모드의 `AWS_BEARER_TOKEN_BEDROCK` 또는 `GRIGO_AI_AUTH=iam` 자격 증명이 필요하고 비용이 든다 |
 | `openai` | OpenAI Responses API를 직접 부른다. `OPENAI_API_KEY`가 필요하고 `GRIGO_AI_MODEL` 기본값은 `gpt-6.1-terra`다. AWS와 별도로 과금된다. |
 | `cli` | 내 PC에 설치하고 로그인한 Claude Code(`claude`)를 그 로그인으로 부른다. 구독 사용량을 쓰고 요청 문장이 Anthropic으로 전송된다. **개발자 본인의 로컬 시험 전용이다.** 개인 계정으로 다른 사람의 요청을 처리하지 않도록 배포 서버에는 쓰지 않는다. `GRIGO_FOUNDER_AUTH_MODE=oauth`이면 거절한다. 결과는 Bedrock 모델의 품질을 뜻하지 않는다 |
 

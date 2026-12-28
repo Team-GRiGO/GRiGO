@@ -1,0 +1,53 @@
+"""Read-only SQLite inventory; prints counts, never record values or sessions."""
+
+import argparse
+import sqlite3
+import sys
+from pathlib import Path
+
+KNOWN = (
+    "active", "daily-job-count", "job", "job-key", "job-prompt", "member",
+    "release", "release-generation", "release-history", "release-input",
+    "release-key", "release-pending",
+)
+
+
+def inventory(path: Path) -> tuple[dict[str, int], int, int]:
+    if not path.is_file():
+        raise ValueError("Source file does not exist")
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as conn:
+        conn.execute("BEGIN")
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "records" not in tables:
+            raise ValueError("Expected records table is missing")
+        counts = dict.fromkeys(KNOWN, 0)
+        unknown = 0
+        for kind, count in conn.execute("SELECT kind,COUNT(*) FROM records GROUP BY kind"):
+            if kind in counts:
+                counts[kind] = count
+            else:
+                unknown += count
+        logins = conn.execute("SELECT COUNT(*) FROM logins").fetchone()[0] if "logins" in tables else 0
+        return counts, unknown, logins
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", type=Path, help="Existing SQLite mock.sqlite source")
+    args = parser.parse_args()
+    try:
+        counts, unknown, logins = inventory(args.path)
+    except (sqlite3.Error, ValueError, OSError):
+        print("FAILED: cannot read expected SQLite source")
+        return 1
+    for kind, count in counts.items():
+        if count:
+            print(f"{kind}: {count}")
+    print(f"unknown record kinds: {unknown}")
+    print(f"login/state rows: {logins}")
+    print("NOTE: counts only; no data was migrated. Do not migrate sessions without a reviewed plan.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
