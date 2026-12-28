@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Landing, Brand, offline, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
+import { Closed } from "./closed";
 const api = (process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001").replace(/\/$/, "");
 const realLogin = !offline && process.env.NEXT_PUBLIC_AUTH_MODE === "oauth";
 export default function Runtime() {
@@ -11,7 +12,8 @@ export default function Runtime() {
     siteId: string;
   }>();
   const [member, user] = useState(""),
-    [message, say] = useState("");
+    [message, say] = useState(""),
+    [closed, close] = useState(false);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const id = params.get("site") || "founder-b";
@@ -22,6 +24,9 @@ export default function Runtime() {
     if (params.has("denied")) say("로그인 동의를 취소했습니다.");
     if (offline) {
       const releaseId = params.get("preview") || "v1";
+      // 공개 API에는 공개를 내린 상태가 아직 없어 모의 실행에서만 보여준다.
+      // 404는 공개한 적 없는 사이트에도 나오므로 점검 중으로 바꾸지 않는다.
+      if (releaseId === "closed") return close(true);
       let spec =
         id === "founder-b"
           ? releaseId === "v2"
@@ -79,6 +84,7 @@ export default function Runtime() {
       });
     user("");
   }
+  if (closed) return <Closed />;
   return (
     <>
       <nav>

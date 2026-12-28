@@ -71,6 +71,12 @@ def authorize(provider, state, founder):
 def profile_fields(provider, profile):
     if provider == "google":
         name, photo = profile.get("name"), profile.get("picture")
+    elif provider == "naver":
+        info = profile["response"]
+        name, photo = (
+            info.get("nickname") or info.get("name"),
+            info.get("profile_image"),
+        )
     else:
         account = profile.get("kakao_account")
         info = account.get("profile") if isinstance(account, dict) else None

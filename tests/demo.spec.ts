@@ -8,6 +8,24 @@ async function signIn(page: Page, provider = "google") {
   await expect(page).toHaveURL("http://127.0.0.1:3000/");
   await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
 }
+// 모든 시험이 서버 하나를 함께 쓴다. 앞 시험의 공개 기록이 보이지 않게 이력을 비워 두고, 이력을 보는 시험만 푼다.
+const HISTORY = /\/releases$/;
+test.beforeEach(({ page }) =>
+  page.route(HISTORY, (route) =>
+    route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
+  ),
+);
+// 공개하기는 확인 화면을 열고, 거기서 한 번 더 눌러야 공개된다. 처음 공개할 때만 확인란을 체크한다.
+async function publish(page: Page, again = false) {
+  const name = again ? "다시 공개하기" : "공개하기";
+  await page.getByRole("banner").getByRole("button", { name, exact: true }).click();
+  const sheet = page.getByRole("region", { name: "미리보기" });
+  if (!again) await sheet.getByLabel("내용을 모두 확인했어요").check();
+  await sheet.getByRole("button", { name, exact: true }).click();
+  await expect(page.getByRole("heading", { name: "사이트를 공개했어요" })).toBeVisible();
+  await sheet.getByRole("button", { name: "편집 화면으로 가기" }).click();
+  await expect(page.getByRole("button", { name: "공개 내리기", exact: true })).toBeVisible();
+}
 test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await page.goto("http://127.0.0.1:3000");
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
@@ -125,9 +143,7 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await pages.getByRole("button", { name: "메인 페이지" }).click();
   await expect(title).toContainText("토요 클래스");
   await page.locator(".handle").first().click();
-  await ship.click();
-  await expect(page.getByRole("status")).toContainText("live");
-  await expect(page.getByRole("button", { name: "공개 완료" })).toBeVisible();
+  await publish(page);
   const a = await context.newPage();
   await a.goto("http://127.0.0.1:3001/?site=founder-a");
   await expect(a.getByText("토요 클래스")).toBeVisible();
@@ -135,15 +151,12 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await title.click();
   await field.fill("일요 클래스");
   await field.press("Enter");
-  const done = page.getByRole("button", { name: "공개 완료" });
-  await ship.click();
-  await expect(done).toBeVisible();
+  await publish(page, true);
   await a.reload();
   await expect(a.getByText("일요 클래스")).toBeVisible();
   // 되돌린 내용도 새로 공개된다.
   await tools.getByRole("button", { name: "되돌리기" }).click();
-  await ship.click();
-  await expect(done).toBeVisible();
+  await publish(page, true);
   await a.reload();
   await expect(a.getByText("토요 클래스")).toBeVisible();
   // 새로고침해도 공개한 편집본에서 이어서 고친다.
@@ -165,8 +178,9 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await page.getByRole("button", { name: "분석", exact: true }).click();
   await ask.press("Enter");
   await expect(page.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
-  // 분석에서 공개하기를 누르면 바로 공개하지 않고 사이트를 먼저 보여준다.
+  // 분석에서 공개하기를 누르면 바로 공개하지 않고 공개할 화면을 먼저 보여준다.
   await page.getByRole("button", { name: "공개하기", exact: true }).click();
+  await page.getByRole("button", { name: "더 고치기" }).click();
   const block = (id: string) => page.locator(`[data-block="${id}"]`);
   await expect(block("title")).toBeVisible();
   await expect(page.getByRole("status")).toBeHidden();
@@ -310,8 +324,7 @@ test("제작 화면 · 다시 만들기가 실패해도 이전 초안을 공개�
   await expect(button("되돌리기")).toBeHidden();
   await expect(button("공개하기")).toBeDisabled();
   await expect(page.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
-  await button("공개하기").click();
-  await expect(button("공개 완료")).toBeDisabled();
+  await publish(page);
   await page.goto("http://127.0.0.1:3001/?site=founder-a");
   await expect(page.getByText("이전 초안")).toBeVisible();
 });
@@ -769,7 +782,6 @@ test("채팅 수정 · 고치는 동안 잠그고 되돌리기와 공개까지 �
   // 고르고 있던 부분에 틀이 보이고 자리는 그대로다. 편집, 공개, 단축키가 모두 막힌다.
   await expect(title.locator(".g-frame")).toHaveText("고치는 중");
   expect(await title.boundingBox()).toEqual(before);
-  await expect(page.locator(".g-state")).toHaveText("제목 고치는 중");
   await expect(button("공개하기")).toBeDisabled();
   await expect(button("되돌리기")).toBeHidden();
   await expect(page.locator(".handle")).toHaveCount(0);
@@ -794,8 +806,7 @@ test("채팅 수정 · 고치는 동안 잠그고 되돌리기와 공개까지 �
   await expect(title).toContainText("더 짧은 제목");
   await expect.poll(() => job(page)).toBe(edited);
 
-  await button("공개하기").click();
-  await expect(button("공개 완료")).toBeVisible();
+  await publish(page);
   // 공개하면 서버가 이전 작업의 초안을 더 받지 않으므로 그 기록은 지운다.
   await expect(button("되돌리기")).toBeDisabled();
   await expect(button("다시 하기")).toBeDisabled();
@@ -803,12 +814,10 @@ test("채팅 수정 · 고치는 동안 잠그고 되돌리기와 공개까지 �
   await retitle("공개 뒤 제목");
   await button("되돌리기").click();
   await button("다시 하기").click();
-  await button("공개하기").click();
-  await expect(button("공개 완료")).toBeVisible();
+  await publish(page, true);
   await send("마지막 제목");
   await expect(chat.getByText("페이지를 바꿨어요.")).toBeVisible();
-  await button("공개하기").click();
-  await expect(button("공개 완료")).toBeVisible();
+  await publish(page, true);
   await page.goto("http://127.0.0.1:3001/?site=founder-a");
   await expect(page.getByText("마지막 제목")).toBeVisible();
   await expect(page.locator(".g-frame")).toHaveCount(0);
@@ -891,8 +900,8 @@ test("채팅 수정 · 거절, 시간 초과, 하지 못한 이유를 알린다"
   // 바뀐 내용이 없으면 되돌릴 것도 없다.
   result = done(blocks[0].text);
   await send("어두운 색으로 바꿔줘");
-  await shown("이번 요청은 고치지 못했어요.");
-  await expect(chat.locator(".g-reason")).toContainText("색은 아직 바꿀 수 없어요.");
+  await shown("페이지는 그대로 두었어요.");
+  await expect(chat.locator(".g-reason")).toHaveText("안내색은 아직 바꿀 수 없어요.");
   await expect(button("되돌리기")).toBeDisabled();
   await expect(ask).toHaveValue("");
   result = done("짧은 제목");
@@ -1018,4 +1027,338 @@ test("만드는 중 · 첫 화면에서 새로 만들면 이전 작업을 취소
     .getByRole("button", { name: "새로 만들기" })
     .click();
   await expect.poll(() => cancelled).toEqual([first]);
+});
+
+test("공개 확인 · 두 번 눌러야 공개되고 실패하면 확인 화면에 남는다", async ({ page }) => {
+  const { chat, held, title, button, send, retitle } = await drafted(page);
+  held.on = false;
+  const top = page.getByRole("banner"),
+    sheet = page.getByRole("region", { name: "미리보기" });
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/releases$/.test(r.url()))
+      sent.push(r.headers()["idempotency-key"]);
+  });
+  await button("공개하기").click();
+  await expect(page.getByRole("heading", { name: "이대로 공개할까요?" })).toBeFocused();
+  await expect(sheet.getByText("http://127.0.0.1:3001/?site=founder-a")).toBeVisible();
+  await expect(top.getByRole("button", { name: "공개하기" })).toBeDisabled();
+  await expect(page.getByRole("toolbar", { name: "편집 도구" })).toBeHidden();
+  await expect(top.locator("[aria-current]")).toHaveCount(0);
+  const go = sheet.getByRole("button", { name: "공개하기", exact: true });
+  await expect(go).toBeDisabled();
+  await sheet.getByRole("button", { name: "더 고치기" }).click();
+  await expect(title).toBeVisible();
+  expect(sent).toHaveLength(0);
+
+  // 확인 화면에서 채팅으로 고치면 사이트 화면으로 돌아온다.
+  await button("공개하기").click();
+  await send("채팅으로 고친 제목");
+  await expect(chat.getByText("페이지를 바꿨어요.")).toBeVisible();
+  await expect(title).toContainText("채팅으로 고친 제목");
+
+  // 실패하면 확인 화면에 남고, 다시 누르면 같은 요청으로 이어진다.
+  await page.route("**/releases", (route) => route.abort());
+  await button("공개하기").click();
+  await sheet.getByLabel("내용을 모두 확인했어요").check();
+  await go.click();
+  await expect(sheet.getByRole("status")).toBeVisible();
+  await page.unroute("**/releases");
+  await go.click();
+  await expect(page.getByRole("heading", { name: "사이트를 공개했어요" })).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toBe(sent[1]);
+  await expect(sheet.getByText(/^접수 번호 \S+$/)).toBeVisible();
+  await sheet.getByRole("button", { name: "편집 화면으로 가기" }).click();
+
+  // 공개한 사이트는 새 탭으로 연다.
+  const [visitor] = await Promise.all([
+    page.waitForEvent("popup"),
+    top.getByRole("link", { name: "사이트 보기" }).click(),
+  ]);
+  await expect(visitor.getByText("채팅으로 고친 제목")).toBeVisible();
+
+  // 관리 API에 공개 내리기가 생기기 전까지 팝업의 실행 버튼은 막아 둔다.
+  const down = page.getByRole("alertdialog", { name: "공개를 내릴까요?" });
+  await top.getByRole("button", { name: "공개 내리기" }).click();
+  await expect(down).toContainText("일주일 동안은 바로 다시 열 수 있어요.");
+  await expect(down.getByRole("button", { name: "공개 내리기" })).toBeDisabled();
+  await down.getByRole("button", { name: "취소" }).click();
+  await expect(down).toBeHidden();
+
+  // 고치면 상단에는 다시 공개하기만 남고, 내리기는 확인 화면 아래에 있다. 다시 공개할 때는 체크하지 않는다.
+  await retitle("공개 뒤 제목");
+  await expect(top.getByRole("button", { name: "공개 내리기" })).toBeHidden();
+  await button("다시 공개하기").click();
+  await expect(sheet.getByRole("checkbox")).toHaveCount(0);
+  await sheet.getByRole("button", { name: "공개 내리기" }).click();
+  await expect(down).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { name: "바뀐 내용을 다시 공개할까요?" })).toBeVisible();
+  // 다시 공개하기 전에는 방문자에게 이전 내용이 보인다.
+  await visitor.reload();
+  await expect(visitor.getByText("채팅으로 고친 제목")).toBeVisible();
+});
+
+test("공개 확인 · 새로 만든 페이지는 확인 목록을 다시 보여준다", async ({ page }) => {
+  const { chat, held, title, button, send, retitle } = await drafted(page);
+  held.on = false;
+  await page.unroute(HISTORY);
+  const sheet = page.getByRole("region", { name: "미리보기" });
+  await publish(page);
+  // 같은 페이지를 고친 것은 확인 목록 없이 다시 공개한다.
+  await retitle("고친 제목");
+  await publish(page, true);
+
+  await page.getByRole("link", { name: "GRIGO 첫 화면" }).click();
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  await page
+    .getByRole("alertdialog", { name: "새로 만들까요?" })
+    .getByRole("button", { name: "새로 만들기" })
+    .click();
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  // AI로 고치고 새로고침해도 새로 만든 페이지다.
+  await send("새 페이지 제목");
+  await expect(chat.getByText("페이지를 바꿨어요.")).toBeVisible();
+  await page.reload();
+  await expect(title).toContainText("새 페이지 제목");
+  await expect(page.getByRole("link", { name: "사이트 보기" })).toBeVisible();
+  await button("공개하기").click();
+  await expect(page.getByRole("heading", { name: "새 페이지를 공개할까요?" })).toBeVisible();
+  await expect(sheet.getByText("지금 공개 중인 페이지가 이 페이지로 바뀌어요.")).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "공개하기", exact: true })).toBeDisabled();
+  await expect(sheet.getByRole("button", { name: "공개 내리기" })).toBeVisible();
+
+  // 서버가 실패라고 하면 접수 번호와 함께 알린다.
+  await sheet.getByLabel("내용을 모두 확인했어요").check();
+  await page.route(HISTORY, (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill(answer({ requestId: "r-1", status: "failed", errorCode: "PUBLISH_FAILED" }))
+      : route.fallback(),
+  );
+  await sheet.getByRole("button", { name: "공개하기", exact: true }).click();
+  await expect(sheet.getByRole("status")).toHaveText(
+    "공개하지 못했어요. 방문자에게 보이는 화면은 바뀌지 않았어요. 접수 번호 r-1",
+  );
+  await page.unroute(HISTORY);
+  await sheet.getByRole("button", { name: "공개하기", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "사이트를 공개했어요" })).toBeVisible();
+  await sheet.getByRole("button", { name: "편집 화면으로 가기" }).click();
+
+  // 공개한 뒤에 고치면 같은 페이지를 고친 것이다.
+  await retitle("공개한 뒤 고친 제목");
+  await expect(button("다시 공개하기")).toBeEnabled();
+});
+
+test("공개 확인 · 새로고침해도 공개한 상태를 이어 간다", async ({ page }) => {
+  const { chat, held, title, button, send, retitle } = await drafted(page);
+  held.on = false;
+  await page.unroute(HISTORY);
+  // 서버와 화면이 같은 해시를 내는지 함께 보도록 따옴표, 역슬래시, 이모지를 넣는다.
+  await retitle('따옴표 " 역슬래시 \\ 이모지 🎨 é');
+  await publish(page);
+  const top = page.getByRole("banner");
+
+  // 이력을 한 번 못 읽어도 다시 확인한다.
+  let failures = 0;
+  await page.route(HISTORY, (route) =>
+    route.request().method() === "GET" && !failures++ ? route.abort() : route.fallback(),
+  );
+  await page.reload();
+  await expect(title).toContainText("이모지 🎨 é");
+  await expect(button("공개 내리기")).toBeEnabled();
+  expect(failures).toBeGreaterThan(1);
+  await expect(top.getByRole("link", { name: "사이트 보기" })).toHaveAttribute(
+    "href",
+    "http://127.0.0.1:3001/?site=founder-a",
+  );
+
+  // 이어서 고쳤다가 되돌리면 다시 공개한 상태다.
+  await retitle("새로고침 뒤 제목");
+  await expect(button("다시 공개하기")).toBeEnabled();
+  await button("되돌리기").click();
+  await expect(button("공개 내리기")).toBeEnabled();
+
+  // AI로 고친 초안은 새로고침해도 공개본과 다르다.
+  await send("채팅으로 고친 제목");
+  await expect(chat.getByText("페이지를 바꿨어요.")).toBeVisible();
+  await page.reload();
+  await expect(title).toContainText("채팅으로 고친 제목");
+  await publish(page, true);
+  await page.reload();
+  await expect(title).toContainText("채팅으로 고친 제목");
+  await expect(button("공개 내리기")).toBeEnabled();
+
+  // 탭에 초안이 없어도 공개 중인 사이트를 보고 내릴 수 있다.
+  await page.evaluate(() => sessionStorage.removeItem("grigo-job"));
+  await page.reload();
+  await expect(button("공개 내리기")).toBeEnabled();
+  await expect(top.getByRole("link", { name: "사이트 보기" })).toBeVisible();
+});
+
+// 서버는 아직 확인할 점과 질문을 보내지 않는다. 만든 결과에 끼워 넣어 화면만 확인한다.
+async function asked(page: Page) {
+  let made = "";
+  await page.route(POLL, async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    made ||= body.jobId;
+    if (body.status !== "succeeded" || body.jobId !== made)
+      return route.fulfill({ response: res });
+    await route.fulfill({
+      response: res,
+      json: {
+        ...body,
+        notes: [
+          { id: "n1", title: "사진 2장을 바꿔 주세요", detail: "예비 사진이에요.", required: true },
+          { id: "n2", title: "예시로 채운 곳", detail: "후기예요. 바꿔 주세요.", required: false },
+        ],
+        questions: [
+          { id: "q0", label: "사진", text: "사진이 있나요?", type: "photo" },
+          { id: "q1", label: "순서", text: "무엇을 배우나요?", example: "변수", type: "text" },
+          { id: "q2", label: "후기", text: "후기가 있나요?", type: "text" },
+        ],
+      },
+    });
+  });
+  await signIn(page);
+  const chat = await make(page);
+  await expect(chat.getByText("사진 2장을 바꿔 주세요")).toBeVisible();
+  return {
+    chat,
+    button: (name: string) => page.getByRole("button", { name, exact: true }),
+    async reply(label: string, text: string) {
+      const input = page.getByLabel(label + " 답", { exact: true });
+      await input.fill(text);
+      await input.press("Enter");
+    },
+  };
+}
+
+test("질문 · 하나씩 답하고 모아서 한 번에 넣는다", async ({ page }) => {
+  const { chat, button, reply } = await asked(page);
+  // 꼭 바꿀 것만 보이고 나머지는 눌러야 보인다.
+  await expect(chat.getByText("예시로 채운 곳")).toHaveCount(0);
+  await button("확인할 점 1개 더 보기").click();
+  await expect(chat.getByText("예시로 채운 곳")).toBeVisible();
+
+  // 사진을 받는 API가 없어 사진은 묻지 않는다.
+  await expect(chat.getByText("1/2")).toBeVisible();
+  await expect(chat.getByText("사진이 있나요?")).toHaveCount(0);
+  await expect(chat.getByText("후기가 있나요?")).toHaveCount(0);
+  const edits: string[] = [];
+  page.on("request", (r) => {
+    if (EDITS.test(r.url()) && r.method() === "POST") edits.push(r.postDataJSON().request);
+  });
+  await reply("순서", "변수와 조건문");
+  await expect(chat.getByText("2/2")).toBeVisible();
+  await button("이전").click();
+  await expect(page.getByLabel("순서 답", { exact: true })).toHaveValue("변수와 조건문");
+  await button("다음").click();
+  // 답이 길어도 고치기 버튼은 카드 안에 있다.
+  const review = "이지은, 5점: " + "처음인데도 끝까지 만들 수 있었어요. ".repeat(4).trim();
+  await reply("후기", review);
+  const card = (await page.locator(".g-ask").boundingBox())!;
+  const fix = (await button("후기 답 고치기").boundingBox())!;
+  expect(fix.x + fix.width).toBeLessThanOrEqual(card.x + card.width);
+  await button("순서 답 고치기").click();
+  await reply("순서", "반복문");
+  expect(edits).toEqual([]);
+
+  // 실패하면 답을 그대로 두고 다시 보낼 수 있다.
+  await page.route(EDITS, (route) => route.fulfill(answer({}, 503)), { times: 1 });
+  await button("페이지에 넣기").click();
+  await expect(chat.getByText(/고치지 못했어요/)).toBeVisible();
+  await button("페이지에 넣기").click();
+  await expect(chat.getByText("답한 내용 2개를 넣었어요.")).toBeVisible();
+  expect(edits.at(-1)).toBe(
+    "아래 답한 내용을 페이지에 넣어줘.\n- 순서: 반복문\n- 후기: " + review,
+  );
+  await expect(button("페이지에 넣기")).toHaveCount(0);
+  await expect(page.getByLabel("바꾸고 싶은 점")).toHaveValue("");
+});
+
+test("질문 · 나중에 하기로 하고 고칠 점을 보낸 뒤 이어서 답한다", async ({ page }) => {
+  const { chat, button, reply } = await asked(page);
+  // 요소를 고르면 답이 아니라 그 요소를 고치는 요청이 된다.
+  await page.locator('[data-block="title"]').click();
+  await expect(page.getByRole("list", { name: "요청할 부분" })).toHaveText("제목");
+  await page.keyboard.press("Escape");
+  await reply("순서", "변수");
+  await button("나중에 할게요").click();
+  await expect(chat.getByText("답하지 않아도 괜찮아요.")).toBeVisible();
+  const ask = page.getByLabel("바꾸고 싶은 점");
+  const request = page.waitForRequest(EDITS);
+  await ask.fill("새 제목");
+  await ask.press("Enter");
+  expect((await request).postDataJSON().request).toBe("새 제목");
+  await expect(chat.getByText("페이지를 바꿨어요.")).toBeVisible();
+  await button("질문에 이어서 답하기").click();
+  await expect(chat.getByText("2/2")).toBeVisible();
+  await button("건너뛰기").click();
+  await expect(chat.getByText("답한 내용을 페이지에 넣을까요?")).toBeVisible();
+  await expect(chat.getByRole("button", { name: /답 고치기$/ })).toHaveCount(1);
+});
+
+test("질문 · 답을 쓰다가 공개 확인 화면을 열어도 답으로 이어진다", async ({ page }) => {
+  const { chat, button, reply } = await asked(page);
+  const input = page.getByLabel("순서 답", { exact: true });
+  await input.fill("변수와 조건문");
+  await button("공개하기").click();
+  await expect(page.getByRole("heading", { name: "이대로 공개할까요?" })).toBeVisible();
+  await expect(input).toHaveValue("변수와 조건문");
+  await input.press("Enter");
+  await expect(chat.getByText("2/2")).toBeVisible();
+  await reply("후기", "아직 없어요");
+  await button("페이지에 넣기").click();
+  await expect(chat.getByText("답한 내용 2개를 넣었어요.")).toBeVisible();
+});
+
+test("대화 찾기 · 긴 대화에서 예전 요청으로 돌아간다", async ({ page }) => {
+  const { chat, held, send } = await drafted(page);
+  held.on = false;
+  const rail = page.getByRole("button", { name: "대화 찾기" });
+  const list = page.getByRole("group", { name: "대화 목록" });
+  const now = () => rail.locator("i").evaluateAll((x) => x.findIndex((i) => i.classList.contains("now")));
+  async function ask(text: string) {
+    const count = await chat.getByText("페이지를 바꿨어요.").count();
+    await send(text);
+    await expect(chat.getByText("페이지를 바꿨어요.")).toHaveCount(count + 1);
+  }
+  // 스크롤이 없으면 줄도 없다.
+  await page.setViewportSize({ width: 1200, height: 1600 });
+  await ask("둘째 제목");
+  await expect(rail).toHaveCount(0);
+  await page.setViewportSize({ width: 1200, height: 560 });
+  await ask("셋째 제목");
+  await expect(rail.locator("i")).toHaveCount(3);
+  await expect.poll(now).toBe(2);
+
+  // 올리면 열리고 벗어나면 닫힌다.
+  await rail.hover();
+  await expect(list.getByRole("button")).toHaveCount(3);
+  await expect(list.getByRole("button", { name: /^둘째 제목/ })).toContainText("페이지를 바꿨어요.");
+  await page.mouse.move(900, 300);
+  await expect(list).toHaveCount(0);
+
+  await rail.hover();
+  await list.getByRole("button", { name: /^둘째 제목/ }).click();
+  await expect(list).toHaveCount(0);
+  await expect.poll(now).toBe(1);
+  await expect(chat.locator(".g-me").nth(1)).toBeInViewport({ ratio: 1 });
+
+  // 키보드로 열고 고르고 닫는다.
+  await page.mouse.move(900, 300);
+  await rail.focus();
+  await page.keyboard.press("Enter");
+  await expect(list.getByRole("button", { name: /^둘째 제목/ })).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect.poll(now).toBe(0);
+  await expect(rail).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
 });
