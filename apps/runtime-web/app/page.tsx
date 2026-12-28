@@ -26,6 +26,7 @@ export default function Runtime() {
       return;
     }
     markOwner(id);
+    if (params.has("loginError")) say("로그인을 완료하지 못했어요. 다시 로그인해 주세요.");
     if (params.has("denied")) say("로그인 동의를 취소했습니다.");
     if (offline) {
       const releaseId = params.get("preview") || "v1";

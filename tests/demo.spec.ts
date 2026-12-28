@@ -2092,3 +2092,13 @@ test("대화 찾기 · 긴 대화에서 예전 요청으로 돌아간다", async
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
 });
+
+
+test("로그인 콜백 실패 시 창업자와 수강생에게 다시 로그인 안내", async ({ page }) => {
+  await page.goto("http://127.0.0.1:8000/v1/auth/google/callback?state=expired");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("다시 로그인");
+  await expect(page.getByRole("button", { name: /Google로 로그인/ })).toBeVisible();
+  await page.goto("http://127.0.0.1:8001/auth/google/callback?state=expired");
+  await expect(page.getByRole("status")).toContainText("다시 로그인");
+  await expect(page.getByRole("button", { name: "Google 로그인" })).toBeVisible();
+});

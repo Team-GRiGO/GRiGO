@@ -516,3 +516,30 @@ def test_failed_republish_keeps_site_hidden(clients, monkeypatch):
     assert public.get(VISITOR).status_code == 503
     assert control.post(SITE + "/reopen", headers=headers("show")).status_code == 200
     assert public.get(VISITOR).json()["spec"] == body["spec"]
+
+
+def test_restore_pre_history_b_uses_original_v1(clients):
+    control, public = clients
+    legacy = json.loads((ROOT / "fixtures/legacy-b.json").read_text(encoding="utf8"))
+    site = "founder-b"
+    path = f"/v1/sites/{site}/releases"
+    auth = headers("old-v2", "b")
+    with db() as conn:
+        put(
+            conn,
+            site,
+            "active",
+            "current",
+            {"siteId": site, "releaseId": "v2", "spec": legacy["v2"]},
+        )
+    first = control.get(path, headers=auth).json()[1]
+    assert first["specHash"] == releases.spec_hash(legacy["v1"])
+    body = {
+        "expectedGeneration": 2,
+        "targetGeneration": 1,
+        "targetHash": first["specHash"],
+    }
+    assert control.post(path, headers=auth, json=body).status_code == 202
+    restored = public.get("/sites/" + site).json()
+    assert restored["releaseId"] == "v3"
+    assert restored["spec"] == legacy["v1"]

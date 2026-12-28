@@ -311,6 +311,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   useEffect(() => {
     if (session === "ready" && !founder && making) location.replace("#login");
   }, [session, founder, making]);
+  const [loginFailed, setLoginFailed] = useState(false);
   // 주소의 #login, #make, #view로 첫 화면과 로그인, 제작 화면을 나눠 브라우저 뒤로 가기가 동작하게 한다.
   useEffect(() => {
     const route = () => show(location.hash);
@@ -322,7 +323,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     // 동의를 취소하고 돌아온 주소(/?denied=1)는 로그인 전 상태로 두고 주소만 정리한다.
-    if (params.has("denied"))
+    if (params.has("loginError")) setLoginFailed(true);
+    if (params.has("denied") || params.has("loginError"))
       history.replaceState(null, "", location.pathname + location.hash);
     verify();
   }, []);
@@ -703,7 +705,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   if (screen === "#login")
     return (
       <Login
+        failed={loginFailed}
         onLogin={(provider) => {
+          setLoginFailed(false);
           login(provider);
           // FE 모의 실행은 페이지를 떠나지 않으니 여기서 상태를 다시 읽는다.
           if (offline) me().then(sign);

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import os
 import time
 from datetime import UTC, datetime
@@ -10,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field
 
 from packages.local import CANDIDATE_HASH, db, get, once, owner, put
-from packages.sitespec import A, B, Landing, Strict, within_edits
+from packages.sitespec import ROOT, A, B, Landing, Strict, within_edits
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 
@@ -115,7 +116,15 @@ def current_generation(conn, site):
     active = get(conn, site, "active", "current")
     generation = 0
     if site == B["siteId"]:
-        archive(conn, site, 1, B["baseRelease"], B["current"])
+        baseline = B["current"]
+        if active and active["releaseId"] == "v2":
+            # Pre-history databases stored only V2. Match the exact d40d49c fixture.
+            legacy = json.loads(
+                (ROOT / "fixtures/legacy-b.json").read_text(encoding="utf8")
+            )
+            if active["spec"] == legacy["v2"]:
+                baseline = legacy["v1"]
+        archive(conn, site, 1, B["baseRelease"], baseline)
         generation = 1
     if active:
         generation += 1
@@ -302,7 +311,10 @@ def finish_publish(site, request_id):
                 return
             snapshot = get(conn, site, "release-input", request_id)
             activate(conn, site, request_id, snapshot)
-    except Exception:  # noqa: BLE001 - background task boundary, record unexpected failures too
+    except Exception as exc:  # noqa: BLE001 - background task boundary, record unexpected failures too
+        logging.getLogger(__name__).error(
+            "PUBLISH_FAILED request_id=%s error_type=%s", request_id, type(exc).__name__
+        )
         # The activation transaction has rolled back before marking the request failed.
         with db() as conn:
             if pending_request(conn, site) == request_id:
