@@ -126,6 +126,12 @@ def ask(
     raise InvalidOutput(f"invalid provider response: {reason}")
 
 
+def word(value: object) -> str:
+    """Keep only the leading name or number: the rest is not ours to log."""
+    found = re.match(r"\w+", "" if value is None else str(value), re.ASCII)
+    return found[0] if found else "unknown"
+
+
 @lru_cache(maxsize=1)
 def openai_secret(secret_id: str, region: str) -> str:
     """Read once per process; restart after rotating the secret."""
@@ -141,8 +147,11 @@ def openai_secret(secret_id: str, region: str) -> str:
         if not isinstance(key, str) or not key.strip():
             raise ValueError("missing key")
         return key.strip()
-    except Exception:
+    except Exception as error:
         # SDK errors can include sensitive details; never propagate them to API logs.
+        reply = getattr(error, "response", None)  # AWS puts its own error name here
+        kind = reply.get("Error", {}).get("Code") if isinstance(reply, dict) else type(error).__name__
+        log.warning("provider not configured: GRIGO_OPENAI_SECRET_ARN %s", word(kind))
         raise RuntimeError("unable to load OpenAI secret from Secrets Manager") from None
 
 
@@ -152,8 +161,11 @@ def openai() -> Callable[[str, list[str], float], bytes]:
     key = (openai_secret(secret_id, os.getenv("AWS_REGION", "ap-northeast-2"))
            if secret_id else os.getenv("OPENAI_API_KEY", "").strip())
     model = os.getenv("GRIGO_AI_MODEL", "gpt-6.1-terra").strip()
-    if not key or not model:
-        raise RuntimeError("provider not configured: OPENAI_API_KEY or GRIGO_AI_MODEL")
+    missing = [n for n, v in (("OPENAI_API_KEY", key), ("GRIGO_AI_MODEL", model)) if not v]
+    if missing:
+        names = ", ".join(missing)
+        log.warning("provider not configured: %s", names)
+        raise RuntimeError(f"provider not configured: {names}")
 
     def call(rules, parts, seconds):
         body = {
@@ -170,17 +182,28 @@ def openai() -> Callable[[str, list[str], float], bytes]:
         start = monotonic()
         try:
             reply = json.loads(send(request, seconds))
-            if reply.get("status") != "completed":
-                raise InvalidOutput("provider response incomplete")
-            content = [part for item in reply.get("output", []) if item.get("type") == "message"
-                       for part in item.get("content", [])]
-            if any(part.get("type") == "refusal" for part in content):
-                raise InvalidOutput("provider refused request")
-            texts = [part.get("text") for part in content if part.get("type") == "output_text"]
-            if len(texts) != 1 or not isinstance(texts[0], str):
-                raise InvalidOutput("provider returned invalid message")
+            status = word(reply.get("status"))
             usage = reply.get("usage") or {}
-            converted = {"output": {"message": {"content": [{"text": texts[0]}]}},
+            if status != "completed":
+                log.warning(
+                    "provider response %s: code=%s reason=%s tokens input=%s output=%s",
+                    status,
+                    word((reply.get("error") or {}).get("code")),
+                    word((reply.get("incomplete_details") or {}).get("reason")),
+                    word(usage.get("input_tokens")),
+                    word(usage.get("output_tokens")),
+                )
+                if status == "failed":
+                    raise RuntimeError("provider response failed")
+                raise InvalidOutput("provider response incomplete")
+            messages = [item.get("content", []) for item in reply.get("output", [])
+                        if item.get("type") == "message"]
+            if any(part.get("type") == "refusal" for parts in messages for part in parts):
+                raise InvalidOutput("provider refused request")
+            # Earlier messages can be notes. read() joins the parts and rejects an empty one.
+            texts = [{"text": part["text"]} for part in (messages[-1] if messages else [])
+                     if part.get("type") == "output_text"]
+            converted = {"output": {"message": {"content": texts}},
                          "stopReason": "end_turn",
                          "usage": {"inputTokens": usage.get("input_tokens"),
                                    "outputTokens": usage.get("output_tokens")},
