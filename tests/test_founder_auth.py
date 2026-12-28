@@ -236,7 +236,7 @@ def test_naver_founder_opt_in(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("founder", [True, False])
-def test_browser_callback_failure_returns_to_login(tmp_path, monkeypatch, founder):
+def test_browser_callback_failure_returns_to_login(tmp_path, monkeypatch, founder, caplog):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     for mode in ("GRIGO_FOUNDER_AUTH_MODE", "GRIGO_AUTH_MODE"):
         monkeypatch.setenv(mode, "oauth")
@@ -278,7 +278,7 @@ def test_browser_callback_failure_returns_to_login(tmp_path, monkeypatch, founde
         old, latest = start(), start()
         for state in (old, latest, latest):
             res = browser.get(
-                prefix + "/google/callback", params={"state": state, "code": "test"}
+                prefix + "/google/callback", params={"state": state, "code": "private-code"}
             )
             assert res.status_code == 307
             assert res.headers["location"] == target
@@ -290,3 +290,13 @@ def test_browser_callback_failure_returns_to_login(tmp_path, monkeypatch, founde
             params={"state": start(), "error": "server_error"},
         )
         assert res.headers["location"] == target
+        messages = [r.getMessage() for r in caplog.records if r.name == "packages.login"]
+        assert messages == [
+            f"LOGIN_FAILED founder={founder} provider=google status={status} reason={reason}"
+            for status, reason in [
+                (400, "invalid_state"),
+                (502, "exchange_failed"),
+                (400, "invalid_state"),
+                (400, "incomplete"),
+            ]
+        ]
