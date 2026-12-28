@@ -2190,6 +2190,37 @@ test("질문 · 답을 쓰다가 공개 확인 화면을 열어도 답으로 이
   await expect(chat.getByText("답한 내용 2개를 넣었어요.")).toBeVisible();
 });
 
+test("질문 · 후기 칩은 바로 보내지 않고 실제 후기를 먼저 묻는다", async ({ page }) => {
+  await signIn(page);
+  const chat = await make(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const edits: string[] = [];
+  page.on("request", (r) => {
+    if (EDITS.test(r.url()) && r.method() === "POST") edits.push(r.postDataJSON().request);
+  });
+  // 후기 없이 여러 번 눌러도 수정 작업이 생기지 않는다(#84).
+  await button("고객 후기를 추가해줘").click();
+  await expect(chat.getByText("실제로 받은 후기가 있나요?")).toBeVisible();
+  await button("건너뛰기").click();
+  await expect(chat.getByText("답하지 않아도 괜찮아요.")).toBeVisible();
+  await button("질문에 이어서 답하기").click();
+  await expect(chat.getByText("실제로 받은 후기가 있나요?")).toBeVisible();
+  expect(edits).toEqual([]);
+
+  const input = page.getByLabel("후기 답", { exact: true });
+  await input.fill("이지은, 5점: 처음인데도 쉽게 따라 했어요");
+  await input.press("Enter");
+  await button("페이지에 넣기").click();
+  await expect(chat.getByText("답한 내용 1개를 넣었어요.")).toBeVisible();
+  expect(edits).toEqual([
+    "아래 답한 내용을 페이지에 넣어줘.\n- 후기: 이지은, 5점: 처음인데도 쉽게 따라 했어요",
+  ]);
+  // 다른 칩은 지금처럼 바로 보낸다.
+  const request = page.waitForRequest(EDITS);
+  await button("배너 문구를 바꿔줘").click();
+  expect((await request).postDataJSON().request).toBe("배너 문구를 바꿔줘");
+});
+
 test("대화 찾기 · 긴 대화에서 예전 요청으로 돌아간다", async ({ page }) => {
   const { chat, held, send } = await drafted(page);
   held.on = false;

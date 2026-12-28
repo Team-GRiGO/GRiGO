@@ -41,7 +41,7 @@ import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
 import { pitchOf } from "./proposal";
-import { LATER, LIMIT, useQuestions } from "./questions";
+import { LATER, LIMIT, REVIEWS, useQuestions } from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
 import { useRelease } from "./release";
 import {
@@ -902,6 +902,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 answers: questions.count,
               });
           }}
+          onAskReviews={() => questions.open([REVIEWS])}
           shown={pane === "chat"}
           preview={
             narrow && spec ? (
