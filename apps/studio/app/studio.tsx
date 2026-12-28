@@ -23,7 +23,7 @@ export type Message = {
   // 진행 단계의 이름. 끝까지 마치면 done
   steps?: string[];
   done?: boolean;
-  // AI가 하지 못한 부분
+  // 질문에 대한 답이나 AI가 하지 못한 부분
   reason?: string;
   // 완성된 화면을 여는 카드
   card?: boolean;
@@ -572,7 +572,7 @@ export function Chat({
               )}
               {m.reason && (
                 <div className="g-reason">
-                  <b>하지 못한 부분</b>
+                  <b>안내</b>
                   {m.reason}
                 </div>
               )}

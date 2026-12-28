@@ -308,7 +308,7 @@
 /* @state */
 /* 제목 옆의 상태 */
 .g-state{display:inline-flex;align-items:center;height:28px;padding:0 12px;border-radius:var(--g-r-full);background:var(--g-fill);font-size:13px;font-weight:600;line-height:1;letter-spacing:0;white-space:nowrap;color:var(--g-text-sub)}
-/* AI가 하지 못한 부분 */
+/* 질문에 대한 답이나 AI가 하지 못한 부분 */
 .g-reason{margin-top:10px;padding:12px 14px;border-radius:var(--g-r-panel);font-size:14px;background:var(--g-fill-panel)}
 .g-reason b{display:block;margin-bottom:2px;font-size:13px;font-weight:600;color:var(--g-mute)}
 /* 확인할 점. 공개 전에 꼭 바꿀 것만 보이고 나머지는 접어 둔다. */

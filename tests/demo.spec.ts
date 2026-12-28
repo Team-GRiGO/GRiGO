@@ -924,8 +924,8 @@ test("채팅 수정 · 거절, 시간 초과, 하지 못한 이유를 알린다"
   // 바뀐 내용이 없으면 되돌릴 것도 없다.
   result = done(blocks[0].text);
   await send("어두운 색으로 바꿔줘");
-  await shown("이번 요청은 고치지 못했어요.");
-  await expect(chat.locator(".g-reason")).toContainText("색은 아직 바꿀 수 없어요.");
+  await shown("페이지는 그대로 두었어요.");
+  await expect(chat.locator(".g-reason")).toHaveText("안내색은 아직 바꿀 수 없어요.");
   await expect(button("되돌리기")).toBeDisabled();
   await expect(ask).toHaveValue("");
   result = done("짧은 제목");
