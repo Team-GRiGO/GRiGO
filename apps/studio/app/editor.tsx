@@ -63,6 +63,14 @@ export function useEditor({
     setFuture([]);
     setDraft(next);
   }
+  function travel(to: Draft | undefined, before: Draft[], after: Draft[]) {
+    if (!to || !reachable(to)) return;
+    setPast(before);
+    setFuture(after);
+    setDraft(to);
+    clear();
+    say("");
+  }
   const change = (next: Spec) => draft && replace({ ...draft, spec: next });
   function use(next: Tool, id: string) {
     setSelected(id);
@@ -128,24 +136,10 @@ export function useEditor({
       clear();
     },
     canUndo: reachable(past.at(-1)),
-    undo() {
-      const prev = past.at(-1);
-      if (!prev || !draft || !reachable(prev)) return;
-      setPast(past.slice(0, -1));
-      setFuture([draft, ...future]);
-      setDraft(prev);
-      clear();
-      say("");
-    },
+    undo: () =>
+      draft && travel(past.at(-1), past.slice(0, -1), [draft, ...future]),
     canRedo: reachable(future[0]),
-    redo() {
-      if (!draft || !reachable(future[0])) return;
-      setPast([...past, draft]);
-      setFuture(future.slice(1));
-      setDraft(future[0]);
-      clear();
-      say("");
-    },
+    redo: () => draft && travel(future[0], [...past, draft], future.slice(1)),
   };
 }
 

@@ -21,8 +21,8 @@ export type Question = {
 
 // 문장이 끝날 때마다 줄을 바꾼다.
 export const lines = (text: string) => text.replace(/([.?!]) /g, "$1\n");
-// 수정 요청의 request가 받는 길이
-const LIMIT = 2000;
+// 생성과 수정 요청이 받는 글 길이
+export const LIMIT = 2000;
 export const ANSWERS = "아래 답한 내용을 페이지에 넣어줘.";
 export const LATER =
   "답하지 않아도 괜찮아요. 바꾸고 싶은 점을 바로 말해도 돼요.";

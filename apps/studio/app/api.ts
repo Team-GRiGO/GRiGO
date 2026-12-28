@@ -25,7 +25,7 @@ type Job = {
   questions?: Question[];
   errorCode?: string;
 };
-export type Edit = {
+type Edit = {
   revision: number;
   spec: Spec;
   request: string;
@@ -33,6 +33,9 @@ export type Edit = {
   selected?: string;
 };
 const b = demo.b;
+// 서버에 닿지 않으면 이 간격으로 다시 확인하고, 이 시간을 넘으면 멈춘다.
+export const RETRY_MS = 2000,
+  GIVE_UP_MS = 30_000;
 function publicOrigin() {
   const value =
     process.env.NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN ?? "http://127.0.0.1:3001";
@@ -49,14 +52,10 @@ function publicOrigin() {
     throw new Error("Invalid NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN");
   return url.origin;
 }
-const publicSite = (site: string, version = "v1") =>
-  publicOrigin() +
-  "/?site=founder-" +
-  site +
-  (offline ? "&preview=" + version : "");
+const publicSite = (site: string) => publicOrigin() + "/?site=founder-" + site;
 // 화면에 보여줄 사이트 주소. 모의 실행의 공개 주소에는 페이지 내용이 함께 붙어 있어 그대로 보여주지 않는다.
 export const addressOf = (site: string, publicUrl?: string) =>
-  offline || !publicUrl ? publicOrigin() + "/?site=founder-" + site : publicUrl;
+  offline || !publicUrl ? publicSite(site) : publicUrl;
 const control = () =>
   (process.env.NEXT_PUBLIC_CONTROL_API || "http://127.0.0.1:8000").replace(
     /\/$/,
@@ -102,8 +101,7 @@ export async function me(): Promise<Founder | null> {
   const res = await fetch(control() + "/v1/auth/me", {
     credentials: "include",
     cache: "no-store",
-    // 응답이 없으면 계속 기다리지 않고 확인 실패로 알린다.
-    signal: AbortSignal.timeout(10_000),
+    signal: patience(),
   });
   if (!res.ok)
     throw Error(res.status + " · 로그인 상태를 확인하지 못했습니다.");
@@ -132,6 +130,8 @@ class ApiError extends Error {
 export const statusOf = (e: unknown) =>
   e instanceof ApiError ? e.status : undefined;
 
+// 응답이 없으면 계속 기다리지 않는다.
+const patience = () => AbortSignal.timeout(10_000);
 async function call(
   site: string,
   path: string,
@@ -232,13 +232,7 @@ export const poll = (site: string, id: string): Promise<Job> =>
           ? { status: "succeeded", ...mockResult(id) }
           : { status: "running" }),
       })
-    : call(
-        site,
-        "generations/" + id,
-        undefined,
-        undefined,
-        AbortSignal.timeout(10_000),
-      );
+    : call(site, "generations/" + id, undefined, undefined, patience());
 // 멈춘 작업을 서버에서도 취소한다. 이미 끝난 작업은 서버가 그대로 둔다.
 // 화면은 먼저 멈췄으므로 취소하지 못해도 알리지 않는다. 늦은 결과는 화면에서 버린다.
 export const cancel = (site: string, id: string): Promise<void> =>
@@ -260,17 +254,24 @@ export async function publish(site: string, body: object, key: string) {
       requestId: key,
       status: "live",
       publicUrl:
-        publicSite(site, "v2") +
+        publicSite(site) +
+        "&preview=v2" +
         (site === "a"
           ? "#" +
             encodeURIComponent(JSON.stringify((body as { spec: Spec }).spec))
           : ""),
     };
-  let result = await call(site, "releases", body, key);
+  let result = await call(site, "releases", body, key, patience());
   const deadline = Date.now() + 35_000;
   while (result.status === "pending" && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 300));
-    result = await call(site, "releases/" + result.requestId);
+    result = await call(
+      site,
+      "releases/" + result.requestId,
+      undefined,
+      undefined,
+      patience(),
+    );
   }
   return result;
 }
@@ -283,7 +284,7 @@ export async function publishedHash(site: string): Promise<string | undefined> {
     "releases",
     undefined,
     undefined,
-    AbortSignal.timeout(10_000),
+    patience(),
   );
   return history[0]?.specHash;
 }

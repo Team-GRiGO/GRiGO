@@ -1,10 +1,8 @@
 import { RefObject, useEffect, useRef, useState } from "react";
 import { Landing, Spec } from "@grigo/renderer";
 import { UNPUBLISH_READY } from "./api";
-
-// 창업자 사이트의 공개 상태. edited는 공개한 뒤 고친 내용이 아직 반영되지 않은 것이고,
-// new는 공개한 뒤 페이지를 새로 만든 것이다.
-export type Release = "draft" | "live" | "edited" | "new" | "closed";
+import { Confirm } from "./confirm";
+import type { Release } from "./release";
 
 // 화면이 바뀐 것을 화면 읽기 프로그램도 알 수 있게 제목으로 옮긴다.
 function useTitle() {
@@ -34,6 +32,11 @@ export function PublishCheck({
   onTakeDown: () => void;
 }) {
   const [checked, check] = useState(false);
+  // 안내는 버튼 아래에 생겨 좁은 화면에서는 가려진다. 가려졌을 때만 보이는 곳까지 내린다.
+  const said = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (notice) said.current?.scrollIntoView({ block: "nearest" });
+  }, [notice]);
   // 같은 페이지를 고쳐서 다시 공개할 때만 확인 목록을 생략한다. 새로 만든 페이지는 처음처럼 확인한다.
   const again = release === "edited",
     fresh = release === "new";
@@ -96,7 +99,7 @@ export function PublishCheck({
         </button>
       </div>
       {notice && (
-        <p className="g-pub-notice" role="status">
+        <p ref={said} className="g-pub-notice" role="status">
           {notice}
         </p>
       )}
@@ -188,16 +191,15 @@ export function TakeDown({
     }
   }
   return (
-    <dialog
-      ref={pop}
-      className="g-dialog"
-      role="alertdialog"
-      aria-labelledby="g-down-title"
-      // 내리는 중에는 Esc로 닫지 않는다.
-      onCancel={(e) => busy && e.preventDefault()}
+    <Confirm
+      pop={pop}
+      title="공개를 내릴까요?"
+      action={busy ? "내리는 중…" : "공개 내리기"}
+      onAction={run}
+      disabled={!UNPUBLISH_READY}
+      busy={busy}
       onClose={() => fail(false)}
     >
-      <h2 id="g-down-title">공개를 내릴까요?</h2>
       <p>방문자에게는 점검 중 화면이 보여요.</p>
       <p className="g-dialog-box">
         <b>일주일 동안은 바로 다시 열 수 있어요.</b>
@@ -210,24 +212,6 @@ export function TakeDown({
           잠시 후 다시 눌러주세요.
         </p>
       )}
-      <div className="g-dialog-btns">
-        <button
-          type="button"
-          className="g-dialog-cancel"
-          disabled={busy}
-          onClick={() => pop.current?.close()}
-        >
-          취소
-        </button>
-        <button
-          type="button"
-          className="g-dialog-danger"
-          disabled={!UNPUBLISH_READY || busy}
-          onClick={run}
-        >
-          {busy ? "내리는 중…" : "공개 내리기"}
-        </button>
-      </div>
-    </dialog>
+    </Confirm>
   );
 }
