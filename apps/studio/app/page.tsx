@@ -101,6 +101,8 @@ const FIX_REASONS: Record<string, string> = {
 const FIX_FAILED = "잠시 문제가 생겨서 고치지 못했어요. 다시 한번 보내주세요.";
 // 고치던 요청과 고치기 전 초안을 탭에 남기는 이름. 새로고침하면 여기서 이어 간다.
 const FIX_KEY = "grigo-edit";
+// 지금 초안이 새로 만든 뒤 아직 공개하지 않은 페이지라는 표시. AI가 고치면 작업 번호가 바뀌어 번호로는 알 수 없다.
+const NEW_KEY = "grigo-new";
 
 // 로그아웃하면 key를 바꿔 화면을 새로 만든다. 이전 계정의 초안, 대화, 보고서가 메모리에 남지 않는다.
 export default function Page() {
@@ -147,7 +149,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       url: string;
       spec?: Spec;
       hash?: string;
+      requestId?: string;
     }>(),
+    // 새로 만든 뒤 아직 공개하지 않은 페이지인지
+    [fresh, setFresh] = useState(false),
     // 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각
     [closed, setClosed] = useState("");
   const release: Release =
@@ -157,7 +162,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         ? "closed"
         : published.spec === spec
           ? "live"
-          : "edited";
+          : fresh
+            ? "new"
+            : "edited";
   const shipping = view === "check" || view === "done";
   const takeDown = useRef<HTMLDialogElement>(null),
     viewBox = useRef<HTMLElement>(null);
@@ -309,8 +316,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (!spec || !published?.hash || published.spec) return;
     let stopped = false;
     hashOf(spec).then((hash) => {
-      if (!stopped && hash === published.hash)
-        setPublished({ ...published, spec });
+      if (stopped || hash !== published.hash) return;
+      setPublished({ ...published, spec });
+      settled();
     });
     return () => {
       stopped = true;
@@ -359,6 +367,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었거나 로그인하지 않았으면 버린다.
     if (!who || sessionStorage.getItem("grigo-user") !== who.userId) forget();
     if (who) sessionStorage.setItem("grigo-user", who.userId);
+    setFresh(!!sessionStorage.getItem(NEW_KEY));
     const last = sessionStorage.getItem("grigo-job");
     const saved = sessionStorage.getItem(FIX_KEY);
     if (saved) {
@@ -391,8 +400,19 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     });
   }
   function forget() {
-    for (const key of ["grigo-user", "grigo-job", "grigo-prompt", FIX_KEY])
+    for (const key of [
+      "grigo-user",
+      "grigo-job",
+      "grigo-prompt",
+      FIX_KEY,
+      NEW_KEY,
+    ])
       sessionStorage.removeItem(key);
+  }
+  // 지금 초안을 공개했으니 다음부터는 같은 페이지를 고친 것이다.
+  function settled() {
+    setFresh(false);
+    sessionStorage.removeItem(NEW_KEY);
   }
   // 로그인이 풀렸으면 화면을 비우고 로그인 화면으로 보낸다.
   function expire() {
@@ -429,6 +449,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           wait(false);
           if (phase === "fixing" && fix) return fixed(fix, next, j.reason);
           setMade(next);
+          // 실패하면 이전 초안이 남으므로 다 만든 뒤에 표시한다.
+          setFresh(!!sessionStorage.getItem(NEW_KEY));
           editing.reset();
           setPhase("done");
           setMessages(finish);
@@ -501,6 +523,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       wait(true);
       sessionStorage.setItem("grigo-job", j.jobId);
       sessionStorage.setItem("grigo-prompt", text);
+      sessionStorage.setItem(NEW_KEY, "1");
     } catch {
       if (turn === run.current) failed(text);
     } finally {
@@ -600,7 +623,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       const result = await publish(site, body, key);
       if (result.status === "failed") {
         writes.current.delete(hash);
-        say("공개 실패 · 기존 공개본 유지 · " + result.requestId);
+        say(
+          own
+            ? "공개하지 못했어요.\n방문자에게 보이는 화면은 바뀌지 않았어요.\n접수 번호 " +
+                result.requestId
+            : "공개 실패 · 기존 공개본 유지 · " + result.requestId,
+        );
         return;
       }
       if (result.status === "pending") {
@@ -609,7 +637,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       }
       // 개선안 적용은 초안과 상관없으니 공개본으로 기록하지 않는다.
       if (own && result.status === "live") {
-        setPublished({ spec: spec!, url: result.publicUrl });
+        setPublished({
+          spec: spec!,
+          url: result.publicUrl,
+          requestId: result.requestId,
+        });
+        settled();
         setClosed("");
         editing.published(made!.jobId);
         setView((now) => (now === "check" ? "done" : now));
@@ -719,7 +752,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         }
         release={release}
         siteUrl={
-          !shipping && (release === "live" || release === "edited")
+          !shipping && ["live", "edited", "new"].includes(release)
             ? published?.url
             : undefined
         }
@@ -823,7 +856,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 <PublishCheck
                   spec={spec}
                   address={addressOf(site, published?.url)}
-                  again={release === "edited"}
+                  release={release}
                   busy={busy}
                   notice={notice}
                   onPublish={() => made && send(site, made)}
@@ -836,6 +869,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 <PublishDone
                   address={addressOf(site, published.url)}
                   url={published.url}
+                  requestId={published.requestId}
                   onBack={() => go("a")}
                 />
               )

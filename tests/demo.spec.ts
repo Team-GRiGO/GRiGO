@@ -1069,6 +1069,7 @@ test("공개 확인 · 두 번 눌러야 공개되고 실패하면 확인 화면
   await expect(page.getByRole("heading", { name: "사이트를 공개했어요" })).toBeVisible();
   expect(sent).toHaveLength(2);
   expect(sent[0]).toBe(sent[1]);
+  await expect(sheet.getByText(/^접수 번호 \S+$/)).toBeVisible();
   await sheet.getByRole("button", { name: "편집 화면으로 가기" }).click();
 
   // 공개한 사이트는 새 탭으로 연다.
@@ -1098,6 +1099,58 @@ test("공개 확인 · 두 번 눌러야 공개되고 실패하면 확인 화면
   // 다시 공개하기 전에는 방문자에게 이전 내용이 보인다.
   await visitor.reload();
   await expect(visitor.getByText("채팅으로 고친 제목")).toBeVisible();
+});
+
+test("공개 확인 · 새로 만든 페이지는 확인 목록을 다시 보여준다", async ({ page }) => {
+  const { chat, held, title, button, send, retitle } = await drafted(page);
+  held.on = false;
+  await page.unroute(HISTORY);
+  const sheet = page.getByRole("region", { name: "미리보기" });
+  await publish(page);
+  // 같은 페이지를 고친 것은 확인 목록 없이 다시 공개한다.
+  await retitle("고친 제목");
+  await publish(page, true);
+
+  await page.getByRole("link", { name: "GRIGO 첫 화면" }).click();
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  await page
+    .getByRole("alertdialog", { name: "새로 만들까요?" })
+    .getByRole("button", { name: "새로 만들기" })
+    .click();
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  // AI로 고치고 새로고침해도 새로 만든 페이지다.
+  await send("새 페이지 제목");
+  await expect(chat.getByText("페이지를 바꿨어요.")).toBeVisible();
+  await page.reload();
+  await expect(title).toContainText("새 페이지 제목");
+  await expect(page.getByRole("link", { name: "사이트 보기" })).toBeVisible();
+  await button("공개하기").click();
+  await expect(page.getByRole("heading", { name: "새 페이지를 공개할까요?" })).toBeVisible();
+  await expect(sheet.getByText("지금 공개 중인 페이지가 이 페이지로 바뀌어요.")).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "공개하기", exact: true })).toBeDisabled();
+  await expect(sheet.getByRole("button", { name: "공개 내리기" })).toBeVisible();
+
+  // 서버가 실패라고 하면 접수 번호와 함께 알린다.
+  await sheet.getByLabel("내용을 모두 확인했어요").check();
+  await page.route(HISTORY, (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill(answer({ requestId: "r-1", status: "failed", errorCode: "PUBLISH_FAILED" }))
+      : route.fallback(),
+  );
+  await sheet.getByRole("button", { name: "공개하기", exact: true }).click();
+  await expect(sheet.getByRole("status")).toHaveText(
+    "공개하지 못했어요. 방문자에게 보이는 화면은 바뀌지 않았어요. 접수 번호 r-1",
+  );
+  await page.unroute(HISTORY);
+  await sheet.getByRole("button", { name: "공개하기", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "사이트를 공개했어요" })).toBeVisible();
+  await sheet.getByRole("button", { name: "편집 화면으로 가기" }).click();
+
+  // 공개한 뒤에 고치면 같은 페이지를 고친 것이다.
+  await retitle("공개한 뒤 고친 제목");
+  await expect(button("다시 공개하기")).toBeEnabled();
 });
 
 test("공개 확인 · 새로고침해도 공개한 상태를 이어 간다", async ({ page }) => {
