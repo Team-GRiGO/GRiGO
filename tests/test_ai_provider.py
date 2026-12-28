@@ -1093,6 +1093,48 @@ def test_edit_reason(real, draft):
     assert editing.edit(draft, PROMPT) == expected(BLOCKS, "이미 반영됨")
 
 
+def test_edit_question_rules(real, draft):
+    # Q1 수정 지시문에만 질문 규칙과 두 응답 필드를 명시한다.
+    calls, replies = real
+    replies.extend([VALID, reply(reason="카드는 1개 있어요.")])
+    provider.generate(PROMPT)
+    editing.edit(draft, "카드는 몇 개야?")
+    generate, edit = (json.loads(req.data)["system"][0]["text"] for req, _ in calls)
+    assert "질문 규칙" not in generate
+    assert "질문 규칙" in edit
+    section = edit.split("질문 규칙", 1)[1].strip().split("\n\n", 1)[0]
+    assert "changes" in section and "reason" in section
+
+
+@pytest.mark.parametrize(
+    "request_text,changes,blocks",
+    [
+        ("카드는 몇 개야?", [], BLOCKS),
+        (
+            "제목을 꽃 수업으로 바꿔줘. 카드는 몇 개야?",
+            [TEXT],
+            [{**BLOCK, "text": TEXT["text"]}, COURSE, GO, NOTE],
+        ),
+    ],
+)
+def test_edit_question(real, draft, request_text, changes, blocks):
+    # Q2 Q3 가짜 응답의 답은 reason으로, 변경은 페이지로만 전달한다. 질문 구분은 실제 모델로 확인한다.
+    calls, replies = real
+    answer = "카드는 1개 있어요."
+    replies.append(reply(*changes, reason=answer))
+    assert editing.edit(draft, request_text) == expected(blocks, answer)
+    assert len(calls) == 1
+
+
+def test_edit_question_number(real, draft):
+    # Q4 답에 허용한 숫자도 페이지에 넣으면 한 번 다시 요청한다.
+    calls, replies = real
+    answer = "카드는 1개 있어요."
+    replies.extend([reply({**TEXT, "text": answer}, reason=answer), reply(reason=answer)])
+    assert editing.edit(draft, "카드는 몇 개야?") == expected(BLOCKS, answer)
+    check_retry(calls)
+
+
 @pytest.mark.parametrize("mode", [None, "mock", "REAL", " real", "real ", "true"])
 @pytest.mark.parametrize("selected,index", [(None, 0), ("go", 2)])
 def test_edit_mock(monkeypatch, real, draft, mode, selected, index):
