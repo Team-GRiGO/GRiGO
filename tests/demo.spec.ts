@@ -115,7 +115,9 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await expect(numbers.last().locator("em")).toHaveClass("g-bad");
   // 버튼은 본 사람 중 누른 비율 하나를 고리로 보여준다.
   await expect(data.getByRole("img", { name: "버튼을 본 52명 중 18명이 눌렀어요" })).toBeVisible();
-  await expect(data.getByLabel("버튼을 누른 비율 35%")).toHaveText("35%↑ 2%");
+  await expect(data.getByLabel("버튼을 누른 비율 35%")).toHaveText("35%↑ 1%");
+  // 좋고 나쁨을 색으로만 알리지 않는다.
+  await expect(data.getByRole("img", { name: "전날보다 9명 늘어 나빠졌어요" })).toBeVisible();
   // 하루 한 명으로 센다는 안내는 기준 줄의 툴팁으로 둔다.
   await expect(data.getByRole("button", { name: "세는 법" })).toHaveAccessibleDescription(/하루에 한 명으로 세요/);
   await expect(data.getByText("+24명")).toBeVisible();
@@ -1926,6 +1928,26 @@ test("분석 화면 · 최근 7일 방문자가 10명이 되면 개선 제안을
   await expect(data.getByRole("button", see)).toBeVisible();
   await expect(chat).toContainText("개선 시안도 보시겠어요?");
   await expect(chat.getByRole("button", see)).toBeVisible();
+});
+
+test("분석 화면 · 누른 사람이 본 사람보다 많은 기록은 보여주지 않는다", async ({ page }) => {
+  await signIn(page, "kakao");
+  await page.route("**/report", (route) =>
+    route.fulfill(
+      answer({
+        reportId: "broken",
+        asOf: "2026-12-29",
+        dailyVisitors: [5, 9, 6],
+        cta: { seen: 3, clicked: 5 },
+      }),
+    ),
+  );
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.getByRole("button", { name: "분석", exact: true }).click();
+  const data = page.getByLabel("미리보기", { exact: true });
+  await expect(data.getByRole("heading", { level: 1 })).toHaveText("오늘 6명이 왔어요");
+  await expect(data).not.toContainText(/눌렀|누르지|167%/);
+  await expect(page.getByLabel("채팅", { exact: true })).not.toContainText("5명이 눌렀어요");
 });
 
 test("분석 화면 · 공개 전, 수집 중, 첫날을 구분한다", async ({ page, context }) => {

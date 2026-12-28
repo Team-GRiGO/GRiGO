@@ -86,8 +86,9 @@ function stopOf(reach: Reach = []) {
   });
   return at < 0 ? undefined : { at, count, name: reach[at].name };
 }
+// 버튼을 본 사람 중 누른 비율(%). 반올림은 보여줄 때만 한다.
 const rateOf = (cta: Reaction["cta"]) =>
-  cta?.seen ? Math.round((cta.clicked / cta.seen) * 100) : undefined;
+  cta?.seen ? (cta.clicked / cta.seen) * 100 : undefined;
 
 // 전날과 비교하는 숫자 하나. before는 전날의 같은 숫자다.
 type Fact = {
@@ -137,10 +138,15 @@ function Delta({
 }) {
   if (!diff) return <em>전날과 같아요</em>;
   const good = diff > 0 !== !!worse;
+  const size = `${Math.abs(diff)}${unit}`;
   return (
-    <em className={good ? "g-good" : "g-bad"}>
-      {diff > 0 ? "↑" : "↓"} {Math.abs(diff)}
-      {unit}
+    // 색으로만 알리지 않게 화면 낭독기에는 좋고 나쁨을 말로 읽어 준다.
+    <em
+      className={good ? "g-good" : "g-bad"}
+      role="img"
+      aria-label={`전날보다 ${size} ${diff > 0 ? "늘어" : "줄어"} ${good ? "좋아졌어요" : "나빠졌어요"}`}
+    >
+      {diff > 0 ? "↑" : "↓"} {size}
     </em>
   );
 }
@@ -514,15 +520,16 @@ function Press({
   cta: NonNullable<Reaction["cta"]>;
   before?: Reaction["cta"];
 }) {
-  const rate = rateOf(cta),
+  const exact = rateOf(cta),
     was = rateOf(before);
-  if (rate === undefined)
+  if (exact === undefined)
     return (
       <section className="g-stat">
         <h2>이날은 버튼을 본 사람이 없었어요</h2>
       </section>
     );
-  const part = cta.clicked / cta.seen,
+  const rate = Math.round(exact),
+    part = exact / 100,
     // 라임 구간 가운데에 비율 알약을 단다. 고리 두께의 가운데가 지름의 40% 자리다.
     turn = Math.PI * part;
   return (
@@ -534,7 +541,10 @@ function Press({
         <p className="g-press-rate" aria-label={`버튼을 누른 비율 ${rate}%`}>
           <b>{rate}%</b>
           {/* 늘었는지 줄었는지가 바로 보이게 전날 숫자 대신 차이만 둔다. */}
-          {was !== undefined && <Delta diff={rate - was} unit="%" />}
+          {was !== undefined && (
+            // 반올림한 두 비율을 빼면 실제 차이와 달라진다.
+            <Delta diff={Math.round(exact - was)} unit="%" />
+          )}
         </p>
         <ul className="g-press-legend">
           <li className="on">버튼을 누른 사람 {cta.clicked}명</li>

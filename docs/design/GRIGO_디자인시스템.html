@@ -1289,8 +1289,8 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
       <li><b>52명</b><i style="height:61.39px"></i><span>수강 신청 버튼</span></li>
     </ol>
     <ul class="g-nums" aria-label="전날과 비교">
-      <li><span>끝까지 본 사람<small>전날 45명</small></span><b>52명<em class="g-good">↑ 7명</em></b></li>
-      <li><span>수업 소개 다음에 줄어든 사람<small>전날 50명</small></span><b>59명<em class="g-bad">↑ 9명</em></b></li>
+      <li><span>끝까지 본 사람<small>전날 45명</small></span><b>52명<em class="g-good" role="img" aria-label="전날보다 7명 늘어 좋아졌어요">↑ 7명</em></b></li>
+      <li><span>수업 소개 다음에 줄어든 사람<small>전날 50명</small></span><b>59명<em class="g-bad" role="img" aria-label="전날보다 9명 늘어 나빠졌어요">↑ 9명</em></b></li>
     </ul>
   </section>
 </div>
@@ -1299,7 +1299,7 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
   <section class="g-stat g-press">
     <div>
       <h2>버튼을 본 52명 중 18명이 눌렀어요</h2>
-      <p class="g-press-rate" aria-label="버튼을 누른 비율 35%"><b>35%</b><em class="g-good">↑ 2%</em></p>
+      <p class="g-press-rate" aria-label="버튼을 누른 비율 35%"><b>35%</b><em class="g-good" role="img" aria-label="전날보다 1% 늘어 좋아졌어요">↑ 1%</em></p>
       <ul class="g-press-legend"><li class="on">버튼을 누른 사람 18명</li><li>보고 누르지 않은 사람 34명</li></ul>
     </div>
     <div class="g-ring" role="img" aria-label="버튼을 본 52명 중 18명이 눌렀어요" style="--p:34.6%">
@@ -1308,7 +1308,7 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
     </div>
   </section>
 </div>
-</div><ul class="d-ul"><li>누름은 <code>--g-lime</code>, 안 누름은 <code>--g-line-step</code>입니다. 라임 구간 가운데에 비율 알약을 답니다.</li><li>세 조각 이상으로 나누는 원 그래프는 쓰지 않습니다.</li><li>좁아져도 고리는 오른쪽에 두고 220px에서 116px까지 크기만 줄입니다. 카드가 420px 이하이면 가운데에 숫자만 남깁니다.</li><li>비율은 56px(좁으면 44px)이고, 증감은 ‘%p’ 대신 ‘%’로 적습니다.</li></ul><h3 class="d-h3">증감 표시</h3><p class="d-p">화살표는 늘고 준 방향, 색은 좋고 나쁨입니다. 화살표와 숫자를 늘 함께 씁니다.</p><div class="scroll"><table class="d-t "><thead><tr><th>상황</th><th>표시</th><th>색</th></tr></thead><tbody><tr><td>끝까지 본 사람이 늘어남</td><td><b style="color:var(--g-link)">↑ 7명</b></td><td><code>--g-link</code> (<code>.g-good</code>)</td></tr><tr><td>끝까지 본 사람이 줄어듦</td><td><b style="color:var(--g-error-text)">↓ 7명</b></td><td><code>--g-error-text</code> (<code>.g-bad</code>)</td></tr><tr><td>줄어든 사람이 늘어남</td><td><b style="color:var(--g-error-text)">↑ 9명</b></td><td><code>--g-error-text</code> (<code>.g-bad</code>)</td></tr><tr><td>줄어든 사람이 줄어듦</td><td><b style="color:var(--g-link)">↓ 9명</b></td><td><code>--g-link</code> (<code>.g-good</code>)</td></tr></tbody></table></div>
+</div><ul class="d-ul"><li>누름은 <code>--g-lime</code>, 안 누름은 <code>--g-line-step</code>입니다. 라임 구간 가운데에 비율 알약을 답니다.</li><li>세 조각 이상으로 나누는 원 그래프는 쓰지 않습니다.</li><li>좁아져도 고리는 오른쪽에 두고 220px에서 116px까지 크기만 줄입니다. 카드가 420px 이하이면 가운데에 숫자만 남깁니다.</li><li>비율은 56px(좁으면 44px)이고, 증감은 ‘%p’ 대신 ‘%’로 적습니다. 반올림하기 전 비율끼리 뺀 뒤 반올림합니다.</li></ul><h3 class="d-h3">증감 표시</h3><p class="d-p">화살표는 늘고 준 방향, 색은 좋고 나쁨입니다. 화살표와 숫자를 늘 함께 쓰고, 화면 낭독기에는 좋고 나쁨을 <code>aria-label</code>로 읽어 줍니다.</p><div class="scroll"><table class="d-t "><thead><tr><th>상황</th><th>표시</th><th>색</th></tr></thead><tbody><tr><td>끝까지 본 사람이 늘어남</td><td><b style="color:var(--g-link)">↑ 7명</b></td><td><code>--g-link</code> (<code>.g-good</code>)</td></tr><tr><td>끝까지 본 사람이 줄어듦</td><td><b style="color:var(--g-error-text)">↓ 7명</b></td><td><code>--g-error-text</code> (<code>.g-bad</code>)</td></tr><tr><td>줄어든 사람이 늘어남</td><td><b style="color:var(--g-error-text)">↑ 9명</b></td><td><code>--g-error-text</code> (<code>.g-bad</code>)</td></tr><tr><td>줄어든 사람이 줄어듦</td><td><b style="color:var(--g-link)">↓ 9명</b></td><td><code>--g-link</code> (<code>.g-good</code>)</td></tr></tbody></table></div>
 <h3 class="d-h3">숫자 카드</h3><p class="d-p">흐름을 볼 필요가 없는 숫자는 그래프 없이 보여줍니다. 분석 화면에서는 수집 중의 0명 카드에만 씁니다.</p><div class="demo w" data-code="facts">
 <ul class="g-facts"><li class="none"><div><span>끝까지 본 사람</span><small>모으고 있어요</small></div><b>0명</b></li><li class="none"><div><span>구간 감소 인원</span><small>모으고 있어요</small></div><b>0명</b></li></ul>
 </div><ul class="d-ul"><li>제목과 설명은 왼쪽, 숫자는 오른쪽에 36px로 크게 씁니다.</li><li>카드가 276px보다 좁아지면 다음 줄로 넘깁니다. 모바일은 한 줄에 하나입니다.</li><li>이름이 길면 앞부분만 ‘…’으로 줄입니다.</li><li>수집 중에는 설명에 ‘모으고 있어요’를 쓰고 숫자를 <code>--g-mute</code>로 옅게 합니다.</li></ul>
