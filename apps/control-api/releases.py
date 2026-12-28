@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import time
+from datetime import UTC, datetime
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -164,6 +165,70 @@ def pending_request(conn, site):
     return request_id
 
 
+class Publication(Strict):
+    status: Literal["never", "live", "unpublished"]
+    reopenUntil: datetime | None
+
+
+def publication_state(conn, site):
+    deadline = get(conn, site, "publication", "reopenUntil")
+    if deadline is not None:
+        return Publication(
+            status="unpublished", reopenUntil=datetime.fromtimestamp(deadline, UTC)
+        )
+    return Publication(
+        status="live" if active_version(conn, site) else "never", reopenUntil=None
+    )
+
+
+@router.get("/publication", response_model=Publication)
+def publication(siteId: str):
+    with db() as conn:
+        return publication_state(conn, siteId)
+
+
+def change_visibility(site, key, action):
+    if site != A["siteId"]:
+        raise HTTPException(403, "visibility changes only supported for founder-a")
+
+    def change(_):
+        pending = pending_request(conn, site)
+        state = publication_state(conn, site)
+        if action == "unpublish":
+            # The same write lock guards finish_publish and its pending check.
+            if pending:
+                fail(conn, site, pending, "PUBLISH_CANCELLED")
+            if state.status == "live":
+                put(conn, site, "publication", "reopenUntil", time.time() + 7 * 86400)
+        elif state.status != "live":
+            if (
+                state.reopenUntil is None
+                or time.time() >= state.reopenUntil.timestamp()
+            ):
+                raise HTTPException(409, "publish required")
+            if pending:
+                raise HTTPException(409, "release in progress")
+            put(conn, site, "publication", "reopenUntil", None)
+        return publication_state(conn, site).model_dump(mode="json")
+
+    with db() as conn:
+        return once(conn, site, "publication", key, {"action": action}, change)
+
+
+@router.post("/unpublish", response_model=Publication)
+def unpublish(siteId: str, idempotency_key: str = Header(min_length=1)):
+    return change_visibility(siteId, idempotency_key, "unpublish")
+
+
+@router.post(
+    "/reopen",
+    response_model=Publication,
+    responses={409: {"description": "Publish required or pending"}},
+)
+def reopen(siteId: str, idempotency_key: str = Header(min_length=1)):
+    return change_visibility(siteId, idempotency_key, "reopen")
+
+
 def activate(conn, site, request_id, snapshot):
     spec = snapshot["spec"]
     version = snapshot["releaseId"]
@@ -196,6 +261,7 @@ def activate(conn, site, request_id, snapshot):
             "spec": spec,
         },
     )
+    put(conn, site, "publication", "reopenUntil", None)
     # The published draft can be edited and published again, but only by a screen
     # that saw this result: other tabs still hold the old revision.
     job_id = snapshot["source"].get("jobId")
@@ -278,8 +344,18 @@ def publish(
             if siteId != A["siteId"]:
                 raise HTTPException(403)
             job = get(c, siteId, "job", body.jobId)
-            if os.getenv("GRIGO_ROLE") == "be2" and body.jobId == A["jobId"]:
-                job = {"revision": 1, "status": "succeeded", "spec": A["spec"]}
+            if (
+                not job
+                and os.getenv("GRIGO_ROLE") == "be2"
+                and body.jobId == A["jobId"]
+            ):
+                job = {
+                    "jobId": body.jobId,
+                    "revision": 1,
+                    "status": "succeeded",
+                    "spec": A["spec"],
+                }
+                put(c, siteId, "job", body.jobId, job)
             if (
                 not job
                 or job["status"] != "succeeded"
