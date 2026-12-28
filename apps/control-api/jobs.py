@@ -1,6 +1,7 @@
 from typing import Literal
 import os
 import time
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from packages.local import db, get, put, once, owner, CANDIDATE_HASH
@@ -17,6 +18,29 @@ from packages.sitespec import (
 )
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
+
+
+def consume_generation(c, site):
+    """Limit new model jobs in the same transaction as the idempotency key.
+
+    This local SQLite implementation is not a distributed production quota.
+    """
+    configured = os.getenv("GRIGO_DAILY_JOB_LIMIT")
+    if configured is None:
+        if os.getenv("GRIGO_FOUNDER_AUTH_MODE") != "oauth":
+            return
+        configured = "5"
+    try:
+        limit = int(configured)
+        if limit < 0:
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(503, "Invalid generation limit") from None
+    day = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
+    used = get(c, site, "daily-job-count", day) or 0
+    if used >= limit:
+        raise HTTPException(429, "Daily generation limit reached")
+    put(c, site, "daily-job-count", day, used + 1)
 
 
 class Running(Strict):
@@ -145,6 +169,7 @@ def generate(
         raise HTTPException(403)
 
     def create(job):
+        consume_generation(c, siteId)
         result = dict(jobId=job, status="running")
         put(c, siteId, "job", job, dict(result, startedAt=time.time()))
         # Edits need the first request. Kept apart: job rows are API responses.
@@ -187,6 +212,7 @@ def edit(
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
+        consume_generation(c, siteId)
         result = dict(jobId=new, status="running")
         put(c, siteId, "job", new, dict(result, startedAt=time.time()))
         # Drafts saved before this API have no prompt.
