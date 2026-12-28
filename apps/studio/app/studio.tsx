@@ -6,6 +6,7 @@ import { Ask, Find } from "./find";
 import { Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
+import type { Release } from "./publish";
 import {
   LATER,
   lines,
@@ -44,7 +45,8 @@ export const STEPS = [
 // 색은 아직 바꿀 수 없어 권하지 않는다.
 const CHIPS = ["고객 후기를 추가해줘", "배너 문구를 바꿔줘"];
 
-type TabProps = { tab: Tab; onTab: (tab: Tab) => void; locked: boolean };
+// 공개 확인·완료 화면에서는 선택된 탭이 없다.
+type TabProps = { tab?: Tab; onTab: (tab: Tab) => void; locked: boolean };
 
 function Tabs({ tab, onTab, locked }: TabProps) {
   return (
@@ -82,9 +84,14 @@ export function StudioNav({
   tab,
   onTab,
   locked,
-  live,
+  release,
+  siteUrl,
+  checking,
+  publishing,
   canPublish,
   onPublish,
+  onTakeDown,
+  onReopen,
 }: TabProps & {
   pane: Pane;
   onView: () => void;
@@ -92,10 +99,31 @@ export function StudioNav({
   // 볼 화면이 만들어졌는지
   ready: boolean;
   founder: Founder | null;
-  live: boolean;
+  release: Release;
+  // 방문자가 보는 주소. 보러 갈 사이트가 없으면 비어 있다.
+  siteUrl?: string;
+  // 공개 확인 화면을 보는 중
+  checking: boolean;
+  publishing: boolean;
   canPublish: boolean;
   onPublish: () => void;
+  onTakeDown: () => void;
+  onReopen: () => void;
 }) {
+  const [label, press, off] =
+    release === "live"
+      ? (["공개 내리기", onTakeDown, publishing] as const)
+      : release === "closed"
+        ? (["다시 열기", onReopen, publishing] as const)
+        : ([
+            checking && publishing
+              ? "공개 중…"
+              : release === "edited"
+                ? "다시 공개하기"
+                : "공개하기",
+            onPublish,
+            checking || !canPublish,
+          ] as const);
   return (
     <header className="g-nav g-nav--studio g-nav--fixed" data-pane={pane}>
       <HomeLink />
@@ -126,15 +154,26 @@ export function StudioNav({
         >
           화면 보기
         </button>
+        {siteUrl && (
+          <a
+            className="g-btn g-see"
+            href={siteUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            사이트 보기 ↗
+          </a>
+        )}
         <button
           className={
-            "g-btn g-publish " + (live ? "g-btn--live" : "g-btn--primary")
+            "g-btn g-publish " +
+            (release === "live" ? "g-btn--live" : "g-btn--primary")
           }
           type="button"
-          disabled={!canPublish || live}
-          onClick={onPublish}
+          disabled={off}
+          onClick={press}
         >
-          {live ? "공개 완료" : "공개하기"}
+          {label}
         </button>
       </div>
     </header>
