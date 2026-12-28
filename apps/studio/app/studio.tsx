@@ -2,9 +2,18 @@
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
 import type { Founder } from "./api";
+import { Ask, Find } from "./find";
 import { Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
+import {
+  LATER,
+  lines,
+  Note,
+  Notes,
+  QuestionCard,
+  Questions,
+} from "./questions";
 
 export type Tab = "me" | "site" | "data";
 export type Message = {
@@ -17,15 +26,22 @@ export type Message = {
   reason?: string;
   // 완성된 화면을 여는 카드
   card?: boolean;
+  // 공개하기 전에 확인할 점
+  notes?: Note[];
   // 미리보기에서 고른 요소의 종류와 글
   about?: string;
+  // 대화 찾기에서 묶는 이름. 없으면 만들기다.
+  stage?: string;
 };
 
 // 대화에 보이는 단계
-export const STEPS = ["화면 구조 그리기", "색 입히기", "글 채우기", "버튼 연결하기"];
+export const STEPS = [
+  "화면 구조 그리기",
+  "색 입히기",
+  "글 채우기",
+  "버튼 연결하기",
+];
 // 색은 아직 바꿀 수 없어 권하지 않는다.
-// 채팅 답변은 문장이 끝날 때마다 줄을 바꾼다.
-const lines = (text: string) => text.replace(/([.?!]) /g, "$1\n");
 const CHIPS = ["고객 후기를 추가해줘", "배너 문구를 바꿔줘"];
 
 type TabProps = { tab: Tab; onTab: (tab: Tab) => void; locked: boolean };
@@ -407,6 +423,18 @@ export function Account({
   );
 }
 
+// 보낸 요청마다 다음 요청 전까지의 마지막 답변을 붙인다.
+function asksOf(messages: Message[]): Ask[] {
+  const asks: Ask[] = [];
+  messages.forEach((m, at) => {
+    const last = asks.at(-1);
+    if (m.who === "me")
+      asks.push({ at, stage: m.stage ?? "만들기", text: m.text, reply: "" });
+    else if (last && m.text !== LATER) last.reply = m.text;
+  });
+  return asks;
+}
+
 // step: 마지막 단계 목록에서 진행 중인 번호. -1이면 멈춤
 export function Chat({
   messages,
@@ -417,6 +445,7 @@ export function Chat({
   stopLabel,
   signal,
   onRetry,
+  label,
   placeholder,
   value,
   onChange,
@@ -427,6 +456,8 @@ export function Chat({
   shown,
   preview,
   onView,
+  questions,
+  onAnswers,
 }: {
   messages: Message[];
   step: number;
@@ -438,6 +469,7 @@ export function Chat({
   // 진행 상황을 확인하지 못했으면 lost, 다시 확인하는 중이면 checking
   signal: "" | "lost" | "checking";
   onRetry: () => void;
+  label: string;
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
@@ -449,11 +481,14 @@ export function Chat({
   // 860px 이하에서만 넘긴다. PC는 화면이 바로 옆에 있다.
   preview?: ReactNode;
   onView: () => void;
+  // 물어볼 것이 있을 때만 넘긴다.
+  questions?: Questions;
+  onAnswers: () => void;
 }) {
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => {
     log.current?.scrollTo({ top: log.current.scrollHeight });
-  }, [messages, suggest, shown, !preview, !!signal]);
+  }, [messages, suggest, shown, !preview, !!signal, questions?.state]);
   // 다시 만들면 단계 목록이 여러 개가 된다. 마지막 것만 진행 상태를 따른다.
   const current = messages.findLastIndex((m) => m.steps);
   const card = messages.findLastIndex((m) => m.card);
@@ -466,80 +501,95 @@ export function Chat({
   }
   return (
     <section className="g-side" aria-label="채팅">
-      <div ref={log} className="g-log" aria-live="polite">
-        {messages.map((m, i) => (
-          <div className={m.who === "me" ? "g-me" : "g-ai"} key={i}>
-            {m.about && <span className="g-about">{m.about}</span>}
-            {m.who === "me" ? (
-              m.text
-            ) : (
-              <span className="g-lines">{lines(m.text)}</span>
-            )}
-            {m.reason && (
-              <div className="g-reason">
-                <b>하지 못한 부분</b>
-                {m.reason}
-              </div>
-            )}
-            {preview && i === card && (
-              <div className="g-card">
-                <div className="g-card-shot" inert>
-                  {preview}
-                </div>
-                <button
-                  className="g-btn g-btn--md"
-                  type="button"
-                  onClick={onView}
-                >
-                  완성된 화면 보기
-                </button>
-              </div>
-            )}
-            {m.steps && (
-              <ul className="g-steps">
-                {m.steps.map((label, n) => {
-                  const at = m.done ? n + 1 : i === current ? step : -1;
-                  return (
-                    <li
-                      className={n < at ? "ok" : n === at ? "run" : undefined}
-                      key={label}
-                    >
-                      {label}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        ))}
-        {signal && (
-          <div className="g-ai">
-            <span className="g-lines">
-              {lines(
-                "진행 상황을 확인하지 못했어요. 만들던 작업은 남아 있으니 다시 시도해 주세요.",
+      <div className="g-log-box">
+        <div ref={log} className="g-log" aria-live="polite">
+          {messages.map((m, i) => (
+            <div
+              className={m.who === "me" ? "g-me" : "g-ai"}
+              data-ask={m.who === "me" ? i : undefined}
+              key={i}
+            >
+              {m.about && <span className="g-about">{m.about}</span>}
+              {m.who === "me" ? (
+                m.text
+              ) : (
+                <span className="g-lines">{lines(m.text)}</span>
               )}
-            </span>
-            <RetryButton checking={signal === "checking"} onClick={onRetry} />
-          </div>
-        )}
-        {suggest && (
-          <div className="g-chips">
-            {CHIPS.map((text) => (
-              <button
-                className="g-chip"
-                type="button"
-                key={text}
-                disabled={busy}
-                onClick={() => onSend(text)}
-              >
-                {text}
-              </button>
-            ))}
-          </div>
-        )}
+              {m.reason && (
+                <div className="g-reason">
+                  <b>하지 못한 부분</b>
+                  {m.reason}
+                </div>
+              )}
+              {preview && i === card && (
+                <div className="g-card">
+                  <div className="g-card-shot" inert>
+                    {preview}
+                  </div>
+                  <button
+                    className="g-btn g-btn--md"
+                    type="button"
+                    onClick={onView}
+                  >
+                    완성된 화면 보기
+                  </button>
+                </div>
+              )}
+              {m.notes && <Notes notes={m.notes} />}
+              {m.steps && (
+                <ul className="g-steps">
+                  {m.steps.map((label, n) => {
+                    const at = m.done ? n + 1 : i === current ? step : -1;
+                    return (
+                      <li
+                        className={n < at ? "ok" : n === at ? "run" : undefined}
+                        key={label}
+                      >
+                        {label}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          ))}
+          {signal && (
+            <div className="g-ai">
+              <span className="g-lines">
+                {lines(
+                  "진행 상황을 확인하지 못했어요. 만들던 작업은 남아 있으니 다시 시도해 주세요.",
+                )}
+              </span>
+              <RetryButton checking={signal === "checking"} onClick={onRetry} />
+            </div>
+          )}
+          {questions && (
+            <QuestionCard
+              questions={questions}
+              busy={busy}
+              onSubmit={onAnswers}
+            />
+          )}
+          {suggest && (
+            <div className="g-chips">
+              {CHIPS.map((text) => (
+                <button
+                  className="g-chip"
+                  type="button"
+                  key={text}
+                  disabled={busy}
+                  onClick={() => onSend(text)}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <Find asks={asksOf(messages)} log={log} />
       </div>
       <PromptBox
-        label="바꾸고 싶은 점"
+        label={label}
         placeholder={placeholder}
         value={value}
         onChange={onChange}

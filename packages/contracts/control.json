@@ -225,7 +225,8 @@
           "provider": {
             "enum": [
               "kakao",
-              "google"
+              "google",
+              "naver"
             ],
             "title": "Provider",
             "type": "string"
@@ -775,7 +776,8 @@
             "schema": {
               "enum": [
                 "kakao",
-                "google"
+                "google",
+                "naver"
               ],
               "title": "Provider",
               "type": "string"
@@ -850,7 +852,8 @@
             "schema": {
               "enum": [
                 "kakao",
-                "google"
+                "google",
+                "naver"
               ],
               "title": "Provider",
               "type": "string"
