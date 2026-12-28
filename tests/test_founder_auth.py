@@ -9,8 +9,9 @@ from runtime import app as runtime
 from packages import oauth
 
 
-@pytest.mark.parametrize("provider", ["google", "kakao"])
+@pytest.mark.parametrize("provider", ["google", "kakao", "naver"])
 def test_founder_profile_and_logout(tmp_path, monkeypatch, provider):
+    monkeypatch.setenv("GRIGO_ENABLE_NAVER", "1")
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     monkeypatch.setenv("GRIGO_FOUNDER_AUTH_MODE", "oauth")
     monkeypatch.setenv("GRIGO_CONTROL_ORIGIN", "https://control.example.test")
@@ -22,10 +23,25 @@ def test_founder_profile_and_logout(tmp_path, monkeypatch, provider):
 
     def respond(request):
         if request.method == "POST":
+            if provider == "naver":
+                assert parse_qs(request.content.decode())["state"] == query["state"]
             assert parse_qs(request.content.decode())["redirect_uri"] == [
                 "https://control.example.test" + callback
             ]
             return httpx.Response(200, json={"access_token": "fake"})
+        if provider == "naver":
+            assert request.url.host == "openapi.naver.com"
+            return httpx.Response(
+                200,
+                json={
+                    "resultcode": "00",
+                    "response": {
+                        "id": "123",
+                        "nickname": "Alice",
+                        "profile_image": photo,
+                    },
+                },
+            )
         if provider == "google":
             return httpx.Response(
                 200, json={"sub": "123", "name": "Alice", "picture": photo}
@@ -57,6 +73,7 @@ def test_founder_profile_and_logout(tmp_path, monkeypatch, provider):
         assert browser.get(callback, params=params).status_code == 400
         profile = browser.get("/v1/auth/me").json()
         assert profile["userId"] and profile["userId"] != "123"
+        assert profile["provider"] == provider
         assert profile["name"] == "Alice"
         assert "email" not in profile
         assert profile["siteId"] is None
@@ -95,7 +112,7 @@ def test_founder_profile_and_logout(tmp_path, monkeypatch, provider):
         monkeypatch.setenv("GRIGO_FOUNDER_A_USER_ID", f"{uid},other-a")
         assert browser.get("/v1/auth/me").json()["siteId"] is None
         assert browser.get(own).status_code == 403
-        assert profile["profileImageUrl"] == (photo if provider == "google" else None)
+        assert profile["profileImageUrl"] == (photo if provider != "kakao" else None)
         assert (
             browser.get(
                 "/v1/sites/founder-b/report", headers={"Authorization": "Bearer dev-b"}
@@ -146,8 +163,9 @@ def test_two_oauth_accounts_share_one_site(tmp_path, monkeypatch):
             monkeypatch.delenv(setting)
 
 
-@pytest.mark.parametrize("provider", ["google", "kakao"])
+@pytest.mark.parametrize("provider", ["google", "kakao", "naver"])
 def test_founder_mock_site_selection(tmp_path, monkeypatch, provider):
+    monkeypatch.setenv("GRIGO_ENABLE_NAVER", "1")
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     with TestClient(app, follow_redirects=False) as browser:
         for site, other in (("founder-a", "founder-b"), ("founder-b", "founder-a")):
@@ -199,3 +217,19 @@ def test_founder_mock_isolated_from_student(tmp_path, monkeypatch):
         denied = studio.get("/v1/auth/kakao/start?deny=true")
         assert "denied=1" in studio.get(denied.headers["location"]).headers["location"]
         assert studio.get("/v1/auth/me").json() == {}
+
+
+def test_naver_founder_opt_in(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.delenv("GRIGO_ENABLE_NAVER", raising=False)
+    with TestClient(app, follow_redirects=False) as client:
+        start = "/v1/auth/naver/start"
+        assert client.get(start).status_code == 404
+        assert client.get("/v1/auth/naver/callback?state=test").status_code == 404
+        monkeypatch.setenv("GRIGO_ENABLE_NAVER", "1")
+        assert client.get(client.get(start).headers["location"]).status_code == 307
+        profile = client.get("/v1/auth/me").json()
+        assert (profile["provider"], profile["siteId"]) == ("naver", "founder-a")
+        monkeypatch.delenv("GRIGO_ENABLE_NAVER")
+        assert client.get("/v1/auth/me").json() == {}
+        assert client.get("/v1/sites/founder-a/releases").status_code == 401
