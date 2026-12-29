@@ -5,7 +5,53 @@
 * 전용 grigo_web DB, TLS verify-full, 생성 권한 없는 grigo_web_control 및 grigo_web_runtime 역할을 사용한다. web.sql은 초기 설정 전용이다. 운영 역할에 스키마 소유권을 주지 않는다. 관리와 방문자 데이터의 분리는 DB 정책으로, 개별 사이트 권한은 기존 API에서 검사한다.
 * /etc/grigo/rds.env는 root:root 0600으로 관리한다. GRIGO_STORAGE=rds, GRIGO_RDS_HOST, GRIGO_RDS_CONTROL_PASSWORD, GRIGO_RDS_RUNTIME_PASSWORD가 필요하다. /etc/grigo/seoul.pem은 서울 RDS 인증서 묶음이다. 저장소와 명령 로그에 비밀값을 남기지 않는다.
 * 전환 전 SQLite 설정으로 새 코드를 먼저 배포한다. EC2에서 스냅샷을 확보하고 작업을 마친 후 쓰기 요청을 차단한다. 기존 프로세스가 모두 종료되면 서비스의 Python으로 infra/postgres/migrate_web.py --apply를 실행한다. 기본 실행은 각 역할의 삽입·전체 대조 후 롤백한다. 역할별로 커밋하므로 실패하면 전환을 멈추고 두 역할 모두 검증할 때까지 RDS 트래픽을 열지 않는다. 재시도는 같은 값만 허용한다.
-* 설정 파일을 활성화하고 서비스를 시작한다. 계정·방문자 로그인, 기존 작업 조회, 게시와 공개 경로를 확인한다. 새 쓰기 전에는 이전 환경 파일과 SQLite로 복구할 수 있다. 새 쓰기 후에는 변경분을 역이관하고 검산한 뒤 전환한다. SQLite 자동 폴백을 사용하지 않는다.
-* 시험 기록: EC2에서 역할별 TLS 접속, 교차 회원 쓰기 거부, 실데이터 22건 및 로그인 상태의 이관 대조 후 롤백 확인. 배포와 운영 전환은 GitHub main 승인 후 진행한다.
+* 설정 파일을 활성화하고 서비스를 시작한다. 계정·방문자 로그인, 기존 작업 조회, 게시와 공개 경로를 확인한다. 새 쓰기 전에는 이전 환경 파일과 SQLite로 복구할 수 있다. 단, 같은 RDS에서 #135 코드로 복귀하는 경우 아래 계정 대조를 먼저 실행한다. 새 쓰기 후에는 변경분을 역이관하고 검산한 뒤 전환한다. SQLite 자동 폴백을 사용하지 않는다.
+* 시험 기록: EC2에서 역할별 TLS 접속, 교차 회원 쓰기 거부, 실데이터 22건 및 로그인 상태의 #135 이관 대조 후 롤백 확인. #146 포함 실데이터 이관은 별도 검증한다. 배포와 운영 전환은 GitHub main 승인 후 진행한다.
 
 2026-12-29 · #132 운영자 로그인 호환성 (#135, #146). logins의 studio와 admin은 관리 역할만 접근한다. SQLite 운영자 세션과 실패 기록은 복사하지 않으므로 전환 후 다시 로그인한다. 기존 DB는 초기화 SQL을 재실행하지 않고 전환 전에 기존 두 로그인 정책을 ALTER POLICY로 함께 변경한다. #146 파티션 설치 시 attempt도 포함한다. 복원 시 운영자 접근을 차단한 뒤 기존 복구 절차를 따른다.
+
+
+## #146 인증 이관과 복구 순서
+
+2026-12-30 · 기존 로그인이 가려지거나 복귀 후 회원 ID가 달라지는 사고를 막는다. 전용 grigo_web에서 스키마 소유자로 실행한다. 앱·워커와 자동 배포를 중단하고 스냅샷을 확보한다. 기존 회원·세션이 들어간 #135 DB에 oauth.sql을 덮어쓰지 않는다. 별도 빈 대상에서 먼저 연습한다.
+
+1. 새 대상에만 다음 순서로 실행한다. web.sql의 역할과 정책은 #135 최신본이어야 한다. oauth.sql은 파일 안에서 트랜잭션을 시작하고 커밋하므로 다른 트랜잭션 안에 넣지 않는다.
+
+   ```sh
+   psql -X -v ON_ERROR_STOP=1 -d grigo_web --single-transaction -f infra/postgres/web.sql &&
+   psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/oauth.sql &&
+   python infra/postgres/migrate_web.py &&
+   python infra/postgres/migrate_web.py --apply
+   ```
+
+2. 최초와 부분 실패 재시도 모두 같은 원본을 사용한다. 원본에는 제공자가 없으므로 NULL만 허용한다. 이미 제공자가 채워지면 일반 재시도를 차단한다. 담당자가 역할과 오류 종류를 확인해 기존 연결의 출처를 조사한다. 제공자 덮어쓰기나 일괄 NULL 초기화를 하지 않는다. 트래픽 개시 뒤에는 초기 이관을 재실행하지 않는다.
+3. #132 운영자 상태는 새로 로그인한다. 기존 관리 세션과 실패 시도는 이관하지 않는다. 공개 역할에서 운영자 기록을 조회·추가·삭제할 수 없는지 확인한다. #120 방문 수집은 별도 테이블·권한과 collect=false 기록 중단을 확인한 후 활성화한다.
+
+### 같은 RDS에서 #135로 복귀할 때
+
+새 쓰기 이후 코드 단독 롤백 금지. 양쪽 버전의 쓰기를 멈추고 백업 후 소유자 권한으로 아래 결과가 0인지 확인한다. 신규 계정은 같은 트랜잭션에서 구버전 키도 쓴다. 호환 기록을 제거하지 않는다.
+
+```sql
+SELECT count(*) AS mismatched
+FROM grigo.oauth_links l FULL JOIN
+ (SELECT site,id,data FROM grigo.records WHERE kind='member') m
+ ON l.site=m.site AND l.subject_key=m.id
+WHERE l.user_id IS NULL OR m.id IS NULL OR to_jsonb(l.user_id) <> m.data::jsonb;
+```
+
+누락만 있는 경우 백업 후 아래 역이관을 실행하고 위 건수를 다시 확인한다. 충돌·반대 방향 누락이 있으면 전환 중지. 소유자와의 연결을 확인할 때까지 기존 ID를 덮어쓰지 않는다.
+
+```sql
+BEGIN;
+LOCK TABLE grigo.records,grigo.oauth_links IN ACCESS EXCLUSIVE MODE;
+INSERT INTO grigo.records(site,kind,id,data)
+ SELECT site,'member',subject_key,to_jsonb(user_id)::text FROM grigo.oauth_links
+ ON CONFLICT DO NOTHING;
+COMMIT;
+```
+
+동일 계정으로 새 버전 → #135 → 새 버전에서 내부 ID·사이트 소유권을 확인한다. #135에서 생성된 계정도 검증된 로그인 때 기존 키를 재사용한다. SQLite로 복구할 경우 게시·작업·회원·세션의 변경분 전체를 역이관해야 한다.
+
+### 격리 회귀 시험
+
+PostgreSQL 17 임시 컨테이너에서 grigo_web_control, grigo_web_runtime LOGIN 역할을 생성하고 관리자와 두 역할에 로컬 시험 암호를 설정한다. GRIGO_OAUTH_PG_PORT와 PGPASSWORD를 그 컨테이너에만 지정해 python -m pytest -q tests/test_rds_oauth.py 실행. 매 시험은 임의 이름의 DB만 만들고 정리한다. #132 모듈이 없으면 운영자 라우터 시험은 건너뛴다. 로컬 합성 데이터로 잠금·롤백, 제공자 불일치, 기존 세션 대조·역호환, 일회용 state·만료·로그아웃 및 #132 운영자 제한을 확인했다. 운영 배포 전 실제 소셜 로그인은 별도 확인한다.

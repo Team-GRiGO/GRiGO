@@ -1,0 +1,190 @@
+"""Disposable PostgreSQL 17 only. Run against local roles, never application DBs."""
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
+
+import psycopg
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from psycopg import sql
+
+from infra.postgres.migrate_web import migrate
+from packages import login, oauth, rds
+from packages.local import PostgresConnection, get, put
+
+pytestmark = pytest.mark.skipif(not os.getenv("GRIGO_OAUTH_PG_PORT"), reason="needs disposable local PostgreSQL")
+ROOT = Path(__file__).resolve().parents[1] / "infra/postgres"
+
+
+@pytest.fixture
+def cluster(monkeypatch):
+    port = int(os.environ["GRIGO_OAUTH_PG_PORT"])
+    name = "oauth_check_" + uuid4().hex
+
+    def open_db(user="postgres", database=name):
+        return psycopg.connect(
+            host="127.0.0.1", port=port, dbname=database, user=user,
+            options="-c search_path=pg_catalog,grigo", connect_timeout=4,
+        )
+
+    def connect(scope):
+        return open_db("grigo_web_" + scope)
+
+    @contextmanager
+    def transaction(scope):
+        with connect(scope) as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
+            yield conn
+
+    monkeypatch.setattr(rds, "transaction", transaction)
+    monkeypatch.setenv("GRIGO_STORAGE", "rds")
+    monkeypatch.delenv("GRIGO_SPLIT_DB_TEST", raising=False)
+    with open_db(database="postgres") as admin:
+        admin.autocommit = True
+        admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(name)))
+        try:
+            with open_db() as owner:
+                owner.execute((ROOT / "web.sql").read_text(encoding="utf8"))
+            yield open_db, connect
+        finally:
+            admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
+
+
+def install(open_db):
+    with open_db() as owner:
+        owner.autocommit = True
+        owner.execute((ROOT / "oauth.sql").read_text(encoding="utf8"))
+
+
+@pytest.mark.parametrize("existing", ["session", "member"])
+def test_failed_ddl_is_atomic(cluster, existing):
+    open_db, _ = cluster
+    with open_db() as owner:
+        if existing == "session":
+            owner.execute("INSERT INTO logins VALUES ('studio','session','s','google','x',4102444800)")
+        else:
+            owner.execute("""INSERT INTO records VALUES ('studio','member','k','"original"')""")
+        oid = owner.execute("SELECT 'grigo.logins'::regclass::oid").fetchone()
+    with pytest.raises(psycopg.errors.RaiseException):
+        install(open_db)
+    with open_db() as owner:
+        assert owner.execute("SELECT 'grigo.logins'::regclass::oid").fetchone() == oid
+        for table in ("accounts", "oauth_links", "pre_import_logins"):
+            assert owner.execute("SELECT to_regclass(%s)", ("grigo." + table,)).fetchone() == (None,)
+        assert owner.execute("SELECT count(*) FROM logins").fetchone() == (int(existing == "session"),)
+        assert owner.execute("SELECT count(*) FROM records").fetchone() == (int(existing == "member"),)
+
+
+def test_import_and_rollback(cluster, monkeypatch):
+    open_db, connect = cluster
+    install(open_db)
+    key = login.digest("google:old")
+    source = sqlite3.connect(":memory:")
+    source.executescript("""
+        CREATE TABLE records(site,kind,id,data);
+        CREATE TABLE logins(site,kind,id,provider,value,expires);
+        INSERT INTO logins VALUES ('studio','session','old','google','profile',4102444800);
+        INSERT INTO logins VALUES ('admin','attempt','expired','','x',4102444800);
+        INSERT INTO logins VALUES ('admin','session','ops','','x',4102444800);
+    """)
+    source.execute("INSERT INTO records VALUES ('studio','member',?,?)", (key, json.dumps("original")))
+    migrate(source, connect)
+    migrate(source, connect, apply=True)
+    migrate(source, connect, apply=True)
+    with connect("control") as conn:
+        assert conn.execute("SELECT value FROM logins").fetchall() == [("profile",)]
+        conn.execute("UPDATE oauth_links SET provider='kakao'")
+    for apply in (False, True):
+        with pytest.raises(ValueError, match="Unverified OAuth provider"):
+            migrate(source, connect, apply)
+    with connect("control") as conn:
+        with pytest.raises(HTTPException, match="provider mismatch"):
+            login.resolve_identity(PostgresConnection(conn), "studio", "google", key)
+        conn.execute("UPDATE oauth_links SET provider=NULL")
+    source.close()
+    with connect("control") as conn:
+        adapter = PostgresConnection(conn)
+        assert login.resolve_identity(adapter, "studio", "google", key) == "original"
+        assert conn.execute("SELECT provider FROM oauth_links").fetchone() == ("google",)
+        # Same lookup and creation used by #135 while the old application runs.
+        put(adapter, "studio", "member", login.digest("google:rollback"), "rolled-back")
+    with connect("control") as conn:
+        assert login.resolve_identity(PostgresConnection(conn), "studio", "google",
+                                      login.digest("google:rollback")) == "rolled-back"
+
+    monkeypatch.setenv("GRIGO_FOUNDER_AUTH_MODE", "oauth")
+    monkeypatch.setenv("GRIGO_CONTROL_ORIGIN", "https://control.test")
+    monkeypatch.setenv("GRIGO_STUDIO_ORIGIN", "https://studio.test")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "fixture")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "fixture")
+    monkeypatch.setattr(oauth, "exchange", lambda *args: ("new", "Test", None))
+    app = FastAPI()
+    app.include_router(login.login_router(founder=True))
+    path = "/v1/auth/google"
+    with TestClient(app, base_url="https://control.test", follow_redirects=False) as client:
+        def sign_in():
+            start = client.get(path + "/start")
+            state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
+            params = {"state": state, "code": "fixture"}
+            assert client.get(path + "/callback", params=params).status_code == 307
+            assert client.get(path + "/callback", params=params).status_code == 400
+            return client.get("/v1/auth/me").json()["userId"]
+
+        user = sign_in()
+        monkeypatch.setenv("GRIGO_FOUNDER_A_USER_ID", user)
+        with connect("control") as conn:
+            assert get(PostgresConnection(conn), "studio", "member", login.digest("google:new")) == user
+        def old_lookup(conn, site, provider, key):
+            # #135 looks up only the legacy JSON, creating a new ID if missing.
+            existing = get(conn, site, "member", key)
+            if not existing:
+                existing = uuid4().hex
+                put(conn, site, "member", key, existing)
+            return existing
+
+        with monkeypatch.context() as rollback:
+            rollback.setattr(login, "resolve_identity", old_lookup)
+            assert sign_in() == user
+            assert client.get("/v1/auth/me").json()["siteId"] == "founder-a"
+        assert sign_in() == user
+        assert client.get("/v1/auth/me").json()["siteId"] == "founder-a"
+        assert client.post("/v1/auth/logout").status_code == 200
+        assert client.get("/v1/auth/me").json() == {}
+        sign_in()
+        monkeypatch.setattr(login, "time", lambda: 4200000000)
+        assert client.get("/v1/auth/me").json() == {}
+
+
+def test_operator_login(cluster, monkeypatch):
+    # #132 is a separate pull request. Exercise its actual router when present.
+    admin = pytest.importorskip("packages.admin_login")
+    open_db, connect = cluster
+    install(open_db)
+    monkeypatch.setenv("GRIGO_ADMIN_ACCOUNTS", admin.entry("operator", "admin", "safe-test-password"))
+    app = FastAPI()
+    app.include_router(admin.router)
+    root = "/v1/admin"
+    with TestClient(app, base_url="https://control.test") as browser:
+        def attempt(password):
+            return browser.post(root + "/login", json={"id": "operator", "password": password})
+
+        assert attempt("safe-test-password").status_code == 200
+        with connect("control") as role:
+            assert role.execute("SELECT count(*) FROM logins WHERE site='admin' AND kind='session'").fetchone() == (1,)
+        with connect("runtime") as visitor:
+            assert visitor.execute("SELECT count(*) FROM logins WHERE site='admin'").fetchone() == (0,)
+        assert browser.post(root + "/logout").status_code == 200
+        with connect("control") as role:
+            assert role.execute("SELECT count(*) FROM logins WHERE site='admin' AND kind='session'").fetchone() == (0,)
+        for _ in range(admin.ACCOUNT_LIMIT):
+            assert attempt("invalid").status_code == 401
+        assert attempt("safe-test-password").status_code == 429
+        with connect("runtime") as visitor:
+            assert visitor.execute("DELETE FROM logins WHERE site='admin' RETURNING id").fetchall() == []
+        with connect("control") as role:
+            assert role.execute("SELECT count(*) FROM logins WHERE site='admin' AND kind='attempt'").fetchone()[0] >= admin.ACCOUNT_LIMIT

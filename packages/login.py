@@ -63,8 +63,12 @@ def resolve_identity(conn, site, provider, key):
         "SELECT user_id, provider FROM oauth_links WHERE site=? AND subject_key=?",
         (site, key),
     ).fetchone()
+    # During the #135 rollback window either version can create a member.
+    legacy = get(conn, site, "member", key)
     if row:
         user_id, linked = row
+        if legacy is not None and legacy != user_id:
+            raise HTTPException(403, "Member mapping mismatch")
         if linked is None:
             conn.execute(
                 "UPDATE oauth_links SET provider=? WHERE site=? AND subject_key=? AND provider IS NULL",
@@ -72,13 +76,17 @@ def resolve_identity(conn, site, provider, key):
             )
         elif linked != provider:
             raise HTTPException(403, "Login provider mismatch")
+        if legacy is None:
+            put(conn, site, "member", key, user_id)
         return user_id
-    user_id = uuid4().hex
+    user_id = legacy or uuid4().hex
     conn.execute("INSERT INTO accounts(site,user_id) VALUES(?,?)", (site, user_id))
     conn.execute(
         "INSERT INTO oauth_links(site,subject_key,user_id,provider) VALUES(?,?,?,?)",
         (site, key, user_id, provider),
     )
+    if legacy is None:
+        put(conn, site, "member", key, user_id)
     return user_id
 
 

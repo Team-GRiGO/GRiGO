@@ -1,3 +1,7 @@
+-- Run with psql -X -v ON_ERROR_STOP=1 -f infra/postgres/oauth.sql.
+-- Keep the transaction here so even clients continuing after an error abort.
+BEGIN;
+LOCK TABLE grigo.logins, grigo.records IN ACCESS EXCLUSIVE MODE;
 CREATE TABLE grigo.accounts (
     site text NOT NULL,
     user_id text NOT NULL CHECK (user_id <> ''),
@@ -15,7 +19,6 @@ CREATE TABLE grigo.oauth_links (
 -- Old subject keys cannot be reversed. Bind the provider only on verified login.
 -- This migration targets the empty application DB prepared by #135.
 -- Abort rather than replacing any login state from a running application.
-LOCK TABLE grigo.logins, grigo.records IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
  IF EXISTS (SELECT FROM grigo.logins) OR EXISTS (SELECT FROM grigo.records WHERE kind='member') THEN
@@ -50,4 +53,4 @@ CREATE POLICY studio_links ON grigo.oauth_links TO grigo_web_control USING (site
 CREATE POLICY visitor_links ON grigo.oauth_links TO grigo_web_runtime USING (site<>'studio');
 GRANT SELECT,INSERT ON grigo.accounts,grigo.oauth_links TO grigo_web_control,grigo_web_runtime;
 GRANT UPDATE(provider) ON grigo.oauth_links TO grigo_web_control,grigo_web_runtime;
-
+COMMIT;

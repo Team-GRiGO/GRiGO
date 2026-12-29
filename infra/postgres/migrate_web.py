@@ -41,9 +41,12 @@ def migrate(source, connect, apply=False):
                             "INSERT INTO oauth_links(site,subject_key,user_id) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",
                             links,
                         )
-                    linked = conn.execute("SELECT site,subject_key,user_id FROM oauth_links").fetchall()
+                    linked = conn.execute("SELECT site,subject_key,user_id,provider FROM oauth_links").fetchall()
                     accounts = conn.execute("SELECT site,user_id FROM accounts").fetchall()
-                    if set(links) != set(linked) or set(accounts) != {(site, user) for site, _, user in links}:
+                    # A frozen SQLite snapshot cannot attest a provider, even on retry.
+                    if any(provider is not None for _, _, _, provider in linked):
+                        raise ValueError("Unverified OAuth provider: " + scope + "; stop and reconcile")
+                    if set(links) != {(site, key, user) for site, key, user, _ in linked} or set(accounts) != {(site, user) for site, _, user in links}:
                         raise ValueError("Identity mismatch: " + scope)
                     print(scope, "OAuth links", len(links), "matched")
                 # Runtime reads published data after the control transaction commits.
