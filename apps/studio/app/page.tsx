@@ -43,7 +43,7 @@ import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
 import { pitchOf } from "./proposal";
-import { LATER, LIMIT, useQuestions } from "./questions";
+import { LATER, LIMIT, REVIEWS, useQuestions } from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
 import { reopenExpired, useRelease } from "./release";
 import {
@@ -914,6 +914,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 text: questions.request,
                 answers: questions.count,
               });
+          }}
+          onAskReviews={() => {
+            // 고른 요소가 있으면 입력창이 그 요소를 고치는 데 쓰여 후기가 수정 요청으로 간다. 먼저 푼다.
+            editing.clear();
+            questions.open([REVIEWS]);
           }}
           shown={pane === "chat"}
           preview={
