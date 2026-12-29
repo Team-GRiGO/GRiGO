@@ -65,13 +65,29 @@ class Running(Strict):
     status: Literal["running"]
 
 
+class PublishedDraft(Strict):
+    releaseId: str
+    jobId: str
+
+
+class Question(Strict):
+    id: str
+    label: str
+    text: str
+    example: str | None = None
+    type: Literal["text", "photo"]
+
+
 class Done(Strict):
+    conflict: PublishedDraft | None = None
     jobId: str
     status: Literal["succeeded"]
     spec: Landing
     revision: int
     # Only for edits: what the model could not do, in its own words.
     reason: str | None = None
+    # Only for a new page: what the first request left out.
+    questions: list[Question] | None = None
 
 
 class Failed(Strict):
@@ -107,6 +123,7 @@ class Prompt(Strict):
 
 
 class Edit(Strict):
+    baseRelease: str | None = Field(default=None, min_length=1)
     revision: int = Field(ge=1)
     spec: Landing
     request: str = Field(min_length=1, max_length=2000)
@@ -135,11 +152,26 @@ def view(result):
     return result
 
 
-def finish(site, job, prompt, base_release, edit=None):
+def draft_version(c, site):
+    return (get(c, site, "draft", "current") or dict(version=0))["version"]
+
+
+def save_draft(c, site, job, spec):
+    """Replace the site's only draft. The same content keeps its version."""
+    draft = get(c, site, "draft", "current") or dict(version=0)
+    if (draft.get("jobId"), draft.get("spec")) != (job, spec):
+        now = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
+        draft = dict(jobId=job, spec=spec, version=draft["version"] + 1, savedAt=now)
+        put(c, site, "draft", "current", draft)
+    return draft
+
+
+def finish(site, job, prompt, base_release, draft_base, edit=None):
     def stopped():
         with db() as c:
             return current(c, site, job)["status"] != "running"
 
+    asks = []
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
         # Do not pay for a model call whose result would be discarded.
@@ -156,13 +188,19 @@ def finish(site, job, prompt, base_release, edit=None):
             edited = edit_page(**edit, prompt=prompt, stopped=stopped)
             raw, reason = edited["spec"], edited["reason"]
         else:
-            from workers.ai.provider import generate
+            from workers.ai.provider import LIVE, generate
+            from workers.ai.questions import questions
 
             raw, reason = generate(prompt, stopped=stopped), None
+            # The mock page is a fixed example, so nothing is missing from it.
+            if os.getenv("GRIGO_AI_MODE") in LIVE:
+                asks = questions(prompt)
         spec = Landing.model_validate(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         if reason:
             result["reason"] = reason
+        if asks:
+            result["questions"] = asks
     except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
     except GenerationTimeout:
@@ -173,6 +211,15 @@ def finish(site, job, prompt, base_release, edit=None):
         # Late results must not replace a job that timed out or was cancelled.
         if current(c, site, job)["status"] == "running":
             put(c, site, "job", job, {**result, "baseRelease": base_release})
+            active = get(c, site, "active", "current")
+            # After another publish this result can no longer be published or saved.
+            # A draft saved while the job ran is newer, so it stays (#103).
+            if (
+                result["status"] == "succeeded"
+                and base_release == (active["releaseId"] if active else None)
+                and draft_base == draft_version(c, site)
+            ):
+                save_draft(c, site, job, result["spec"])
 
 
 async def run(*args):
@@ -199,7 +246,8 @@ def generate(
         put(c, siteId, "job-prompt", job, body.prompt)
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
-        background.add_task(run, siteId, job, body.prompt, base_release)
+        draft_base = draft_version(c, siteId)
+        background.add_task(run, siteId, job, body.prompt, base_release, draft_base)
         return result
 
     with db() as c:
@@ -228,7 +276,7 @@ def edit(
         if (
             source["status"] != "succeeded"
             or body.revision != source["revision"]
-            or source.get("baseRelease") != base_release
+            or (body.baseRelease or source.get("baseRelease")) != base_release
         ):
             raise HTTPException(409, "invalid job or revision")
         if not within_edits(source["spec"], page):
@@ -243,11 +291,16 @@ def edit(
         prompt = get(c, siteId, "job-prompt", jobId) or ""
         put(c, siteId, "job-prompt", new, prompt)
         change = dict(spec=page, request=body.request, selected=body.selected)
-        background.add_task(run, siteId, new, prompt, base_release, change)
+        draft_base = draft_version(c, siteId)
+        background.add_task(run, siteId, new, prompt, base_release, draft_base, change)
         return result
 
     with db() as c:
-        key_body = {"jobId": jobId, **body.model_dump()}
+        # Preserve the idempotency digest of clients predating baseRelease.
+        fields = body.model_dump()
+        if body.baseRelease is None:
+            fields.pop("baseRelease")
+        key_body = {"jobId": jobId, **fields}
         return once(c, siteId, "job", idempotency_key, key_body, create)
 
 
@@ -258,7 +311,26 @@ def edit(
 )
 def status(siteId: str, jobId: str):
     with db() as c:
-        return view(current(c, siteId, jobId))
+        job = current(c, siteId, jobId)
+        if job and job["status"] == "succeeded":
+            generation = get(c, siteId, "release-generation", "current")
+            latest = (
+                get(c, siteId, "release-history", str(generation))
+                if generation
+                else None
+            )
+            if (
+                latest
+                and latest.get("jobId")
+                and latest["jobId"] != jobId
+                and latest["releaseId"] != job.get("baseRelease")
+            ):
+                # Only this response carries the conflict. Never advance the stored base on read.
+                job["conflict"] = {
+                    "jobId": latest["jobId"],
+                    "releaseId": latest["releaseId"],
+                }
+        return view(job)
 
 
 @router.post(
@@ -276,6 +348,64 @@ def cancel(siteId: str, jobId: str):
             job = dict(jobId=jobId, status="failed", errorCode="CANCELLED")
             put(c, siteId, "job", jobId, job)
         return view(job)
+
+
+class DraftFields(Strict):
+    jobId: str
+    revision: int = Field(ge=1)
+    spec: Landing
+    # The number this screen last received, or 0 when the site has no draft.
+    version: int = Field(ge=0)
+
+
+class DraftSave(DraftFields):
+    baseRelease: str | None = Field(default=None, min_length=1)
+
+
+class Draft(DraftFields):
+    savedAt: datetime
+
+
+@router.get("/draft", response_model=Draft, response_model_exclude_none=True)
+def draft(siteId: str):
+    """The site's draft, with the revision to publish it with now."""
+    if siteId != A["siteId"]:
+        raise HTTPException(403)
+    with db() as c:
+        saved = get(c, siteId, "draft", "current")
+        if not saved:
+            raise HTTPException(404)
+        return {**saved, "revision": get(c, siteId, "job", saved["jobId"])["revision"]}
+
+
+@router.post("/draft", response_model=Draft, response_model_exclude_none=True)
+def update_draft(siteId: str, body: DraftSave):
+    """Save edits made on the screen. Sending the same content again is safe."""
+    if siteId != A["siteId"]:
+        raise HTTPException(403)
+    page = body.spec.model_dump(exclude_none=True)
+    with db() as c:
+        source = current(c, siteId, body.jobId)
+        if not source:
+            raise HTTPException(404)
+        active = get(c, siteId, "active", "current")
+        if (
+            source["status"] != "succeeded"
+            or body.revision != source["revision"]
+            or (body.baseRelease or source.get("baseRelease"))
+            != (active["releaseId"] if active else None)
+        ):
+            raise HTTPException(409, "invalid job or revision")
+        if not within_edits(source["spec"], page):
+            raise HTTPException(422, "unexpected edit")
+        saved = get(c, siteId, "draft", "current") or dict(version=0)
+        same = (saved.get("jobId"), saved.get("spec")) == (body.jobId, page)
+        if not same and body.version != saved["version"]:
+            raise HTTPException(409, "draft changed elsewhere")
+        return {
+            **save_draft(c, siteId, body.jobId, page),
+            "revision": source["revision"],
+        }
 
 
 @router.get("/report", response_model=Report)

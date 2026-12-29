@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Blue-green release on the EC2 host, run as root by GitHub Actions through SSM.
 # Usage: deploy.sh <commit sha>
+# GitHub Actions shows stdout in a public log: print no server or build logs there.
+# Quick manual rollback, for example from 8011 back to the release kept on 8010:
+#   systemctl enable --now grigo-web@8010 && curl -fsS --retry 15 --retry-connrefused 127.0.0.1:8010 -o /dev/null
+#   grep -rl 127.0.0.1:8011 /etc/nginx | xargs sed -i s/127.0.0.1:8011/127.0.0.1:8010/ && nginx -t && nginx -s reload
+#   sleep 5 && systemctl disable --now grigo-web@8011
+# After the very first deploy the old release is grigo-web-alpha, not grigo-web@8010.
 set -Eeuo pipefail
 rev=$1
 [[ $rev =~ ^[0-9a-f]{40}$ ]]
@@ -23,6 +29,7 @@ old_unit=grigo-web@$old
 systemctl is-active -q "$old_unit" || old_unit=grigo-web-alpha
 old_dir=$(systemctl show "$old_unit" -p WorkingDirectory --value)
 dir=/opt/grigo/$new
+unit_file=/etc/systemd/system/grigo-web@.service
 
 point_nginx() {
   # No match is normal when a rollback starts before the switch.
@@ -33,12 +40,19 @@ point_nginx() {
 rollback() {
   trap - ERR
   echo "Deploy failed, keeping $old_unit"
-  journalctl -u "grigo-web@$new" -n 20 --no-pager -o cat || true
+  echo "On the server: journalctl -u grigo-web@$new"
+  # Both ports share this file. The old release must restart with its own version.
+  if [ -f "$unit_file.prev" ]; then
+    mv "$unit_file.prev" "$unit_file" && systemctl daemon-reload || true
+  fi
   point_nginx "$new" "$old"
+  sleep 5  # Old nginx workers may still use the new port.
   systemctl disable --now "grigo-web@$new" || true
   exit 1
 }
 
+# nginx already uses 8011, so an alpha still on 8010 is left over from a killed first deploy.
+if [ "$new" = 8010 ]; then systemctl disable --now grigo-web-alpha 2>/dev/null || true; fi
 systemctl stop "grigo-web@$new" 2>/dev/null || true  # No unit yet on the first run.
 if ss -Hltn "sport = :$new" | grep -q .; then echo "Port $new is used by another program"; exit 1; fi
 
@@ -52,39 +66,51 @@ runuser -l ssm-user -s /bin/bash -c "
   python3.12 -m venv .venv
   .venv/bin/python -m pip install -q uv==0.14.0
   .venv/bin/uv sync -q --frozen --no-dev
-  GRIGO_CONTROL_ORIGIN=$origin nice -n 19 bash infra/ec2/build.sh >build.log 2>&1 || { tail -20 build.log; exit 1; }
+  GRIGO_CONTROL_ORIGIN=$origin nice -n 19 bash infra/ec2/build.sh >build.log 2>&1 || { echo 'Build failed, see $dir/build.log on the server'; exit 1; }
 "
 # Pages opened before the switch still request the old hashed files.
+# Some older files are readable by root only, so copy as root and then give them to the service user.
 for app in studio runtime-web; do
   static=apps/$app/out/_next/static
-  if [ -d "$old_dir/$static" ]; then cp -R "$old_dir/$static/." "$dir/$static/"; fi
+  if [ -d "$old_dir/$static" ]; then
+    cp -R "$old_dir/$static/." "$dir/$static/"
+    chown -Rh ssm-user "$dir/$static"
+  fi
 done
 
-echo "$rev" > "$dir/apps/studio/out/release.txt"
+# The port tells a second deploy of the same commit from the first.
+echo "$rev $new" > "$dir/apps/studio/out/release.txt"
 chmod 644 "$dir/apps/studio/out/release.txt"
 
-install -m 644 "$dir/infra/ec2/grigo-web@.service" /etc/systemd/system/
+rm -f "$unit_file.prev"
+if [ -f "$unit_file" ]; then cp -p "$unit_file" "$unit_file.prev"; fi
+trap rollback ERR
+install -m 644 "$dir/infra/ec2/grigo-web@.service" "$unit_file"
 if [ "$old_unit" = grigo-web-alpha ]; then
   # Its default stop limit (90 s) is shorter than an AI job.
   install -d /etc/systemd/system/grigo-web-alpha.service.d
   printf '[Service]\nTimeoutStopSec=180\n' > /etc/systemd/system/grigo-web-alpha.service.d/stop.conf
 fi
 systemctl daemon-reload
-trap rollback ERR
 systemctl enable --now "grigo-web@$new"
-# The last path also proves that the OAuth secret and the database work.
-for path in / "/?site=founder-b" /v1/auth/google/start; do
+for path in / "/?site=founder-b"; do
   curl -fsS --max-time 10 --retry 15 --retry-delay 2 --retry-connrefused -o /dev/null "http://127.0.0.1:$new$path"
 done
+# Login must return to this site. This also proves that the OAuth secret and the database work.
+for path in /v1/auth/google /v1/auth/kakao /auth/google /auth/kakao; do
+  callback=$(sed 's|:|%3A|g; s|/|%2F|g' <<<"$origin$path/callback")
+  reply=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new$path/start")
+  [[ $reply == "307 https://"*"redirect_uri=$callback"* ]]
+done
 point_nginx "$old" "$new"
-# Stop the old release only after the public address serves this commit.
+# Stop the old release only after the public address serves this release.
 live=
 for _ in {1..10}; do
   live=$(curl -fsS --max-time 10 "$origin/release.txt" || true)
-  if [ "$live" = "$rev" ]; then break; fi
+  if [ "$live" = "$rev $new" ]; then break; fi
   sleep 2
 done
-[ "$live" = "$rev" ]
+[ "$live" = "$rev $new" ]
 trap - ERR
 
 # Let old nginx workers pass on their last requests. The stop then waits for running AI jobs.

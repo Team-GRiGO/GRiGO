@@ -26,6 +26,7 @@ export type Proposal = {
   proposalId: string;
 };
 export type Job = {
+  conflict?: { releaseId: string; jobId: string };
   status: string;
   jobId: string;
   spec?: Spec;
@@ -38,6 +39,7 @@ export type Job = {
   errorCode?: string;
 };
 type Edit = {
+  baseRelease?: string;
   revision: number;
   spec: Spec;
   request: string;
@@ -135,12 +137,15 @@ class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    // 서버가 오류 본문에 적은 이유. 같은 상태 코드의 경우를 나눌 때 쓴다.
+    readonly detail = "",
   ) {
     super(message);
   }
 }
 export const statusOf = (e: unknown) =>
   e instanceof ApiError ? e.status : undefined;
+export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
 
 // 응답이 없으면 계속 기다리지 않는다.
 const patience = () => AbortSignal.timeout(10_000);
@@ -177,9 +182,32 @@ async function call(
       res.status === 409
         ? "409 · 이미 적용됐거나 기준 버전이 달라졌습니다."
         : res.status + " · 요청을 확인하세요.",
+      await res.json().then(
+        (b) => (typeof b?.detail === "string" ? b.detail : ""),
+        () => "",
+      ),
     );
   return res.json();
 }
+// 서버에 저장한 이 사이트의 초안 하나. version은 저장할 때마다 오르며, 저장할 때 마지막으로 받은 값을 보낸다.
+// FE 모의 실행에는 이 API가 없어 지금처럼 탭에만 남긴다.
+export type SavedDraft = {
+  spec: Spec;
+  jobId: string;
+  revision: number;
+  version: number;
+  savedAt?: string;
+};
+export const loadDraft = (site: string): Promise<SavedDraft> =>
+  call(site, "draft", undefined, undefined, patience());
+// 같은 내용을 다시 보내도 안전해 Idempotency-Key가 필요 없다.
+export const saveDraft = (
+  site: string,
+  // baseRelease는 다른 창의 공개를 확인하고 이 초안을 고른 것이다. 사용자에게 묻지 않고 채우지 않는다.
+  draft: Omit<SavedDraft, "savedAt"> & { baseRelease?: string },
+): Promise<SavedDraft> => call(site, "draft", draft, undefined, patience());
+// 서버가 다른 탭의 저장 때문에 거절했을 때의 이유. 다른 공개나 오래된 revision과 구분한다.
+export const DRAFT_CHANGED = "draft changed elsewhere";
 // site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
 export const start = (
   site: string,
@@ -355,22 +383,74 @@ export function setCollects(site: string, on: boolean) {
     // 저장할 수 없는 브라우저에서는 이 화면을 닫을 때까지만 기억한다.
   }
 }
-// 관리 API에는 공개 내리기와 다시 열기가 아직 없다. 생기면 아래 두 함수에 연결하고 true로 바꾼다.
-// 그 전에는 FE 모의 실행에서만 동작하고, 실제 모드에서는 팝업의 공개 내리기 버튼을 막아 둔다.
-export const UNPUBLISH_READY = offline;
-const REOPEN_DAYS = 7;
-function mockOnly() {
-  if (!offline) throw Error("공개 내리기 API가 아직 없습니다.");
-  return new Promise((resolve) => setTimeout(resolve, 600));
+type Publication = {
+  status: "never" | "live" | "unpublished";
+  reopenUntil: string | null;
+};
+async function publication(site: string): Promise<Publication> {
+  return call(site, "publication", undefined, undefined, patience());
 }
-// reopenUntil까지는 바로 다시 열 수 있다.
-export async function unpublish(): Promise<{ reopenUntil: string }> {
-  await mockOnly();
-  return {
-    reopenUntil: new Date(Date.now() + REOPEN_DAYS * 86_400_000).toISOString(),
-  };
+// 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각. 아니면 빈 값이다.
+export async function closedUntil(site: string): Promise<string> {
+  if (offline) return "";
+  return (await publication(site)).reopenUntil ?? "";
+}
+
+export class PublicationUnknown extends Error {
+  constructor() {
+    super("공개 상태를 확인하지 못했어요. 새로고침해서 확인해 주세요.");
+  }
+}
+
+async function changePublication(site: string, action: "unpublish" | "reopen") {
+  try {
+    return (await call(site, action, {}, undefined, patience())) as Publication;
+  } catch (error) {
+    const status = statusOf(error);
+    if (status && status < 500) throw error;
+    // 응답만 유실됐을 수 있으므로 변경을 재전송하지 않고 서버 상태를 확인한다.
+    return checkPublication(site);
+  }
+}
+
+async function checkPublication(site: string) {
+  try {
+    return await publication(site);
+  } catch (error) {
+    if (statusOf(error) === 401) throw error;
+    throw new PublicationUnknown();
+  }
+}
+
+const REOPEN_DAYS = 7;
+const mocked = () => new Promise((resolve) => setTimeout(resolve, 600));
+// 돌려준 시각까지는 바로 다시 열 수 있다. 이미 내린 사이트면 서버가 처음 정한 시각을 돌려준다.
+export async function unpublish(site: string): Promise<string> {
+  if (offline) {
+    await mocked();
+    return new Date(Date.now() + REOPEN_DAYS * 86_400_000).toISOString();
+  }
+  const now = await changePublication(site, "unpublish");
+  if (now.status !== "unpublished" || !now.reopenUntil)
+    throw Error("공개를 내리지 못했습니다.");
+  return now.reopenUntil;
 }
 // 마지막으로 공개한 내용을 그대로 다시 연다. 그 뒤에 고친 내용은 반영하지 않는다.
-export async function reopen() {
-  await mockOnly();
+export async function reopen(site: string) {
+  if (offline) {
+    await mocked();
+    return "";
+  }
+  try {
+    const now = await changePublication(site, "reopen");
+    if (now.status !== "live") throw Error("사이트를 다시 열지 못했습니다.");
+    return "";
+  } catch (error) {
+    if (statusOf(error) !== 409) throw error;
+    // 기한 만료와 게시 진행 중 모두 409다. 다른 탭에서 이미 열었을 수도 있다.
+    const now = await checkPublication(site);
+    if (now.status === "live") return "";
+    if (now.status === "unpublished" && now.reopenUntil) return now.reopenUntil;
+    throw new PublicationUnknown();
+  }
 }

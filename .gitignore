@@ -88,3 +88,19 @@ playwright-report/
 
 /apps/*/AGENTS.md
 /.local-data/
+
+# Terraform working files, DNS exports and local AWS configuration
+.terraform/
+*.tfvars
+*.tfvars.*
+!terraform.tfvars.example
+*.tfplan*
+*.plan
+*.tfstate*
+*.tfbackend
+*.auto.tfvars.json
+**/infra/terraform/**/local/
+**/infra/terraform/**/crash*.log
+**/infra/terraform/**/plan.json
+**/infra/terraform/**/plan.out
+**/infra/terraform/**/tfplan

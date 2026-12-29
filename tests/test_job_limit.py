@@ -79,7 +79,7 @@ def test_requests_at_the_same_time(paused, keys, codes):
 
 def test_edits_share_generation_limit(paused):
     source = start("draft")
-    jobs.finish("founder-a", source, A["prompt"], None)
+    jobs.finish("founder-a", source, A["prompt"], None, 0)
     start("one", source=source)
     start("two", source=source)
     assert post("three", source=source).status_code == 429
@@ -101,7 +101,7 @@ def test_slot_reopens(paused, outcome):
     if outcome == "cancelled":
         cancel(first)
     else:
-        jobs.finish("founder-a", first, prompt, None)
+        jobs.finish("founder-a", first, prompt, None, 0)
         assert control.get(f"{path}/{first}").json()["status"] == outcome
     start("three")
 

@@ -71,6 +71,9 @@ export const FIX_REASONS: Record<string, string> = {
 // 다른 창에서 공개했고 새로고침하면 두 내용 중에서 고를 수 있을 때 409 대신 쓴다.
 export const FIX_CHOICE =
   "다른 창에서 공개한 내용이 있어요. 새로고침하면 어떤 내용으로 이어서 고칠지 고를 수 있어요.";
+// 보내기 전에 다른 탭이 먼저 저장한 것을 알았을 때. 고르는 팝업이 함께 뜬다.
+export const SAVED_ELSEWHERE =
+  "다른 창에서 고친 내용이 있어서 아직 보내지 않았어요. 어떤 내용을 쓸지 고른 뒤 다시 보내주세요.";
 export const FIX_FAILED =
   "잠시 문제가 생겨서 고치지 못했어요. 다시 한번 보내주세요.";
 export const TOO_LONG =
