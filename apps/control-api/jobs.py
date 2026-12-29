@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
-from packages.local import db, get, put, once, owner, CANDIDATE_HASH
+from packages.local import blocked, db, get, put, once, owner, CANDIDATE_HASH
 from packages.sitespec import (
     A,
     B,
@@ -32,6 +32,8 @@ def consume_generation(c, site):
 
     This local SQLite implementation is not a distributed production quota.
     """
+    if blocked(c, site, "ai"):
+        raise HTTPException(503, "AI requests are paused by operators")
     configured = os.getenv("GRIGO_DAILY_JOB_LIMIT")
     if configured is None:
         return
@@ -131,14 +133,19 @@ class Edit(Strict):
     selected: ID | None = None
 
 
+def overdue(job):
+    started = job.get("startedAt", 0)
+    return time.time() - started >= float(os.getenv("GRIGO_TIMEOUT", "130"))
+
+
 def current(c, site, job):
     """Fail an overdue job on read, so a stopped server cannot leave it running."""
     result = get(c, site, "job", job)
     if result and result["status"] == "running":
-        started = result.pop("startedAt", 0)
-        if time.time() - started >= float(os.getenv("GRIGO_TIMEOUT", "130")):
+        if overdue(result):
             result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
             put(c, site, "job", job, result)
+        result.pop("startedAt", None)
     return result
 
 
@@ -170,7 +177,12 @@ def save_draft(c, site, job, spec):
 def finish(site, job, prompt, base_release, draft_base, edit=None):
     def stopped():
         with db() as c:
-            return current(c, site, job)["status"] != "running"
+            result = current(c, site, job)
+            # A job accepted before the block must not start another model call.
+            if result["status"] == "running" and blocked(c, site, "ai"):
+                result = dict(jobId=job, status="failed", errorCode="CANCELLED")
+                put(c, site, "job", job, result)
+            return result["status"] != "running"
 
     asks = []
     try:
@@ -255,6 +267,7 @@ def generate(
         put(c, siteId, "job", job, dict(result, startedAt=time.time()))
         # Edits need the first request. Kept apart: job rows are API responses.
         put(c, siteId, "job-prompt", job, body.prompt)
+        put(c, siteId, "job-meta", job, dict(type="generate", createdAt=time.time()))
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
         draft_base = draft_version(c, siteId)
@@ -301,6 +314,7 @@ def edit(
         # Drafts saved before this API have no prompt.
         prompt = get(c, siteId, "job-prompt", jobId) or ""
         put(c, siteId, "job-prompt", new, prompt)
+        put(c, siteId, "job-meta", new, dict(type="edit", createdAt=time.time()))
         change = dict(spec=page, request=body.request, selected=body.selected)
         draft_base = draft_version(c, siteId)
         background.add_task(run, siteId, new, prompt, base_release, draft_base, change)
