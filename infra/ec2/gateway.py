@@ -4,8 +4,8 @@ import mimetypes
 import os
 from pathlib import Path
 
-from fastapi import Response
-from fastapi.responses import FileResponse
+from fastapi import Request, Response
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,12 +68,26 @@ def create_app():
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
     app.post("/sites/{siteId}/events", status_code=204)(runtime.events)
 
+    starts = {
+        f"{prefix}/{provider}/start"
+        for prefix in ("/v1/auth", "/auth")
+        for provider in ("google", "kakao")
+    }
+
     @app.middleware("http")
     async def protect(request, call_next):
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             if request.headers.get("origin") != ORIGIN:
                 return Response(status_code=403)
-        response = await call_next(request)
+        # CloudFront replaces Host. Canonicalize before creating the state
+        # cookie even when the EC2 origin cannot see the viewer hostname.
+        path = request.url.path.rstrip("/")
+        if (ORIGIN == "https://grigo.site" and request.method == "GET" and path in starts
+                and (request.query_params.get("_root") != "1" or request.url.hostname == "api.grigo.site")):
+            query = request.url.include_query_params(_root="1").query
+            response = RedirectResponse(f"{ORIGIN}{path}?{query}", status_code=307)
+        else:
+            response = await call_next(request)
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -84,7 +98,11 @@ def create_app():
     runtime_web = ROOT / "apps/runtime-web/out"
 
     @app.get("/", include_in_schema=False)
-    def home(site: str | None = None):
+    def home(request: Request, site: str | None = None):
+        # Keep legacy bookmarks on the host that receives the session cookie.
+        if ORIGIN == "https://grigo.site" and request.url.hostname == "api.grigo.site":
+            return RedirectResponse(ORIGIN + "/" + ("?" + request.url.query if request.url.query else ""),
+                                    status_code=307)
         return FileResponse((runtime_web if site is not None else studio) / "index.html")
 
     app.mount("/class", StaticFiles(directory=runtime_web, html=True))
