@@ -189,7 +189,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const asked = useRef(""),
     run = useRef(0);
   const briefed = useRef<Stage>(undefined),
-    proposed = useRef(false);
+    proposed = useRef(""); // 채팅에 마지막으로 설명한 시안
   const opened = useRef(false),
     focusChat = useRef(false);
   const making = screen === "#make" || screen === "#view";
@@ -930,9 +930,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         compare(value);
         openView();
         go("review");
-        // 채팅에는 처음 볼 때 한 번만 남긴다.
-        if (proposed.current) return;
-        proposed.current = true;
+        // 채팅에는 시안이 바뀔 때만 남긴다.
+        if (proposed.current === value.proposalId) return;
+        proposed.current = value.proposalId;
         add(
           { who: "me", text: "개선 시안 보기", stage: "분석" },
           {
