@@ -20,6 +20,7 @@ export function PublishCheck({
   notice,
   collect,
   onCollect,
+  saving,
   onPublish,
   onBack,
   onTakeDown,
@@ -32,6 +33,8 @@ export function PublishCheck({
   // 방문 기록을 모을지
   collect: boolean;
   onCollect: (on: boolean) => void;
+  // 방문 기록 설정을 저장하는 중. 끈 것이 저장되기 전에 공개하지 않는다.
+  saving: boolean;
   onPublish: () => void;
   onBack: () => void;
   onTakeDown: () => void;
@@ -110,7 +113,7 @@ export function PublishCheck({
         <button
           type="button"
           className="g-btn g-btn--xl g-btn--primary"
-          disabled={busy || (!again && !checked)}
+          disabled={busy || saving || (!again && !checked)}
           onClick={onPublish}
         >
           {busy ? "공개 중…" : again ? "다시 공개하기" : "공개하기"}

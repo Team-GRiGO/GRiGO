@@ -66,7 +66,9 @@ export const stageOf = (r: Report): Stage => {
 
 // 개선 제안은 최근 7일 방문자를 더해 10명부터 한다(2026-12-29 사용자 확정). 첫날에는 하지 않는다.
 const ENOUGH = 10;
+// 실제로 모은 기록에는 아직 시안을 주는 API가 없어 권하지 않는다.
 export const canAdvise = (r: Report) =>
+  r.synthetic !== false &&
   stageOf(r) === "ready" &&
   r.dailyVisitors.reduce((sum, count) => sum + count, 0) >= ENOUGH;
 
@@ -505,7 +507,7 @@ function Parts({ reach, facts }: { reach: Reach; facts: Fact[] }) {
         <h2>
           {reach.some((p) => p.seen)
             ? "이날은 줄어든 구간이 없어요"
-            : "이날은 방문자가 없었어요"}
+            : "이날은 이 페이지를 본 기록이 없어요"}
         </h2>
       )}
       <ol className="g-cols g-cols--parts" aria-label="구간별로 본 사람">
@@ -762,7 +764,7 @@ export function Analysis({
       onPick={setAgo}
     />
   );
-  const advice = (
+  const advice = (waiting || report.synthetic !== false) && (
     <Advice
       report={report}
       stage={stage}

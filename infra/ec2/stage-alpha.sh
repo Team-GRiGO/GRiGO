@@ -4,7 +4,7 @@ umask 077
 cd "$HOME"
 release=$(mktemp -d "$HOME/grigo-launch-XXXXXX")
 cd "$release"
-rev=1c2e6e627249a42bde357fb546d850ca1424081d
+rev=3349d62e1dea056033ee02a59681e3166ec2a804
 curl --proto '=https' --proto-redir '=https' -fsSL "https://github.com/Team-GRiGO/GRiGO/archive/$rev.tar.gz" -o source.tgz
 tar xzf source.tgz --strip-components=1
 test -f infra/ec2/gateway.py
@@ -12,7 +12,9 @@ if grep -q 'GRIGO_DAILY_JOB_LIMIT' infra/ec2/gateway.py; then exit 1; fi
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -q uv==0.14.0
 .venv/bin/uv sync --frozen --no-dev
-export GRIGO_CONTROL_ORIGIN=https://api.grigo.site
+.venv/bin/python scripts/components.py --s3 >components.log 2>&1 || { echo "Components failed, see $release/components.log on the server"; exit 1; }
+.venv/bin/python -c 'from workers.ai.sections.generate import generate'
+export GRIGO_CONTROL_ORIGIN=https://grigo.site
 bash infra/ec2/build.sh >build.log 2>&1 || { tail -12 build.log; exit 1; }
 test -s apps/studio/out/index.html
 test -s apps/runtime-web/out/index.html
@@ -25,7 +27,7 @@ sudo systemctl show grigo-backend-test -p Environment --value | tr ' ' '\n' | gr
 grep -q '^GRIGO_OPENAI_SECRET_ARN=arn:aws:secretsmanager:ap-northeast-2:' launch.env
 grep -q '^GRIGO_AI_MODEL=' launch.env
 cat >>launch.env <<EOF
-GRIGO_CONTROL_ORIGIN=https://api.grigo.site
+GRIGO_CONTROL_ORIGIN=https://grigo.site
 GRIGO_OAUTH_SECRET_ARN=grigo/oauth
 GRIGO_DATA=/var/lib/grigo-alpha
 PYTHONPATH=$release:$release/apps/control-api:$release/apps/runtime-api
@@ -64,9 +66,13 @@ with httpx.Client(base_url="http://127.0.0.1:8010",trust_env=False) as c:
     for prefix in ("/v1/auth","/auth"):
         for provider in ("google","kakao"):
             path=f"{prefix}/{provider}"
-            result=c.get(path+"/start")
+            first=c.get(path+"/start")
+            assert first.status_code == 307, first.status_code
+            assert first.headers["location"]=="https://grigo.site"+path+"/start?_root=1"
+            assert "set-cookie" not in first.headers
+            result=c.get(path+"/start?_root=1")
             assert result.status_code in (302,307), result.status_code
-            assert parse_qs(urlsplit(result.headers["location"]).query)["redirect_uri"]==["https://api.grigo.site"+path+"/callback"]
+            assert parse_qs(urlsplit(result.headers["location"]).query)["redirect_uri"]==["https://grigo.site"+path+"/callback"]
     assert c.get("/v1/sites/founder-a/report",headers={"Authorization":"Bearer dev-a"}).status_code in (401,403)
     print("SCREENS_OK OAUTH_START_OK DEV_TOKEN_BLOCKED")
 PY
