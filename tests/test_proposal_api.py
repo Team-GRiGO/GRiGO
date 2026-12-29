@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from main import app
 from runtime import app as runtime
 from packages.local import db, put
-from packages.sitespec import B, GenerationTimeout, InvalidOutput
+from packages.sitespec import ROOT, B, GenerationTimeout, InvalidOutput
 
 control = TestClient(app)
 public = TestClient(runtime)
@@ -323,3 +323,28 @@ def test_ai_version_after_reapply_or_restore(isolated, monkeypatch, restore_cand
     assert report["baseRelease"] == "v3"
     assert release(made, baseRelease="v3").status_code == 409
     isolated.assert_called_once()
+
+
+def test_legacy_comparison_before_history_and_after_restore(isolated):
+    # A cached analysis of the modern page must never replace a legacy offer.
+    modern = {**prepared, "prepared": False, "proposalId": "ai-other",
+              "candidate": candidate, "candidateHash": digest(candidate)}
+    legacy = json.loads((ROOT / "fixtures/legacy-b.json").read_text(encoding="utf8"))
+    with db() as c:
+        put(c, B["siteId"], "proposal", B["reportId"], modern)
+        put(
+            c, B["siteId"], "active", "current",
+            dict(siteId=B["siteId"], releaseId="v2", spec=legacy["v2"]),
+        )
+    original = proposal()
+    assert original["current"] == legacy["v1"] and original["candidate"] == legacy["v2"]
+    assert original["proposalId"] != modern["proposalId"]
+    assert original["baseRelease"] == "v1"
+    restored = control.post(
+        b + "releases", headers={**hb, "Idempotency-Key": "restore-legacy"},
+        json=dict(expectedGeneration=2, targetGeneration=1, targetHash=digest(legacy["v1"])),
+    )
+    assert restored.status_code == 202
+    assert proposal() == {**original, "baseRelease": "v3"}
+    assert release(modern, baseRelease="v3").status_code == 409
+    isolated.assert_not_called()

@@ -612,3 +612,32 @@ def test_restore_pre_history_b_uses_original_v1(clients):
     restored = public.get("/sites/" + site).json()
     assert restored["releaseId"] == "v3"
     assert restored["spec"] == legacy["v1"]
+
+    # Reissue the matching proposal against the restored page, not the latest demo.
+    report = control.get(f"/v1/sites/{site}/report", headers=auth).json()
+    proposal = control.get(
+        f"/v1/sites/{site}/reports/{report['reportId']}/proposal", headers=auth
+    ).json()
+    assert proposal["baseRelease"] == report["baseRelease"] == "v3"
+    assert proposal["current"] == restored["spec"]
+    assert proposal["candidate"] == legacy["v2"]
+    assert proposal["prepared"] is True
+    fresh = {k: proposal[k] for k in ("proposalId", "candidateHash", "baseRelease")}
+    redesigned = json.loads((ROOT / "fixtures/requests.json").read_text("utf8"))["publishB"]
+    for bad in (
+        {**redesigned, "baseRelease": "v3"},
+        {**fresh, "baseRelease": "v1"},
+        {**fresh, "candidateHash": "0" * 64},
+    ):
+        assert control.post(path, headers=headers("invalid", "b"), json=bad).status_code == 409
+    assert public.get("/sites/" + site).json() == restored
+    key = headers("apply-legacy", "b")
+    receipt = control.post(path, headers=key, json=fresh)
+    assert receipt.status_code == 202
+    assert control.post(path, headers=key, json=fresh).json() == receipt.json()
+    assert public.get("/sites/" + site).json() == {
+        "siteId": site, "releaseId": "v4", "spec": legacy["v2"]
+    }
+    assert control.get(
+        f"/v1/sites/{site}/reports/{report['reportId']}/proposal", headers=auth
+    ).json() == proposal
