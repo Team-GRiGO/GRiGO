@@ -13,6 +13,10 @@ class InvalidOutput(RuntimeError):
     """The model answered, but no answer matched Landing."""
 
 
+class NotPageRequest(RuntimeError):
+    """The message did not ask for a page, so the model made none."""
+
+
 class GenerationTimeout(RuntimeError):
     """The model did not answer in time."""
 
