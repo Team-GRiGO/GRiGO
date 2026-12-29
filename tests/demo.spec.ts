@@ -2185,12 +2185,12 @@ test("비교 화면 · 다른 창에서 먼저 적용했으면 오류 대신 적
   // 이력을 읽지 못해도 비교 화면은 열리고, 확인되지 않으면 적용했다고 하지 않는다.
   await data.getByRole("button", { name: "개선 시안 보기" }).click();
   await apply.click();
-  await expect(state).toContainText("409");
+  await expect(state).toContainText("이미 적용됐거나");
   await expect(state).not.toContainText("V2를 적용했어요");
   broken = false;
   await apply.click();
   await expect(state).toContainText("V2를 적용했어요");
-  await expect(state).not.toContainText("409");
+  await expect(state).not.toContainText("이미 적용됐거나");
 });
 
 test("비교 화면 · 다른 사이트의 시안도 받은 내용대로 보여준다", async ({ page }) => {
@@ -2715,13 +2715,14 @@ test("방문 기록 모으기 · 공개할 때 켜고 끄고 분석에서 바꾼
   await button("방문 기록 그만 모으기").click();
   await expect(data.getByText("방문 기록을 모으고 있지 않아요")).toBeVisible();
   // 저장된 뒤 응답만 끊기면 알리고 서버의 지금 값을 보여준다.
+  const changing = "방문 기록 설정을 바꾸는 중에 문제가 생겼어요.\n지금 설정을 확인해 주세요.";
   await page.route("**/collect", async (route) => {
     if (route.request().method() === "GET") return route.continue();
     await route.fetch();
     await route.abort();
   });
   await button("방문 기록 모으기").click();
-  await expect(page.locator(".notice")).toHaveCount(1);
+  await expect(page.locator(".notice")).toHaveText(changing);
   await expect(button("방문 기록 그만 모으기")).toBeVisible();
   await page.unroute("**/collect");
   await button("방문 기록 그만 모으기").click();
@@ -2730,7 +2731,7 @@ test("방문 기록 모으기 · 공개할 때 켜고 끄고 분석에서 바꾼
   await page.route("**/collect", (route) => route.abort());
   await button("방문 기록 모으기").click();
   await expect(data.getByText("방문 기록을 모으고 있지 않아요")).toBeVisible();
-  await expect(page.locator(".notice")).toHaveCount(1);
+  await expect(page.locator(".notice")).toHaveText(changing);
   await page.unroute("**/collect");
   // 서버에 저장되므로 다음 시험을 위해 다시 켠다.
   await button("방문 기록 모으기").click();
@@ -2754,6 +2755,13 @@ test("방문 기록 모으기 · 공개할 때 켜고 끄고 분석에서 바꾼
   expect(await (await again).json()).toEqual({ collect: true });
   await page.waitForTimeout(300);
   await expect(button("방문 기록 그만 모으기")).toBeVisible();
+  // 설정을 불러오지 못하면 영어 오류 대신 할 일을 알려준다.
+  await page.unroute("**/collect");
+  await page.route("**/collect", (route) => route.abort());
+  await page.reload();
+  await expect(page.locator(".notice")).toHaveText(
+    "방문 기록 설정을 불러오지 못했어요.\n새로고침해 주세요.",
+  );
 });
 
 test("방문 기록 · 창업자 A의 방문과 클릭이 A의 분석에 사람 수로 나온다", async ({ page, browser }) => {
@@ -3315,4 +3323,207 @@ test("로그인 콜백 실패 시 창업자와 수강생에게 다시 로그인 
   await page.goto("http://127.0.0.1:8001/auth/google/callback?state=expired");
   await expect(page.getByRole("status")).toContainText("다시 로그인");
   await expect(page.getByRole("button", { name: "Google 로그인" })).toBeVisible();
+});
+
+test("만들기 · 권한이 없으면 다시 보내라고 하지 않는다", async ({ page }) => {
+  await signIn(page);
+  let status = 403;
+  await page.route("**/generations", (route) => route.fulfill(answer({}, status)));
+  const chat = await make(page);
+  const ask = page.getByLabel("바꾸고 싶은 점");
+  await expect(chat).toContainText(
+    "이 계정으로는 사이트를 만들 수 없어요.\n로그인한 계정을 확인해주세요.",
+  );
+  await expect(chat).not.toContainText("내용을 확인하고 다시 보내주세요");
+  await expect(ask).toHaveValue(demo.a.prompt);
+  // 이유를 모르는 실패는 그대로 다시 보내라고 안내한다.
+  status = 500;
+  await ask.press("Enter");
+  await expect(chat).toContainText("내용을 확인하고 다시 보내주세요");
+});
+
+test("만들기 · 응답만 끊긴 요청을 다시 보내면 같은 작업을 이어 받는다", async ({ page }) => {
+  await signIn(page);
+  const sent: { key: string; job: string }[] = [];
+  let release = () => {};
+  const late = new Promise<void>((done) => (release = done));
+  await page.route("**/generations", async (route) => {
+    const response = await route.fetch();
+    sent.push({
+      key: route.request().headers()["idempotency-key"],
+      job: (await response.json()).jobId,
+    });
+    // 서버는 접수했지만 첫 응답은 화면에 닿지 않는다. 세 번째는 늦게 돌려준다.
+    if (sent.length === 1) return route.abort();
+    if (sent.length === 3) await late;
+    await route.fulfill({ response });
+  });
+  const chat = await make(page);
+  const ask = page.getByLabel("바꾸고 싶은 점");
+  await expect(chat).toContainText("사이트를 만들지 못했어요");
+  await ask.press("Enter");
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  expect(sent[1]).toEqual(sent[0]);
+  expect(await job(page)).toBe(sent[0].job);
+  // 접수된 뒤에 같은 문장으로 새로 만드는 것은 새 요청이다. 접수 전에 멈춰도 그렇다.
+  await page.getByRole("link", { name: "GRIGO 첫 화면" }).click();
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  await page.getByRole("button", { name: "새로 만들기" }).click();
+  await expect.poll(() => sent.length).toBe(3);
+  await page.getByRole("button", { name: "만들기 멈추기" }).click();
+  await ask.press("Enter");
+  const again = page.getByRole("alertdialog", { name: "새로 만들까요?" });
+  await again.getByRole("button", { name: "새로 만들기" }).click();
+  await expect.poll(() => sent.length).toBe(4);
+  release();
+  await expect.poll(() => job(page)).toBe(sent[3].job);
+  expect(new Set(sent.map((x) => x.key)).size).toBe(3);
+});
+
+test("편집 · 제자리에 놓으면 고친 것으로 보지 않는다", async ({ page }) => {
+  await drafted(page);
+  const undo = page.getByRole("button", { name: "되돌리기" });
+  const order = () =>
+    page.locator("[data-block]").evaluateAll((all) => all.map((x) => (x as HTMLElement).dataset.block));
+  const before = await order();
+  const drag = (from: number, to: number) =>
+    page.locator("[data-block]").evaluateAll(
+      (all, [a, b]) => {
+        const fire = (el: Element, type: string) =>
+          el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true }));
+        fire(all[a], "dragstart");
+        fire(all[b], "dragover");
+        fire(all[b], "drop");
+        fire(all[a], "dragend");
+      },
+      [from, to],
+    );
+  await drag(0, 0);
+  expect(await order()).toEqual(before);
+  await expect(undo).toBeDisabled();
+  await drag(0, 1);
+  await expect.poll(order).toEqual([before[1], before[0], ...before.slice(2)]);
+});
+
+test("편집 · 이동 버튼을 연달아 눌러도 글 고치기가 열리지 않는다", async ({ page }) => {
+  await drafted(page);
+  await page.locator(".handle").first().dblclick();
+  await expect(page.getByRole("button", { name: "되돌리기" })).toBeEnabled();
+  await expect(page.locator(".edit-area")).toHaveCount(0);
+});
+
+test("분석 · 불러오지 못하면 영어 오류 대신 할 일을 알려준다", async ({ page }) => {
+  await signIn(page, "kakao");
+  await page.goto("http://127.0.0.1:3000/#make");
+  const data = page.getByLabel("미리보기", { exact: true }),
+    tab = page.getByRole("button", { name: "분석", exact: true });
+  await page.route("**/report", (route) => route.abort());
+  await tab.click();
+  await expect(data.getByRole("status")).toHaveText(
+    "분석을 불러오지 못했어요.\n잠시 후 ‘분석’을 다시 눌러 주세요.",
+  );
+  await expect(data).not.toContainText(/Error|fetch/);
+  await page.unroute("**/report");
+  await tab.click();
+  const open = data.getByRole("button", { name: "개선 시안 보기" });
+  await expect(open).toBeVisible();
+  await expect(data.getByText("분석을 불러오지 못했어요")).toHaveCount(0);
+  await page.route("**/proposal", (route) => route.fulfill(answer({}, 500)));
+  await open.click();
+  await expect(data).toContainText("개선 시안을 불러오지 못했어요.");
+  await expect(data).not.toContainText(/Error|500/);
+  // 다른 화면으로 옮긴 뒤에 온 실패는 알리지 않는다.
+  let fail = () => {};
+  const late = new Promise<void>((done) => (fail = done));
+  await page.route("**/report", async (route) => {
+    await late;
+    await route.abort();
+  });
+  await tab.click();
+  await page.getByRole("button", { name: "사이트", exact: true }).click();
+  const failed = page.waitForEvent("requestfailed");
+  fail();
+  await failed;
+  await expect(page.getByText("분석을 불러오지 못했어요")).toHaveCount(0);
+  await page.unroute("**/report");
+  await page.unroute("**/proposal");
+  await tab.click();
+  await open.click();
+  await page.route(HISTORY, (route) =>
+    route.request().method() === "POST" ? route.abort() : route.fulfill(answer([])),
+  );
+  await data.getByRole("button", { name: "V2 적용" }).click();
+  await expect(data.getByRole("status")).toContainText("개선 시안을 적용하지 못했어요.");
+});
+
+test("방문자 화면 · 로그아웃에 실패하면 로그인 상태를 유지하고 알린다", async ({ page }) => {
+  await page.goto("http://127.0.0.1:3001/?site=founder-b");
+  await page.getByText("카카오 로그인").click();
+  const out = page.getByRole("button", { name: /kakao · 로그아웃/ });
+  const status = page.getByText("로그아웃하지 못했어요.");
+  for (const down of ["error", "offline"]) {
+    await page.route("**/auth/logout", (route) =>
+      down === "error" ? route.fulfill({ status: 500 }) : route.abort(),
+    );
+    await out.click();
+    await expect(status).toBeVisible();
+    await expect(out).toBeVisible();
+    await page.unroute("**/auth/logout");
+  }
+  await out.click();
+  await expect(page.getByText("카카오 로그인")).toBeVisible();
+  await expect(status).toHaveCount(0);
+});
+
+test("첫 화면 · 로그아웃에 실패하면 알린다", async ({ page }) => {
+  await signIn(page);
+  await page.route("**/v1/auth/logout", (route) => route.abort());
+  const menu = page.getByRole("button", { name: /계정 메뉴$/ });
+  const leave = async () => {
+    await menu.click();
+    await page.getByRole("button", { name: "로그아웃" }).click();
+  };
+  const input = page.locator(".g-prompt");
+  const before = await input.boundingBox();
+  await leave();
+  await expect(page.locator(".g-home-error")).toHaveText("로그아웃하지 못했어요.\n잠시 후 다시 눌러 주세요.");
+  await expect(menu).toBeVisible();
+  expect(await input.boundingBox()).toEqual(before);
+  await page.unroute("**/v1/auth/logout");
+  await leave();
+  await expect(page.getByRole("button", { name: "로그인", exact: true })).toBeVisible();
+  await expect(page.locator(".g-home-error")).toHaveCount(0);
+});
+
+test("첫 화면 · 로그인 상태를 모르면 비로그인으로 보지 않는다", async ({ page }) => {
+  await signIn(page);
+  let answerLogin = () => {};
+  const late = new Promise<void>((done) => (answerLogin = done));
+  await page.route("**/v1/auth/me", async (route) => {
+    await late;
+    await route.fulfill({ status: 500 });
+  });
+  await page.reload();
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?"),
+    login = page.getByRole("button", { name: "로그인", exact: true }),
+    send = page.getByRole("button", { name: "보내기" });
+  // 확인하는 동안에도 쓸 수 있고 로그인 화면으로 보내지 않는다.
+  await prompt.fill("카페 사이트");
+  await prompt.press("Enter");
+  await expect(send).toBeDisabled();
+  await expect(login).toHaveCount(0);
+  answerLogin();
+  await expect(page.locator(".g-home-error")).toHaveText(
+    "로그인 상태를 확인하지 못했어요.\n잠시 후 다시 시도해 주세요.",
+  );
+  await expect(login).toHaveCount(0);
+  await expect(page).toHaveURL("http://127.0.0.1:3000/");
+  await page.unroute("**/v1/auth/me");
+  await page.getByRole("button", { name: "다시 시도" }).click();
+  await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
+  await expect(page.locator(".g-home-error")).toHaveCount(0);
+  await expect(prompt).toHaveValue("카페 사이트");
+  await expect(send).toBeEnabled();
 });
