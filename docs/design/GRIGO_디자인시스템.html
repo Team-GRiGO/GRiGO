@@ -1202,7 +1202,15 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
     <div class="g-dialog-btns g-dialog-btns--choice"><button type="button" class="g-dialog-cancel">공개된 내용 쓰기</button><button type="button" class="g-dialog-cancel">이 창에서 고친 내용 쓰기</button></div>
   </div>
 </div>
-</div><ul class="d-ul"><li>어느 쪽도 위험한 선택이 아니라 빨간 버튼을 쓰지 않습니다.</li><li>화면 너비가 440px 이하면 버튼을 위아래로 쌓습니다(<code>.g-dialog-btns--choice</code>).</li></ul></section>
+</div><ul class="d-ul"><li>어느 쪽도 위험한 선택이 아니라 빨간 버튼을 쓰지 않습니다.</li><li>화면 너비가 440px 이하면 버튼을 위아래로 쌓습니다(<code>.g-dialog-btns--choice</code>).</li></ul><h3 class="d-h3">다른 창에서 고친 내용</h3><p class="d-p">다른 탭이 먼저 초안을 저장해 이 탭의 자동 저장이 거절되면 묻습니다. 고를 때까지 자동 저장을 멈춥니다(이슈 #97).</p><div class="demo w" data-code="dialog">
+<div style="display:grid;place-items:center;padding:28px 12px;border-radius:10px;background:rgba(17,18,22,.42)">
+  <div class="g-dialog" role="alertdialog" aria-labelledby="d-saved-t">
+    <h2 id="d-saved-t">다른 창에서 고친 내용이 있어요</h2>
+    <p>새로 불러오면 이 창에서 고친 내용은 사라져요.</p>
+    <div class="g-dialog-btns g-dialog-btns--choice"><button type="button" class="g-dialog-cancel">이 창 내용 쓰기</button><button type="button" class="g-dialog-cancel">새로 불러오기</button></div>
+  </div>
+</div>
+</div><ul class="d-ul"><li>저장 중이나 저장됨은 보여주지 않습니다. 저장이 두 번 연달아 실패할 때만 미리보기 아래 안내 줄에 ‘저장하지 못했어요.’와 ‘고친 내용은 이 창에 남아 있고, 잠시 뒤 다시 저장해요.’를 두 줄로 띄웁니다.</li><li>다른 창의 공개로 막히면 채팅 수정·공개와 같은 409 안내를 씁니다. 계정이 바뀌었거나(403) 서버에 없는 작업(404)이면 저장을 멈추고 알립니다. 이 두 문구는 <b class="tag p">제안</b>입니다.</li></ul></section>
 <section id="user"><h2 class="d-h">계정 메뉴 <b class="tag p">제안</b></h2><p class="d-p">첫 화면 오른쪽 위에서 사진·이름·∨를 누르면 펼쳐집니다. 만든 뒤 로고로 첫 화면에 나와도 하던 사이트로 돌아갈 수 있게 하려는 것입니다.</p><div class="demo w" data-code="user">
 <div class="g-user" style="display:flex;justify-content:flex-end;min-height:220px">
   <button class="g-user-btn" type="button" aria-expanded="true"><img class="g-avatar" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath fill='%23f1f2f6' d='M0 0h30v30H0z'/%3E%3Cg fill='%238a8e98'%3E%3Ccircle cx='15' cy='12' r='5'/%3E%3Cellipse cx='15' cy='26' rx='9' ry='7'/%3E%3C/g%3E%3C/svg%3E"><span>송하우</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
