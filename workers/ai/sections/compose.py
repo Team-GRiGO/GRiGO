@@ -5,7 +5,7 @@ import re
 from itertools import pairwise
 
 LOGO = re.compile("로고")
-SCREEN = re.compile("화면|캡처|스크린샷")
+SCREEN = re.compile("(?<!첫 )화면|캡처|스크린샷")  # 공용 사진 설명의 "첫 화면용"은 캡처가 아니다
 # 운영자가 준 자료만 싣는 섹션. 그런 말이 있을 때만 자리를 만들고, 자료가 모자라면 AI가 뺀다.
 GIVEN = {
     "ClassCards": "(수업|강좌|클래스) ?목록|(여러|다른|[두세네2-9]) ?(가지|개)?의? ?(수업|강좌|클래스)",

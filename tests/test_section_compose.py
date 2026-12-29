@@ -154,3 +154,10 @@ def test_variety():
     assert heroes.keys() == HEROES and max(heroes.values()) <= 100, heroes
     expected = TEACHING | {"AboutSection", "AboutSplit", "FeatureCards", "OverviewBand", "TopicCards", "LinkCards", "CtaBanner", "ContactBand", "PhotoStrip"}
     assert expected <= set().union(*pages)
+
+
+def test_stock_photo_is_not_a_screenshot():
+    photos = {"a": "예비 사진: 원데이클래스, 첫 화면용", "b": "예비 사진: 원데이클래스, 카드용"}
+    for seed in range(300):
+        hero = compose.draw(SHORT, photos, random.Random(seed))[1]
+        assert hero["variant"] != "screen", seed

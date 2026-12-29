@@ -25,14 +25,14 @@ MORE = {
     "securities_asset_mgmt": ["주식", "재테크"],
 }
 # 수업 소개에 흔히 섞이는 말이라 업종을 정하는 데 쓰지 않는다
-IGNORE = {"강사", "작가", "클래스", "단체", "이벤트", "플랫폼", "핸드메이드", "공사", "조명", "음료", "식당", "미디어", "투자", "스튜디오", "협회", "조합", "창업", "학교", "학과", "포트폴리오", "프리랜서", "개발자", "시청", "교통", "전력", "비데", "리스", "공약", "면접", "채용", "회의실대여", "학원", "포럼", "세미나"}
+IGNORE = {"강사", "작가", "클래스", "단체", "이벤트", "플랫폼", "핸드메이드", "공사", "조명", "음료", "식당", "미디어", "투자", "스튜디오", "협회", "조합", "창업", "학교", "학과", "포트폴리오", "프리랜서", "개발자", "시청", "교통", "전력", "비데", "리스", "공약", "면접", "채용", "회의실대여", "학원", "포럼", "세미나", "음악학원"}
 # 수업의 형태를 말하는 업종. 주제에 맞는 업종이 없을 때만 쓴다
 FORMS = {"hobby_oneday_class", "online_course_elearning", "vocational_certification", "hobby_club_community"}
 # 업종과 다른 장면이거나 남의 상표가 크게 나온 사진
 SKIP = {PREFIX + x for x in (
     "cafe_dessert__01_hero", "flower_lifestyle_sub__01_hero", "vocational_certification__02_about", "vocational_certification__05_detail_cta",
     "beauty_cosmetics_store__01_hero", "online_course_elearning__03_feature_1", "fashion_brand_store__03_feature_1", "government_municipality__01_hero",
-    "broadcast_ott_streaming__03_feature_1", "global_overseas_shopping__04_feature_2")}
+    "broadcast_ott_streaming__03_feature_1", "global_overseas_shopping__04_feature_2", "hobby_oneday_class__04_feature_2")}
 SLOTS = {"01_hero": "첫 화면용", "02_about": "소개용", "03_feature_1": "카드용", "04_feature_2": "카드용", "05_detail_cta": "신청 띠용"}
 
 
