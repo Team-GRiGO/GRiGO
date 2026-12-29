@@ -6,13 +6,13 @@ import sys
 from pathlib import Path
 
 KNOWN = (
-    "active", "daily-job-count", "draft", "job", "job-key", "job-prompt", "member",
+    "active", "collect", "daily-job-count", "draft", "job", "job-key", "job-prompt", "member",
     "release", "release-generation", "release-history", "release-input",
     "release-key", "release-pending",
 )
 
 
-def inventory(path: Path) -> tuple[dict[str, int], int, int]:
+def inventory(path: Path) -> tuple[dict[str, int], int, int, int]:
     if not path.is_file():
         raise ValueError("Source file does not exist")
     with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as conn:
@@ -28,7 +28,8 @@ def inventory(path: Path) -> tuple[dict[str, int], int, int]:
             else:
                 unknown += count
         logins = conn.execute("SELECT COUNT(*) FROM logins").fetchone()[0] if "logins" in tables else 0
-        return counts, unknown, logins
+        visits = conn.execute("SELECT COUNT(*) FROM visits").fetchone()[0] if "visits" in tables else 0
+        return counts, unknown, logins, visits
 
 
 def main() -> int:
@@ -36,7 +37,7 @@ def main() -> int:
     parser.add_argument("path", type=Path, help="Existing SQLite mock.sqlite source")
     args = parser.parse_args()
     try:
-        counts, unknown, logins = inventory(args.path)
+        counts, unknown, logins, visits = inventory(args.path)
     except (sqlite3.Error, ValueError, OSError):
         print("FAILED: cannot read expected SQLite source")
         return 1
@@ -45,6 +46,7 @@ def main() -> int:
             print(f"{kind}: {count}")
     print(f"unknown record kinds: {unknown}")
     print(f"login/state rows: {logins}")
+    print(f"visit rows: {visits}")
     print("NOTE: counts only; no data was migrated. Do not migrate sessions without a reviewed plan.")
     return 0
 

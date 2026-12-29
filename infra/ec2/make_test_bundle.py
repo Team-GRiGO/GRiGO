@@ -21,6 +21,7 @@ FILES = (
     "packages/oauth.py",
     "packages/release_delivery.py",
     "packages/sitespec/__init__.py",
+    "packages/visits.py",
     "workers/ai/provider.py",
     "workers/ai/edit.py",
     "infra/ec2/run_local_test.sh",

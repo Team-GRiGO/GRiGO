@@ -60,7 +60,9 @@ export const stageOf = (r: Report): Stage => {
 
 // 개선 제안은 최근 7일 방문자를 더해 10명부터 한다(2026-12-29 사용자 확정). 첫날에는 하지 않는다.
 const ENOUGH = 10;
+// 실제로 모은 기록에는 아직 시안을 주는 API가 없어 권하지 않는다.
 export const canAdvise = (r: Report) =>
+  r.synthetic !== false &&
   stageOf(r) === "ready" &&
   r.dailyVisitors.reduce((sum, count) => sum + count, 0) >= ENOUGH;
 
@@ -752,7 +754,7 @@ export function Analysis({
       onPick={setAgo}
     />
   );
-  const advice = (
+  const advice = (waiting || report.synthetic !== false) && (
     <Advice report={report} stage={stage} url={url} onProposal={onProposal} />
   );
   return (

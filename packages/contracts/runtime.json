@@ -46,6 +46,54 @@
         "title": "Block",
         "type": "object"
       },
+      "Event": {
+        "additionalProperties": false,
+        "properties": {
+          "blockId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blockid"
+          },
+          "eventId": {
+            "pattern": "^[a-zA-Z0-9-]{1,64}$",
+            "title": "Eventid",
+            "type": "string"
+          },
+          "releaseId": {
+            "title": "Releaseid",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "visit",
+              "seen",
+              "click"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "visitorId": {
+            "pattern": "^[a-zA-Z0-9-]{1,64}$",
+            "title": "Visitorid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "eventId",
+          "visitorId",
+          "releaseId",
+          "type"
+        ],
+        "title": "Event",
+        "type": "object"
+      },
       "ExistingPage": {
         "additionalProperties": false,
         "description": "Founder B's existing site supports an application button.",
@@ -166,6 +214,17 @@
       "Public": {
         "additionalProperties": false,
         "properties": {
+          "collect": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collect"
+          },
           "releaseId": {
             "title": "Releaseid",
             "type": "string"
@@ -479,6 +538,64 @@
           }
         },
         "summary": "Public"
+      }
+    },
+    "/sites/{siteId}/events": {
+      "post": {
+        "description": "Store one visit, seen block or button click. The server sets the time.",
+        "operationId": "events_sites__siteId__events_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Event"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Collection is off"
+          },
+          "404": {
+            "description": "No public release"
+          },
+          "409": {
+            "description": "The page changed after this visitor opened it"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Daily event limit reached"
+          },
+          "501": {
+            "description": "Events unavailable in split DB test mode"
+          }
+        },
+        "summary": "Events"
       }
     }
   }

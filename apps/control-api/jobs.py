@@ -16,6 +16,7 @@ from packages.sitespec import (
     Strict,
     within_edits,
 )
+from packages.visits import collecting, set_collecting, split, visit_report, visit_store
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 
@@ -73,15 +74,40 @@ class Failed(Strict):
     ]
 
 
-class Report(Strict):
+class Cta(Strict):
+    seen: int
+    clicked: int
+
+
+class Part(Strict):
+    name: str
+    seen: int
+
+
+class Reaction(Strict):
+    """Numbers of people on one day. reach follows the page order."""
+
+    cta: Cta | None = None
+    reach: list[Part] | None = None
+
+
+class Report(Reaction):
     synthetic: bool
     reportId: str
     asOf: str
     timezone: str
     dailyVisitors: list[int]
-    payments: int
-    incidents: dict[str, int]
+    # Only in the prepared report of founder B.
+    payments: int | None = None
+    incidents: dict[str, int] | None = None
     baseRelease: str
+    siteName: str | None = None
+    # The day before, when it can be compared.
+    before: Reaction | None = None
+
+
+class Collect(Strict):
+    collect: bool
 
 
 class Proposal(Strict):
@@ -338,10 +364,34 @@ def update_draft(siteId: str, body: DraftSave):
         }
 
 
-@router.get("/report", response_model=Report)
+@router.get("/collect", response_model=Collect)
+def collect(siteId: str):
+    with db() as c:
+        return {"collect": collecting(c, siteId)}
+
+
+@router.post(
+    "/collect",
+    response_model=Collect,
+    responses={501: {"description": "Collection unavailable in split DB test mode"}},
+)
+def update_collect(siteId: str, body: Collect):
+    """Turn visit collection on or off at once. Events already stored are kept."""
+    if split():
+        raise HTTPException(501, "Collection is unavailable in split DB test mode")
+    with db() as c:
+        set_collecting(c, siteId, body.collect)
+        return body
+
+
+@router.get("/report", response_model=Report, response_model_exclude_none=True)
 def report(siteId: str):
     if siteId != B["siteId"]:
-        raise HTTPException(404)
+        with visit_store() as c:
+            result = visit_report(c, siteId)
+        if not result:
+            raise HTTPException(404, "no public page")
+        return result
     return dict(
         synthetic=True,
         **{

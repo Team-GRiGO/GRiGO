@@ -149,7 +149,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     spec,
   );
   // 방문 기록을 모으는지
-  const [collect, setCollect] = useState(true);
+  const [collect, setCollect] = useState(true),
+    [saving, setSaving] = useState(0),
+    saved = useRef(Promise.resolve());
   const shipping = view === "check" || view === "done";
   // 분석이 없는 사이트는 공개했으면 기록을 모으는 중으로, 아니면 공개 전으로 보여준다.
   const shown = published?.spec ?? spec,
@@ -260,7 +262,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   function record(on: boolean) {
     setCollect(on);
-    setCollects(site, on);
+    setSaving((n) => n + 1);
+    // 빠르게 여러 번 바꿔도 누른 순서대로 저장한다.
+    saved.current = saved.current
+      .then(() => setCollects(site, on))
+      .catch(async (e) => {
+        error(e);
+        // 저장된 뒤 응답만 끊겼을 수 있으니 서버의 지금 값을 보여준다.
+        setCollect(await collects(site).catch(() => !on));
+      })
+      .finally(() => setSaving((n) => n - 1));
   }
   function go(next: string) {
     setView(next);
@@ -325,7 +336,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     return () => query.removeEventListener("change", sync);
   }, []);
   useEffect(() => {
-    if (site) setCollect(collects(site));
+    if (site) collects(site).then(setCollect, error);
   }, [site]);
   // 공개 확인·완료 화면과 비교 화면은 늘 처음부터 보여준다.
   useEffect(() => {
@@ -997,6 +1008,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   notice={notice}
                   collect={collect}
                   onCollect={record}
+                  saving={!!saving}
                   onPublish={() => made && send(site, made)}
                   onBack={() => go("a")}
                   onTakeDown={askTakeDown}

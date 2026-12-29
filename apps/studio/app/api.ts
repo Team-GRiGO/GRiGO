@@ -14,7 +14,7 @@ export type Report = Pick<
 > & {
   // 측정한 값이 아니라 만든 데이터인지
   synthetic?: boolean;
-  // 아래는 아직 서버가 주지 않는 값. before는 전날의 반응이다.
+  // 아래는 서버가 시연용 보고에는 주지 않는 값. before는 전날의 반응이다.
   siteName?: string;
   before?: Reaction;
 } & Reaction;
@@ -337,17 +337,25 @@ export function ownerUrl(url: string) {
   next.searchParams.set("owner", "1");
   return next.href;
 }
-// 방문 기록을 모을지. 관리 API에 저장하는 곳이 아직 없어 이 브라우저에만 남긴다. 처음에는 켜져 있다.
-// 저장하는 API가 생기면 아래 두 함수에 연결한다. 방문은 공개 API가 collect: true로 답한 사이트에서만 센다.
+// 방문 기록을 모을지. 관리 API에 저장하고 처음에는 켜져 있다. FE 모의 실행에서는 이 브라우저에만 남긴다.
+// 방문은 공개 API가 collect: true로 답한 사이트에서만 센다.
 const COLLECT = "grigo-collect-";
-export function collects(site: string) {
+export async function collects(site: string): Promise<boolean> {
+  let off = false;
   try {
-    return localStorage.getItem(COLLECT + site) !== "off";
+    off = localStorage.getItem(COLLECT + site) === "off";
   } catch {
-    return true;
+    // 저장할 수 없는 브라우저에는 남긴 선택도 없다.
   }
+  if (offline) return !off;
+  if (!off) return (await call(site, "collect")).collect;
+  // 서버에 저장하기 전에 이 브라우저에서 꺼 둔 선택을 한 번 옮긴다.
+  await setCollects(site, false);
+  localStorage.removeItem(COLLECT + site);
+  return false;
 }
-export function setCollects(site: string, on: boolean) {
+export async function setCollects(site: string, on: boolean) {
+  if (!offline) return void (await call(site, "collect", { collect: on }));
   try {
     if (on) localStorage.removeItem(COLLECT + site);
     else localStorage.setItem(COLLECT + site, "off");
