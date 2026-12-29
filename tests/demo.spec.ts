@@ -637,7 +637,10 @@ test("채팅에서 주제를 바꾸면 확인 후 새 주제로 생성하고 실
     await send(text);
     const posted = page.waitForRequest(/\/generations$/);
     await pop.getByRole("button", { name: "새로 만들기" }).click();
-    expect((await posted).postDataJSON().prompt).toBe(/^코딩 학원 (?:말고|대신) /.test(text) ? pottery : text);
+    const wanted = /^코딩 학원 (?:말고|대신) /.test(text) ? pottery : text;
+    expect((await posted).postDataJSON().prompt).toBe(wanted);
+    // 이전 실패 안내도 화면에 남아 있다. 이번 요청이 입력창에 돌아올 때까지 기다린다.
+    await expect(ask).toHaveValue(wanted);
     await expect(chat.getByText(/사이트를 만들지 못했어요/).last()).toBeVisible();
     await expect(ask).toBeEnabled();
   }
