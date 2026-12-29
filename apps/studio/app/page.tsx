@@ -66,6 +66,7 @@ import {
   FIX_CHOICE,
   FIX_REASONS,
   fixOpening,
+  MAKE_REASONS,
   NO_SITE,
   object,
   opening,
@@ -246,7 +247,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   function dropKey(hash: string, key: string) {
     if (writes.current.get(hash) === key) writes.current.delete(hash);
   }
-  // 접수 응답을 기다리는 수정 요청
+  // 접수 응답을 기다리는 만들기나 수정 요청
   const sending = useRef("");
   function openView() {
     if (!narrow || pane === "view") return;
@@ -262,13 +263,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     setCollect(on);
     setCollects(site, on);
   }
+  // 화면을 옮긴 횟수. 늦게 온 실패를 이미 떠난 화면의 것으로 가려낸다.
+  const visit = useRef(0);
   function go(next: string) {
+    visit.current++;
     setView(next);
     say("");
   }
-  function error(e: unknown) {
+  function error(e: unknown, text: string, at = visit.current) {
     if (statusOf(e) === 401) return expire();
-    say(String(e));
+    if (at === visit.current) say(text);
   }
   function add(...next: Message[]) {
     setMessages((now) => [...now, ...next]);
@@ -507,7 +511,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       sessionStorage.removeItem(TAB.job);
       // 다시 열려던 초안이 서버에 없으면 이어 쓸 수 없다.
       if (keptDraft()?.jobId === id) sessionStorage.removeItem(TAB.draft);
-      failed(asked.current);
+      failed(asked.current, MAKE_REASONS[why]);
     }
     // 바로 실패해도 다시 확인한 것이 보이도록 잠깐 둔다.
     if (manual) timer = setTimeout(refresh, 600);
@@ -550,8 +554,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     setPhase("making");
     setStep(0);
     add(...opening(text));
+    // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
+    const hash = JSON.stringify({ site, prompt: text });
+    const key = keyFor(hash);
+    sending.current = hash;
     try {
-      const j = await start(site, text, crypto.randomUUID());
+      const j = await start(site, text, key);
+      // 접수된 뒤에 다시 보내는 것은 새 요청이다.
+      dropKey(hash, key);
       // 접수되기 전에 멈췄으면 작업 번호를 받은 지금 취소한다.
       if (turn !== run.current) {
         cancel(site, j.jobId);
@@ -563,9 +573,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       sessionStorage.setItem(TAB.prompt, text);
       sessionStorage.setItem(TAB.fresh, "1");
     } catch (e) {
+      const status = statusOf(e);
+      if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
-      if (statusOf(e) === 401) expire();
-      else failed(text);
+      if (status === 401) expire();
+      else failed(text, MAKE_REASONS[status ?? ""]);
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -621,7 +633,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     else {
       lock(false);
       // 멈춘 요청은 접수되는 대로 취소한다. 같은 문장을 다시 보내면 새 작업이 되도록 키를 버린다.
-      if (phase === "fixing") writes.current.delete(sending.current);
+      writes.current.delete(sending.current);
     }
     settle();
     if (phase === "fixing" && fix) unfixed(fix, "고치기를 멈췄어요.");
@@ -749,7 +761,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             ? PUBLISH_CHOICE
             : (PUBLISH_REASONS[status ?? ""] ?? PUBLISH_UNSURE),
         );
-      else error(e);
+      else
+        error(
+          e,
+          status === 409
+            ? "이미 적용됐거나 기준 버전이 달라졌습니다."
+            : "개선 시안을 적용하지 못했어요.\n잠시 후 다시 눌러 주세요.",
+        );
     } finally {
       lock(false);
     }
@@ -793,10 +811,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       <Home
         busy={busy}
         founder={founder}
+        session={session}
+        onRetry={verify}
         onLogin={() => {
           location.hash = "login";
         }}
-        onLogout={() => signOut().catch(() => {})}
+        onLogout={signOut}
         hasDraft={!!spec || phase === "making"}
         onMySite={() => {
           go("a");
@@ -831,12 +851,23 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (next === "site") return go("a");
     if (next === "me") return go("me");
     go("b");
+    const at = visit.current;
     report(site)
       .then(stats)
-      .catch((e) => (statusOf(e) === 404 ? stats(null) : error(e)));
+      .catch((e) =>
+        statusOf(e) === 404
+          ? stats(null)
+          : error(
+              e,
+              "분석을 불러오지 못했어요.\n잠시 후 ‘분석’을 다시 눌러 주세요.",
+              at,
+            ),
+      );
   }
   function openProposal() {
     if (!r) return;
+    const at = visit.current;
+    say("");
     proposal(site, r.reportId)
       .then(async (value) => {
         // 새로고침하면 적용한 기록이 사라지므로 공개 이력에서 되살린다.
@@ -856,7 +887,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           },
         );
       })
-      .catch(error);
+      .catch((e) =>
+        error(
+          e,
+          "개선 시안을 불러오지 못했어요.\n잠시 후 다시 눌러 주세요.",
+          at,
+        ),
+      );
   }
   function showView() {
     if (view === "me") go("a");

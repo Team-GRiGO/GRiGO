@@ -1,7 +1,7 @@
 "use client";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
-import { ownerUrl, type Founder } from "./api";
+import { LOGOUT_FAILED, ownerUrl, type Founder } from "./api";
 import { Confirm } from "./confirm";
 import { Ask, Find } from "./find";
 import { Icon } from "./icons";
@@ -181,7 +181,7 @@ export function StudioNav({
 }
 
 // 확인에 실패했을 때 다시 해 보는 버튼. 누르면 확인하는 중으로 바뀐다.
-function RetryButton({
+export function RetryButton({
   checking,
   large,
   onClick,
@@ -381,7 +381,7 @@ export function Account({
       </div>
       {failed && (
         <p className="g-account-error" role="alert">
-          로그아웃하지 못했어요. 잠시 후 다시 눌러 주세요.
+          {LOGOUT_FAILED}
         </p>
       )}
       <h2>로그인 정보</h2>

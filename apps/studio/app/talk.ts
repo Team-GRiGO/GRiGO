@@ -54,6 +54,10 @@ export const finish = (messages: Message[]) => {
   const last = messages.findLastIndex((m) => m.steps);
   return messages.map((m, i) => (i === last ? { ...m, done: true } : m));
 };
+// 새로 만들지 못한 이유. 여기 없으면 다시 보내라고만 안내한다.
+export const MAKE_REASONS: Record<string, string> = {
+  403: "이 계정으로는 사이트를 만들 수 없어요. 로그인한 계정을 확인해주세요.",
+};
 // 그대로 다시 보내도 또 실패할 수 있는 경우에는 할 일을 알려준다. 서버의 상태 코드나 실패 코드로 찾는다.
 export const FIX_REASONS: Record<string, string> = {
   INVALID_OUTPUT:
