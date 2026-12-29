@@ -12,7 +12,6 @@ from runtime import app as runtime
 
 from packages.sitespec import PAGE, A, within_edits
 from workers.ai import provider
-from workers.ai.sections import colors
 
 COMPONENTS = Path(__file__).resolve().parents[1] / "workers/ai/sections/components"
 components = pytest.mark.skipif(
@@ -80,7 +79,10 @@ def test_section_style(page, fill, space):
     assert not within_edits(styled, dict(styled, space="wide" if space == "normal" else "normal"))
 
 
+@components
 def test_shape(page, monkeypatch):
+    from workers.ai.sections import colors
+
     monkeypatch.setattr(colors, "random", random.Random(42))
     themes, fills, spaces = set(), set(), set()
     for _ in range(200):
@@ -94,6 +96,7 @@ def test_shape(page, monkeypatch):
     assert spaces == {"narrow", "normal", "wide"}
 
 
+@components
 @pytest.mark.parametrize("prompt, key, value", [
     ("모서리는 각지게", "theme", "warm-paper"),
     ("차분한 분위기", "theme", "warm-paper"),
@@ -102,6 +105,8 @@ def test_shape(page, monkeypatch):
     ("그라데이션으로", "fill", "gradient"),
 ])
 def test_shape_request(page, monkeypatch, prompt, key, value):
+    from workers.ai.sections import colors
+
     monkeypatch.setattr(colors, "random", random.Random(42))
     for _ in range(20):
         styled = dict(page, theme="warm-paper")
