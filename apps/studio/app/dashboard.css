@@ -66,8 +66,7 @@
 .page-heading,
 .page-tools,
 .page-filters,
-.page-actions,
-.page-visits {
+.page-actions {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -116,7 +115,7 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 16px;
   list-style: none;
 }
@@ -177,18 +176,21 @@
   gap: 4px;
   margin: 14px 0 0;
 }
+.page-info {
+  min-height: 120px;
+  align-content: start;
+}
+.page-info h2,
 .page-info small { max-width: 100%; }
+.page-info h2,
 .page-info .page-address {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.page-list .page-visits {
-  justify-content: space-between;
-  margin-top: 10px;
-}
 .page-list .page-actions {
-  margin-top: 12px;
+  margin-top: auto;
+  padding-top: 12px;
   gap: 8px;
   justify-content: flex-start;
 }
@@ -208,24 +210,6 @@
 }
 .page-status[data-live="true"] {
   background: var(--g-lime-tint);
-}
-.page-visits strong {
-  display: block;
-  font-size: 22px;
-}
-.page-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 3px;
-  height: 34px;
-}
-.page-bars span {
-  width: 6px;
-  background: var(--g-line-step);
-  border-radius: 2px;
-}
-.page-bars span:last-child {
-  background: var(--g-lime);
 }
 .page-actions {
   justify-content: flex-end;
@@ -273,9 +257,7 @@
   .page-actions {
     justify-content: flex-start;
   }
-  .page-visits {
-    justify-content: space-between;
-  }
+
 }
 @media (max-width: 680px) {
   .page-list li { width: 100%; }

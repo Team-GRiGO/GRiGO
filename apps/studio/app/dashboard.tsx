@@ -6,11 +6,9 @@ import {
   createPage,
   listPages,
   ownerUrl,
-  report,
   statusOf,
   type Founder,
   type ManagedPage,
-  type Report,
 } from "./api";
 import { HomeLink, nameOf } from "./logo";
 import { Icon } from "./icons";
@@ -23,39 +21,16 @@ const dateOf = new Intl.DateTimeFormat("ko-KR", {
 });
 const idOf = (page: ManagedPage) => page.siteId.replace(/^founder-/, "");
 
-function Visits({ data }: { data: Report }) {
-  const days = data.dailyVisitors.slice(-7);
-  const max = Math.max(1, ...days);
-  return (
-    <div className="page-visits">
-      <div>
-        <small>최근 7일 방문 수 · 예시</small>
-        <strong>
-          {days.reduce((sum, day) => sum + day, 0).toLocaleString("ko-KR")}회
-        </strong>
-      </div>
-      <div className="page-bars" aria-hidden="true">
-        {days.map((day, index) => (
-          <span key={index} style={{ height: (100 * day) / max + "%" }} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
 export function Dashboard({
   founder,
   primary,
-  onAnalysis,
   onExpire,
 }: {
   founder: Founder;
   primary: string;
-  onAnalysis: () => void;
   onExpire: () => void;
 }) {
   const [pages, setPages] = useState<ManagedPage[]>();
-  const [data, setData] = useState<Report | null>();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [error, setError] = useState("");
@@ -69,21 +44,13 @@ export function Dashboard({
     let active = true;
     listPages(primary)
       .then((list) => {
-        if (active) setPages(list);
+        if (active) setPages(list.filter((page) => page.siteId !== "founder-b"));
       })
       .catch((e) => {
         if (!active) return;
         if (statusOf(e) === 401) onExpire();
         else setError("페이지 목록을 불러오지 못했어요.");
       });
-    if (primary === "b")
-      report(primary)
-        .then((result) => {
-          if (active) setData(result);
-        })
-        .catch(() => {
-          if (active) setData(null);
-        });
     return () => {
       active = false;
     };
@@ -206,7 +173,7 @@ export function Dashboard({
             </div>
             {error && !dialog.current?.open && <p role="alert">{error}</p>}
             {!shown?.length && (
-              <p role="status">조건에 맞는 페이지가 없어요.</p>
+              <p role="status">{pages.length ? "조건에 맞는 페이지가 없어요." : "아직 만든 페이지가 없어요."}</p>
             )}
             <ul className="page-list">
               {shown?.map((page) => {
@@ -215,7 +182,7 @@ export function Dashboard({
                   <li key={site}>
                     <div className="page-preview" inert aria-hidden="true">
                       {page.preview ? (
-                        <Landing spec={page.preview} label={site === "b" ? page.releaseId ?? "" : page.status === "live" ? "LIVE" : page.releaseId ? "OFFLINE" : "DRAFT"} />
+                        <Landing spec={page.preview} label={page.status === "live" ? "LIVE" : page.releaseId ? "OFFLINE" : "DRAFT"} />
                       ) : (
                         <div className="page-empty">
                           <span>+</span>
@@ -230,7 +197,7 @@ export function Dashboard({
                       >
                         {labels[page.status]}
                       </span>
-                      <h2>{page.name}</h2>
+                      <h2 title={page.name}>{page.name}</h2>
                       {page.releaseId && <small className="page-address" title={addressOf(site)}>
                         {addressOf(site)}
                       </small>}
@@ -240,17 +207,12 @@ export function Dashboard({
                         {page.publishing
                           ? "공개 처리 중"
                           : page.releaseId
-                            ? site === "b" ? "공개본 " + page.releaseId : "마지막 공개본"
+                            ? "마지막 공개본"
                             : page.hasDraft
                               ? "초안 저장됨"
                               : "제작 전"}
                       </small>
                     </div>
-                    {site === "b" && data ? (
-                      <Visits data={data} />
-                    ) : site === "b" ? (
-                      <small>{data === null ? "방문 수 조회 실패" : "방문 수 확인 중"}</small>
-                    ) : null}
                     <div className="page-actions">
                       {page.status === "live" && (
                         <a
@@ -262,7 +224,7 @@ export function Dashboard({
                           공개 페이지 ↗
                         </a>
                       )}
-                      {site !== "b" && !offline && page.status === "unpublished" && (
+                      {!offline && page.status === "unpublished" && (
                         <button
                           className="g-btn"
                           disabled={changing || page.publishing ||
@@ -272,14 +234,6 @@ export function Dashboard({
                           다시 열기
                         </button>
                       )}
-                      {site === "b" ? (
-                        <button
-                          className="g-btn g-btn--live"
-                          onClick={onAnalysis}
-                        >
-                          분석 보기
-                        </button>
-                      ) : (
                         <a
                           className="g-btn g-btn--live"
                           href={
@@ -292,7 +246,6 @@ export function Dashboard({
                             ? "관리하기"
                             : "제작 시작"}
                         </a>
-                      )}
                     </div>
                   </li>
                 );

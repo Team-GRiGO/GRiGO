@@ -922,10 +922,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         founder={founder}
         primary={primary}
         onExpire={expire}
-        onAnalysis={() => {
-          location.hash = narrow ? "view" : "make";
-          onTab("data");
-        }}
       />
     );
   if (!making && !dashboard && !pageId)
