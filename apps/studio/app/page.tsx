@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
-import { Landing, offline, Spec } from "@grigo/renderer";
+import { contentOf, Landing, offline, Spec, textOf } from "@grigo/renderer";
 import {
   start,
   edit,
@@ -81,12 +81,7 @@ import {
   TOO_LONG,
 } from "./talk";
 
-// 서버와 화면은 블록의 필드 순서가 다를 수 있어 값만 비교한다.
-const same = (a: Spec, b: Spec) => {
-  const flat = (s: Spec) =>
-    JSON.stringify(s.blocks.map((x) => [x.id, x.type, x.text, x.targetId]));
-  return flat(a) === flat(b);
-};
+const same = (a: Spec, b: Spec) => contentOf(a) === contentOf(b);
 
 type Built = Job & { spec: Spec };
 // 탭에 남은 초안과 서버의 초안 중 무엇을 이어 쓸지. ask는 다른 창에서 공개해 둘의 내용이 다른 것이다.
@@ -225,7 +220,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     view === "a" && page === 0
       ? spec?.blocks.find((b) => b.id === editing.editor.selected)
       : undefined;
-  const kind = picked && (KINDS[picked.type] ?? "글");
+  const kind = picked && (picked.props ? "섹션" : (KINDS[picked.type] ?? "글"));
   // 분석을 열면 채팅으로 보고한다. 기록이 모인 정도가 바뀔 때만 다시 말한다.
   useEffect(() => {
     if (view !== "b" || !stage || briefed.current === stage) return;
@@ -478,7 +473,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     editing.reset();
     setPhase("done");
     setMessages(finish);
-    add({ ...ready, notes: job.notes });
+    add({ ...ready, reason: job.reason, notes: job.notes });
     questions.open(job.questions);
   }
   // 다른 창에서 이미 공개한 페이지라 어느 쪽을 골라도 새로 만든 페이지가 아니다.
@@ -763,7 +758,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       text,
       id: picked?.id,
       kind,
-      about: picked && kind + " · " + picked.text,
+      about: picked && [kind, textOf(picked)].filter(Boolean).join(" · "),
     });
   }
   function submit(text: string) {

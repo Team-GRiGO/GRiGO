@@ -75,7 +75,7 @@ export const emptyReport = (spec?: Spec): Report => ({
   asOf: new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }),
   dailyVisitors: Array(7).fill(0),
   siteName: spec && nameOfSite(spec),
-  cta: spec?.blocks.some((b) => b.type === "button")
+  cta: spec?.blocks.some((b) => b.type === "button" || b.props)
     ? { seen: 0, clicked: 0 }
     : undefined,
 });

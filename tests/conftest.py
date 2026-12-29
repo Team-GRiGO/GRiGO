@@ -7,3 +7,4 @@ def mock_modes(monkeypatch):
     for name in ("GRIGO_AI_MODE", "GRIGO_AUTH_MODE", "GRIGO_FOUNDER_AUTH_MODE"):
         monkeypatch.setenv(name, "mock")
     monkeypatch.delenv("GRIGO_TIMEOUT", raising=False)
+    monkeypatch.delenv("GRIGO_SECTIONS", raising=False)

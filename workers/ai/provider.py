@@ -122,14 +122,16 @@ def ask(
     check: Callable[[bytes], dict],
     stopped: Callable[[], bool],
     kind: str,
+    tokens: int = 4096,
 ) -> dict:
     """Return check(reply). If check rejects it, say why and call once more.
 
     stopped() is asked before each call: nobody waits for the result any more.
     Each call leaves one token log line, whatever its outcome. kind names the job there.
+    tokens is the longest reply allowed.
     """
     mode = os.getenv("GRIGO_AI_MODE")
-    call = claude if mode == "cli" else openai() if mode == "openai" else bedrock()
+    call = claude if mode == "cli" else openai(tokens) if mode == "openai" else bedrock(tokens)
     parts = [message]
     deadline = monotonic() + TIMEOUT
     call_id = uuid4().hex[:8]
@@ -220,7 +222,7 @@ def openai_secret(secret_id: str, region: str) -> str:
         raise RuntimeError("unable to load OpenAI secret from Secrets Manager") from None
 
 
-def openai() -> Callable[[str, list[str], float, dict], bytes]:
+def openai(tokens: int = 4096) -> Callable[[str, list[str], float, dict], bytes]:
     """Call OpenAI Responses and adapt its response to the existing validator."""
     secret_id = os.getenv("GRIGO_OPENAI_SECRET_ARN", "").strip()
     key = (openai_secret(secret_id, os.getenv("AWS_REGION", "ap-northeast-2"))
@@ -237,7 +239,7 @@ def openai() -> Callable[[str, list[str], float, dict], bytes]:
             "model": model,
             "instructions": rules,
             "input": "\n\n".join(parts),
-            "max_output_tokens": 4096,
+            "max_output_tokens": tokens,
             "store": False,
         }
         request = Request(
@@ -286,7 +288,7 @@ def openai() -> Callable[[str, list[str], float, dict], bytes]:
     return call
 
 
-def bedrock() -> Callable[[str, list[str], float, dict], bytes]:
+def bedrock(tokens: int = 4096) -> Callable[[str, list[str], float, dict], bytes]:
     auth = os.getenv("GRIGO_AI_AUTH", "bearer").strip()
     if auth not in ("bearer", "iam"):
         raise RuntimeError("invalid GRIGO_AI_AUTH")
@@ -311,7 +313,7 @@ def bedrock() -> Callable[[str, list[str], float, dict], bytes]:
         body = {
             "system": [{"text": rules}],
             "messages": [{"role": "user", "content": [{"text": p} for p in parts]}],
-            "inferenceConfig": {"maxTokens": 4096},
+            "inferenceConfig": {"maxTokens": tokens},
         }
         request = Request(url, json.dumps(body).encode(), headers)
         # An inference profile ARN holds the AWS account number: log only its last part.

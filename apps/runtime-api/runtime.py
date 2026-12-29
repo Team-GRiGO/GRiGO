@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from packages.local import app_for, db, get
 from packages.login import login_router
-from packages.sitespec import B, ExistingPage, Landing, Strict
+from packages.sitespec import B, ExistingPage, Page, Strict
 
 app = app_for("runtime")
 app.include_router(login_router(founder=False))
@@ -15,7 +15,7 @@ app.include_router(login_router(founder=False))
 class Public(Strict):
     siteId: str
     releaseId: str
-    spec: Landing | ExistingPage
+    spec: Page | ExistingPage
 
 
 class Maintenance(Strict):

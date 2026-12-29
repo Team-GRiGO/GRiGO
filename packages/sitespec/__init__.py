@@ -1,5 +1,5 @@
-from typing import Literal, Annotated
-from pydantic import BaseModel, ConfigDict, StringConstraints, Field, model_validator
+from typing import Any, Literal, Annotated
+from pydantic import BaseModel, ConfigDict, StringConstraints, Field, TypeAdapter, model_validator
 import json
 from pathlib import Path
 
@@ -52,8 +52,90 @@ class Landing(Strict):
         return self
 
 
+class Section(Strict):
+    """One section of a component page. The component catalog defines its props."""
+
+    id: ID
+    type: Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Za-z]{2,39}$")]
+    variant: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z-]{1,39}$")]
+    props: dict[str, Any]
+
+
+class Sections(Strict):
+    """A page made of component sections. workers/ai/sections checks the props."""
+
+    schemaVersion: Literal[2]
+    pageType: Literal["landing"]
+    siteName: str = Field(min_length=1, max_length=20)
+    theme: Literal["clean-blue", "warm-paper", "bold-mono"]
+    tone: Literal["haeyo", "hapnida"] | None = None
+    font: Literal["jua", "paperlogy", "wanted-sans", "maru-buri", "pretendard"] | None = None
+    brandColor: Annotated[str, StringConstraints(pattern=r"^#[0-9A-F]{6}$")] | None = None
+    fill: Literal["gradient", "solid"] | None = None
+    space: Literal["narrow", "normal", "wide"] | None = None
+    blocks: list[Section] = Field(min_length=1, max_length=9)
+
+    @model_validator(mode="after")
+    def validate_sections(self):
+        if len({b.id for b in self.blocks}) != len(self.blocks):
+            raise ValueError("duplicate section")
+        if len(json.dumps([b.props for b in self.blocks])) > 100_000:
+            raise ValueError("page too large")
+        return self
+
+
+Page = Annotated[Landing | Sections, Field(discriminator="schemaVersion")]
+PAGE = TypeAdapter(Page)
+# Props that people read. The rest (targets, images, icons, links) stay as generated.
+WORDS = set(
+    "accent alt amount body business copyright description eyebrow field hours items"
+    " kicker label line line1 line2 meta name note notice original phone quote role"
+    " round source tab tag text title value who".split()
+)
+
+
+def reworded(old, new, key=""):
+    """Whether new is old with only its words changed."""
+    if type(old) is not type(new):
+        return False
+    if isinstance(old, dict):
+        return old.keys() == new.keys() and all(reworded(old[k], new[k], k) for k in old)
+    if isinstance(old, list):
+        return len(old) == len(new) and all(reworded(a, b, key) for a, b in zip(old, new))
+    if isinstance(old, str) and key in WORDS and old.strip():
+        return bool(new.strip()) and len(new) <= 400 and not set("<>") & (set(new) - set(old))
+    return old == new
+
+
+def section_edits(original: dict, spec: dict) -> bool:
+    """The header and hero stay on top and the footer at the bottom."""
+    old, new = original["blocks"], spec["blocks"]
+    top = [b["id"] for b in old if b["type"].startswith(("SiteHeader", "Hero", "SlideHero"))]
+    end = [b["id"] for b in old if b["type"].startswith("SiteFooter")]
+    ids = [b["id"] for b in new]
+    known = {b["id"]: b for b in old}
+    look = lambda page: {k: v for k, v in page.items() if k != "blocks"}
+    return (
+        look(original) == look(spec)
+        and ids[: len(top)] == top
+        and ids[len(ids) - len(end) :] == end
+        and len(ids) > len(top) + len(end)
+        and len(set(ids)) == len(ids)
+        and all(
+            b["id"] in known
+            and (b["type"], b["variant"]) == (known[b["id"]]["type"], known[b["id"]]["variant"])
+            and reworded(known[b["id"]]["props"], b["props"])
+            for b in new
+        )
+    )
+
+
 def within_edits(original: dict, spec: dict) -> bool:
     """Whether spec only moves, removes or rewords blocks of original."""
+    if original["schemaVersion"] != spec["schemaVersion"]:
+        return False
+    if spec["schemaVersion"] == 2:
+        return section_edits(original, spec)
     allowed = {b["id"]: (b["type"], b.get("targetId")) for b in original["blocks"]}
     return all(
         allowed.get(b["id"]) == (b["type"], b.get("targetId")) for b in spec["blocks"]
