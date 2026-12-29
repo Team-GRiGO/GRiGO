@@ -872,6 +872,12 @@ test("앱 서버 멈춤 · 두 앱 모두 정적 502·503·504 화면만으로 �
     await expect.poll(() => opened).toBe(before + 1);
     await expect(page).toHaveURL(`http://127.0.0.1:${port}/down/page`);
   }
+  // 제작 화면에서 멈췄으면 다시 시도해도 제작 화면 주소로 연다.
+  await page.goto("http://127.0.0.1:3000/down/page#make");
+  const before = opened;
+  await page.getByRole("link", { name: "다시 시도" }).click();
+  await expect.poll(() => opened).toBe(before + 1);
+  await expect(page).toHaveURL("http://127.0.0.1:3000/down/page#make");
   expect(extra).toEqual([]);
 });
 

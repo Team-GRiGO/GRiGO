@@ -650,7 +650,7 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 
 - 숫자는 404에만 씁니다. 88px(860px 이하 72px) 700 `--g-icon-disabled`이고, 오른쪽 위에 44px(36px) 별을 붙입니다. 500 화면은 제목 위에 56px 별만 둡니다.
 - 방문자 화면은 로고와 라임 버튼을 쓰지 않습니다. 버튼은 `#17181c` 면에 흰 글자, 높이 44px, 모서리 10px이고 스튜디오와 같은 14px 새로고침 아이콘을 둡니다.
-- 502·503·504 화면은 앱 서버가 멈춰도 nginx가 내보내는 정적 파일입니다(`apps/studio/offline/unavailable.html`, `apps/runtime-web/offline/unavailable.html`, 2026-12-29 구현, 시안 확인 전). 글꼴·그림·스크립트를 밖에서 받지 않고 CSS와 SVG를 파일 안에 둡니다. 다시 시도는 스크립트 없이 지금 주소를 다시 여는 링크입니다. 모양은 500 화면과 같습니다.
+- 502·503·504 화면은 앱 서버가 멈춰도 nginx가 내보내는 정적 파일입니다(`apps/studio/offline/unavailable.html`, `apps/runtime-web/offline/unavailable.html`, 2026-12-29 구현, 시안 확인 전). 글꼴·그림·스크립트를 밖에서 받지 않고 CSS와 SVG를 파일 안에 둡니다. 다시 시도는 스크립트 없이 지금 주소를 다시 여는 링크입니다. 스튜디오만 제작 화면(`#make`)으로 돌아가도록 누를 때 새로고침하는 한 줄을 예외로 둡니다(2026-12-29 사용자 확정). 모양은 500 화면과 같습니다.
 
 ### 그리기 표시
 GRIGO가 사이트를 만드는 과정을 커서와 틀로 보여줍니다.
