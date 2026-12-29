@@ -6,6 +6,7 @@ Print an account entry: python -m packages.admin_login <id> <admin|viewer>
 import logging
 import re
 import sys
+from asyncio import Semaphore
 from getpass import getpass
 from hashlib import scrypt
 from ipaddress import ip_address
@@ -15,6 +16,9 @@ from time import time
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import Field
 
 from packages.login import SESSION_TTL, digest, login_store
@@ -29,7 +33,29 @@ ADDRESS_LIMIT = 20
 MIN_PASSWORD = 12
 ENTRY = re.compile(r"([a-z0-9._-]{3,32}):(admin|viewer):([0-9a-f]{32}):([0-9a-f]{64})")
 
-router = APIRouter(prefix=COOKIE_PATH)
+# shortcut: later logins wait in line with no limit on the line, limit requests at
+# the proxy when it can tell visitors apart.
+CHECKS = Semaphore(2)
+
+
+class NoEcho(APIRoute):
+    """FastAPI repeats the input in a 422, and here that is a password."""
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def safe(request):
+            try:
+                return await handle(request)
+            except RequestValidationError:
+                raise HTTPException(
+                    422, "Invalid login request", headers={"Cache-Control": "no-store"}
+                ) from None
+
+        return safe
+
+
+router = APIRouter(prefix=COOKIE_PATH, route_class=NoEcho)
 
 
 class Credentials(Strict):
@@ -93,10 +119,17 @@ def limits(request, user):
     response_model=Operator,
     responses={
         401: {"description": "Wrong ID or password"},
+        422: {"description": "Invalid login request"},
         429: {"description": "Too many failures"},
     },
 )
-def login(body: Credentials, request: Request, response: Response):
+async def login(body: Credentials, request: Request, response: Response):
+    # Hashing is slow on purpose. Wait here, not in the threads other requests share.
+    async with CHECKS:
+        return await run_in_threadpool(check, body, request, response)
+
+
+def check(body, request, response):
     response.headers["Cache-Control"] = "no-store"
     account = accounts().get(body.id)
     log = logging.getLogger(__name__)

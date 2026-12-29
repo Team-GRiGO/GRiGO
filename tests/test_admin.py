@@ -1,5 +1,6 @@
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import jobs
@@ -102,6 +103,39 @@ def test_login_failures(admin, monkeypatch, caplog):
     now = time.time()
     monkeypatch.setattr("packages.login.time", lambda: now + admin_login.LOCK_TTL + 1)
     assert enter(admin).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"id": "ops", "password": "SECRET" + "x" * 200},
+        {"id": "SECRET" + "x" * 100, "password": "x"},
+        {"password": "SECRET"},
+        {"id": "ops", "password": "x", "extra": "SECRET"},
+        "SECRET",
+    ],
+)
+def test_invalid_login_does_not_repeat_the_input(admin, body):
+    refused = admin.post(URL + "login", json=body)
+    assert refused.status_code == 422
+    assert refused.json() == {"detail": "Invalid login request"}
+
+
+def test_two_passwords_are_checked_at_a_time(admin, monkeypatch):
+    running, seen = [], []
+
+    def slow(password, salt):
+        running.append(1)
+        seen.append(len(running))
+        time.sleep(0.1)
+        running.pop()
+        return b""
+
+    monkeypatch.setattr(admin_login, "hashed", slow)
+    with TestClient(app) as browser, ThreadPoolExecutor(6) as pool:
+        results = list(pool.map(lambda n: enter(browser, f"guess-{n}"), range(6)))
+    assert [r.status_code for r in results] == [401] * 6
+    assert max(seen) == 2
 
 
 def test_address_limit(admin, monkeypatch):
