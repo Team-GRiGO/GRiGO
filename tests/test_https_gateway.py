@@ -11,7 +11,7 @@ def test_https_launch(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path("apps/control-api").resolve()))
     from infra.ec2 import gateway
 
-    origin = "https://api.example.test"
+    origin = "https://grigo.site"
     monkeypatch.setattr(gateway, "ORIGIN", origin)
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     monkeypatch.setenv("GRIGO_OPENAI_SECRET_ARN", "test")
@@ -39,6 +39,10 @@ def test_https_launch(tmp_path, monkeypatch):
         (folder / "index.html").write_text(frontend)
     monkeypatch.setattr(gateway, "ROOT", tmp_path)
     with TestClient(gateway.create_app(), base_url=origin, follow_redirects=False) as c:
+        legacy = c.get("https://api.grigo.site/?site=founder-b")
+        assert legacy.status_code == 307
+        assert legacy.headers["location"] == origin + "/?site=founder-b"
+        assert c.get("/v1/auth/me").json() == {}
         assert c.get("/").text == "studio"
         assert c.get("/?site=founder-b").text == "runtime-web"
         assert c.get("/docs").status_code == 404

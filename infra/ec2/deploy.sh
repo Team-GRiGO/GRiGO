@@ -10,7 +10,7 @@
 set -Eeuo pipefail
 rev=$1
 [[ $rev =~ ^[0-9a-f]{40}$ ]]
-origin=https://api.grigo.site
+origin=https://grigo.site
 exec 9>/run/grigo-deploy.lock
 flock -n 9 || { echo "Another deploy is running"; exit 1; }
 
