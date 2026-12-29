@@ -12,6 +12,7 @@ FILES = (
     "uv.lock",
     "fixtures/demo.json",
     "apps/control-api/main.py",
+    "apps/control-api/files.py",
     "apps/control-api/jobs.py",
     "apps/control-api/releases.py",
     "apps/runtime-api/runtime.py",
@@ -23,6 +24,7 @@ FILES = (
     "packages/sitespec/__init__.py",
     "workers/ai/provider.py",
     "workers/ai/edit.py",
+    "workers/ai/questions.py",
     "infra/ec2/run_local_test.sh",
 )
 

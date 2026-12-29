@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 import asyncio
 import os
 import time
@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
+from files import attached
 from packages.local import db, get, put, once, owner, CANDIDATE_HASH
 from packages.sitespec import (
     A,
@@ -20,6 +21,7 @@ from packages.sitespec import (
 )
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
+FileIds = Annotated[list[str], Field(min_length=1, max_length=5)]
 SITE_JOBS = 2  # generations and edits one site can run at once
 # AI jobs wait on the model for seconds. In the default pool they would take the threads
 # that answer every other request, public pages included.
@@ -120,6 +122,7 @@ class Proposal(Strict):
 
 class Prompt(Strict):
     prompt: str = Field(min_length=1, max_length=2000)
+    fileIds: FileIds | None = None
 
 
 class Edit(Strict):
@@ -128,6 +131,7 @@ class Edit(Strict):
     spec: Landing
     request: str = Field(min_length=1, max_length=2000)
     selected: ID | None = None
+    fileIds: FileIds | None = None
 
 
 def current(c, site, job):
@@ -166,7 +170,7 @@ def save_draft(c, site, job, spec):
     return draft
 
 
-def finish(site, job, prompt, base_release, draft_base, edit=None):
+def finish(site, job, prompt, base_release, draft_base, edit=None, files=()):
     def stopped():
         with db() as c:
             return current(c, site, job)["status"] != "running"
@@ -185,13 +189,13 @@ def finish(site, job, prompt, base_release, draft_base, edit=None):
         elif edit:
             from workers.ai.edit import edit as edit_page
 
-            edited = edit_page(**edit, prompt=prompt, stopped=stopped)
+            edited = edit_page(**edit, prompt=prompt, stopped=stopped, files=files)
             raw, reason = edited["spec"], edited["reason"]
         else:
             from workers.ai.provider import LIVE, generate
             from workers.ai.questions import questions
 
-            raw, reason = generate(prompt, stopped=stopped), None
+            raw, reason = generate(prompt, stopped=stopped, files=files), None
             # The mock page is a fixed example, so nothing is missing from it.
             if os.getenv("GRIGO_AI_MODE") in LIVE:
                 asks = questions(prompt)
@@ -238,6 +242,7 @@ def generate(
         raise HTTPException(403)
 
     def create(job):
+        files = attached(c, siteId, body.fileIds or [])
         claim(c, siteId, job)
         consume_generation(c, siteId)
         result = dict(jobId=job, status="running")
@@ -247,11 +252,15 @@ def generate(
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
         draft_base = draft_version(c, siteId)
-        background.add_task(run, siteId, job, body.prompt, base_release, draft_base)
+        background.add_task(
+            run, siteId, job, body.prompt, base_release, draft_base, None, files
+        )
         return result
 
     with db() as c:
-        return once(c, siteId, "job", idempotency_key, body.model_dump(), create)
+        # Preserve the idempotency digest of clients predating fileIds.
+        fields = body.model_dump(exclude_none=True)
+        return once(c, siteId, "job", idempotency_key, fields, create)
 
 
 @router.post("/generations/{jobId}/edits", status_code=202, response_model=Running)
@@ -283,6 +292,7 @@ def edit(
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
+        files = attached(c, siteId, body.fileIds or [])
         claim(c, siteId, new)
         consume_generation(c, siteId)
         result = dict(jobId=new, status="running")
@@ -292,7 +302,9 @@ def edit(
         put(c, siteId, "job-prompt", new, prompt)
         change = dict(spec=page, request=body.request, selected=body.selected)
         draft_base = draft_version(c, siteId)
-        background.add_task(run, siteId, new, prompt, base_release, draft_base, change)
+        background.add_task(
+            run, siteId, new, prompt, base_release, draft_base, change, files
+        )
         return result
 
     with db() as c:
@@ -300,6 +312,8 @@ def edit(
         fields = body.model_dump()
         if body.baseRelease is None:
             fields.pop("baseRelease")
+        if body.fileIds is None:
+            fields.pop("fileIds")
         key_body = {"jobId": jobId, **fields}
         return once(c, siteId, "job", idempotency_key, key_body, create)
 
