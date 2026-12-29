@@ -17,6 +17,7 @@ FILES = (
     "apps/runtime-api/runtime.py",
     "packages/__init__.py",
     "packages/local.py",
+    "packages/admin_login.py",
     "packages/login.py",
     "packages/oauth.py",
     "packages/release_delivery.py",
