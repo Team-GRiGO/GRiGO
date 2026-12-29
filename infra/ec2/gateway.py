@@ -49,7 +49,6 @@ def create_app():
         raise RuntimeError("OAuth secret unavailable or incomplete") from None
 
     from fastapi import FastAPI
-    from fastapi.responses import RedirectResponse
     from admin import router as admin
     from jobs import router as jobs
     from releases import router as releases

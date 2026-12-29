@@ -4,7 +4,7 @@ umask 077
 cd "$HOME"
 release=$(mktemp -d "$HOME/grigo-launch-XXXXXX")
 cd "$release"
-rev=1c2e6e627249a42bde357fb546d850ca1424081d
+rev=3349d62e1dea056033ee02a59681e3166ec2a804
 curl --proto '=https' --proto-redir '=https' -fsSL "https://github.com/Team-GRiGO/GRiGO/archive/$rev.tar.gz" -o source.tgz
 tar xzf source.tgz --strip-components=1
 test -f infra/ec2/gateway.py
@@ -65,6 +65,7 @@ with httpx.Client(base_url="http://127.0.0.1:8010",trust_env=False) as c:
         for provider in ("google","kakao"):
             path=f"{prefix}/{provider}"
             first=c.get(path+"/start")
+            assert first.status_code == 307, first.status_code
             assert first.headers["location"]=="https://grigo.site"+path+"/start?_root=1"
             assert "set-cookie" not in first.headers
             result=c.get(path+"/start?_root=1")
