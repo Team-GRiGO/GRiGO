@@ -1125,6 +1125,33 @@ test("첫 화면 · 파일 첨부", async ({ page }) => {
   await expect(list.getByRole("listitem")).toHaveCount(2);
 });
 
+test("첫 화면 · 로그인 상태를 확인하는 동안에는 파일을 받지 않는다", async ({ page }) => {
+  let answered = () => {};
+  const known = new Promise<void>((done) => (answered = done));
+  await page.route("**/v1/auth/me", async (route) => {
+    await known;
+    await route.continue();
+  });
+  await page.goto("http://127.0.0.1:3000");
+  const box = page.locator(".g-prompt");
+  const plus = page.getByRole("button", { name: "파일 첨부" });
+  const data = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["x"], "early.txt"));
+    return data;
+  });
+  await page.getByLabel("어떤 홈페이지를 만들고 싶으세요?").fill("먼저 쓴 글");
+  await expect(plus).toBeDisabled();
+  await box.dispatchEvent("dragenter", { dataTransfer: data });
+  await expect(page.getByText("파일을 여기에 올려주세요")).toBeHidden();
+  await box.dispatchEvent("drop", { dataTransfer: data });
+  await expect(page.getByRole("list", { name: "첨부한 파일" })).toBeHidden();
+  // 비로그인으로 확인되면 원래대로 로그인 화면으로 보낸다.
+  answered();
+  await plus.click();
+  await expect(page).toHaveURL(/#login$/);
+});
+
 test("모바일 · 채팅과 화면 따로 보기", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page);
@@ -2760,11 +2787,14 @@ test("분석 화면 · 공개 전, 수집 중, 첫날을 구분한다", async ({
 });
 
 // 공개 API가 방문 기록을 켠 사이트라고 답한 것처럼 바꾼다.
-const collecting = (page: Page, collect = true) =>
-  page.route("**/sites/founder-b", async (route) => {
-    const res = await route.fetch();
-    await route.fulfill({ response: res, json: { ...(await res.json()), collect } });
-  });
+// 새로고침으로 끊긴 요청의 응답을 읽다 실패하지 않게 실제 답을 미리 한 번 받아 둔다.
+const collecting = async (page: Page, collect = true) => {
+  const res = await page.request.get("http://127.0.0.1:8001/sites/founder-b");
+  const json = { ...(await res.json()), collect };
+  await page.route("**/sites/founder-b", (route) =>
+    route.fulfill({ json, headers: { "access-control-allow-origin": "*" } }),
+  );
+};
 
 test("방문 기록 · 공개 API가 켜졌다고 알리지 않으면 보내지 않는다", async ({ page }) => {
   await collecting(page, false);
@@ -3715,6 +3745,7 @@ test("첫 화면 · 로그인 상태를 모르면 비로그인으로 보지 않�
   );
   await expect(login).toHaveCount(0);
   await expect(page).toHaveURL("http://127.0.0.1:3000/");
+  await expect(page.getByRole("button", { name: "파일 첨부" })).toBeDisabled();
   await page.unroute("**/v1/auth/me");
   await page.getByRole("button", { name: "다시 시도" }).click();
   await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
