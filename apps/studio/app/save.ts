@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { offline, Spec } from "@grigo/renderer";
+import { contentOf, offline, Spec } from "@grigo/renderer";
 import {
   DRAFT_CHANGED,
   detailOf,
@@ -30,12 +30,8 @@ export const SAVE_CHOICE =
 export const SAVE_STALE =
   "다른 창에서 이미 공개했어요.\n새로고침해도 안 되면 새로 만들어주세요.";
 
-// 서버는 블록의 필드 순서가 다를 수 있어 값만 비교한다. revision은 공개할 때 바뀌어 비교하지 않는다.
-const keyOf = (jobId: string, spec: Spec) =>
-  JSON.stringify([
-    jobId,
-    spec.blocks.map((b) => [b.id, b.type, b.text, b.targetId]),
-  ]);
+// revision은 공개할 때 바뀌어 비교하지 않는다.
+const keyOf = (jobId: string, spec: Spec) => jobId + contentOf(spec);
 const keptVersion = () => Number(sessionStorage.getItem(TAB.version) || 0);
 
 // 다른 탭이 먼저 저장해 이 탭의 저장이 거절된 상태. server는 그때 서버에 있던 초안이다.
