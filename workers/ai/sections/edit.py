@@ -8,7 +8,7 @@ import re
 from workers.ai import provider
 
 from . import compose, parts, photos
-from .components.build import FOOTERS
+from .components.build import FOOTERS, HEADERS
 from .generate import (
     COPY_RULES,
     FORM,
@@ -36,6 +36,7 @@ RULES = """
   - remove: 섹션을 지워요.
   - setBrand: 페이지 전체의 대표 색(brandColor), 제목 글꼴(font), 모서리 모양(theme), 말투(tone), 색 칸(fill: gradient는 그라데이션, solid는 단색), 섹션 사이 간격(space), 사이트 이름을 바꿔요. 바꾸지 않는 항목은 null로 두세요. 대표 색은 흰 글자가 잘 보이는 진한 색이어야 해요.
 - 말투를 바꿔 달라고 하면 setBrand의 tone과 함께, 문구가 있는 섹션을 모두 replace로 고치세요.
+- 첫 화면의 모양을 바꿔 달라고 하면 replace로 <섹션안내>의 다른 첫 화면(Hero)으로 바꾸고, 지금 문구를 옮겨 쓰세요. 첫 화면은 하나만 두세요. 맨 위 메뉴는 코드가 새 첫 화면에 맞추니 바꾸지 마세요.
 - 맨 위 메뉴, 첫 화면, 맨 아래 정보는 지우지 마세요. 섹션은 이 셋을 포함해 9개까지예요. 자리가 없으면 넣지 말고, 무엇을 빼면 되는지 reason에 쓰세요.
 - 한 부분만의 색이나 여백, 글자 크기, 버튼 위치는 바꿀 수 없어요. 할 수 없는 요청은 흉내 내지 말고 reason에 이유를 한 문장으로 쓰세요. 모두 처리했으면 null로 두세요.
 - <최초요청>, <현재페이지>, <수정요청>에 없는 숫자, 경력, 혜택, 후기를 지어내지 마세요.
@@ -106,18 +107,52 @@ def apply(page, changes):
         else:
             raise ValueError(f"모르는 변경: {op}")
     sections.sort(key=parts.place)
-    return parts.fill(page)
+    return parts.fill(match_header(page))
 
 
-def usable(page, request):
+def match_header(page):
+    """첫 화면을 바꾸면 짝이 맞는 상단바로 바꾼다. HeroScreen은 SiteHeaderPill과만, HeroFull은 SiteHeaderCta와 쓴다."""
+    header, types = page["sections"][0], [s["type"] for s in page["sections"]]
+    hero = next((s for s in page["sections"] if s["type"] in compose.HEROES), None)
+    if header["type"] not in HEADERS or not hero:
+        return page
+    if hero["type"] == "HeroScreen":
+        wanted = "SiteHeaderPill"
+    elif hero["type"] == "HeroFull" or header["type"] == "SiteHeaderPill":
+        wanted = "SiteHeaderCta"
+    else:
+        return page
+    if header["type"] == wanted:
+        return page
+    old, pill = header["props"], wanted == "SiteHeaderPill"
+    menu = [{"label": m["label"], "target": m["target"]} for m in old["menu"]]
+    spare = [t for t in types if t in parts.MENU and t not in {m["target"] for m in menu}]
+    menu += [{"label": parts.MENU[t], "target": t} for t in spare[: max(0, 2 - len(menu))]]  # 두 상단바는 메뉴가 2개부터다
+    header.update(type=wanted, variant="basic" if pill else "menu-button")
+    header["props"] = {
+        **({"logo": old["logo"]} if "logo" in old else {}),
+        "menu": [{**m, "children": []} if pill else m for m in menu],
+        "button": old.get("button") or dict(hero["props"].get("primaryButton") or hero["props"]["button"]),
+    }
+    return page
+
+
+def usable(page, request, images=(), picked=None):
     """{섹션: [variant]}. 지금 있는 섹션과, 요청에서 말한 섹션. 무엇인지 말하지 않고 더해 달라고 하면 모두 연다."""
+    heroes = compose.heroes(dict(images))
+    swap = picked in compose.HEROES or re.search("첫 ?(화면|섹션)|히어로|hero|메인|맨 ?위", request, re.IGNORECASE)
     words = {**compose.FREE, **compose.GIVEN}
     names = [name for name, pattern in words.items() if re.search(pattern, request)]
-    if not names and re.search("추가|넣어|더해|섹션|다른", request):
+    more = "추가|넣어|더해" if picked in compose.HEROES else "추가|넣어|더해|섹션|다른"  # 첫 화면을 고르고 "다른 섹션으로"는 바꿔 달라는 말이다
+    if not names and re.search(more, request):
         names = list(compose.FREE)
     defs = parts.catalog()["$defs"]
     out = {name: list(defs[name]["properties"]["variant"]["enum"]) for name in names}
-    return out | {s["type"]: list(defs[s["type"]]["properties"]["variant"]["enum"]) for s in page["sections"]}
+    out |= {s["type"]: list(defs[s["type"]]["properties"]["variant"]["enum"]) for s in page["sections"]}
+    for s in page["sections"]:
+        if s["type"] in compose.HEROES:  # 지금 모양은 받은 사진과 안 맞아도 글만 고칠 수 있게 남긴다
+            out[s["type"]] = list(dict.fromkeys([*heroes.get(s["type"], []), s["variant"]]))
+    return {**(heroes if swap else {}), **out}
 
 
 def edit(spec, request, selected=None, prompt="", stopped=lambda: False):
@@ -138,10 +173,10 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False):
     before = [s["type"] for s in page["sections"]]
     used = re.findall(r"asset_[\w-]+", " ".join(texts(page["sections"])))
     images = {**dict.fromkeys(used, "페이지에 있는 이미지"), **photos.find(f"{prompt}\n{request}")}
-    choices = usable(page, request)
+    kind = next((s["type"] for s in page["sections"] if s["id"] == selected), None)
+    choices = usable(page, request, images, kind)
     form = change_schema(choices, images, set(choices), [s["id"] for s in page["sections"]])
     now = {k: v for k, v in page.items() if k not in ("siteId", "courseId", "baseVersion")}
-    kind = next((s["type"] for s in page["sections"] if s["id"] == selected), None)
     message = "\n\n".join([
         f"<섹션안내>\n{guides(choices)}\n</섹션안내>",
         photo_list(images),

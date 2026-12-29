@@ -56,7 +56,13 @@ SLIDING = {"TopicCards", "WorkCards", "ClassCards", "ReviewCards", "NewsCards", 
 CARDS = SLIDING | {"FeatureCards", "CategoryCards", "ServiceGrid", "ServiceTiles", "ItemCards", "ToolCards", "StepCards",
                    "PlusCards", "LinkCards", "EventCards", "PostCards"}
 DARK = {"OverviewBand", "PhotoPanels", "FocusTabs", "ContactBand"}  # 어두운 띠
-HEROES = {"HeroFull": "꽉 찬 사진|배경 사진", "HeroScreen": "캡처|스크린 ?샷|화면을? ?크게", "HeroCenter": "제목만|글자?만|미니멀|사진 ?없(이|는)"}
+BIG_PHOTO = "큰 사진|사진을? ?크게"
+HEROES = {
+    "HeroFull": f"꽉 찬 사진|배경 사진|{BIG_PHOTO}",
+    "HeroScreen": f"캡처|스크린 ?샷|화면을? ?크게|{BIG_PHOTO}",
+    "HeroCenter": "제목만|글자?만|미니멀|사진 ?없(이|는)",
+    "HeroStats": r"(수료생|수강생|만족도|재수강률|합격률|경력|누적)[^.\n]{0,8}\d",  # 아래 줄에 큰 숫자를 보여준다
+}
 MAX = 9  # 상단바와 푸터를 포함한 섹션 수. 카탈로그의 한도와 같다
 
 
@@ -91,17 +97,25 @@ def in_order(body, closing, strict):
     )
 
 
+def heroes(photos):
+    """{첫 화면: [variant]}. 받은 사진으로 만들 수 있는 것만. 기울인 화면 모양은 캡처를 받았을 때만 쓴다."""
+    photos = [about for about in photos.values() if not LOGO.search(about)]
+    out = {"HeroStats": ["stats"], "HeroCenter": ["rings", "plain"]}
+    if photos:
+        out["HeroFull"] = ["background"]
+    if len(photos) > 1:
+        out["HeroScreen"] = ["screen" if any(SCREEN.search(about) for about in photos) else "photo"]
+    return out
+
+
 def draw_hero(request, photos, rng):
-    ready = ["HeroStats", "HeroCenter"] + ["HeroFull"] * (len(photos) > 0) + ["HeroScreen"] * (len(photos) > 1)
+    ready = heroes(photos)
     asked = [name for name in ready if name in HEROES and pattern(HEROES[name]).search(request)]
     if re.search(HEROES["HeroCenter"], request):  # "사진 없이"의 "없이"는 빼 달라는 말이 아니다
         asked = ["HeroCenter"]
-    hero = rng.choice(asked or ready)
-    screen = any(SCREEN.search(about) for about in photos.values())
-    variants = {"HeroStats": ["stats"], "HeroCenter": ["rings", "plain"], "HeroFull": ["background"],
-                "HeroScreen": ["screen"] if screen else ["photo", "background-photo"]}
+    hero = rng.choice(asked or list(ready))
     headers = {"HeroFull": ["SiteHeaderCta"], "HeroScreen": ["SiteHeaderPill"]}
-    return rng.choice(headers.get(hero, ["SiteHeader", "SiteHeaderCta"])), hero, rng.choice(variants[hero])
+    return rng.choice(headers.get(hero, ["SiteHeader", "SiteHeaderCta"])), hero, rng.choice(ready[hero])
 
 
 def draw(request, photos, rng=random):

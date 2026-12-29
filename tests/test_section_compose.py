@@ -55,7 +55,7 @@ def checked_draw(prompt, photos, seed, allowed=()):
     elif hero == "HeroScreen":
         assert len(images) >= 2 and header == "SiteHeaderPill", msg
         assert variant in {"photo", "background-photo", "screen"}, msg
-        if variant == "screen":
+        if variant != "photo":  # 화면을 기울여 보여주는 모양이라 캡처가 있어야 한다
             assert any(word in desc for desc in images for word in ("화면", "캡처", "스크린샷")), msg
     else:
         assert header in {"SiteHeader", "SiteHeaderCta"}, msg
@@ -128,6 +128,9 @@ def test_batch_variety():
     ("단계별로 보여줘", "StepCards", True),
     ("작품을 보여줘", "WorkCards", True),
     ("사진 없이 제목만", "HeroCenter", True),
+    ("첫 화면에 사진 없이 만들어줘", "HeroCenter", True),
+    ("첫 화면은 배경 사진으로", "HeroFull", True),
+    ("수료생 1,200명, 만족도 98%인 영어 수업", "HeroStats", True),
     ("후기를 넣어줘", "ReviewCards", True),
     ("일정을 보여줘", "ScheduleList", True),
     ("후기는 빼줘", "ReviewCards", False),
@@ -160,4 +163,10 @@ def test_stock_photo_is_not_a_screenshot():
     photos = {"a": "예비 사진: 원데이클래스, 첫 화면용", "b": "예비 사진: 원데이클래스, 카드용"}
     for seed in range(300):
         hero = compose.draw(SHORT, photos, random.Random(seed))[1]
-        assert hero["variant"] != "screen", seed
+        assert hero["variant"] not in {"screen", "background-photo"}, seed
+
+
+@pytest.mark.parametrize("prompt", ["첫 화면에 사진을 크게 보여줘", "꽃꽂이 수업, 큰 사진으로 시작"])
+def test_big_photo_request(prompt):
+    drawn = {compose.draw(prompt, PHOTOS, random.Random(seed))[1]["type"] for seed in range(100)}
+    assert drawn == {"HeroFull", "HeroScreen"}

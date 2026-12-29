@@ -380,3 +380,42 @@ def test_brand_preserves_hand_edited_footer(reply, page):
     reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": "#123ABC"}]}
     result = edit(deepcopy(page), "대표 색만 바꿔줘")
     assert result["spec"] == dict(page, brandColor="#123ABC")
+
+
+@components
+@pytest.mark.parametrize("request_, pick", [("첫 화면을 다른 걸로 바꿔줘", False), ("이거 다른 섹션으로 바꿔줘", True)])
+@pytest.mark.parametrize("kind, header", [("HeroFull", "SiteHeaderCta"), ("HeroStats", "SiteHeaderCta"), ("HeroScreen", "SiteHeaderPill")])
+def test_edit_swaps_hero(reply, page, request_, pick, kind, header):
+    from workers.ai.sections.edit import edit
+
+    page["blocks"] = reply["blocks"]
+    old, button = page["blocks"][1], {"label": "자세히 보기", "action": "open-apply"}
+    text = {"title": {"line1": "주말에 배우는", "line2": "데이터 수업"}, "description": "직접 해 봐요.", "primaryButton": button}
+    props = {
+        "HeroFull": {**text, "backgroundImage": "asset_banner-art"},
+        "HeroScreen": {**text, "backgroundImage": "asset_banner-art", "image": "asset_hero-bg"},
+        "HeroStats": {"title": "주말 데이터 수업", "accent": "", "description": "직접 해 봐요.", "button": button, "visual": {"kind": "color"}, "stats": []},
+    }[kind]
+    variant = {"HeroFull": "background", "HeroScreen": "photo", "HeroStats": "stats"}[kind]
+    section = {"type": kind, "variant": variant, "props": props}
+    reply["answer"] = {"changes": [{"op": "replace", "id": old["id"], "section": section}]}
+    blocks = edit(deepcopy(page), request_, old["id"] if pick else None)["spec"]["blocks"]
+    assert [b["type"] for b in blocks[:2]] == [header, kind]
+    assert [b["id"] for b in blocks] == [b["id"] for b in page["blocks"]]
+    assert blocks[2:] == page["blocks"][2:]
+    guide = reply["message"].split("</섹션안내>")[0]
+    assert all(f"- {name}: " in guide for name in ("HeroFull", "HeroStats", "HeroCenter", "HeroScreen"))
+
+
+@components
+def test_edit_keeps_current_hero_variant():
+    from workers.ai.sections.edit import usable
+
+    photos = {"a": "예비 사진", "b": "예비 사진"}
+    current = {"sections": [{"type": "HeroScreen", "variant": "background-photo"}]}
+    assert set(usable(current, "제목을 바꿔줘", photos)["HeroScreen"]) == {"photo", "background-photo"}
+    current["sections"][0]["variant"] = "photo"
+    assert usable(current, "첫 화면 바꿔줘", photos)["HeroScreen"] == ["photo"]
+    assert "HeroStats" not in usable(current, "후기를 넣어줘", photos)
+    assert "AboutSection" in usable(current, "아래에 섹션을 추가해줘", photos, "HeroScreen")
+    assert "AboutSection" not in usable(current, "다른 섹션으로 바꿔줘", photos, "HeroScreen")
