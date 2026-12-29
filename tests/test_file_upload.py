@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import files
@@ -132,6 +133,21 @@ def test_failed_save_loses_no_file(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="disk full"):
         upload(b"new", "b.txt", "2")
     assert [p.name for p in (tmp_path / "files/founder-a").iterdir()] == [kept]
+
+
+def test_upload_succeeds_when_an_old_file_cannot_be_removed(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(files, "KEEP", 1)
+    old = upload(b"old", "a.txt", "1").json()["fileId"]
+
+    def locked(*_, **__):
+        raise PermissionError("locked")
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", locked)
+        reply = upload(b"new", "b.txt", "2")
+    assert reply.status_code == 201
+    assert stored(tmp_path, reply) == b"new"
+    assert old in caplog.text
 
 
 def test_too_many_waiting_uploads(monkeypatch):

@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import io
+import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
@@ -26,6 +27,7 @@ MAX_WAITING = 20  # uploads held in memory at once, over all sites
 POOL = ThreadPoolExecutor(1, "upload")
 waiting = 0
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 
 
@@ -91,7 +93,10 @@ def store(site, key, name, kind, data):
 
     def remove(ids):
         for file in ids:
-            (path / file).unlink(missing_ok=True)
+            try:
+                (path / file).unlink(missing_ok=True)
+            except OSError as error:  # a file left on the disk must not fail the upload
+                log.warning("file not removed: %s %s %s", site, file, type(error).__name__)
 
     try:
         with db() as c:
