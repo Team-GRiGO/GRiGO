@@ -1,4 +1,4 @@
-import { Icon } from "./icons";
+import { Icon, RETRY } from "./icons";
 import { HomeLink, Star } from "./logo";
 
 // 404와 500 화면. 제작 화면이 고장 나도 보이도록 studio.tsx의 부품은 쓰지 않는다.
@@ -44,7 +44,7 @@ export function Broken() {
             type="button"
             onClick={() => location.reload()}
           >
-            <Icon d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5" />
+            <Icon d={RETRY} />
             다시 시도
           </button>
         </div>

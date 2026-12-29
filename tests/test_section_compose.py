@@ -190,3 +190,15 @@ def test_cafe_request_overrides_priority():
     for seed in range(50):
         assert compose.draw_hero("카페 소개, 사진 없이", PHOTOS, random.Random(seed))[1] == "HeroCenter"
         assert compose.draw_hero("카페 소개, 배경 사진으로", PHOTOS, random.Random(seed))[1] == "HeroFull"
+
+
+def test_hero_exclusions_and_stats():
+    photos = {"a": "사진", "b": "사진"}
+
+    def drawn(prompt):
+        return {compose.draw_hero(prompt, photos, random.Random(seed))[1] for seed in range(100)}
+
+    assert len(drawn("수강생을 위한 3주 코딩 강의")) > 1
+    assert drawn("수강생 120명 코딩 강의") == {"HeroStats"}
+    assert "HeroFull" not in drawn("카페 소개, 배경 사진은 빼줘")
+    assert not drawn("수업 소개, 첫 화면에 큰 사진은 넣지 마") & {"HeroFull", "HeroScreen"}

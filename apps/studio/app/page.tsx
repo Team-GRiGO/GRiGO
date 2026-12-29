@@ -71,7 +71,7 @@ import {
   fixOpening,
   MAKE_REASONS,
   NO_SITE,
-  object,
+  objectOf,
   opening,
   PUBLISH_CHOICE,
   PUBLISH_REASONS,
@@ -110,20 +110,20 @@ const draftOf = ({ spec, jobId, revision }: SavedDraft): Draft => ({
 // 미리보기에서 고른 요소를 채팅에서 부르는 말. 나머지는 글이다.
 const KINDS: Record<string, string> = { heading: "제목", button: "버튼" };
 
-// 새 주제만 보내야 사진과 첫 화면을 고를 때 이전 업종이 섞이지 않는다.
+// 이전 주제가 분명할 때만 잘라낸다. "수채화를 배우는" 같은 설명은 유지한다.
 function newTopic(text: string) {
-  const change = text.match(
-    /^(.+?(?:사이트|페이지))로\s*(?:새로\s*)?(?:바꿔|바꾸|변경|전환|만들|교체|개편|리뉴얼)/s,
+  const target = text.replace(/^.+?(?:사이트에서|페이지에서|대신|말고)\s+/, "");
+  const change = target.match(
+    /^(.+?)(?:홈페이지|사이트|페이지)로\s*(?:새로\s*)?(?:바꿔|바꾸|변경|전환|만들|교체|개편|리뉴얼)/s,
   );
   if (!change) return;
-  const part = /제목|문구|버튼|링크|메뉴|섹션|이미지|사진|배경|주소|이름|히어로|hero|첫\s*화면|디자인|분위기/i;
-  if (part.test(change[1])) return;
-  const target = change[1].replace(
-    /^.+?(?:사이트에서|페이지에서|대신|말고|[을를](?!\s*위한))\s+/,
-    "",
-  );
-  if (/^(?:다른|새|새로운)?\s*(?:사이트|홈페이지|페이지)$/.test(target)) return;
-  return target + text.slice(change[1].length);
+  const topic = change[1].trim();
+  if (/^(?:다른|새|새로운|한|단일|원|한\s*장|[0-9]+|여러|홈)?$/.test(topic)) return;
+  if (/(?:고급스러운|깔끔한|세련된|심플한|예쁜|보기\s*좋은|반응형|모바일용?|영어|영문|한국어|한글|일본어|중국어|다국어|짧은|긴)$/.test(topic)) return;
+  if (/제목|문구|버튼|링크|메뉴|섹션|이미지|배경|주소|이름|히어로|hero|첫\s*화면|분위기/i.test(topic)) return;
+  if (/(?:디자인|사진)(?:만|을|를|은|는)?$/.test(topic)) return;
+  if (/(?:디자인|사진)[을를]\s/.test(topic) && !/는\s/.test(topic)) return;
+  return target;
 }
 
 // 로그아웃하면 key를 바꿔 화면을 새로 만든다. 이전 계정의 초안, 대화, 보고서가 메모리에 남지 않는다.
@@ -171,7 +171,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     spec,
   );
   // 방문 기록을 모으는지
-  const [collect, setCollect] = useState(true);
+  const [collect, setCollect] = useState(true),
+    [storing, setStoring] = useState(0),
+    saved = useRef(Promise.resolve());
   const shipping = view === "check" || view === "done";
   // 분석이 없는 사이트는 공개했으면 기록을 모으는 중으로, 아니면 공개 전으로 보여준다.
   const shown = published?.spec ?? spec,
@@ -205,7 +207,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const asked = useRef(""),
     run = useRef(0);
   const briefed = useRef<Stage>(undefined),
-    proposed = useRef(false);
+    proposed = useRef(""); // 채팅에 마지막으로 설명한 시안
   const opened = useRef(false),
     focusChat = useRef(false);
   const making = screen === "#make" || screen === "#view";
@@ -276,7 +278,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   function dropKey(hash: string, key: string) {
     if (writes.current.get(hash) === key) writes.current.delete(hash);
   }
-  // 접수 응답을 기다리는 수정 요청
+  // 접수 응답을 기다리는 만들기나 수정 요청
   const sending = useRef("");
   function openView() {
     if (!narrow || pane === "view") return;
@@ -290,15 +292,38 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   function record(on: boolean) {
     setCollect(on);
-    setCollects(site, on);
+    setStoring((n) => n + 1);
+    // 빠르게 여러 번 바꿔도 누른 순서대로 저장한다.
+    const mine: Promise<void> = saved.current
+      .then(() => setCollects(site, on))
+      .then(
+        () => on,
+        (e) => {
+          // 저장된 뒤 응답만 끊겼을 수 있으니 다시 누르라고 하지 않고 서버의 지금 값을 보여준다.
+          error(
+            e,
+            "방문 기록 설정을 바꾸는 중에 문제가 생겼어요.\n지금 설정을 확인해 주세요.",
+          );
+          return collects(site).catch(() => !on);
+        },
+      )
+      .then((now) => {
+        // 그사이 또 바꿨으면 마지막 결과만 보여준다.
+        if (saved.current === mine) setCollect(now);
+        setStoring((n) => n - 1);
+      });
+    saved.current = mine;
   }
+  // 화면을 옮긴 횟수. 늦게 온 실패를 이미 떠난 화면의 것으로 가려낸다.
+  const visit = useRef(0);
   function go(next: string) {
+    visit.current++;
     setView(next);
     say("");
   }
-  function error(e: unknown) {
+  function error(e: unknown, text: string, at = visit.current) {
     if (statusOf(e) === 401) return expire();
-    say(String(e));
+    if (at === visit.current) say(text);
   }
   function add(...next: Message[]) {
     setMessages((now) => [...now, ...next]);
@@ -344,7 +369,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         ? "고칠 수 있는 부분만 바꿨어요."
         : from.answers
           ? "답한 내용 " + from.answers + "개를 넣었어요."
-          : object(from.kind || "페이지") + " 바꿨어요.",
+          : objectOf(from.kind || "페이지") + " 바꿨어요.",
       reason,
     });
   }
@@ -356,7 +381,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     return () => query.removeEventListener("change", sync);
   }, []);
   useEffect(() => {
-    if (site) setCollect(collects(site));
+    if (!site) return;
+    const before = saved.current;
+    // 답을 기다리는 동안 바꿨으면 바꾼 것을 둔다.
+    collects(site).then(
+      (on) => {
+        if (saved.current === before) setCollect(on);
+      },
+      (e) =>
+        error(e, "방문 기록 설정을 불러오지 못했어요.\n새로고침해 주세요."),
+    );
   }, [site]);
   // 공개 확인·완료 화면과 비교 화면은 늘 처음부터 보여준다.
   useEffect(() => {
@@ -636,13 +670,19 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     setPhase("making");
     setStep(0);
     add(...opening(text));
+    // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
+    const hash = JSON.stringify({ site, prompt: text });
+    const key = keyFor(hash);
+    sending.current = hash;
     try {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
       const elsewhere = !choice && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE);
       editing.reset();
-      const j = await start(site, text, crypto.randomUUID());
+      const j = await start(site, text, key);
+      // 접수된 뒤에 다시 보내는 것은 새 요청이다.
+      dropKey(hash, key);
       // 접수되기 전에 멈췄으면 작업 번호를 받은 지금 취소한다.
       if (turn !== run.current) {
         cancel(site, j.jobId);
@@ -654,9 +694,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       sessionStorage.setItem(TAB.prompt, text);
       sessionStorage.setItem(TAB.fresh, "1");
     } catch (e) {
+      const status = statusOf(e);
+      if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
-      if (statusOf(e) === 401) expire();
-      else failed(text, statusOf(e) === 429 ? BUSY : undefined);
+      if (status === 401) expire();
+      else failed(text, status === 429 ? BUSY : MAKE_REASONS[status ?? ""]);
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -716,7 +758,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     else {
       lock(false);
       // 멈춘 요청은 접수되는 대로 취소한다. 같은 문장을 다시 보내면 새 작업이 되도록 키를 버린다.
-      if (phase === "fixing") writes.current.delete(sending.current);
+      writes.current.delete(sending.current);
     }
     settle();
     if (phase === "fixing" && fix) unfixed(fix, "고치기를 멈췄어요.");
@@ -847,7 +889,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             ? PUBLISH_CHOICE
             : (PUBLISH_REASONS[status ?? ""] ?? PUBLISH_UNSURE),
         );
-      else error(e);
+      else
+        error(
+          e,
+          status === 409
+            ? "이미 적용됐거나 기준 버전이 달라졌습니다."
+            : "개선 시안을 적용하지 못했어요.\n잠시 후 다시 눌러 주세요.",
+        );
     } finally {
       lock(false);
     }
@@ -893,10 +941,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       <Home
         busy={busy}
         founder={founder}
+        session={session}
+        onRetry={verify}
         onLogin={() => {
           location.hash = "login";
         }}
-        onLogout={() => signOut().catch(() => {})}
+        onLogout={signOut}
         hasDraft={!!spec || phase === "making"}
         onMySite={() => {
           go("a");
@@ -931,23 +981,37 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (next === "site") return go("a");
     if (next === "me") return go("me");
     go("b");
+    const at = visit.current;
     report(site)
       .then(stats)
-      .catch((e) => (statusOf(e) === 404 ? stats(null) : error(e)));
+      .catch((e) =>
+        statusOf(e) === 404
+          ? stats(null)
+          : error(
+              e,
+              "분석을 불러오지 못했어요.\n잠시 후 ‘분석’을 다시 눌러 주세요.",
+              at,
+            ),
+      );
   }
   function openProposal() {
-    if (!r) return;
+    if (!r || busy) return;
+    const at = visit.current;
+    lock(true);
+    say("");
     proposal(site, r.reportId)
       .then(async (value) => {
         // 새로고침하면 적용한 기록이 사라지므로 공개 이력에서 되살린다.
         if (await isApplied(site, value.candidate))
           setApplied({ id: value.proposalId, url: addressOf(site) });
+        else if (p?.baseRelease !== value.baseRelease)
+          setApplied(undefined);
         compare(value);
         openView();
         go("review");
-        // 채팅에는 처음 볼 때 한 번만 남긴다.
-        if (proposed.current) return;
-        proposed.current = true;
+        // 채팅에는 시안이 바뀔 때만 남긴다.
+        if (proposed.current === value.proposalId) return;
+        proposed.current = value.proposalId;
         add(
           { who: "me", text: "개선 시안 보기", stage: "분석" },
           {
@@ -956,7 +1020,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           },
         );
       })
-      .catch(error);
+      .catch((e) =>
+        error(
+          e,
+          "개선 시안을 불러오지 못했어요.\n잠시 후 다시 눌러 주세요.",
+          at,
+        ),
+      )
+      .finally(() => lock(false));
   }
   function showView() {
     if (view === "me") go("a");
@@ -1102,6 +1173,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   notice={notice}
                   collect={collect}
                   onCollect={record}
+                  saving={!!storing}
                   onPublish={() => made && send(site, made)}
                   onBack={() => go("a")}
                   onTakeDown={askTakeDown}
@@ -1124,6 +1196,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 <Analysis
                   report={r}
                   url={open ? published?.url : undefined}
+                  proposing={busy}
                   onProposal={openProposal}
                   onStop={open ? () => record(false) : undefined}
                 />

@@ -1,4 +1,7 @@
 {
+  "collect": {
+    "collect": false
+  },
   "confirmedEdit": {
     "baseRelease": "a-7c1e",
     "request": "제목을 더 짧게 바꿔줘.",
@@ -79,6 +82,13 @@
       "pageType": "landing",
       "schemaVersion": 1
     }
+  },
+  "event": {
+    "blockId": "intro",
+    "eventId": "e-7f3a",
+    "releaseId": "v1",
+    "type": "seen",
+    "visitorId": "v-19c2"
   },
   "generate": {
     "prompt": "토요일 오전에 열리는 초보자 파이썬 수업을 소개하는 랜딩페이지 한 장을 만들어줘. 강좌 소개와 수업 내용 보기 버튼을 넣어줘."

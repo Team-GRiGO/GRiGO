@@ -387,8 +387,21 @@ def test_edit_scope(reply, page):
     assert result["blocks"][2:] == page["blocks"][2:]
     with pytest.raises(ValueError, match="다른 모양"):
         edit(page, "Hero를 바꿔줘")
+    extra = deepcopy(title)
+    extra["section"]["props"]["description"] = "함께 시작해요."
+    reply["answer"] = {"changes": [extra]}
+    with pytest.raises(ValueError, match="title"):
+        edit(page, "첫 화면 제목을 바꿔줘")
     reply["answer"] = {"changes": [style]}
     assert edit(page, "전체적인 분위기를 바꿔줘")["spec"] == dict(page, brandColor="#123ABC", font="jua")
+    reply["answer"] = {"changes": [dict(style, tone="hapnida")]}
+    assert edit(page, "분위기를 바꿔줘")["spec"] == dict(page, brandColor="#123ABC", font="jua", tone="hapnida")
+    with pytest.raises(ValueError, match="디자인"):
+        edit(page, "디자인을 바꿔줘")
+    reason = "지원하지 않는 변경이에요."
+    reply["answer"] = {"changes": [], "reason": reason}
+    for request in ("제목을 바꿔줘", "디자인을 바꿔줘", "첫 화면 바꿔줘"):
+        assert edit(page, request) == {"spec": page, "reason": reason}
     reply["answer"] = {"changes": [style, title]}
     for request in ("제목을 바꿔줘", "전체적인 분위기를 바꿔줘"):
         with pytest.raises(ValueError):
@@ -399,13 +412,20 @@ def test_edit_scope(reply, page):
 
 
 @components
-def test_brand_preserves_hand_edited_footer(reply, page):
+@pytest.mark.parametrize("prompt", [
+    "대표 색만 바꿔줘",
+    "페이지 전체 색을 바꿔줘",
+    "메인 색상을 파란색으로 바꿔줘",
+    "메인 컬러 변경해줘",
+    "첫 화면은 그대로 두고 대표 색만 바꿔줘",
+])
+def test_brand_preserves_hand_edited_footer(reply, page, prompt):
     from workers.ai.sections.edit import edit
 
     page["blocks"] = reply["blocks"]
     page["blocks"][-1]["props"]["copyright"] = "© 공방"
     reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": "#123ABC"}]}
-    result = edit(deepcopy(page), "대표 색만 바꿔줘")
+    result = edit(deepcopy(page), prompt)
     assert result["spec"] == dict(page, brandColor="#123ABC")
 
 
@@ -432,6 +452,70 @@ def test_edit_swaps_hero(reply, page, request_, pick, kind, header):
     assert blocks[2:] == page["blocks"][2:]
     guide = reply["message"].split("</섹션안내>")[0]
     assert all(f"- {name}: " in guide for name in ("HeroFull", "HeroStats", "HeroCenter", "HeroScreen"))
+
+def center(hero):
+    return {"id": hero["id"], "type": "HeroCenter", "variant": "plain", "props": {
+        "title": "주말 데이터 수업", "description": "직접 해 봐요.",
+        "button": {"label": "자세히 보기", "action": "open-apply"},
+    }}
+
+
+@components
+def test_selected_hero_limits(reply, page):
+    from workers.ai.sections.edit import edit
+
+    page["blocks"] = reply["blocks"]
+    old = page["blocks"][1] = center(page["blocks"][1])
+    request_ = "이거 다른 섹션으로 바꿔줘"
+    section = {"type": "HeroScreen", "props": {
+        "title": {"line1": "주말에 배우는", "line2": "데이터 수업"}, "description": "직접 해 봐요.",
+        "primaryButton": old["props"]["button"], "backgroundImage": "asset_banner-art", "image": "asset_hero-bg",
+    }}
+    reply["answer"] = {"changes": [{"op": "replace", "id": old["id"], "section": section}]}
+    for invalid in ("screen", "background-photo"):
+        section["variant"] = invalid
+        with pytest.raises(ValueError, match="첫 화면 후보"):
+            edit(deepcopy(page), request_, old["id"])
+    section["variant"] = "photo"
+    changes = reply["answer"]["changes"]
+    changes.append({"op": "setBrand", "brandColor": "#123ABC"})
+    with pytest.raises(ValueError, match="첫 화면만"):
+        edit(deepcopy(page), request_, old["id"])
+    with pytest.raises(ValueError, match="첫 화면만"):
+        edit(deepcopy(page), "첫 화면만 교체해줘")
+    with pytest.raises(ValueError, match="첫 화면만"):
+        edit(deepcopy(page), "대표 색은 그대로 두고 첫 화면만 교체해줘")
+    with pytest.raises(ValueError, match="대표 색상만"):
+        edit(deepcopy(page), "첫 화면은 그대로 두고 대표 색만 바꿔줘")
+    both = edit(deepcopy(page), "메인 색상을 바꾸고 첫 화면도 교체해줘")["spec"]
+    assert both["brandColor"] == "#123ABC" and both["blocks"][1]["type"] == "HeroScreen"
+    changes[-1] = {"op": "remove", "id": page["blocks"][2]["id"]}
+    with pytest.raises(ValueError, match="첫 화면만"):
+        edit(deepcopy(page), request_, old["id"])
+    changes.pop()
+
+    menu = [{"label": "과정", "target": "CategoryCards", "children": [
+        {"label": "교육과정", "target": "CategoryCards"},
+        {"label": "수업안내", "target": "ClassCards"},
+    ]}, {"label": "수업", "target": "ClassCards", "children": []}]
+    page["blocks"][0].update(type="SiteHeaderMenu", variant="dropdown", props={"menu": deepcopy(menu)})
+    changed = edit(deepcopy(page), request_, old["id"])["spec"]["blocks"]
+    assert changed[0]["variant"] == "dropdown"
+    assert changed[0]["props"]["menu"] == menu
+    assert "HeroFull" not in reply["message"].split("</섹션안내>")[0]
+
+
+@components
+def test_hero_requires_enough_menu_targets(reply, page):
+    from workers.ai.sections.edit import edit, usable
+
+    header, hero, category, _, _, footer = reply["blocks"]
+    header.update(type="SiteHeader", variant="menu", props={"menu": [{"label": "과정", "target": "CategoryCards"}]})
+    page["blocks"] = [header, center(hero), category, footer]
+    choices = usable({"sections": page["blocks"]}, "첫 화면 교체", {"a": "사진", "b": "사진"})
+    assert not {"HeroFull", "HeroScreen"} & choices.keys()
+    result = edit(page, "첫 화면을 배경 사진으로 바꿔줘")
+    assert result["spec"] == page and "메뉴" in result["reason"]
 
 
 @components
