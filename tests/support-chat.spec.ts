@@ -91,6 +91,10 @@ test("제작 화면에서 숨기고 홈에서 다시 표시한다", async ({ pag
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
   await prompt.fill("주말 코딩 수업을 소개하는 페이지를 만들어 주세요.");
   await prompt.press("Enter");
+  // 서버에 저장한 초안이 열려 있으면 새로 만들기 전에 묻는다.
+  await page.waitForFunction(() => location.hash === "#make" || !!document.querySelector("dialog[open]"));
+  const renew = page.getByRole("alertdialog", { name: "새로 만들까요?" });
+  if (await renew.isVisible()) await renew.getByRole("button", { name: "새로 만들기" }).click();
   await expect(page).toHaveURL(/#make$/);
   await expect(launcher).toHaveCount(0);
   await page.evaluate(() => {

@@ -29,6 +29,14 @@ for name, schema in [
                 request="제목을 더 짧게 바꿔줘.",
                 selected=A["spec"]["blocks"][0]["id"],
             ),
+            event=dict(
+                eventId="e-7f3a",
+                visitorId="v-19c2",
+                releaseId="v1",
+                type="seen",
+                blockId="intro",
+            ),
+            collect=dict(collect=False),
             saveDraft=dict(jobId=A["jobId"], revision=1, spec=A["spec"], version=1),
             publishA=dict(jobId=A["jobId"], revision=1, spec=A["spec"]),
             confirmedPublishA={
