@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 
 KNOWN = (
-    "active", "daily-job-count", "draft", "job", "job-key", "job-prompt", "member",
+    "active", "control", "control-key", "control-log", "daily-job-count", "draft",
+    "job", "job-key", "job-meta", "job-prompt", "member",
     "release", "release-generation", "release-history", "release-input",
     "release-key", "release-pending",
 )

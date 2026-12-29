@@ -89,6 +89,21 @@ Mock 시연에서는 기본적으로 Google은 A, 카카오는 B로 로그인한
 
 FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 기본 이미지를 표시한다. 로그아웃 POST 성공 후 로그인 화면으로 이동한다. 쿠키 기반 관리 API 요청에는 credentials: include를 사용한다.
 
+### 운영팀 API
+
+관리 API의 `GRIGO_ADMIN_USER_IDS`(운영 관리자)와 `GRIGO_ADMIN_VIEWER_IDS`(조회만)에 내부 userId를 쉼표로 구분해 넣고 재시작한다. 비어 있으면 아무도 쓸 수 없다. Studio 로그인 쿠키로 인증하며 `dev-a`/`dev-b` 토큰은 받지 않는다. Mock에서는 `mock-google`, `mock-kakao`를 넣는다.
+
+| 요청 | 역할 | 내용 |
+| --- | --- | --- |
+| `GET /v1/admin/overview` | 둘 다 | 내 역할, 전체 차단 상태, 사이트별 공개 상태·버전·차단 상태·작업 결과별 누적 건수 |
+| `GET /v1/admin/tasks` | 둘 다 | AI 작업과 공개 작업 목록, 최신순. `siteId`, `kind`(`job`, `release`), `outcome`, `limit`(기본 50, 최대 200) |
+| `POST /v1/admin/controls` | 관리자 | `{target: "ai" 또는 "publish", blocked, siteId, reason}`. `siteId`를 빼면 전체 사이트. `Idempotency-Key` 필요 |
+| `GET /v1/admin/controls` | 둘 다 | 차단·재개 이력, 최신순 |
+
+로그인하지 않으면 401, 권한이 없으면 403이다. 전체와 사이트 중 하나라도 차단이면 창업자의 새 생성·AI 수정 또는 새 공개(복원 포함)를 503으로 거절한다. 이미 접수된 작업은 모델 호출 전이나 공개 전환 전에 `CANCELLED`, `PUBLISH_CANCELLED`로 끝나며 재개해도 다시 실행하지 않는다. 직접 편집, 공개 중인 페이지, 공개 내리기·다시 열기는 그대로 동작한다.
+
+페이지 내용, 요청 문장, 회원 정보는 응답에 없다. 토큰과 비용은 아직 저장하지 않아 제공하지 않는다.
+
 ### 창업자 네이버 로그인 (기본 꺼짐)
 
 Control API에 `GRIGO_ENABLE_NAVER=1`, Studio에 `NEXT_PUBLIC_ENABLE_NAVER=1`을 설정하고 재시작한다. Mock은 `/v1/auth/naver/start`로 A, `?mock_site=founder-b`로 B를 시험한다. 제공자 설정은 실행 프로세스에 적용되므로 수강생 로그인을 켜지 않으려면 Runtime과 공유하는 루트 환경에 플래그를 넣지 않는다.
