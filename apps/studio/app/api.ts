@@ -26,6 +26,7 @@ export type Proposal = {
   proposalId: string;
 };
 export type Job = {
+  conflict?: { releaseId: string; jobId: string };
   status: string;
   jobId: string;
   spec?: Spec;
@@ -38,6 +39,7 @@ export type Job = {
   errorCode?: string;
 };
 type Edit = {
+  baseRelease?: string;
   revision: number;
   spec: Spec;
   request: string;

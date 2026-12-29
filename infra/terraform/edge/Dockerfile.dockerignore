@@ -1,0 +1,15 @@
+**
+!pyproject.toml
+!uv.lock
+!packages/
+!packages/**/*.py
+!fixtures/
+!fixtures/demo.json
+!apps/
+!apps/control-api/
+!apps/control-api/*.py
+!apps/runtime-api/
+!apps/runtime-api/*.py
+!workers/
+!workers/ai/
+!workers/ai/*.py

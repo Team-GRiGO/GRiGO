@@ -47,6 +47,22 @@ def publish(draft, key="publish"):
     assert post(a + "releases", body, key).status_code == 202
 
 
+def test_save_after_choosing_own_draft_requires_current_release():
+    make()
+    mine = load().json()
+    make("other")
+    publish(load().json())
+    active = control.get(a + "releases", headers={"Authorization": "Bearer dev-a"}).json()[0]
+    mine["version"] = load().json()["version"]
+    assert save(mine).status_code == 409
+    assert save(mine, baseRelease="stale").status_code == 409
+    saved = save(mine, baseRelease=active["releaseId"])
+    assert saved.status_code == 200
+    assert saved.json()["jobId"] == mine["jobId"]
+    assert "baseRelease" not in saved.json()
+    assert load().json() == saved.json()
+
+
 def test_generated_page_is_the_first_draft():
     assert load().status_code == 404
     job = make()

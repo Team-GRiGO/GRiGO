@@ -26,6 +26,15 @@ export const LIMIT = 2000;
 export const ANSWERS = "아래 답한 내용을 페이지에 넣어줘.";
 export const LATER =
   "답하지 않아도 괜찮아요. 바꾸고 싶은 점을 바로 말해도 돼요.";
+// 실제 후기 없이 후기를 넣어 달라고 하면 AI가 거절한다(#84). 후기 칩은 바로 보내지 않고 이 질문을 연다.
+// 문구와 예시는 workers/ai/questions.py의 reviews 질문과 같다.
+export const REVIEWS: Question = {
+  id: "reviews",
+  label: "후기",
+  text: "실제로 받은 후기가 있나요? 받은 그대로 붙여 주세요.",
+  example: "이지은: 처음인데도 쉽게 따라 했어요",
+  type: "text",
+};
 
 type State = {
   list: Question[];
