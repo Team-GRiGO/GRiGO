@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Landing, Brand, offline, Spec } from "@grigo/renderer";
+import { Landing, Brand, isSections, offline, Sections, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
 import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
@@ -19,7 +19,13 @@ export default function Runtime() {
     [message, say] = useState(""),
     // 사이트 대신 보여줄 화면
     [instead, show] = useState<"" | "closed" | "missing" | "broken">("");
-  useCollect(api, site);
+  // 섹션 페이지가 다 그려진 iframe의 문서
+  const [drawn, ready] = useState<Document>();
+  const sections = !!site && isSections(site.spec);
+  useCollect(api, site, sections ? drawn : site && document);
+  useEffect(() => {
+    if (site?.spec.siteName) document.title = site.spec.siteName;
+  }, [site]);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const id = params.get("site") || "founder-b";
@@ -102,6 +108,22 @@ export default function Runtime() {
   if (instead === "closed") return <Closed />;
   if (instead === "missing") return <Missing />;
   if (instead === "broken") return <Broken />;
+  if (site && sections)
+    return (
+      <>
+        <Sections
+          spec={site.spec}
+          full
+          onApply={() => say("신청 기능은 후속 범위입니다.")}
+          onReady={ready}
+        />
+        {message && (
+          <p className="section-say" role="status">
+            {message}
+          </p>
+        )}
+      </>
+    );
   return (
     <>
       <nav>

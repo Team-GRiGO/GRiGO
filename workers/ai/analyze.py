@@ -109,7 +109,7 @@ def analyze(
         )
 
     text = json.dumps(message, ensure_ascii=False)
-    return ask(RULES, text, check, stopped, "analyze", seconds)
+    return ask(RULES, text, check, stopped, "analyze", seconds=seconds)
 
 
 def findings(report: dict) -> list[str]:

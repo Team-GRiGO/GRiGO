@@ -12,7 +12,9 @@ const KIND: Record<string, string> = {
 
 // 페이지의 첫 제목을 사이트 이름으로 쓴다.
 export const nameOfSite = (spec: Spec) =>
-  spec.blocks.find((b) => b.type === "heading")?.text ?? "내 사이트";
+  spec.siteName ??
+  spec.blocks.find((b) => b.type === "heading")?.text ??
+  "내 사이트";
 
 // 시안의 공개 번호. 기준 번호가 v1, v2 모양일 때만 안다.
 export const versionsOf = (p: Proposal) => {

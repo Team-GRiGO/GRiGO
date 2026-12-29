@@ -16,7 +16,9 @@ from packages.sitespec import (
     ExistingPage,
     GenerationTimeout,
     InvalidOutput,
-    Landing,
+    NotPageRequest,
+    PAGE,
+    Page,
     Strict,
     within_edits,
 )
@@ -91,9 +93,9 @@ class Done(Strict):
     conflict: PublishedDraft | None = None
     jobId: str
     status: Literal["succeeded"]
-    spec: Landing
+    spec: Page
     revision: int
-    # Only for edits: what the model could not do, in its own words.
+    # What the model could not do, in its own words.
     reason: str | None = None
     # Only for a new page: what the first request left out.
     questions: list[Question] | None = None
@@ -103,7 +105,11 @@ class Failed(Strict):
     jobId: str
     status: Literal["failed"]
     errorCode: Literal[
-        "GENERATION_FAILED", "INVALID_OUTPUT", "GENERATION_TIMEOUT", "CANCELLED"
+        "GENERATION_FAILED",
+        "INVALID_OUTPUT",
+        "GENERATION_TIMEOUT",
+        "CANCELLED",
+        "NOT_PAGE_REQUEST",
     ]
 
 
@@ -138,7 +144,7 @@ class Prompt(Strict):
 class Edit(Strict):
     baseRelease: str | None = Field(default=None, min_length=1)
     revision: int = Field(ge=1)
-    spec: Landing
+    spec: Page
     request: str = Field(min_length=1, max_length=2000)
     selected: ID | None = None
 
@@ -206,7 +212,10 @@ def finish(site, job, prompt, base_release, draft_base, edit=None):
             raw = edit["spec"] if edit else A["spec"]
             reason = "BE1 단독 모드에서는 페이지를 고치지 않습니다." if edit else None
         elif edit:
-            from workers.ai.edit import edit as edit_page
+            if edit["spec"]["schemaVersion"] == 2:
+                from workers.ai.sections.edit import edit as edit_page
+            else:
+                from workers.ai.edit import edit as edit_page
 
             edited = edit_page(**edit, prompt=prompt, stopped=stopped)
             raw, reason = edited["spec"], edited["reason"]
@@ -214,11 +223,18 @@ def finish(site, job, prompt, base_release, draft_base, edit=None):
             from workers.ai.provider import LIVE, generate
             from workers.ai.questions import questions
 
-            raw, reason = generate(prompt, stopped=stopped), None
+            # Pages made of components. Without it, the text blocks of schemaVersion 1.
+            if os.getenv("GRIGO_SECTIONS") == "1":
+                from workers.ai.sections.generate import generate as generate_sections
+
+                made = generate_sections(prompt, stopped=stopped)
+                raw, reason = made["spec"], made["reason"]
+            else:
+                raw, reason = generate(prompt, stopped=stopped), None
             # The mock page is a fixed example, so nothing is missing from it.
             if os.getenv("GRIGO_AI_MODE") in LIVE:
                 asks = questions(prompt)
-        spec = Landing.model_validate(raw).model_dump(exclude_none=True)
+        spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         if reason:
             result["reason"] = reason
@@ -226,6 +242,8 @@ def finish(site, job, prompt, base_release, draft_base, edit=None):
             result["questions"] = asks
     except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
+    except NotPageRequest:
+        result = dict(jobId=job, status="failed", errorCode="NOT_PAGE_REQUEST")
     except GenerationTimeout:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
     except Exception:
@@ -378,7 +396,7 @@ def cancel(siteId: str, jobId: str):
 class DraftFields(Strict):
     jobId: str
     revision: int = Field(ge=1)
-    spec: Landing
+    spec: Page
     # The number this screen last received, or 0 when the site has no draft.
     version: int = Field(ge=0)
 

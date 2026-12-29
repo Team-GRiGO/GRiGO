@@ -11,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field
 
 from packages.local import CANDIDATE_HASH, blocked, db, get, once, owner, put
-from packages.sitespec import ROOT, A, B, Landing, Strict, within_edits
+from packages.sitespec import ROOT, A, B, Page, Strict, within_edits
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 RELEASE_TTL = 30
@@ -39,7 +39,7 @@ class Edited(Strict):
     baseRelease: str | None = Field(default=None, min_length=1)
     jobId: str
     revision: int = Field(ge=1)
-    spec: Landing
+    spec: Page
 
 
 class Approved(Strict):
