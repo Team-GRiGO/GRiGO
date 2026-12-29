@@ -1,5 +1,6 @@
 """Read-only SQLite snapshot rehearsal. Commit only with the app stopped."""
 import argparse
+import json
 import os
 import sqlite3
 import subprocess
@@ -29,6 +30,25 @@ def migrate(source, connect, apply=False):
                     visible = []
                 with conn.cursor() as cursor:
                     cursor.executemany(query, subset)
+                if table == "records":
+                    links = [(site, key, json.loads(value)) for site, kind, key, value in subset if kind == "member"]
+                    with conn.cursor() as cursor:
+                        cursor.executemany(
+                            "INSERT INTO accounts(site,user_id) VALUES(%s,%s) ON CONFLICT DO NOTHING",
+                            [(site, user) for site, _, user in links],
+                        )
+                        cursor.executemany(
+                            "INSERT INTO oauth_links(site,subject_key,user_id) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",
+                            links,
+                        )
+                    linked = conn.execute("SELECT site,subject_key,user_id,provider FROM oauth_links").fetchall()
+                    accounts = conn.execute("SELECT site,user_id FROM accounts").fetchall()
+                    # A frozen SQLite snapshot cannot attest a provider, even on retry.
+                    if any(provider is not None for _, _, _, provider in linked):
+                        raise ValueError("Unverified OAuth provider: " + scope + "; stop and reconcile")
+                    if set(links) != {(site, key, user) for site, key, user, _ in linked} or set(accounts) != {(site, user) for site, _, user in links}:
+                        raise ValueError("Identity mismatch: " + scope)
+                    print(scope, "OAuth links", len(links), "matched")
                 # Runtime reads published data after the control transaction commits.
                 actual = set(conn.execute("SELECT * FROM " + table).fetchall())
                 target = set(subset + visible)

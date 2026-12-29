@@ -16,7 +16,7 @@ def test_admin_login_boundary(monkeypatch):
     def connect(scope):
         return psycopg.connect(
             host="127.0.0.1", port=os.environ["GRIGO_TEST_PG_PORT"],
-            dbname="postgres", user="grigo_web_" + scope,
+            dbname=os.getenv("GRIGO_TEST_PG_DB", "postgres"), user="grigo_web_" + scope,
             options="-c search_path=pg_catalog,grigo",
         )
 
