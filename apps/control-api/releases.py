@@ -123,6 +123,17 @@ def current_generation(conn, site):
     return generation
 
 
+def applied_hash(conn, site: str) -> str | None:
+    """Hash of the proposal applied last, even after the original page was restored."""
+    newest = current_generation(conn, site)
+    original = get(conn, site, "release-history", "1")["specHash"]
+    for generation in range(newest, 1, -1):
+        found = get(conn, site, "release-history", str(generation))["specHash"]
+        if found != original:
+            return found
+    return None
+
+
 @router.get("/releases", response_model=list[HistoryEntry])
 def history(siteId: str):
     with db() as conn:
@@ -399,7 +410,11 @@ def publish(
             if made := get(c, siteId, "proposal", B["reportId"]):
                 offers[made["proposalId"], made["candidateHash"]] = made["candidate"]
             spec = offers.get((body.proposalId, body.candidateHash))
-            if not spec or not base == body.baseRelease == B["baseRelease"]:
+            if (
+                not spec
+                or spec_hash(spec) != body.candidateHash
+                or not base == body.baseRelease == B["baseRelease"]
+            ):
                 raise HTTPException(409, "stale or unapproved proposal")
             version = B["expectedRelease"]
         snapshot = {

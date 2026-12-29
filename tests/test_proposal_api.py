@@ -197,3 +197,66 @@ def test_before_history(isolated):
         put(c, "founder-b", "active", "current", dict(releaseId="v2", spec=B["candidate"]))
     assert proposal() == prepared
     isolated.assert_not_called()
+
+
+def test_reject_changed_page():
+    # P12 저장된 시안의 내용이 승인한 해시와 다르면 게시하지 않는다.
+    p = proposal()
+    changed = deepcopy(p["candidate"])
+    changed["blocks"][0]["text"] = "승인하지 않은 제목"
+    with db() as c:
+        put(c, "founder-b", "proposal", "report-b-01", {**p, "candidate": changed})
+    assert release(p).status_code == 409
+    page = public.get("/sites/founder-b").json()
+    assert page["releaseId"] == "v1" and page["spec"] == B["current"]
+
+
+def test_applied_while_analyzing(isolated):
+    # P13 분석하는 동안 준비된 시안을 적용했으면 첫 응답부터 적용한 시안이다.
+    def analyze(*args, **kwargs):
+        publish(prepared)
+        return isolated.return_value
+
+    isolated.side_effect = analyze
+    assert proposal() == prepared
+    assert proposal() == prepared
+    isolated.assert_called_once()
+
+
+def test_concurrent_failure(isolated):
+    # P14 기다리던 조회는 실패한 분석을 다시 하지 않고, 그 뒤의 새 조회가 다시 한다.
+    entered, unblock = Event(), Event()
+
+    def analyze(*args, **kwargs):
+        entered.set()
+        assert unblock.wait(5)
+        raise GenerationTimeout("slow")
+
+    isolated.side_effect = analyze
+    with ThreadPoolExecutor(3) as pool:
+        first = pool.submit(proposal)
+        assert entered.wait(2)
+        others = [pool.submit(proposal) for _ in range(2)]
+        unblock.wait(0.5)
+        unblock.set()
+        assert first.result() == prepared
+        assert [x.result() for x in others] == [prepared] * 2
+    isolated.assert_called_once()
+    isolated.side_effect = None
+    assert proposal()["candidate"] == candidate
+
+
+@pytest.mark.parametrize("ai_made", [True, False])
+def test_applied_then_restored(ai_made, isolated):
+    # P15 V1으로 복원해도 마지막에 적용한 시안을 보여주고 새로 분석하지 않는다.
+    p = proposal() if ai_made else prepared
+    publish(p)
+    calls = isolated.call_count
+    response = control.post(
+        b + "releases", headers={**hb, "Idempotency-Key": "restore"},
+        json=dict(expectedGeneration=2, targetGeneration=1, targetHash=digest(B["current"])),
+    )
+    assert response.status_code == 202
+    assert public.get("/sites/founder-b").json()["spec"] == B["current"]
+    assert proposal() == p
+    assert isolated.call_count == calls
