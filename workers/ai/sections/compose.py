@@ -63,6 +63,9 @@ HEROES = {
     "HeroCenter": "제목만|글자?만|미니멀|사진 ?없(이|는)",
     "HeroStats": r"(수료생|수강생|만족도|재수강률|합격률|경력|누적)[^.\n]{0,8}\d",  # 아래 줄에 큰 숫자를 보여준다
 }
+# 사진과 업종에 따라 우선순위만 바꾼다. 네 가지 모두 가능할 때의 비율은 4:3:2:1이다.
+PHOTO_FIRST = re.compile("카페|커피|디저트|베이커리|식당|음식점|레스토랑|브런치|맛집|병원|의원|치과|숙소|호텔|공방|포트폴리오")
+TEXT_FIRST = re.compile("수업|강의|강좌|교육|학원|클래스|부트캠프|SaaS|소프트웨어|모바일 ?앱", re.IGNORECASE)
 MAX = 9  # 상단바와 푸터를 포함한 섹션 수. 카탈로그의 한도와 같다
 
 
@@ -108,12 +111,26 @@ def heroes(photos):
     return out
 
 
+def hero_weights(request: str, ready: dict[str, list[str]]) -> dict[str, int]:
+    if ready.get("HeroScreen") == ["screen"]:
+        return {"HeroScreen": 4, "HeroCenter": 3, "HeroFull": 2, "HeroStats": 1}
+    if PHOTO_FIRST.search(request):
+        return {"HeroFull": 4, "HeroCenter": 3, "HeroStats": 2, "HeroScreen": 1}
+    if TEXT_FIRST.search(request):
+        return {"HeroCenter": 4, "HeroStats": 3, "HeroFull": 2, "HeroScreen": 1}
+    return {}
+
+
 def draw_hero(request, photos, rng):
     ready = heroes(photos)
     asked = [name for name in ready if name in HEROES and pattern(HEROES[name]).search(request)]
     if re.search(HEROES["HeroCenter"], request):  # "사진 없이"의 "없이"는 빼 달라는 말이 아니다
         asked = ["HeroCenter"]
-    hero = rng.choice(asked or list(ready))
+    weights = hero_weights(request, ready)
+    if asked or not weights:
+        hero = rng.choice(asked or list(ready))
+    else:
+        hero = rng.choices(list(ready), weights=[weights[name] for name in ready])[0]
     headers = {"HeroFull": ["SiteHeaderCta"], "HeroScreen": ["SiteHeaderPill"]}
     return rng.choice(headers.get(hero, ["SiteHeader", "SiteHeaderCta"])), hero, rng.choice(ready[hero])
 

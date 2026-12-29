@@ -170,3 +170,23 @@ def test_stock_photo_is_not_a_screenshot():
 def test_big_photo_request(prompt):
     drawn = {compose.draw(prompt, PHOTOS, random.Random(seed))[1]["type"] for seed in range(100)}
     assert drawn == {"HeroFull", "HeroScreen"}
+
+
+@pytest.mark.parametrize("prompt, photos, preferred", [
+    ("동네 카페 예약·주문 사이트를 만들어줘", PHOTOS, "HeroFull"),
+    ("동네 병원 소개", PHOTOS, "HeroFull"),
+    ("파이썬 강좌 소개", PHOTOS, "HeroCenter"),
+    ("SaaS 소개", {"a": "제품 캡처", "b": "배경"}, "HeroScreen"),
+])
+def test_hero_priority_keeps_variety(prompt, photos, preferred):
+    rng = random.Random(127)
+    counts = Counter(compose.draw_hero(prompt, photos, rng)[1] for _ in range(1000))
+    assert counts.keys() == HEROES
+    assert counts.most_common(1)[0][0] == preferred, counts
+    assert counts[preferred] < 500
+
+
+def test_cafe_request_overrides_priority():
+    for seed in range(50):
+        assert compose.draw_hero("카페 소개, 사진 없이", PHOTOS, random.Random(seed))[1] == "HeroCenter"
+        assert compose.draw_hero("카페 소개, 배경 사진으로", PHOTOS, random.Random(seed))[1] == "HeroFull"
