@@ -66,6 +66,7 @@ runuser -l ssm-user -s /bin/bash -c "
   python3.12 -m venv .venv
   .venv/bin/python -m pip install -q uv==0.14.0
   .venv/bin/uv sync -q --frozen --no-dev
+  .venv/bin/python scripts/components.py --s3 >components.log 2>&1 || { echo 'Components failed, see $dir/components.log on the server'; exit 1; }
   GRIGO_CONTROL_ORIGIN=$origin nice -n 19 bash infra/ec2/build.sh >build.log 2>&1 || { echo 'Build failed, see $dir/build.log on the server'; exit 1; }
 "
 # Pages opened before the switch still request the old hashed files.

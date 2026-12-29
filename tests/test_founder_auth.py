@@ -233,3 +233,70 @@ def test_naver_founder_opt_in(tmp_path, monkeypatch):
         monkeypatch.delenv("GRIGO_ENABLE_NAVER")
         assert client.get("/v1/auth/me").json() == {}
         assert client.get("/v1/sites/founder-a/releases").status_code == 401
+
+
+@pytest.mark.parametrize("founder", [True, False])
+def test_browser_callback_failure_returns_to_login(tmp_path, monkeypatch, founder, caplog):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    for mode in ("GRIGO_FOUNDER_AUTH_MODE", "GRIGO_AUTH_MODE"):
+        monkeypatch.setenv(mode, "oauth")
+    for name in ("CONTROL", "STUDIO", "RUNTIME", "PUBLIC"):
+        monkeypatch.setenv(
+            "GRIGO_" + name + "_ORIGIN", "https://" + name.lower() + ".test"
+        )
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test")
+    prefix = "/v1/auth" if founder else "/auth"
+    target = (
+        "https://studio.test/?loginError=1#login"
+        if founder
+        else "https://public.test/?site=founder-b&loginError=1"
+    )
+    with TestClient(
+        app if founder else runtime,
+        base_url="https://api.test",
+        follow_redirects=False,
+        headers={"Accept": "text/html"},
+    ) as browser:
+
+        def start():
+            url = browser.get(prefix + "/google/start").headers["location"]
+            return parse_qs(urlsplit(url).query)["state"][0]
+
+        calls = []
+
+        def unavailable(req):
+            calls.append(req.method)
+            return httpx.Response(503)
+
+        client = httpx.Client
+        monkeypatch.setattr(
+            oauth.httpx,
+            "Client",
+            lambda **kw: client(transport=httpx.MockTransport(unavailable), **kw),
+        )
+        old, latest = start(), start()
+        for state in (old, latest, latest):
+            res = browser.get(
+                prefix + "/google/callback", params={"state": state, "code": "private-code"}
+            )
+            assert res.status_code == 307
+            assert res.headers["location"] == target
+            assert res.headers["referrer-policy"] == "no-referrer"
+            assert browser.get(prefix + "/me").json() == {}
+        assert calls == ["POST"]
+        res = browser.get(
+            prefix + "/google/callback",
+            params={"state": start(), "error": "server_error"},
+        )
+        assert res.headers["location"] == target
+        messages = [r.getMessage() for r in caplog.records if r.name == "packages.login"]
+        assert messages == [
+            f"LOGIN_FAILED founder={founder} provider=google status={status} reason={reason}"
+            for status, reason in [
+                (400, "invalid_state"),
+                (502, "exchange_failed"),
+                (400, "invalid_state"),
+                (400, "incomplete"),
+            ]
+        ]

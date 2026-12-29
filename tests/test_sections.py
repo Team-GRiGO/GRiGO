@@ -1,0 +1,382 @@
+import json
+import random
+from copy import deepcopy
+from inspect import signature
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from main import app
+from pydantic import ValidationError
+from runtime import app as runtime
+
+from packages.sitespec import PAGE, A, within_edits
+from workers.ai import provider
+
+COMPONENTS = Path(__file__).resolve().parents[1] / "workers/ai/sections/components"
+components = pytest.mark.skipif(
+    not (COMPONENTS / "catalog.json").exists(), reason="private components missing"
+)
+SITE = "/v1/sites/founder-a/"
+AUTH = {"Authorization": "Bearer dev-a"}
+control = TestClient(app)
+
+
+@pytest.fixture
+def page():
+    kinds = ["SiteHeader", "HeroFull", "CategoryCards", "ClassCards", "SiteFooter"]
+    blocks = [
+        {"id": f"el_{i}", "type": kind, "variant": "basic", "props": {}}
+        for i, kind in enumerate(kinds)
+    ]
+    button = {
+        "label": "보기",
+        "target": "ClassCards",
+        "icon": "star",
+        "kind": "link",
+        "url": "/a",
+    }
+    blocks[2]["props"] = {
+        "title": "수업",
+        "cards": [{"description": "소개", "image": "asset_a", "button": button}],
+    }
+    return {
+        "schemaVersion": 2,
+        "pageType": "landing",
+        "siteName": "공방",
+        "theme": "clean-blue",
+        "brandColor": "#ABC123",
+        "blocks": blocks,
+    }
+
+
+def test_sections(page):
+    assert PAGE.validate_python(page).model_dump(exclude_none=True) == page
+    blocks = page["blocks"]
+    extra = [dict(blocks[2], id=f"more{i}") for i in range(5)]
+    for change in (
+        {"blocks": [*blocks, blocks[2]]},
+        {"blocks": blocks[:-1] + extra + blocks[-1:]},
+        {"brandColor": "#abc123"},
+        {"brandColor": "#ABC"},
+        {"brandColor": "ABC123"},
+        {"brandColor": "#ABCDEG"},
+        {"fill": "striped"},
+        {"space": "huge"},
+        {"unknown": True},
+    ):
+        with pytest.raises(ValidationError):
+            PAGE.validate_python(page | change)
+
+
+@pytest.mark.parametrize("fill", ["gradient", "solid"])
+@pytest.mark.parametrize("space", ["narrow", "normal", "wide"])
+def test_section_style(page, fill, space):
+    styled = dict(page, fill=fill, space=space)
+    assert PAGE.validate_python(styled).model_dump(exclude_none=True) == styled
+    assert not within_edits(styled, dict(styled, theme="warm-paper"))
+    assert not within_edits(styled, dict(styled, fill="solid" if fill == "gradient" else "gradient"))
+    assert not within_edits(styled, dict(styled, space="wide" if space == "normal" else "normal"))
+
+
+@components
+def test_shape(page, monkeypatch):
+    from workers.ai.sections import colors
+
+    monkeypatch.setattr(colors, "random", random.Random(42))
+    themes, fills, spaces = set(), set(), set()
+    for _ in range(200):
+        styled = page.copy()
+        colors.shape(styled, "코딩 학원 소개 페이지")
+        themes.add(styled["theme"])
+        fills.add(styled["fill"])
+        spaces.add(styled["space"])
+    assert themes == {"clean-blue", "warm-paper", "bold-mono"}
+    assert fills == {"gradient", "solid"}
+    assert spaces == {"narrow", "normal", "wide"}
+
+
+@components
+@pytest.mark.parametrize("prompt, key, value", [
+    ("모서리는 각지게", "theme", "warm-paper"),
+    ("차분한 분위기", "theme", "warm-paper"),
+    ("단색으로", "fill", "solid"),
+    ("그라데이션 없이", "fill", "solid"),
+    ("그라데이션으로", "fill", "gradient"),
+])
+def test_shape_request(page, monkeypatch, prompt, key, value):
+    from workers.ai.sections import colors
+
+    monkeypatch.setattr(colors, "random", random.Random(42))
+    for _ in range(20):
+        styled = dict(page, theme="warm-paper")
+        colors.shape(styled, prompt)
+        assert styled[key] == value
+
+
+@pytest.mark.parametrize(
+    "order, allowed",
+    [
+        ("01324", True),
+        ("0134", True),
+        ("012234", False),
+        ("014", False),
+        ("10234", False),
+        ("02134", False),
+        ("01243", False),
+        ("1234", False),
+        ("0234", False),
+        ("0123", False),
+    ],
+)
+def test_order(page, order, allowed):
+    blocks = [page["blocks"][int(i)] for i in order]
+    assert within_edits(page, dict(page, blocks=blocks)) is allowed
+
+
+def test_hand_edits(page):
+    edited = deepcopy(page)
+    section = edited["blocks"][2]
+    props = section["props"]
+    cards = props["cards"]
+    button = cards[0]["button"]
+    props["title"] = "새 수업"
+    cards[0]["description"] = "가" * 400
+    button["label"] = "신청"
+    assert within_edits(page, edited)
+    for obj, key, value in (
+        (edited, "siteName", "학교"),
+        (edited, "brandColor", "#112233"),
+        (section, "type", "OtherCards"),
+        (section, "variant", "wide"),
+        (section, "id", "unknown"),
+        (cards[0], "image", "asset_b"),
+        *((button, k, "other") for k in ("target", "icon", "kind", "url")),
+        *((props, "title", t) for t in ("", "  ", "가" * 401, "<글", "글>")),
+        (props, "cards", []),
+        (props, "cards", cards * 2),
+    ):
+        old, obj[key] = obj[key], value
+        assert not within_edits(page, edited), (key, value)
+        obj[key] = old
+    props["text"] = "추가"
+    assert not within_edits(page, edited)
+    del props["text"], props["title"]
+    assert not within_edits(page, edited)
+    assert not within_edits(A["spec"], page)
+    assert not within_edits(page, A["spec"])
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    monkeypatch.delenv("GRIGO_DAILY_JOB_LIMIT", raising=False)
+
+
+def post(path, body):
+    return control.post(
+        SITE + path, headers={**AUTH, "Idempotency-Key": path}, json=body
+    )
+
+
+def read(created):
+    assert created.status_code == 202
+    path = SITE + "generations/" + created.json()["jobId"]
+    job = control.get(path, headers=AUTH).json()
+    assert job["status"] == "succeeded"
+    return job
+
+
+def test_default_generation():
+    assert (
+        read(post("generations", {"prompt": A["prompt"]}))["spec"]["schemaVersion"] == 1
+    )
+
+
+@pytest.fixture
+def draft(monkeypatch):
+    monkeypatch.setenv("GRIGO_SECTIONS", "1")
+    job = read(post("generations", {"prompt": A["prompt"]}))
+    assert job["spec"]["schemaVersion"] == 2
+    return {k: job[k] for k in ("jobId", "revision", "spec")}
+
+
+def save(draft):
+    version = control.get(SITE + "draft", headers=AUTH).json()["version"]
+    return post("draft", dict(draft, version=version))
+
+
+@components
+def test_publish(draft):
+    draft["spec"]["blocks"][1]["props"]["title"]["line1"] = "새 수업"
+    saved = save(draft)
+    assert saved.status_code == 200 and saved.json()["spec"] == draft["spec"]
+    assert post("releases", draft).status_code == 202
+    assert TestClient(runtime).get("/sites/founder-a").json()["spec"] == draft["spec"]
+
+
+@components
+def test_button_target(draft):
+    draft["spec"]["blocks"][1]["props"]["secondaryButton"]["target"] = "AboutSection"
+    assert save(draft).status_code == 422
+    assert post("releases", draft).status_code == 422
+
+
+@components
+def test_edit_job(draft):
+    body = {"spec": draft["spec"], "revision": draft["revision"], "request": "짧게"}
+    done = read(post(f"generations/{draft['jobId']}/edits", body))
+    assert done["jobId"] != draft["jobId"]
+    assert done["spec"]["schemaVersion"] == 2
+
+
+def test_default_tokens():
+    assert signature(provider.ask).parameters["tokens"].default == 4096
+
+
+@pytest.fixture
+def reply(monkeypatch):
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    data = {}
+
+    def ask(rules, message, check, stopped, kind, tokens=4096):
+        assert tokens > 4096
+        data["message"] = message
+        content = [{"text": json.dumps(data["answer"])}]
+        raw = {"stopReason": "end_turn", "output": {"message": {"content": content}}}
+        return check(json.dumps(raw).encode())
+
+    monkeypatch.setattr(provider, "ask", ask)
+    monkeypatch.setattr(
+        "workers.ai.sections.photos.find",
+        lambda _: {
+            "asset_hero-bg": "배경",
+            "asset_avatar": "강사",
+            "asset_banner-art": "배너",
+        },
+    )
+    example = json.loads(
+        (COMPONENTS / "examples/site-weekend-data.json").read_text("utf8")
+    )
+    header, hero, _, about, category, classes, _, banner, footer = example["sections"]
+    data["about"] = about
+    data["menu"] = header["props"]["menu"][:3]
+    header["props"]["menu"] = data["menu"][1:]
+    data["blocks"] = [header, hero, category, classes, banner, footer]
+    return data
+
+
+@components
+def test_generate(reply, monkeypatch):
+    from workers.ai.sections.generate import generate, to_page, to_spec
+
+    sections = [
+        {"type": b["type"], "variant": b["variant"], "props": b["props"]}
+        for b in reply["blocks"]
+    ]
+    plan = [
+        {"type": s["type"], "variant": s["variant"], "required": True} for s in sections
+    ]
+    monkeypatch.setattr("workers.ai.sections.compose.draw", lambda *_: plan)
+    reply["answer"] = {"theme": "clean-blue", "sections": sections}
+    prompt = json.dumps(sections, ensure_ascii=False)
+    spec = generate(prompt)["spec"]
+    assert all(spec[key] for key in ("theme", "fill", "space"))
+    PAGE.validate_python(spec)
+    page = to_page(spec)
+    assert (page["fill"], page["space"]) == (spec["fill"], spec["space"])
+    assert to_spec(page) == spec
+    blocks = spec["blocks"]
+    assert [(b["type"], b["variant"]) for b in blocks] == [
+        (s["type"], s["variant"]) for s in sections
+    ]
+    message = reply["message"].split("<요청>")[0]
+    for s in sections:
+        _, found, message = message.partition(f"{s['type']}({s['variant']})")
+        assert found
+    for bad in (
+        sections[:2] + sections[3:],
+        sections[:2] + sections[2:4][::-1] + sections[4:],
+    ):
+        reply["answer"]["sections"] = bad
+        with pytest.raises(ValueError):
+            generate(prompt)
+    for key, value in (
+        ("description", "98765원"),
+        ("backgroundImage", "asset_unknown"),
+    ):
+        reply["answer"]["sections"] = deepcopy(sections)
+        reply["answer"]["sections"][1]["props"][key] = value
+        with pytest.raises(ValueError):
+            generate(prompt)
+
+
+@components
+def test_edit(reply):
+    from workers.ai.sections.edit import edit
+
+    blocks = reply["blocks"]
+    page = {
+        "schemaVersion": 2,
+        "pageType": "landing",
+        "siteName": "주말데이터",
+        "theme": "clean-blue",
+        "blocks": blocks,
+    }
+    header, hero, category, classes, banner, footer = blocks
+
+    def run(*changes, reason=None, source=page):
+        reply["answer"] = {"changes": changes, "reason": reason}
+        return edit(deepcopy(source), "수업 수정")
+
+    section = deepcopy(banner)
+    ident = section.pop("id")
+    section["props"]["title"] = "새 수업"
+    changed = run({"op": "replace", "id": ident, "section": section})
+    assert changed["spec"] == dict(
+        page, blocks=blocks[:4] + [dict(section, id=ident), footer]
+    )
+    moved = run({"op": "move", "id": classes["id"], "after": hero["id"]})
+    assert moved["spec"] == dict(
+        page, blocks=[header, hero, classes, category, banner, footer]
+    )
+    branded = run({"op": "setBrand", "brandColor": "#123ABC"})
+    assert branded["spec"] == dict(page, brandColor="#123ABC")
+    styled = dict(page, fill="gradient", space="narrow")
+    changed = run({"op": "setBrand", "fill": "solid", "space": "wide"}, source=styled)
+    assert changed["spec"] == dict(page, fill="solid", space="wide")
+    branded = run({"op": "setBrand", "brandColor": "#123ABC"}, source=styled)
+    assert branded["spec"] == dict(styled, brandColor="#123ABC")
+    full = deepcopy(page)
+    full["blocks"].insert(2, reply["about"])
+    full["blocks"][0]["props"]["menu"] = reply["menu"]
+    removed = run({"op": "remove", "id": reply["about"]["id"]}, source=full)
+    assert removed["spec"] == page
+    source = dict(page, blocks=blocks[:4] + [footer])
+    added = run(
+        {"op": "add", "after": classes["id"], "section": section}, source=source
+    )
+    new = added["spec"]["blocks"][4]["id"]
+    assert new not in {b["id"] for b in source["blocks"]}
+    assert added["spec"] == dict(
+        page, blocks=blocks[:4] + [dict(section, id=new), footer]
+    )
+    with pytest.raises(ValueError):
+        run({"op": "remove", "id": "unknown"})
+    with pytest.raises(ValueError):
+        run()
+    assert run(reason="불가능") == {"spec": page, "reason": "불가능"}
+
+
+@components
+def test_brand_preserves_hand_edited_footer(reply, page):
+    from workers.ai.sections.edit import edit
+
+    page["blocks"] = reply["blocks"]
+    page["blocks"][-1]["props"]["copyright"] = "© 공방"
+    reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": "#123ABC"}]}
+    result = edit(deepcopy(page), "대표 색만 바꿔줘")
+    assert result["spec"] == dict(page, brandColor="#123ABC")

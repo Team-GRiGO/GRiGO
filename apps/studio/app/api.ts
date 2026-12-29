@@ -26,6 +26,7 @@ export type Proposal = {
   proposalId: string;
 };
 export type Job = {
+  conflict?: { releaseId: string; jobId: string };
   status: string;
   jobId: string;
   spec?: Spec;
@@ -38,6 +39,7 @@ export type Job = {
   errorCode?: string;
 };
 type Edit = {
+  baseRelease?: string;
   revision: number;
   spec: Spec;
   request: string;
@@ -133,12 +135,17 @@ export async function logout() {
 
 // 서버가 오류로 답했을 때의 상태 코드를 함께 알린다. 연결이 끊기면 fetch의 오류가 그대로 온다.
 class ApiError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    // 서버가 오류 본문에 적은 이유. 같은 상태 코드의 경우를 나눌 때 쓴다.
+    readonly detail = "",
+  ) {
     super(status + " · 요청을 확인하세요.");
   }
 }
 export const statusOf = (e: unknown) =>
   e instanceof ApiError ? e.status : undefined;
+export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
 
 // 응답이 없으면 계속 기다리지 않는다.
 const patience = () => AbortSignal.timeout(10_000);
@@ -169,9 +176,35 @@ async function call(
       signal,
     },
   );
-  if (!res.ok) throw new ApiError(res.status);
+  if (!res.ok)
+    throw new ApiError(
+      res.status,
+      await res.json().then(
+        (b) => (typeof b?.detail === "string" ? b.detail : ""),
+        () => "",
+      ),
+    );
   return res.json();
 }
+// 서버에 저장한 이 사이트의 초안 하나. version은 저장할 때마다 오르며, 저장할 때 마지막으로 받은 값을 보낸다.
+// FE 모의 실행에는 이 API가 없어 지금처럼 탭에만 남긴다.
+export type SavedDraft = {
+  spec: Spec;
+  jobId: string;
+  revision: number;
+  version: number;
+  savedAt?: string;
+};
+export const loadDraft = (site: string): Promise<SavedDraft> =>
+  call(site, "draft", undefined, undefined, patience());
+// 같은 내용을 다시 보내도 안전해 Idempotency-Key가 필요 없다.
+export const saveDraft = (
+  site: string,
+  // baseRelease는 다른 창의 공개를 확인하고 이 초안을 고른 것이다. 사용자에게 묻지 않고 채우지 않는다.
+  draft: Omit<SavedDraft, "savedAt"> & { baseRelease?: string },
+): Promise<SavedDraft> => call(site, "draft", draft, undefined, patience());
+// 서버가 다른 탭의 저장 때문에 거절했을 때의 이유. 다른 공개나 오래된 revision과 구분한다.
+export const DRAFT_CHANGED = "draft changed elsewhere";
 // site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
 export const start = (
   site: string,

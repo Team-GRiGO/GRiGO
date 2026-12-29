@@ -1,0 +1,163 @@
+import itertools
+import random
+from collections import Counter
+
+import pytest
+
+from workers.ai.sections import compose
+
+SHORT = "코딩 학원 소개 페이지"
+PHOTOS = {"a": "교실", "b": "선생님", "c": "학생들"}
+LOGOS = {"x": "학교 로고", "y": "로고 이미지"}
+MANY = "후기, 일정, 행사, 공지, 소식, 읽을거리, 단계, 작품을 모두 보여줘"
+HEROES = {"HeroFull", "HeroScreen", "HeroStats", "HeroCenter"}
+OPTIONAL = {"ReviewCards", "ClassCards", "NewsCards", "PostCards", "EventCards", "NoticeList", "ScheduleList", "CaseCards", "LogoMarquee"}
+TEACHING = {"CategoryCards", "ServiceTabs", "ServiceTiles", "ServiceGrid", "ItemCards", "ToolCards", "WorkCards", "StepCards"}
+SIDEWAYS = {"TopicCards", "WorkCards", "ClassCards", "ReviewCards", "NewsCards", "CaseCards"}
+CARDS = SIDEWAYS | {
+    "FeatureCards", "CategoryCards", "ServiceGrid", "ServiceTiles", "ItemCards",
+    "ToolCards", "StepCards", "PlusCards", "LinkCards", "EventCards", "PostCards",
+}
+EXCLUSIVE = [
+    {"AboutSection", "AboutSplit"}, {"ServiceGrid", "ServiceTiles"},
+    {"FeatureCards", "TopicCards"}, {"CategoryCards", "ServiceTabs"},
+    {"ItemCards", "ToolCards"},
+]
+
+
+def checked_draw(prompt, photos, seed, allowed=()):
+    try:
+        page = compose.draw(prompt, photos, random.Random(seed))
+    except Exception as exc:
+        exc.add_note(f"{seed=} {prompt=} {photos=}")
+        raise
+    msg = f"{seed=} {prompt=} {photos=} {page=}"
+    assert isinstance(page, list) and 6 <= len(page) <= 9, msg
+    for item in page:
+        assert isinstance(item, dict) and item.keys() == {"type", "variant", "required"}, msg
+        assert isinstance(item["type"], str) and isinstance(item["variant"], str), msg
+        assert item["required"] is (item["type"] not in OPTIONAL), msg
+
+    types = tuple(item["type"] for item in page)
+    seen = set(types)
+    assert len(seen) == len(types), msg
+    header, hero, *body, footer = types
+    assert not any(t.startswith(("SiteHeader", "SiteFooter", "Hero", "SlideHero")) for t in body), msg
+    assert (footer, page[-1]["variant"]) in {
+        ("SiteFooter", "basic"), ("SiteFooterColumns", "columns"),
+    }, msg
+
+    images = [desc for desc in photos.values() if "로고" not in desc]
+    variant = page[1]["variant"]
+    assert hero in HEROES, msg
+    if hero == "HeroFull":
+        assert images and header == "SiteHeaderCta", msg
+    elif hero == "HeroScreen":
+        assert len(images) >= 2 and header == "SiteHeaderPill", msg
+        assert variant in {"photo", "background-photo", "screen"}, msg
+        if variant == "screen":
+            assert any(word in desc for desc in images for word in ("화면", "캡처", "스크린샷")), msg
+    else:
+        assert header in {"SiteHeader", "SiteHeaderCta"}, msg
+        assert variant in ({"stats"} if hero == "HeroStats" else {"rings", "plain"}), msg
+
+    assert (body[-1], page[-2]["variant"]) in {
+        ("CtaBanner", "link"), ("ContactBand", "talk"), ("ContactBand", "plain"),
+    }, msg
+    assert not {"CtaBanner", "ContactBand"}.intersection(body[:-1]), msg
+    assert TEACHING.intersection(body), msg
+    assert body[0] != "LinkCards" and "OverviewBand" not in body[:2], msg
+    for pair in EXCLUSIVE:
+        assert not pair <= seen, msg
+    required = [t for t in body if t not in OPTIONAL]
+    assert not {"AboutSection", "AboutSplit"}.intersection(required[2:]), msg
+    for left, right in itertools.pairwise(body):
+        assert not {left, right} <= SIDEWAYS - OPTIONAL, msg
+    if "PhotoStrip" in seen:
+        pair = page[types.index("PhotoStrip")]["variant"] == "pair"
+        assert len(images) >= (2 if pair else 1), msg
+    if "LogoMarquee" in seen:
+        assert len(photos) - len(images) >= 2 and body[0] == "LogoMarquee", msg
+    assert seen & (OPTIONAL - {"LogoMarquee"}) <= set(allowed), msg
+    return types
+
+
+@pytest.mark.parametrize("prompt, photos, allowed", [
+    (SHORT, {}, []),
+    (SHORT, LOGOS, []),
+    (SHORT, {"a": "교실", **LOGOS}, []),
+    (SHORT, {"a": "교실", "b": "수업 화면", "x": "기관 로고"}, []),
+    ("수업 목록과 블로그, 설명회, 기관 사례", PHOTOS, ["ClassCards", "PostCards", "EventCards", "CaseCards"]),
+    ("여러 강좌와 시간표", PHOTOS | LOGOS, ["ClassCards", "ScheduleList"]),
+    (MANY, PHOTOS, ["ReviewCards", "ScheduleList", "EventCards", "NoticeList", "NewsCards", "PostCards"]),
+])
+def test_page_rules(prompt, photos, allowed):
+    for seed in range(300):
+        checked_draw(prompt, photos, seed, allowed)
+
+
+@pytest.mark.parametrize("photos", [{}, PHOTOS])
+def test_card_spacing(photos):
+    for seed in range(500):
+        types = checked_draw(SHORT, photos, seed)
+        for left, right in itertools.pairwise(types[2:-2]):
+            assert not {left, right} <= CARDS, (seed, types)
+
+
+def test_many_requests_keep_requested_cards():
+    asked = {"ReviewCards", "EventCards", "NewsCards", "PostCards", "StepCards", "WorkCards"}
+    for seed in range(300):
+        types = checked_draw(MANY, PHOTOS, seed, asked | {"ScheduleList", "NoticeList"})
+        assert len(asked.intersection(types)) >= 2, (seed, types)
+
+
+def test_batch_variety():
+    duplicates = overlap = 0
+    for start in range(0, 500, 10):
+        batch = [checked_draw(SHORT, PHOTOS, seed) for seed in range(start, start + 10)]
+        assert len({page[1] for page in batch}) >= 2, start
+        for a, b in itertools.combinations(batch, 2):
+            duplicates += a == b
+            left, right = set(a[2:-1]), set(b[2:-1])
+            overlap += len(left & right) / len(left | right)
+    assert duplicates / 50 <= 1
+    assert overlap / (50 * 45) < 0.5
+
+
+@pytest.mark.parametrize("prompt, section, wanted", [
+    ("단계별로 보여줘", "StepCards", True),
+    ("작품을 보여줘", "WorkCards", True),
+    ("사진 없이 제목만", "HeroCenter", True),
+    ("후기를 넣어줘", "ReviewCards", True),
+    ("일정을 보여줘", "ScheduleList", True),
+    ("후기는 빼줘", "ReviewCards", False),
+    ("단계 안내는 필요 없어", "StepCards", False),
+])
+def test_explicit_request(prompt, section, wanted):
+    for seed in range(100):
+        types = checked_draw(prompt, PHOTOS, seed, [section] if wanted else [])
+        assert (section in types) is wanted, (seed, prompt, types)
+
+
+def test_repeatable():
+    first = compose.draw(SHORT, PHOTOS, random.Random(42))
+    assert compose.draw(SHORT, PHOTOS, random.Random(42)) == first
+
+
+def test_variety():
+    plain = [checked_draw(SHORT, {}, seed) for seed in range(200)]
+    assert len(set(plain)) > 100
+    assert max(Counter(page[1] for page in plain).values()) <= 150
+
+    pages = [checked_draw(SHORT, PHOTOS, seed) for seed in range(500)]
+    heroes = Counter(page[1] for page in pages[:200])
+    assert heroes.keys() == HEROES and max(heroes.values()) <= 100, heroes
+    expected = TEACHING | {"AboutSection", "AboutSplit", "FeatureCards", "OverviewBand", "TopicCards", "LinkCards", "CtaBanner", "ContactBand", "PhotoStrip"}
+    assert expected <= set().union(*pages)
+
+
+def test_stock_photo_is_not_a_screenshot():
+    photos = {"a": "예비 사진: 원데이클래스, 첫 화면용", "b": "예비 사진: 원데이클래스, 카드용"}
+    for seed in range(300):
+        hero = compose.draw(SHORT, photos, random.Random(seed))[1]
+        assert hero["variant"] != "screen", seed

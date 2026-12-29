@@ -1,16 +1,42 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { Sections } from "./sections";
 export type Block = {
   id: string;
   type: string;
   text: string;
   targetId?: string;
+  // 섹션 페이지(schemaVersion 2)에만 있다. 이때는 text가 없다.
+  variant?: string;
+  props?: Record<string, unknown>;
 };
 export type Spec = {
   blocks: Block[];
   schemaVersion: number;
   pageType?: string;
+  // 섹션 페이지에만 있다.
+  siteName?: string;
+  theme?: string;
+  tone?: string;
+  font?: string;
+  fill?: string;
+  space?: string;
+  brandColor?: string;
 };
+export { Sections };
+export const isSections = (spec: Spec) => spec.schemaVersion === 2;
+// 서버는 필드 순서가 다를 수 있어 값만 비교한다.
+export const contentOf = (s: Spec) =>
+  JSON.stringify([
+    [s.siteName, s.theme, s.tone, s.font, s.brandColor, s.fill, s.space],
+    s.blocks.map((b) => [b.id, b.type, b.text, b.targetId, b.variant, b.props]),
+  ]);
+// 요소를 부르는 글. 섹션은 제목을 쓴다.
+export function textOf(b: Block) {
+  if (!b.props) return b.text;
+  const { title, heading } = b.props as { title?: unknown; heading?: { title?: string } };
+  return typeof title === "string" ? title : (heading?.title ?? "");
+}
 export const offline = process.env.NEXT_PUBLIC_OFFLINE === "1";
 export function Brand() {
   return (
@@ -26,8 +52,11 @@ export type Editor = {
   change: (spec: Spec) => void;
   onPick: (id: string) => void;
   onEdit: (id: string) => void;
-  // 취소했거나 비었으면 빈 문자열
-  onText: (id: string, text: string) => void;
+  // 취소했거나 비었으면 빈 문자열. path는 섹션 안에서 그 글이 있는 자리다.
+  onText: (id: string, text: string, path?: (string | number)[]) => void;
+  tool?: string;
+  // 섹션을 to의 자리로 옮긴다.
+  onMove: (id: string, to: string) => void;
 };
 // 누른 자리의 글자 번호. 글자가 아닌 곳을 눌렀으면 undefined
 function letterAt(x: number, y: number, text: string) {
@@ -108,20 +137,24 @@ const Frame = ({ page }: { page?: boolean }) => (
     <b>고치는 중</b>
   </span>
 );
-export function Landing({
-  spec,
-  editor,
-  fixing,
-  label = "INTRO",
-  onApply,
-}: {
+type Props = {
   spec: Spec;
   editor?: Editor;
   // AI가 고치는 동안 넘긴다. 편집 화면의 자리는 그대로 두고 아무것도 누를 수 없다. id가 없으면 페이지 전체를 고친다.
   fixing?: { id?: string };
   label?: string;
   onApply?: () => void;
-}) {
+};
+export function Landing(props: Props) {
+  return isSections(props.spec) ? <Sections {...props} /> : <Blocks {...props} />;
+}
+function Blocks({
+  spec,
+  editor,
+  fixing,
+  label = "INTRO",
+  onApply,
+}: Props) {
   const from = useRef(-1),
     caret = useRef<number | undefined>(undefined);
   const container = useRef<HTMLElement>(null);
