@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Landing } from "@grigo/renderer";
 import { ownerUrl, type Proposal, type Report } from "./api";
+import { CLOSE, Icon } from "./icons";
 import { Star } from "./logo";
 import { changesOf, nameOfSite, pitchOf, versionsOf } from "./proposal";
 import { useTitle } from "./publish";
+import { Segment } from "./segment";
 
 type Side = "current" | "candidate";
 const SIDES: Side[] = ["current", "candidate"];
@@ -15,33 +17,6 @@ function Pages({ proposal, side }: { proposal: Proposal; side: Side }) {
       <Landing spec={proposal[s]} label={versionsOf(proposal)?.[i] ?? ""} />
     </div>
   ));
-}
-
-function Toggle({
-  side,
-  applied,
-  onSide,
-}: {
-  side: Side;
-  applied: boolean;
-  onSide: (side: Side) => void;
-}) {
-  // 적용한 뒤에는 개선 시안이 지금 화면이 되므로 이름을 바꾼다.
-  const names = applied ? ["바꾸기 전", "바꾼 뒤"] : ["지금 화면", "개선 시안"];
-  return (
-    <div className="g-seg" role="group" aria-label="볼 화면">
-      {SIDES.map((s, i) => (
-        <button
-          key={s}
-          type="button"
-          aria-pressed={s === side}
-          onClick={() => onSide(s)}
-        >
-          {names[i]}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 // 개선 시안을 지금 화면과 번갈아 보고 적용하는 화면
@@ -77,7 +52,18 @@ export function Compare({
     changes = changesOf(proposal.current, proposal.candidate);
   // 번호를 알면 번호로, 모르면 "개선 시안"으로 부른다.
   const called = version ? version + "를" : "개선 시안을";
-  const toggle = <Toggle side={side} applied={applied} onSide={show} />;
+  // 적용한 뒤에는 개선 시안이 지금 화면이 되므로 이름을 바꾼다.
+  const toggle = (
+    <Segment
+      label="볼 화면"
+      options={[
+        ["current", applied ? "바꾸기 전" : "지금 화면"],
+        ["candidate", applied ? "바꾼 뒤" : "개선 시안"],
+      ]}
+      value={side}
+      onPick={show}
+    />
+  );
   return (
     <div className="g-compare">
       <button
@@ -195,18 +181,7 @@ export function Compare({
             {toggle}
             <form method="dialog">
               <button className="g-plus" aria-label="닫기">
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.4"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
+                <Icon d={CLOSE} />
               </button>
             </form>
           </div>
