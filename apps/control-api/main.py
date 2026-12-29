@@ -9,6 +9,7 @@ if role in ("all", "be1"):
 
     app.include_router(jobs)
 if role in ("all", "be2"):
+    from admin import router as admin
     from releases import router as releases
 
     from packages.login import login_router
@@ -16,3 +17,4 @@ if role in ("all", "be2"):
     app.include_router(login_router(founder=True))
 
     app.include_router(releases)
+    app.include_router(admin)
