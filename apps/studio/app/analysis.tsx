@@ -4,6 +4,7 @@ import type { Reaction, Report } from "./api";
 import { isExample, reactionOf, siteNameOf } from "./example";
 import { Star } from "./logo";
 import { nameOfSite } from "./proposal";
+import { objectOf } from "./talk";
 
 // 기준일에서 며칠 전의 날짜. 보는 사람의 시간대에 따라 하루가 밀리지 않게 UTC로만 계산한다.
 const dayOf = (asOf: string, ago = 0) => {
@@ -123,13 +124,6 @@ function factsOf(now: Reach, was: Reach = []): Fact[] {
     });
   return facts;
 }
-
-// 받침에 맞춘 목적격 조사
-const objectOf = (word: string) => {
-  const c = word.charCodeAt(word.length - 1) - 0xac00;
-  if (c < 0 || c > 11171) return `${word}을(를)`;
-  return word + (c % 28 ? "을" : "를");
-};
 
 // 전날과의 차이. 화살표는 늘고 준 방향, 색은 좋고 나쁨(파랑, 빨강)을 따른다.
 function Delta({

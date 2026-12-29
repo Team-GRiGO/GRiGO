@@ -71,7 +71,7 @@ import {
   fixOpening,
   MAKE_REASONS,
   NO_SITE,
-  object,
+  objectOf,
   opening,
   PUBLISH_CHOICE,
   PUBLISH_REASONS,
@@ -328,7 +328,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         ? "고칠 수 있는 부분만 바꿨어요."
         : from.answers
           ? "답한 내용 " + from.answers + "개를 넣었어요."
-          : object(from.kind || "페이지") + " 바꿨어요.",
+          : objectOf(from.kind || "페이지") + " 바꿨어요.",
       reason,
     });
   }

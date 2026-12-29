@@ -1,7 +1,7 @@
 "use client";
 import { RefObject, useRef, useState } from "react";
 import { offline } from "@grigo/renderer";
-import { Icon } from "./icons";
+import { DOWN, Icon } from "./icons";
 
 // 만든 뒤 AI가 알리는 확인할 점과 더 채우기 위한 질문. 확인할 점(notes)은 API에 아직 없고 이름은 FE 제안이다.
 export type Note = {
@@ -173,7 +173,7 @@ export function Notes({ notes }: { notes: Note[] }) {
               rest.length +
               "개" +
               (must.length ? " 더 보기" : " 보기")}
-          <Icon size={16} weight={2} d="m6 9 6 6 6-6" />
+          <Icon size={16} weight={2} d={DOWN} />
         </button>
       )}
       {open && <ul>{items(rest)}</ul>}
