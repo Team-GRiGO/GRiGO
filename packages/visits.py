@@ -104,8 +104,9 @@ def name_of(block):
             title = props[key].get("title")
     if isinstance(title, dict):  # a title of two lines
         title = " ".join(title[k] for k in ("line1", "line2") if title.get(k))
-    if not title:  # a title in pieces
-        title = "".join(s["text"] for s in props.get("segments", [])).strip()
+    if not title:  # a title in pieces, some of them only an icon
+        words = "".join(s.get("text", "") for s in props.get("segments", []))
+        title = " ".join(words.split())
     return title or NAMES.get(block["type"], "내용")
 
 

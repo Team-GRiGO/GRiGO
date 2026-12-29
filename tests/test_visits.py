@@ -135,7 +135,7 @@ SECTIONS = {
         for i, kind, props in (
             ("menu", "SiteHeaderCta", {"button": {"label": "신청", "action": "open-apply"}}),
             ("hero", "HeroFull", {"title": {"line1": "첫 줄", "line2": "둘째 줄"}}),
-            ("about", "AboutSection", {"segments": [{"text": "공방 "}, {"text": "소개"}]}),
+            ("about", "AboutSection", {"segments": [{"text": "공방 "}, {"icon": "chart"}, {"text": " 소개"}]}),
             ("cards", "ToolCards", {
                 "heading": {"title": "도구"},
                 "cards": [{"button": {"label": "신청", "target": "open-apply"}}],
