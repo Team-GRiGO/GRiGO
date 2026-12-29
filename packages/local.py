@@ -74,6 +74,12 @@ def db(scope="control"):
         with postgres_test_db(scope) as conn:
             yield conn
         return
+    if storage == "rds":
+        from packages.rds import transaction
+
+        with transaction(scope) as raw:
+            yield PostgresConnection(raw)
+        return
     if storage != "sqlite":
         raise RuntimeError("Invalid GRIGO_STORAGE")
     path = ROOT / os.getenv("GRIGO_DATA", ".local-data")
@@ -90,8 +96,8 @@ def db(scope="control"):
         conn.close()
 
 
-class TestPostgresConnection:
-    """Translate this mock's simple positional queries for local testing only."""
+class PostgresConnection:
+    """Translate positional placeholders in the shared record queries."""
 
     def __init__(self, conn):
         self.conn = conn
@@ -154,7 +160,7 @@ def postgres_test_db(scope="control"):
             "CREATE TABLE IF NOT EXISTS records "
             "(site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))"
         )
-        yield TestPostgresConnection(raw)
+        yield PostgresConnection(raw)
 
 
 def get(c, site, kind, key):
@@ -165,7 +171,7 @@ def get(c, site, kind, key):
 
 
 def put(c, site, kind, key, data):
-    if isinstance(c, TestPostgresConnection):
+    if isinstance(c, PostgresConnection):
         sql = ("INSERT INTO records VALUES(?,?,?,?) "
                "ON CONFLICT (site,kind,id) DO UPDATE SET data=EXCLUDED.data")
     else:

@@ -46,12 +46,13 @@ def digest(value):
 @contextmanager
 def login_store(scope="control"):
     with db(scope) as conn:
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS logins (
-                site TEXT, kind TEXT, id TEXT, provider TEXT, value TEXT, expires INTEGER,
-                PRIMARY KEY(site, kind, id)
-            )"""
-        )
+        if getenv("GRIGO_STORAGE") != "rds":
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS logins (
+                    site TEXT, kind TEXT, id TEXT, provider TEXT, value TEXT, expires INTEGER,
+                    PRIMARY KEY(site, kind, id)
+                )"""
+            )
         conn.execute("DELETE FROM logins WHERE expires <= ?", (int(time()),))
         yield conn
 

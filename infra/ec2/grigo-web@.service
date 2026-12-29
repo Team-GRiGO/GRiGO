@@ -11,6 +11,7 @@ StateDirectory=grigo-alpha
 StateDirectoryMode=0700
 UMask=0077
 EnvironmentFile=/etc/grigo/alpha.env
+EnvironmentFile=-/etc/grigo/rds.env
 # Set here because alpha.env still holds the PYTHONPATH of the first release.
 ExecStart=/usr/bin/env PYTHONPATH=/opt/grigo/%i:/opt/grigo/%i/apps/control-api:/opt/grigo/%i/apps/runtime-api /opt/grigo/%i/.venv/bin/python -m uvicorn infra.ec2.gateway:create_app --factory --host 127.0.0.1 --port %i --no-access-log
 # On stop uvicorn finishes running AI jobs. Keep this above GRIGO_TIMEOUT (130).
