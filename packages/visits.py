@@ -82,6 +82,11 @@ def record(conn, site, event):
         raise HTTPException(422, "unknown block")
     if event.type == "click" and types[event.blockId] != "button":
         raise HTTPException(422, "not a button")
+    # Sending a stored event again succeeds, even past the daily limit.
+    if conn.execute(
+        "SELECT 1 FROM visits WHERE site=? AND event_id=?", (site, event.eventId)
+    ).fetchone():
+        return
     day = datetime.now(KST).date().isoformat()
     stored = conn.execute(
         "SELECT COUNT(*) FROM visits WHERE site=? AND day=?", (site, day)
@@ -89,7 +94,7 @@ def record(conn, site, event):
     if stored >= DAILY_EVENTS:
         raise HTTPException(429, "Daily event limit reached")
     conn.execute(
-        "INSERT INTO visits VALUES (?,?,?,?,?,?,?) ON CONFLICT (site, event_id) DO NOTHING",
+        "INSERT INTO visits VALUES (?,?,?,?,?,?,?)",
         (site, event.eventId, day, event.releaseId, event.visitorId, event.type, event.blockId),
     )
 

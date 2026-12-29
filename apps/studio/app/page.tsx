@@ -150,7 +150,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   );
   // 방문 기록을 모으는지
   const [collect, setCollect] = useState(true),
-    [saving, setSaving] = useState(0),
+    [storing, setStoring] = useState(0),
     saved = useRef(Promise.resolve());
   const shipping = view === "check" || view === "done";
   // 분석이 없는 사이트는 공개했으면 기록을 모으는 중으로, 아니면 공개 전으로 보여준다.
@@ -262,7 +262,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   function record(on: boolean) {
     setCollect(on);
-    setSaving((n) => n + 1);
+    setStoring((n) => n + 1);
     // 빠르게 여러 번 바꿔도 누른 순서대로 저장한다.
     saved.current = saved.current
       .then(() => setCollects(site, on))
@@ -271,7 +271,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         // 저장된 뒤 응답만 끊겼을 수 있으니 서버의 지금 값을 보여준다.
         setCollect(await collects(site).catch(() => !on));
       })
-      .finally(() => setSaving((n) => n - 1));
+      .finally(() => setStoring((n) => n - 1));
   }
   function go(next: string) {
     setView(next);
@@ -1037,7 +1037,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   notice={notice}
                   collect={collect}
                   onCollect={record}
-                  saving={!!saving}
+                  saving={!!storing}
                   onPublish={() => made && send(site, made)}
                   onBack={() => go("a")}
                   onTakeDown={askTakeDown}

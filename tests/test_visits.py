@@ -206,6 +206,8 @@ def test_daily_limit(monkeypatch):
     monkeypatch.setattr(visits, "DAILY_EVENTS", 2)
     live()
     assert [send(f"e{i}", f"v{i}") for i in range(3)] == [204, 204, 429]
+    # An event already stored is not a new one.
+    assert send("e1", "v1") == 204
     assert send("b1", site="founder-b", release="v1") == 204
 
 
