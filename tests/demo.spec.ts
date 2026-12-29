@@ -2626,6 +2626,10 @@ test("방문 기록 · 묻지 않고 방문, 본 부분, 누른 버튼만 보낸
     await block.scrollIntoViewIfNeeded();
     await expect.poll(names).toContain("seen:" + (await block.getAttribute("data-block")));
   }
+  // 화면 높이에 따라 새로 절반 이상 보이는 부분이 없을 수도 있다.
+  await page.setViewportSize({ width: 375, height: 540 });
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await page.clock.runFor(500);
   sent = [];
   await page.clock.setFixedTime(new Date("2026-12-30T00:10:00+09:00"));
   await page.evaluate(() => scrollTo(0, 0));

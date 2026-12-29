@@ -84,6 +84,7 @@ function watch(
     e.closest<HTMLElement>("[data-block]")?.dataset.block;
   const eye = new IntersectionObserver(
     (list) => {
+      send("visit"); // 새로 본 부분이 없어도 날짜가 바뀌었는지 확인한다. 같은 날이면 보내지 않는다.
       for (const e of list)
         // 이미 본 부분도 계속 지켜봐야 자정 뒤에 스크롤만 한 사람도 센다. 같은 기록은 send가 거른다.
         if (isSeen(e)) send("seen", blockOf(e.target));
