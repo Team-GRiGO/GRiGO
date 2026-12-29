@@ -1,19 +1,19 @@
 """API for the GRiGO operations team. No page text, prompts or members."""
 
 import json
-import os
 import time
 from collections import Counter
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from jobs import overdue
 from pydantic import Field
 from releases import RELEASE_TTL, Publication, active_version, publication_state
 
+from packages.admin_login import Operator, operator
+from packages.admin_login import router as login
 from packages.local import blocked, db, get, once, put
-from packages.login import founder_session
 from packages.sitespec import A, B, Strict
 
 SITES = (A["siteId"], B["siteId"])
@@ -21,28 +21,9 @@ SiteId = Literal["founder-a", "founder-b"]
 Target = Literal["ai", "publish"]
 
 
-class Operator(Strict):
-    userId: str
-    role: Literal["admin", "viewer"]
-
-
-def operator(request: Request, response: Response):
-    response.headers["Cache-Control"] = "no-store"
-    founder = founder_session(request)
-    if not founder:
-        raise HTTPException(401, "Login required")
-    # Read on every request so removing an ID also applies to existing sessions.
-    for role, name in (
-        ("admin", "GRIGO_ADMIN_USER_IDS"),
-        ("viewer", "GRIGO_ADMIN_VIEWER_IDS"),
-    ):
-        if founder.userId in {u.strip() for u in os.getenv(name, "").split(",")}:
-            return Operator(userId=founder.userId, role=role)
-    raise HTTPException(403, "Operator access denied")
-
-
 Caller = Annotated[Operator, Depends(operator)]
-router = APIRouter(prefix="/v1/admin", dependencies=[Depends(operator)])
+# Everything on this router needs a login. Login itself is added at the end.
+api = APIRouter(prefix="/v1/admin", dependencies=[Depends(operator)])
 
 
 class Blocks(Strict):
@@ -135,7 +116,12 @@ def tasks(conn):
         )
 
 
-@router.get("/overview", response_model=Overview)
+@api.get("/me", response_model=Operator)
+def me(caller: Caller):
+    return caller
+
+
+@api.get("/overview", response_model=Overview)
 def overview(caller: Caller):
     with db() as conn:
         counts = Counter((t.siteId, t.kind, t.outcome) for t in tasks(conn))
@@ -161,7 +147,7 @@ def overview(caller: Caller):
         )
 
 
-@router.get("/tasks", response_model=list[Task])
+@api.get("/tasks", response_model=list[Task])
 def task_list(
     siteId: SiteId | None = None,
     kind: Literal["job", "release"] | None = None,
@@ -181,7 +167,7 @@ def task_list(
     return sorted(found, key=lambda t: t.createdAt or oldest, reverse=True)[:limit]
 
 
-@router.post("/controls", response_model=ControlEntry)
+@api.post("/controls", response_model=ControlEntry)
 def control(
     body: Control, caller: Caller, idempotency_key: str = Header(min_length=1)
 ):
@@ -206,7 +192,7 @@ def control(
         return once(conn, "*", "control", idempotency_key, request, change)
 
 
-@router.get("/controls", response_model=list[ControlEntry])
+@api.get("/controls", response_model=list[ControlEntry])
 def control_log(limit: int = Query(50, ge=1, le=200)):
     """Who stopped or resumed what, newest first."""
     with db() as conn:
@@ -215,3 +201,8 @@ def control_log(limit: int = Query(50, ge=1, le=200)):
         ).fetchall()
     entries = [ControlEntry.model_validate_json(row[0]) for row in rows]
     return sorted(entries, key=lambda e: e.at, reverse=True)[:limit]
+
+
+router = APIRouter()
+router.include_router(login)
+router.include_router(api)
