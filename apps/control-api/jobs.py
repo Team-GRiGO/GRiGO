@@ -33,9 +33,12 @@ SITE_JOBS = 2  # generations and edits one site can run at once
 # AI jobs wait on the model for seconds. In the default pool they would take the threads
 # that answer every other request, public pages included.
 POOL = ThreadPoolExecutor(20, "ai-job")
+# Sites whose questions are being written now, once per request.
+# shortcut: counted in this process only. Store it when the API runs in several.
+ASKING: list[str] = []
 
 
-def consume_generation(c, site):
+def consume_generation(c, site, counter=""):
     """Limit new model jobs in the same transaction as the idempotency key.
 
     This local SQLite implementation is not a distributed production quota.
@@ -52,6 +55,7 @@ def consume_generation(c, site):
     except ValueError:
         raise HTTPException(503, "Invalid generation limit") from None
     day = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
+    day += counter
     used = get(c, site, "daily-job-count", day) or 0
     if used >= limit:
         raise HTTPException(429, "Daily generation limit reached")
@@ -86,7 +90,14 @@ class Question(Strict):
     label: str
     text: str
     example: str | None = None
+    # Answers to pick from. Only for questions asked before the page is made.
+    options: list[str] | None = None
     type: Literal["text", "photo"]
+
+
+class Asked(Strict):
+    questions: list[Question]
+    errorCode: Literal["NOT_PAGE_REQUEST"] | None = None
 
 
 class Done(Strict):
@@ -141,6 +152,11 @@ class Prompt(Strict):
     prompt: str = Field(min_length=1, max_length=2000)
 
 
+class Generate(Prompt):
+    # The questions were asked before this request, so the result asks nothing more.
+    asked: bool = False
+
+
 class Edit(Strict):
     baseRelease: str | None = Field(default=None, min_length=1)
     revision: int = Field(ge=1)
@@ -190,7 +206,7 @@ def save_draft(c, site, job, spec):
     return draft
 
 
-def finish(site, job, prompt, base_release, draft_base, edit=None):
+def finish(site, job, prompt, base_release, draft_base, edit=None, asked=False):
     def stopped():
         with db() as c:
             result = current(c, site, job)
@@ -232,7 +248,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None):
             else:
                 raw, reason = generate(prompt, stopped=stopped), None
             # The mock page is a fixed example, so nothing is missing from it.
-            if os.getenv("GRIGO_AI_MODE") in LIVE:
+            if os.getenv("GRIGO_AI_MODE") in LIVE and not asked:
                 asks = questions(prompt)
         spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
@@ -268,10 +284,47 @@ async def run(*args):
     await asyncio.get_running_loop().run_in_executor(POOL, finish, *args)
 
 
+@router.post(
+    "/questions", response_model=Asked, response_model_exclude_none=True
+)
+def ask_first(siteId: str, body: Prompt):
+    """What to ask before a page is made. Nothing is stored.
+
+    On any error the caller can go straight to POST /generations.
+    """
+    if siteId != A["siteId"]:
+        raise HTTPException(403)
+    if os.getenv("GRIGO_ROLE") == "be1":
+        return dict(questions=[])
+    from workers.ai.provider import LIVE
+    from workers.ai.questions import ask_first as ask
+
+    # The mock page is a fixed example, so answers would change nothing.
+    if os.getenv("GRIGO_AI_MODE") not in LIVE:
+        return dict(questions=[])
+    if ASKING.count(siteId) >= SITE_JOBS:
+        raise HTTPException(429, "Too many running questions")
+    ASKING.append(siteId)
+    try:
+        with db() as c:
+            # Counted apart, so asking never uses up the pages left for today.
+            consume_generation(c, siteId, "-questions")
+        return dict(questions=ask(body.prompt))
+    except NotPageRequest:
+        return dict(questions=[], errorCode="NOT_PAGE_REQUEST")
+    except HTTPException:
+        raise
+    except Exception:
+        # The provider already logged why, without the prompt.
+        raise HTTPException(502, "Questions are unavailable") from None
+    finally:
+        ASKING.remove(siteId)
+
+
 @router.post("/generations", status_code=202, response_model=Running)
 def generate(
     siteId: str,
-    body: Prompt,
+    body: Generate,
     background: BackgroundTasks,
     idempotency_key: str = Header(min_length=1),
 ):
@@ -289,11 +342,15 @@ def generate(
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
         draft_base = draft_version(c, siteId)
-        background.add_task(run, siteId, job, body.prompt, base_release, draft_base)
+        background.add_task(
+            run, siteId, job, body.prompt, base_release, draft_base, None, body.asked
+        )
         return result
 
     with db() as c:
-        return once(c, siteId, "job", idempotency_key, body.model_dump(), create)
+        # Preserve the idempotency digest of clients predating asked.
+        fields = body.model_dump(exclude_defaults=True)
+        return once(c, siteId, "job", idempotency_key, fields, create)
 
 
 @router.post("/generations/{jobId}/edits", status_code=202, response_model=Running)

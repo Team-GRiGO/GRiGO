@@ -1351,6 +1351,8 @@ test("만드는 중 · 멈추고 고쳐서 다시 보낸다", async ({ page }) =
   const stop = chat.getByRole("button", { name: "만들기 멈추기" });
   const send = chat.getByRole("button", { name: "보내기" });
   const input = chat.getByLabel("바꾸고 싶은 점");
+  // 물을 것이 있는지 확인한 뒤에 만들기를 보낸다.
+  await expect.poll(() => starts).toBe(1);
   // 두 번 눌러도 멈추기만 하고 다시 보내지 않는다.
   await stop.dblclick();
   await expect(chat.getByText(/만들기를 멈췄어요/)).toBeVisible();
@@ -3515,4 +3517,91 @@ test("첫 화면 · 로그인 상태를 모르면 비로그인으로 보지 않�
   await expect(page.locator(".g-home-error")).toHaveCount(0);
   await expect(prompt).toHaveValue("카페 사이트");
   await expect(send).toBeEnabled();
+});
+
+// 모의 모드의 서버는 만들기 전에 묻지 않는다. AI의 질문을 끼워 넣어 화면만 확인한다.
+const ASK_FIRST = /\/questions$/;
+async function askedFirst(page: Page, reply: object = {}) {
+  const asks: string[] = [];
+  const starts: { prompt: string; asked?: boolean }[] = [];
+  await page.route(ASK_FIRST, (route) => {
+    asks.push(route.request().postDataJSON().prompt);
+    return route.fulfill(
+      answer({
+        questions: [
+          { id: "q1", label: "강의", text: "어떤 강의인가요?", options: ["파이썬 교육", "영어 회화"], type: "text" },
+          { id: "q2", label: "대상", text: "누구에게 강의하나요?", options: ["직장인", "대학생"], type: "text" },
+          { id: "q3", label: "가격", text: "가격은 얼마인가요?", options: ["무료"], type: "text" },
+        ],
+        ...reply,
+      }),
+    );
+  });
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/generations")) starts.push(r.postDataJSON());
+  });
+  await signIn(page);
+  const chat = await make(page);
+  return { chat, asks, starts, button: (name: string) => chat.getByRole("button", { name, exact: true }) };
+}
+
+test("먼저 묻기 · 고르고 직접 쓰고 건너뛴 답을 붙여 한 번에 만든다", async ({ page }) => {
+  const { chat, asks, starts, button } = await askedFirst(page);
+  await expect(chat.getByText("1/3")).toBeVisible();
+  await expect(chat.getByText("누구에게 강의하나요?")).toHaveCount(0);
+  await button("파이썬 교육").click();
+  // 앞의 대화가 남고, 돌아가서 고칠 수 있다.
+  await expect(chat.getByText("2/3")).toBeVisible();
+  await expect(chat.locator(".g-me", { hasText: "파이썬 교육" })).toBeVisible();
+  await button("이전").click();
+  await button("영어 회화").click();
+  const input = chat.getByLabel("대상 답", { exact: true });
+  await input.fill("퇴근한 직장인");
+  await input.press("Enter");
+  expect(starts).toEqual([]);
+  await button("건너뛰기").click();
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  expect(asks).toEqual([demo.a.prompt]);
+  expect(starts).toEqual([
+    { prompt: demo.a.prompt + "\n\n- 강의: 영어 회화\n- 대상: 퇴근한 직장인", asked: true },
+  ]);
+  await expect(chat.locator(".g-me", { hasText: "영어 회화" })).toHaveCount(1);
+});
+
+test("먼저 묻기 · 바로 만들기는 남은 질문을 모두 건너뛴다", async ({ page }) => {
+  const { chat, starts, button } = await askedFirst(page);
+  await button("바로 만들기").click();
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  expect(starts).toEqual([{ prompt: demo.a.prompt, asked: true }]);
+});
+
+test("먼저 묻기 · 묻는 중에 멈추면 처음 요청을 돌려놓고, 만들지 못해 다시 보낼 때는 또 묻지 않는다", async ({ page }) => {
+  const { chat, asks, starts, button } = await askedFirst(page);
+  await button("파이썬 교육").click();
+  await chat.getByRole("button", { name: /대상 답하기/ }).click();
+  const input = chat.getByLabel("바꾸고 싶은 점");
+  await expect(input).toHaveValue(demo.a.prompt);
+  await expect(chat.getByText("2/3")).toHaveCount(0);
+  await page.route("**/generations", (route) => route.fulfill(answer({}, 503)), { times: 1 });
+  await input.press("Enter");
+  await button("직장인").or(button("파이썬 교육")).click();
+  await button("바로 만들기").click();
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  const both = demo.a.prompt + "\n\n- 강의: 파이썬 교육";
+  await expect(input).toHaveValue(both);
+  await input.press("Enter");
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  expect(asks).toHaveLength(2);
+  expect(starts.map((s) => s.prompt)).toEqual([both, both]);
+});
+
+test("먼저 묻기 · 인사만 보내면 만들지 않고 안내하고, 묻지 못하면 바로 만든다", async ({ page }) => {
+  const { chat, starts } = await askedFirst(page, { questions: [], errorCode: "NOT_PAGE_REQUEST" });
+  await expect(chat.getByText(/저는 페이지를 만드는 일을 도와드려요/)).toBeVisible();
+  expect(starts).toEqual([]);
+  await page.unroute(ASK_FIRST);
+  await page.route(ASK_FIRST, (route) => route.fulfill(answer({}, 502)));
+  await chat.getByLabel("바꾸고 싶은 점").press("Enter");
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  expect(starts).toEqual([{ prompt: demo.a.prompt }]);
 });

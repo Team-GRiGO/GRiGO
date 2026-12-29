@@ -1,5 +1,5 @@
 "use client";
-import { RefObject, useRef, useState } from "react";
+import { Fragment, RefObject, useRef, useState } from "react";
 import { offline } from "@grigo/renderer";
 import { DOWN, Icon } from "./icons";
 
@@ -16,6 +16,8 @@ export type Question = {
   label: string;
   text: string;
   example?: string;
+  // 고를 수 있는 예상 대답. 만들기 전에 묻는 질문에만 있다.
+  options?: string[];
   type: "text" | "photo";
 };
 
@@ -36,6 +38,18 @@ export const REVIEWS: Question = {
   type: "text",
 };
 
+// 처음 요청 뒤에 답을 붙여 페이지를 만드는 요청 하나로 합친다. 건너뛴 질문은 넣지 않는다.
+export const withAnswers = (
+  first: string,
+  list: Question[],
+  answers: string[],
+) => {
+  const told = list.flatMap((q, i) =>
+    answers[i] ? ["- " + q.label + ": " + answers[i]] : [],
+  );
+  return told.length ? [first, "", ...told].join("\n") : first;
+};
+
 type State = {
   list: Question[];
   at: number;
@@ -44,6 +58,8 @@ type State = {
   mode: "ask" | "review" | "later";
   // 확인하다가 답 하나를 고치는 중
   editing: boolean;
+  // 만들기 전에 묻는 것이면 처음 요청과, 답을 마쳤을 때 부를 함수
+  before?: { first: string; done: (answers: string[]) => void };
 };
 
 // 질문을 하나씩 묻고 답을 모은다. 답은 채팅 입력창(draft)에 쓴다.
@@ -92,10 +108,29 @@ export function useQuestions({
         : undefined,
     );
   }
+  // 만들기 전에 묻는다. 모두 답하거나 건너뛰면 답을 돌려준다. 멈추면 끝나지 않는다.
+  function ask(first: string, list: Question[]) {
+    return new Promise<string[]>((done) =>
+      set({
+        list,
+        at: 0,
+        answers: list.map(() => ""),
+        mode: "ask",
+        editing: false,
+        before: { first, done },
+      }),
+    );
+  }
+  function finish(answers: string[]) {
+    set(undefined);
+    setDraft("");
+    state!.before!.done(answers);
+  }
   // 질문을 옮기면 입력창에는 그 질문에 써 둔 답을 보여준다.
   function move(at: number, answers: string[], editing = false) {
     if (!state) return;
     const end = at >= state.list.length;
+    if (end && state.before) return finish(answers);
     const mode = !end ? "ask" : answers.some(Boolean) ? "review" : "later";
     if (mode === "later") tell();
     set({ ...state, at, answers, mode, editing });
@@ -118,7 +153,14 @@ export function useQuestions({
     request,
     answered: !!saved,
     tooLong: request.length > LIMIT,
+    // 답을 붙이면 한 번에 보낼 수 있는 길이를 넘는지
+    over: (text: string) =>
+      !!state?.before &&
+      withAnswers(state.before.first, state.list, put(text)).length > LIMIT,
     open,
+    ask,
+    // 남은 질문을 모두 건너뛴다. 쓰던 답은 함께 보낸다.
+    make: () => finish(draft.trim() ? put(draft.trim()) : state!.answers),
     close: () => set(undefined),
     answer: (text: string) => move(after(), put(text)),
     // 이미 답한 질문은 답을 그대로 두고 넘어간다.
@@ -186,10 +228,13 @@ export function QuestionCard({
   questions,
   busy,
   onSubmit,
+  onPick,
 }: {
   questions: Questions;
   busy: boolean;
   onSubmit: () => void;
+  // 예상 대답을 골랐을 때. 입력창에 써서 보낸 것과 같다.
+  onPick: (text: string) => void;
 }) {
   const { state, now, count } = questions;
   const picker = useRef<HTMLInputElement>(null);
@@ -247,15 +292,32 @@ export function QuestionCard({
         </div>
       </div>
     );
-  return (
+  const card = (
     <div className="g-ai">
-      몇 가지만 알려 주시면 페이지를 더 채울 수 있어요.
+      {state.before
+        ? "만들기 전에 몇 가지만 알려 주세요."
+        : "몇 가지만 알려 주시면 페이지를 더 채울 수 있어요."}
       <div className="g-ask" role="group" aria-label={now.label + " 질문"}>
         <small>
           {state.at + 1}/{state.list.length}
         </small>
         <b className="g-lines">{lines(now.text)}</b>
         {now.example && <p>예: {now.example}</p>}
+        {now.options && (
+          <div className="g-chips">
+            {now.options.map((text) => (
+              <button
+                className="g-chip"
+                type="button"
+                key={text}
+                disabled={busy}
+                onClick={() => onPick(text)}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+        )}
         {now.type === "photo" && (
           <>
             <button
@@ -300,13 +362,29 @@ export function QuestionCard({
             <button
               className="g-ask-link"
               type="button"
-              onClick={questions.later}
+              onClick={state.before ? questions.make : questions.later}
             >
-              나중에 할게요
+              {state.before ? "바로 만들기" : "나중에 할게요"}
             </button>
           )}
         </div>
       </div>
     </div>
+  );
+  if (!state.before) return card;
+  // 앞에서 주고받은 말을 대화처럼 남긴다. ‘이전’으로 돌아가면 그 답부터 다시 묻는다.
+  return (
+    <>
+      {state.list.slice(0, state.at).map(
+        (q, i) =>
+          state.answers[i] && (
+            <Fragment key={q.id}>
+              <div className="g-ai">{q.text}</div>
+              <div className="g-me">{state.answers[i]}</div>
+            </Fragment>
+          ),
+      )}
+      {card}
+    </>
   );
 }

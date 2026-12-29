@@ -25,6 +25,35 @@
         "title": "Approved",
         "type": "object"
       },
+      "Asked": {
+        "additionalProperties": false,
+        "properties": {
+          "errorCode": {
+            "anyOf": [
+              {
+                "const": "NOT_PAGE_REQUEST",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errorcode"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/Question"
+            },
+            "title": "Questions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "questions"
+        ],
+        "title": "Asked",
+        "type": "object"
+      },
       "Block": {
         "additionalProperties": false,
         "properties": {
@@ -582,6 +611,27 @@
         "title": "Founder",
         "type": "object"
       },
+      "Generate": {
+        "additionalProperties": false,
+        "properties": {
+          "asked": {
+            "default": false,
+            "title": "Asked",
+            "type": "boolean"
+          },
+          "prompt": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Prompt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "title": "Generate",
+        "type": "object"
+      },
       "Guest": {
         "additionalProperties": false,
         "properties": {},
@@ -935,6 +985,20 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
           },
           "text": {
             "title": "Text",
@@ -2006,7 +2070,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Prompt"
+                "$ref": "#/components/schemas/Generate"
               }
             }
           },
@@ -2284,6 +2348,61 @@
           }
         ],
         "summary": "Publication"
+      }
+    },
+    "/v1/sites/{siteId}/questions": {
+      "post": {
+        "description": "What to ask before a page is made. Nothing is stored.\n\nOn any error the caller can go straight to POST /generations.",
+        "operationId": "ask_first_v1_sites__siteId__questions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Prompt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asked"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask First"
       }
     },
     "/v1/sites/{siteId}/releases": {
