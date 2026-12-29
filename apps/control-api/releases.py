@@ -213,8 +213,8 @@ def publication(siteId: str):
 
 
 def change_visibility(site, key, action):
-    if site != A["siteId"]:
-        raise HTTPException(403, "visibility changes only supported for founder-a")
+    if site == B["siteId"]:
+        raise HTTPException(403, "visibility changes unavailable for the original founder-b site")
 
     # Split delivery only carries releases. A control-only change would leave
     # the visitor copy and queued deliveries untouched. Reject before once().
@@ -390,11 +390,12 @@ def publish(
                 f"v{generation + 1}" if siteId == B["siteId"] else "a-" + request_id
             )
         elif isinstance(body, Edited):
-            if siteId != A["siteId"]:
+            if siteId == B["siteId"]:
                 raise HTTPException(403)
             job = get(c, siteId, "job", body.jobId)
             if (
                 not job
+                and siteId == A["siteId"]
                 and os.getenv("GRIGO_ROLE") == "be2"
                 and body.jobId == A["jobId"]
             ):

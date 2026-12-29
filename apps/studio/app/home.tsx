@@ -177,6 +177,11 @@ export function Home({
       <header className="g-nav">
         <HomeLink />
         <div className="g-account">
+          {founder?.siteId && (
+            <a className="g-btn g-btn--live dashboard-link" href="/#dashboard">
+              내 페이지
+            </a>
+          )}
           {founder ? (
             <AccountMenu
               founder={founder}

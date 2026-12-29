@@ -521,6 +521,90 @@
         "title": "Live",
         "type": "object"
       },
+      "Page": {
+        "additionalProperties": false,
+        "properties": {
+          "hasDraft": {
+            "title": "Hasdraft",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Landing"
+              },
+              {
+                "$ref": "#/components/schemas/ExistingPage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview"
+          },
+          "publishing": {
+            "title": "Publishing",
+            "type": "boolean"
+          },
+          "releaseId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Releaseid"
+          },
+          "siteId": {
+            "title": "Siteid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "never",
+              "live",
+              "unpublished"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "siteId",
+          "status",
+          "releaseId",
+          "publishing",
+          "hasDraft",
+          "preview"
+        ],
+        "title": "Page",
+        "type": "object"
+      },
+      "PageName": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PageName",
+        "type": "object"
+      },
       "Pending": {
         "additionalProperties": false,
         "properties": {
@@ -1470,6 +1554,116 @@
           }
         ],
         "summary": "Edit"
+      }
+    },
+    "/v1/sites/{siteId}/pages": {
+      "get": {
+        "operationId": "pages_v1_sites__siteId__pages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Page"
+                  },
+                  "title": "Response Pages V1 Sites  Siteid  Pages Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Pages"
+      },
+      "post": {
+        "operationId": "create_page_v1_sites__siteId__pages_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Page"
       }
     },
     "/v1/sites/{siteId}/publication": {

@@ -16,3 +16,6 @@ if role in ("all", "be2"):
     app.include_router(login_router(founder=True))
 
     app.include_router(releases)
+    from pages import router as pages
+
+    app.include_router(pages)

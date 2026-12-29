@@ -161,7 +161,9 @@ async function call(
       credentials: "include",
       cache: "no-store",
       headers: {
-        ...(useSession ? {} : { Authorization: "Bearer dev-" + site }),
+        ...(useSession
+          ? {}
+          : { Authorization: "Bearer dev-" + site.split("-")[0] }),
         ...(body
           ? {
               "Content-Type": "application/json",
@@ -182,7 +184,39 @@ async function call(
     );
   return res.json();
 }
-// site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
+export type ManagedPage = {
+  siteId: string;
+  name: string;
+  status: "never" | "live" | "unpublished";
+  publishing: boolean;
+  hasDraft: boolean;
+  preview: Spec | null;
+  releaseId: string | null;
+};
+
+export const listPages = (site: string): Promise<ManagedPage[]> =>
+  offline
+    ? Promise.resolve([
+        {
+          siteId: "founder-" + site,
+          name: site === "b" ? b.current.blocks[0].text : "내 사이트",
+          status: site === "b" ? "live" : "never",
+          publishing: false,
+          hasDraft: false,
+          preview: site === "b" ? b.current : null,
+          releaseId: site === "b" ? "v1" : null,
+        },
+      ])
+    : call(site, "pages", undefined, undefined, patience());
+
+export const createPage = (
+  site: string,
+  name: string,
+  key: string,
+): Promise<ManagedPage> => call(site, "pages", { name }, key, patience());
+
+export const loadDraft = (site: string): Promise<{ jobId: string }> =>
+  call(site, "draft", undefined, undefined, patience());
 export const start = (
   site: string,
   prompt: string,
@@ -303,7 +337,7 @@ async function latestHash(site: string): Promise<string | undefined> {
 }
 // 공개한 초안의 해시. 창업자 B의 이력은 개선안 적용 기록이고 초안 공개와 상관없어 조회하지 않는다.
 export const publishedHash = async (site: string) =>
-  site === "a" ? latestHash(site) : undefined;
+  site !== "b" ? latestHash(site) : undefined;
 // 지금 공개된 내용이 개선 시안과 같으면 이미 적용한 것이다. 확인하지 못하면 적용하지 않은 것으로 본다.
 export const isApplied = (site: string, candidate: Spec) =>
   Promise.all([latestHash(site), hashOf(candidate)]).then(

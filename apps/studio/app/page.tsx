@@ -7,6 +7,8 @@ import {
   cancel,
   poll,
   report,
+  listPages,
+  loadDraft,
   proposal,
   publish,
   collects,
@@ -40,6 +42,8 @@ import {
 import { Compare } from "./compare";
 import { Choose, Confirm } from "./confirm";
 import { Home } from "./home";
+import { Dashboard } from "./dashboard";
+
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
 import { pitchOf } from "./proposal";
@@ -57,7 +61,16 @@ import {
   STEPS,
   ViewBar,
 } from "./studio";
-import { forget, keepDraft, keepSent, keptDraft, sentDrafts, TAB } from "./tab";
+import {
+  forgetAll,
+  selectedPage,
+  forget,
+  keepDraft,
+  keepSent,
+  keptDraft,
+  sentDrafts,
+  TAB,
+} from "./tab";
 import {
   finish,
   FILES_UNSENT,
@@ -118,7 +131,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       "checking",
     );
   // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
-  const site = founder?.siteId?.replace(/^founder-/, "") || "";
+  const [pageId, selectPage] = useState("");
+  const primary = founder?.siteId?.replace(/^founder-/, "") || "";
+  const site = pageId || primary;
+  const dashboard = screen === "#dashboard";
   // a: 내 사이트, me: 계정, b·review: 분석, check·done: 공개 확인·완료
   const [view, setView] = useState("a"),
     [device, setDevice] = useState<Device>("pc"),
@@ -339,8 +355,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }, [screen]);
   // 로그인하지 않은 채 제작 화면에 있으면 로그인 화면으로 보낸다. 뒤로 가기로 다시 걸리지 않게 주소를 바꿔 넣는다.
   useEffect(() => {
-    if (session === "ready" && !founder && making) location.replace("#login");
-  }, [session, founder, making]);
+    if (session === "ready" && !founder && (making || dashboard))
+      location.replace("#login");
+  }, [session, founder, making, dashboard]);
   const [loginFailed, setLoginFailed] = useState(false);
   // 주소의 #login, #make, #view로 첫 화면과 로그인, 제작 화면을 나눠 브라우저 뒤로 가기가 동작하게 한다.
   useEffect(() => {
@@ -367,15 +384,50 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       setSession("failed");
       return;
     }
-    sign(who);
-    setSession("ready");
+    const selected = selectedPage();
+    if (selected && !who) {
+      location.replace("/#login");
+      return;
+    }
+    if (selected && who) {
+      const root = who.siteId?.replace(/^founder-/, "");
+      try {
+        const pages = root && !offline ? await listPages(root) : [];
+        if (!pages.some((p) => p.siteId === "founder-" + selected)) {
+          location.replace("/#dashboard");
+          return;
+        }
+        selectPage(selected);
+      } catch {
+        setSession("failed");
+        return;
+      }
+    }
+    if (!who) {
+      sign(null);
+      setSession("ready");
+      return;
+    }
     // 로그인이 풀린 것이면 같은 계정으로 다시 로그인했을 때 이어 가도록 탭에 남은 것을 그대로 둔다.
-    if (!who) return;
     // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었으면 버린다.
     if (sessionStorage.getItem(TAB.user) !== who.userId) forget();
     sessionStorage.setItem(TAB.user, who.userId);
     publication.readFresh();
-    const last = sessionStorage.getItem(TAB.job);
+    let last = sessionStorage.getItem(TAB.job);
+    if (selected && !last) {
+      try {
+        last = (await loadDraft(selected)).jobId;
+        sessionStorage.setItem(TAB.job, last);
+      } catch (e) {
+        if (statusOf(e) !== 404) {
+          setSession("failed");
+          sign(null);
+          return;
+        }
+      }
+    }
+    sign(who);
+    setSession("ready");
     const saved = sessionStorage.getItem(TAB.fix);
     if (saved) {
       // 고치던 중이었으면 고치기 전 초안을 되살리고 결과를 이어서 기다린다.
@@ -405,7 +457,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 서버에서 로그아웃이 끝난 뒤에만 화면을 비우고 첫 화면(메인 홈)으로 보낸다. 실패하면 로그인 상태를 유지한다.
   function signOut() {
     return logout().then(() => {
-      forget();
+      forgetAll();
+      if (selectedPage()) return location.replace("/");
       location.hash = "";
       onSignedOut();
     });
@@ -800,6 +853,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       lock(false);
     }
   }
+
   if (screen === "#login")
     return (
       <Login
@@ -808,11 +862,23 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           setLoginFailed(false);
           login(provider);
           // FE 모의 실행은 페이지를 떠나지 않으니 여기서 상태를 다시 읽는다.
-          if (offline) me().then(sign);
+          if (offline) verify();
         }}
       />
     );
-  if (!making)
+  if (dashboard && founder)
+    return (
+      <Dashboard
+        founder={founder}
+        primary={primary}
+        onExpire={expire}
+        onAnalysis={() => {
+          location.hash = narrow ? "view" : "make";
+          onTab("data");
+        }}
+      />
+    );
+  if (!making && !dashboard && !pageId)
     return (
       <Home
         busy={busy}

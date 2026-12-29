@@ -203,7 +203,7 @@ def generate(
     background: BackgroundTasks,
     idempotency_key: str = Header(min_length=1),
 ):
-    if siteId != A["siteId"]:
+    if siteId == B["siteId"]:
         raise HTTPException(403)
 
     def create(job):
@@ -230,7 +230,7 @@ def edit(
     idempotency_key: str = Header(min_length=1),
 ):
     """Edit an A draft from a request in words. The result is a new job."""
-    if siteId != A["siteId"]:
+    if siteId == B["siteId"]:
         raise HTTPException(403)
     page = body.spec.model_dump(exclude_none=True)
 
@@ -334,7 +334,7 @@ class Draft(DraftFields):
 @router.get("/draft", response_model=Draft, response_model_exclude_none=True)
 def draft(siteId: str):
     """The site's draft, with the revision to publish it with now."""
-    if siteId != A["siteId"]:
+    if siteId == B["siteId"]:
         raise HTTPException(403)
     with db() as c:
         saved = get(c, siteId, "draft", "current")
@@ -346,7 +346,7 @@ def draft(siteId: str):
 @router.post("/draft", response_model=Draft, response_model_exclude_none=True)
 def update_draft(siteId: str, body: DraftSave):
     """Save edits made on the screen. Sending the same content again is safe."""
-    if siteId != A["siteId"]:
+    if siteId == B["siteId"]:
         raise HTTPException(403)
     page = body.spec.model_dump(exclude_none=True)
     with db() as c:

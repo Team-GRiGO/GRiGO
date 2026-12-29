@@ -23,6 +23,18 @@ CANDIDATE_HASH = hashlib.sha256(
 tokens = HTTPBearer(auto_error=False)
 
 
+def page_owner(site):
+    # Only a registered child can inherit its parent's permissions.
+    if site in ("founder-a", "founder-b"):
+        return site
+    parent, _, _ = site.rpartition("-")
+    if parent in ("founder-a", "founder-b"):
+        with db() as conn:
+            if get(conn, parent, "page", site):
+                return parent
+    return None
+
+
 def owner(
     siteId: str,
     request: Request,
@@ -33,13 +45,13 @@ def owner(
 
     real = real_login(True)
     if auth and not real:
-        if {"dev-a": "founder-a", "dev-b": "founder-b"}.get(auth.credentials) != siteId:
+        if {"dev-a": "founder-a", "dev-b": "founder-b"}.get(auth.credentials) != page_owner(siteId):
             raise HTTPException(403, "wrong site")
         return
     founder = founder_session(request)
     if not founder:
         raise HTTPException(401, "Founder login required")
-    if auth or founder.siteId != siteId:
+    if auth or not founder.siteId or founder.siteId != page_owner(siteId):
         raise HTTPException(403, "Site access denied")
 
 

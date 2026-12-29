@@ -130,7 +130,12 @@ export function StudioNav({
           ] as const);
   return (
     <header className="g-nav g-nav--studio g-nav--fixed" data-pane={pane}>
-      <HomeLink />
+      <HomeLink href="/" />
+      {founder.siteId && (
+        <a className="g-tab dashboard-link" href="/#dashboard">
+          내 페이지
+        </a>
+      )}
       <button className="g-back" type="button" onClick={onChat}>
         <Icon size={18} d="m15 18-6-6 6-6" />
         채팅

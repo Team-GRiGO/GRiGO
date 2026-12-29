@@ -23,7 +23,7 @@ export default function Runtime() {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const id = params.get("site") || "founder-b";
-    if (!["founder-a", "founder-b"].includes(id)) {
+    if (!/^founder-[ab](-[a-f0-9]{32})?$/.test(id)) {
       show("missing");
       return;
     }
