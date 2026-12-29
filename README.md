@@ -22,7 +22,7 @@ npm.cmd run dev
 | Infra | npm.cmd run dev:infra | [V1](http://127.0.0.1:8080/) 및 [V2](http://127.0.0.1:8080/v2.html) | infra/smoke 정적 파일로 동일 URL 전환·복원 환경 구축, 모델 지연과 비용 측정 준비 |
 | AI | npm.cmd run dev:ai | 터미널에 단일 랜딩 JSON 출력 후 정상 종료 | workers/ai/provider.py의 generate(prompt) 교체, 기본·긴·모호한 질문 비교 |
 
-**통합 확인** · npm.cmd run dev 실행 후 127.0.0.1의 3000에서 A 생성을 누른다. B 공개 사이트에서 모의 로그인 후 제작 창의 B 대시보드로 이동한다. 방문자 120→144명, 결제 8건, 오류 7·2·1건을 확인한다. 시안 비교 → 개선안 선택 → V2 적용 후 B의 같은 탭을 새로고침한다. AB-1234 예시와 로그인 유지 여부를 확인한다. A로 돌아가 제목과 순서를 수정하고 배포 링크를 연다. A는 교육 랜딩 한 장만 생성한다. B의 수강 신청과 결제는 실행되지 않는다.
+**통합 확인** · npm.cmd run dev 실행 후 127.0.0.1의 3000에서 A 생성을 누른다. 별도 브라우저 프로필에서 창업자 B로 로그인하고 기존 공개본 ‘주말 코딩 클래스’와 대시보드를 확인한다. [분석 화면의 세 가지 질문](docs/public/README.md#교육-랜딩페이지-분석-시연)을 확인하고 개선 시안을 비교한다. V2 적용 후 같은 공개 주소에서 제목 변경을 확인한다. A로 돌아가 AI로 문구를 수정하고 카드 순서와 제목을 직접 편집한 뒤 공개 링크를 연다.
 
 **상태 관리** · 통합·BE 모드는 .local-data/mock.sqlite를 공유한다. B를 V1부터 다시 시험하려면 프로세스를 종료한 뒤 PowerShell에서 `$env:GRIGO_DATA=".local-data/run-$([guid]::NewGuid())"`를 설정하고 재실행한다. 새 시크릿 창에서 시작한다. FE 단독은 URL로 미리보기를 전달하며 로그인 상태는 새로고침 시 사라진다. .env.example은 선택 사항이다. 별도 DB 실험에만 `docker compose up -d db`로 PostgreSQL 17을 5435에 띄운다. 로컬 API는 SQLite를 계속 사용한다.
 
@@ -52,6 +52,8 @@ npm.cmd run dev
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 202 pending 후 live 또는 failed까지 조회 |
 | GET /sites/{siteId} | 8001 공개 API에서 B의 v1 또는 v2 확인. A는 첫 게시 전 404 |
 | GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |
+
+생성과 수정은 합쳐서 한 사이트가 동시에 2건까지 한다. 넘으면 429이며, 앞 작업이 끝나거나 취소되면 다시 보낼 수 있다.
 
 BE2 단독 실행 후 다른 PowerShell에서 아래 예제로 B를 전환할 수 있다.
 

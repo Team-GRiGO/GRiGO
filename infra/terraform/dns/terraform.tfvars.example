@@ -1,0 +1,9 @@
+account_id          = ""
+inventory_confirmed = false
+# Verify IPv6 in CloudFront before setting this.
+cloudfront_ipv6 = null
+records = {
+  "api CNAME"    = { ttl = 600, values = [] }
+  "origin CNAME" = { ttl = 600, values = [] }
+  # Add both ACM records and every remaining Gabia record set locally.
+}

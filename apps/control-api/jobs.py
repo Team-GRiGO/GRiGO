@@ -1,8 +1,9 @@
 from typing import Literal
+import asyncio
 import logging
 import os
 import time
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
@@ -26,6 +27,10 @@ PROPOSAL_SECONDS = 25
 # shortcut: one server process, so two first opens pay for one call. Move to a job
 # row when several processes serve one site.
 PROPOSING: dict[str, Future] = {}
+SITE_JOBS = 2  # generations and edits one site can run at once
+# AI jobs wait on the model for seconds. In the default pool they would take the threads
+# that answer every other request, public pages included.
+POOL = ThreadPoolExecutor(20, "ai-job")
 
 
 def consume_generation(c, site):
@@ -49,9 +54,27 @@ def consume_generation(c, site):
     put(c, site, "daily-job-count", day, used + 1)
 
 
+def claim(c, site, job):
+    """Take one of the site's job slots in the transaction that stores the job.
+
+    Only the ids are kept. Reading each job again frees the slot of one that finished,
+    was cancelled or timed out, so nothing has to give a slot back.
+    """
+    ids = get(c, site, "running-jobs", "current") or []
+    ids = [i for i in ids if (current(c, site, i) or {}).get("status") == "running"]
+    if len(ids) >= SITE_JOBS:
+        raise HTTPException(429, "Too many running jobs")
+    put(c, site, "running-jobs", "current", [*ids, job])
+
+
 class Running(Strict):
     jobId: str
     status: Literal["running"]
+
+
+class PublishedDraft(Strict):
+    releaseId: str
+    jobId: str
 
 
 class Question(Strict):
@@ -63,6 +86,7 @@ class Question(Strict):
 
 
 class Done(Strict):
+    conflict: PublishedDraft | None = None
     jobId: str
     status: Literal["succeeded"]
     spec: Landing
@@ -110,6 +134,7 @@ class Prompt(Strict):
 
 
 class Edit(Strict):
+    baseRelease: str | None = Field(default=None, min_length=1)
     revision: int = Field(ge=1)
     spec: Landing
     request: str = Field(min_length=1, max_length=2000)
@@ -138,6 +163,10 @@ def view(result):
     return result
 
 
+def draft_version(c, site):
+    return (get(c, site, "draft", "current") or dict(version=0))["version"]
+
+
 def save_draft(c, site, job, spec):
     """Replace the site's only draft. The same content keeps its version."""
     draft = get(c, site, "draft", "current") or dict(version=0)
@@ -148,7 +177,7 @@ def save_draft(c, site, job, spec):
     return draft
 
 
-def finish(site, job, prompt, base_release, edit=None):
+def finish(site, job, prompt, base_release, draft_base, edit=None):
     def stopped():
         with db() as c:
             return current(c, site, job)["status"] != "running"
@@ -195,10 +224,18 @@ def finish(site, job, prompt, base_release, edit=None):
             put(c, site, "job", job, {**result, "baseRelease": base_release})
             active = get(c, site, "active", "current")
             # After another publish this result can no longer be published or saved.
-            if result["status"] == "succeeded" and base_release == (
-                active["releaseId"] if active else None
+            # A draft saved while the job ran is newer, so it stays (#103).
+            if (
+                result["status"] == "succeeded"
+                and base_release == (active["releaseId"] if active else None)
+                and draft_base == draft_version(c, site)
             ):
                 save_draft(c, site, job, result["spec"])
+
+
+async def run(*args):
+    """finish() in POOL. The request awaits it, so a stopping server still waits for it."""
+    await asyncio.get_running_loop().run_in_executor(POOL, finish, *args)
 
 
 @router.post("/generations", status_code=202, response_model=Running)
@@ -212,6 +249,7 @@ def generate(
         raise HTTPException(403)
 
     def create(job):
+        claim(c, siteId, job)
         consume_generation(c, siteId)
         result = dict(jobId=job, status="running")
         put(c, siteId, "job", job, dict(result, startedAt=time.time()))
@@ -219,7 +257,8 @@ def generate(
         put(c, siteId, "job-prompt", job, body.prompt)
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
-        background.add_task(finish, siteId, job, body.prompt, base_release)
+        draft_base = draft_version(c, siteId)
+        background.add_task(run, siteId, job, body.prompt, base_release, draft_base)
         return result
 
     with db() as c:
@@ -248,13 +287,14 @@ def edit(
         if (
             source["status"] != "succeeded"
             or body.revision != source["revision"]
-            or source.get("baseRelease") != base_release
+            or (body.baseRelease or source.get("baseRelease")) != base_release
         ):
             raise HTTPException(409, "invalid job or revision")
         if not within_edits(source["spec"], page):
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
+        claim(c, siteId, new)
         consume_generation(c, siteId)
         result = dict(jobId=new, status="running")
         put(c, siteId, "job", new, dict(result, startedAt=time.time()))
@@ -262,11 +302,16 @@ def edit(
         prompt = get(c, siteId, "job-prompt", jobId) or ""
         put(c, siteId, "job-prompt", new, prompt)
         change = dict(spec=page, request=body.request, selected=body.selected)
-        background.add_task(finish, siteId, new, prompt, base_release, change)
+        draft_base = draft_version(c, siteId)
+        background.add_task(run, siteId, new, prompt, base_release, draft_base, change)
         return result
 
     with db() as c:
-        key_body = {"jobId": jobId, **body.model_dump()}
+        # Preserve the idempotency digest of clients predating baseRelease.
+        fields = body.model_dump()
+        if body.baseRelease is None:
+            fields.pop("baseRelease")
+        key_body = {"jobId": jobId, **fields}
         return once(c, siteId, "job", idempotency_key, key_body, create)
 
 
@@ -277,7 +322,26 @@ def edit(
 )
 def status(siteId: str, jobId: str):
     with db() as c:
-        return view(current(c, siteId, jobId))
+        job = current(c, siteId, jobId)
+        if job and job["status"] == "succeeded":
+            generation = get(c, siteId, "release-generation", "current")
+            latest = (
+                get(c, siteId, "release-history", str(generation))
+                if generation
+                else None
+            )
+            if (
+                latest
+                and latest.get("jobId")
+                and latest["jobId"] != jobId
+                and latest["releaseId"] != job.get("baseRelease")
+            ):
+                # Only this response carries the conflict. Never advance the stored base on read.
+                job["conflict"] = {
+                    "jobId": latest["jobId"],
+                    "releaseId": latest["releaseId"],
+                }
+        return view(job)
 
 
 @router.post(
@@ -297,7 +361,7 @@ def cancel(siteId: str, jobId: str):
         return view(job)
 
 
-class DraftSave(Strict):
+class DraftFields(Strict):
     jobId: str
     revision: int = Field(ge=1)
     spec: Landing
@@ -305,7 +369,11 @@ class DraftSave(Strict):
     version: int = Field(ge=0)
 
 
-class Draft(DraftSave):
+class DraftSave(DraftFields):
+    baseRelease: str | None = Field(default=None, min_length=1)
+
+
+class Draft(DraftFields):
     savedAt: datetime
 
 
@@ -335,7 +403,8 @@ def update_draft(siteId: str, body: DraftSave):
         if (
             source["status"] != "succeeded"
             or body.revision != source["revision"]
-            or source.get("baseRelease") != (active["releaseId"] if active else None)
+            or (body.baseRelease or source.get("baseRelease"))
+            != (active["releaseId"] if active else None)
         ):
             raise HTTPException(409, "invalid job or revision")
         if not within_edits(source["spec"], page):

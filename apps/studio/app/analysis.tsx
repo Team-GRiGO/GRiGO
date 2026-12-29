@@ -15,6 +15,11 @@ const dayOf = (asOf: string, ago = 0) => {
     date: day.getUTCDate(),
   };
 };
+// 큰 숫자는 세 자리마다 쉼표를 찍는다.
+const num = (n: number) => n.toLocaleString("ko-KR");
+// 눈금은 좁은 자리에 들어가게 만 단위로 줄인다.
+const tick = (n: number) =>
+  n >= 10000 ? `${+(n / 10000).toFixed(1)}만명` : `${num(n)}명`;
 const lastTwo = (r: Report) => [
   r.dailyVisitors.at(-1) ?? 0,
   r.dailyVisitors.at(-2) ?? 0,
@@ -147,6 +152,8 @@ function Delta({
       aria-label={`전날보다 ${size} ${diff > 0 ? "늘어" : "줄어"} ${good ? "좋아졌어요" : "나빠졌어요"}`}
     >
       {diff > 0 ? "↑" : "↓"} {size}
+      {/* 색을 구분하기 어려워도 좋고 나쁨을 알 수 있게 말로도 쓴다. */}
+      <small>{good ? "좋아졌어요" : "나빠졌어요"}</small>
     </em>
   );
 }
@@ -275,7 +282,7 @@ function Visits({ report, stage }: { report: Report; stage: Stage }) {
       <div className="g-line-ticks" aria-hidden="true">
         {ticks.map((n) => (
           <span key={n} style={{ top: y(n) }}>
-            {n}명
+            {tick(n)}
           </span>
         ))}
       </div>
@@ -296,27 +303,27 @@ function Visits({ report, stage }: { report: Report; stage: Stage }) {
               key={i}
               className={now ? "on" : undefined}
               tabIndex={0}
-              aria-label={`${month}월 ${date}일 ${count}명`}
+              aria-label={`${month}월 ${date}일 ${num(count)}명`}
               style={{ "--y": `${y(count)}px` } as CSSProperties}
             >
               <i aria-hidden="true" />
               {now ? (
                 <em>
-                  {count}명
+                  {num(count)}명
                   {diff !== 0 && stage === "ready" && (
                     <b className={diff < 0 ? "g-down" : undefined}>
                       {diff > 0 ? "+" : "−"}
-                      {Math.abs(diff)}명
+                      {num(Math.abs(diff))}명
                     </b>
                   )}
                 </em>
               ) : (
                 <small>
-                  <strong>{count}명</strong>
+                  <strong>{num(count)}명</strong>
                   {!i
                     ? `${month}월 ${date}일`
                     : diff
-                      ? `전날보다 ${Math.abs(diff)}명 ${diff > 0 ? "늘었어요" : "줄었어요"}`
+                      ? `전날보다 ${num(Math.abs(diff))}명 ${diff > 0 ? "늘었어요" : "줄었어요"}`
                       : "전날과 같아요"}
                 </small>
               )}
@@ -447,6 +454,16 @@ function HowCounted() {
         한 사람이 여러 번 와도 하루에 한 명으로 세요.
       </span>
     </button>
+  );
+}
+
+// 어제를 골랐는데 그날 기록이 없을 때. 장 제목만 남지 않게 안내한다.
+function NoRecord() {
+  return (
+    <section className="g-stat">
+      <h2>이날은 모은 기록이 없어요</h2>
+      <p>‘오늘’을 누르면 오늘 기록을 볼 수 있어요.</p>
+    </section>
   );
 }
 
@@ -766,10 +783,10 @@ export function Analysis({
         {waiting
           ? "방문 기록을 모으고 있어요"
           : cta
-            ? `오늘 ${today}명이 왔고, ${cta.clicked}명이 버튼을 눌렀어요`
+            ? `오늘 ${num(today)}명이 왔고, ${num(cta.clicked)}명이 버튼을 눌렀어요`
             : stopOf(reach)
-              ? `오늘 ${today}명이 왔고, ${reach!.at(-1)!.seen}명이 끝까지 봤어요`
-              : `오늘 ${today}명이 왔어요`}
+              ? `오늘 ${num(today)}명이 왔고, ${num(reach!.at(-1)!.seen)}명이 끝까지 봤어요`
+              : `오늘 ${num(today)}명이 왔어요`}
         {stage !== "ready" && <span className="g-state">수집 중</span>}
       </h1>
       <p className="g-data-from">
@@ -787,7 +804,7 @@ export function Analysis({
             {waiting
               ? "아직 방문자가 없어요"
               : !prev
-                ? `오늘 방문자는 ${today}명이에요`
+                ? `오늘 방문자는 ${num(today)}명이에요`
                 : compared(today, prev)}
           </h2>
           <p>
@@ -812,6 +829,8 @@ export function Analysis({
               labels={["끝까지 본 사람", "구간 감소 인원"]}
               list="페이지 반응"
             />
+          ) : day && !(now.reach && now.reach.length > 1) ? (
+            <NoRecord />
           ) : (
             now.reach &&
             now.reach.length > 1 && (
@@ -829,6 +848,8 @@ export function Analysis({
         <Chapter title="버튼은 몇 명이 눌렀나요?" right={!seenChapter && pick}>
           {waiting ? (
             <Waiting labels={["버튼을 누른 사람"]} list="버튼 반응" />
+          ) : day && !now.cta ? (
+            <NoRecord />
           ) : (
             now.cta && <Press cta={now.cta} before={was?.cta} />
           )}

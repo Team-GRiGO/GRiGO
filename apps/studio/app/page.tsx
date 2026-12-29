@@ -26,6 +26,7 @@ import {
   Job,
   Report,
   Proposal,
+  SavedDraft,
 } from "./api";
 import {
   Analysis,
@@ -43,7 +44,7 @@ import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
 import { pitchOf } from "./proposal";
-import { LATER, LIMIT, useQuestions } from "./questions";
+import { LATER, LIMIT, REVIEWS, useQuestions } from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
 import { reopenExpired, useRelease } from "./release";
 import {
@@ -57,8 +58,10 @@ import {
   STEPS,
   ViewBar,
 } from "./studio";
+import { useDraftSave } from "./save";
 import { forget, keepDraft, keepSent, keptDraft, sentDrafts, TAB } from "./tab";
 import {
+  BUSY,
   finish,
   FILES_UNSENT,
   Fix,
@@ -73,6 +76,7 @@ import {
   PUBLISH_REASONS,
   PUBLISH_UNSURE,
   ready,
+  SAVED_ELSEWHERE,
   TOO_LONG,
 } from "./talk";
 
@@ -100,6 +104,12 @@ function whose(kept: Draft | null, job: Built) {
   if (shipped) return "shipped";
   return same(kept.spec, job.spec) ? "server" : "ask";
 }
+
+const draftOf = ({ spec, jobId, revision }: SavedDraft): Draft => ({
+  spec,
+  jobId,
+  revision,
+});
 
 // 미리보기에서 고른 요소를 채팅에서 부르는 말. 나머지는 글이다.
 const KINDS: Record<string, string> = { heading: "제목", button: "버튼" };
@@ -170,7 +180,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     pending = useRef({ text: "", attached: 0 }),
     [sent, clearFiles] = useState(0);
   // 다른 창에서 공개한 내용과 이 창에서 고친 내용. 고를 때까지 탭에 남은 초안을 바꾸지 않는다.
-  const [choice, choose] = useState<{ mine: Draft; job: Built }>();
+  const [choice, choose] = useState<{ mine: Draft; mineJob: Built; job: Built }>();
   const takeDown = useRef<HTMLDialogElement>(null),
     viewBox = useRef<HTMLElement>(null);
   const askTakeDown = () => takeDown.current?.showModal();
@@ -200,6 +210,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         openChat();
       } else chat.current?.focus();
     },
+  });
+  // 편집을 마치고 1초 뒤 서버에 초안을 저장한다. 탭을 닫거나 다른 기기에서 열어도 이어 쓴다.
+  const saving = useDraftSave({
+    site,
+    draft: made,
+    paused: working || waiting,
+    onExpired: expire,
+    canChoose,
   });
   // 미리보기에서 고른 요소는 채팅에도 담긴다. 메인 페이지를 보고 있을 때만 고른 것으로 본다.
   const picked =
@@ -305,6 +323,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         reason,
       });
     editing.replace(next);
+    saving.sync(next);
     setMessages(finish);
     if (from.answers) questions.close();
     add({
@@ -341,6 +360,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   useEffect(() => {
     if (session === "ready" && !founder && making) location.replace("#login");
   }, [session, founder, making]);
+  const [loginFailed, setLoginFailed] = useState(false);
   // 주소의 #login, #make, #view로 첫 화면과 로그인, 제작 화면을 나눠 브라우저 뒤로 가기가 동작하게 한다.
   useEffect(() => {
     const route = () => show(location.hash);
@@ -352,7 +372,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     // 동의를 취소하고 돌아온 주소(/?denied=1)는 로그인 전 상태로 두고 주소만 정리한다.
-    if (params.has("denied"))
+    if (params.has("loginError")) setLoginFailed(true);
+    if (params.has("denied") || params.has("loginError"))
       history.replaceState(null, "", location.pathname + location.hash);
     verify();
   }, []);
@@ -398,7 +419,36 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       setPhase("making");
       asked.current = sessionStorage.getItem(TAB.prompt) || "";
       setMessages(opening(asked.current));
+    } else {
+      // 이 탭에 이어 쓸 것이 없으면 서버에 저장한 초안을 연다. 없으면 지금처럼 첫 화면이다.
+      // 확인하지 못하면 잠시 뒤 다시 확인한다. 없는 것으로 보고 첫 화면을 열면 새로 만들 때 서버의 초안을 덮어쓴다.
+      const turn = run.current,
+        since = Date.now();
+      let saved: SavedDraft | null = null;
+      for (;;) {
+        try {
+          saved = await saving.load(who.siteId?.replace(/^founder-/, "") || "");
+          break;
+        } catch {
+          if (Date.now() - since >= GIVE_UP_MS || turn !== run.current) return;
+          await new Promise((done) => setTimeout(done, RETRY_MS));
+        }
+      }
+      // 기다리는 사이 새로 만들기 시작했으면 열지 않는다.
+      if (!saved || turn !== run.current) return;
+      // 탭에 남아 있던 초안처럼 연다. 그사이 다른 작업이 공개됐으면 두 내용 중에서 고르게 한다.
+      keepDraft({ ...draftOf(saved), prompt: "" });
+      setId(saved.jobId);
+      wait(true);
+      setPhase("making");
     }
+  }
+  // 다른 탭이 저장한 초안을 불러온다. 되돌리기 기록은 이 초안에서 다시 시작한다.
+  function openSaved(d: SavedDraft) {
+    setMade(draftOf(d));
+    setId(d.jobId);
+    editing.reset();
+    say("");
   }
   // 서버에서 로그아웃이 끝난 뒤에만 화면을 비우고 첫 화면(메인 홈)으로 보낸다. 실패하면 로그인 상태를 유지한다.
   function signOut() {
@@ -418,8 +468,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     setSignal("");
   }
   // 만들기를 마친 초안을 화면에 연다.
-  function land(next: Draft, job: Built) {
+  // shown은 다른 창에서 공개해 둘 중 하나를 고를 때 보여준 내용이다.
+  function land(next: Draft, job: Built, shown?: Draft[]) {
     setMade(next);
+    saving.sync(next, shown);
     // 실패하면 이전 초안이 남으므로 다 만든 뒤에 표시한다.
     publication.readFresh();
     editing.reset();
@@ -430,14 +482,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 다른 창에서 이미 공개한 페이지라 어느 쪽을 골라도 새로 만든 페이지가 아니다.
   function pick(next: Draft, job: Built) {
+    const shown = choice && [choice.mine, choice.job];
     choose(undefined);
     publication.shipped();
-    land(next, job);
+    land(next, job, shown);
   }
-  // 409를 받았을 때, 새로고침하면 두 내용 중에서 고를 수 있는지. 다른 창에서 다른 작업을 공개했으면 고를 수 없다.
+  // 같은 작업의 새 revision과 다른 작업의 새 공개본을 모두 확인한다.
   async function canChoose(draft: Draft) {
     try {
       const j = await poll(site, draft.jobId);
+      if (j.conflict && j.conflict.releaseId !== draft.baseRelease) return true;
       return !!j.spec && whose(draft, { ...j, spec: j.spec }) === "ask";
     } catch {
       return false;
@@ -474,14 +528,33 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         if (j.status === "succeeded" && j.spec) {
           const job = { ...j, spec: j.spec },
             next = { spec: j.spec, jobId: id, revision: j.revision };
-          wait(false);
-          if (phase === "fixing" && fix) return fixed(fix, next, j.reason);
+          if (phase === "fixing" && fix) {
+            wait(false);
+            return fixed(fix, next, j.reason);
+          }
           // 이 탭에서 직접 고친 내용이 있으면 이어 쓴다.
           const kept = keptDraft(),
             from = whose(kept, job);
-          if (!kept || from === "server") return land(next, job);
-          const mine = { ...next, spec: kept.spec };
-          if (from === "ask") return choose({ mine, job });
+          if (!kept || from === "server") {
+            wait(false);
+            return land(next, job);
+          }
+          const mine: Draft = { ...next, spec: kept.spec };
+          if (j.conflict) {
+            mine.baseRelease = j.conflict.releaseId;
+            if (kept.baseRelease !== j.conflict.releaseId) {
+              const live = await poll(site, j.conflict.jobId).catch(() => undefined);
+              if (stopped) return;
+              wait(false);
+              if (!live?.spec || live.conflict) {
+                say("공개본이 바뀌었어요. 새로고침해 주세요.");
+                return land({ ...mine, baseRelease: undefined }, job);
+              }
+              return choose({ mine, mineJob: job, job: { ...live, spec: live.spec } });
+            }
+          }
+          wait(false);
+          if (from === "ask") return choose({ mine, mineJob: job, job });
           if (from === "shipped") publication.shipped();
           land(mine, job);
         } else if (j.status === "failed") giveUp(j.errorCode);
@@ -538,19 +611,25 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (choice) {
       choose(undefined);
       publication.shipped();
-      setMade(choice.mine);
+      // 고른 것은 아니므로 다른 창의 공개본을 확인했다는 표시는 뺀다.
+      setMade({ ...choice.mine, baseRelease: undefined });
     }
     lock(true);
     settle();
     say("");
     setView((now) => (now === "check" || now === "done" ? "a" : now));
     setPage(0);
-    editing.reset();
+    editing.clear();
     questions.close();
     setPhase("making");
     setStep(0);
     add(...opening(text));
     try {
+      // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
+      const elsewhere = !choice && (await saving.flush());
+      if (turn !== run.current) return;
+      if (elsewhere) return failed(text, SAVED_ELSEWHERE);
+      editing.reset();
       const j = await start(site, text, crypto.randomUUID());
       // 접수되기 전에 멈췄으면 작업 번호를 받은 지금 취소한다.
       if (turn !== run.current) {
@@ -565,7 +644,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     } catch (e) {
       if (turn !== run.current) return;
       if (statusOf(e) === 401) expire();
-      else failed(text);
+      else failed(text, statusOf(e) === 429 ? BUSY : undefined);
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -582,12 +661,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     editing.clear();
     add(...fixOpening(next));
     const { spec, jobId, revision } = from;
-    const body = { revision, spec, request: next.text, selected: next.id };
+    const body = { revision, spec, baseRelease: from.baseRelease, request: next.text, selected: next.id };
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = JSON.stringify({ jobId, ...body });
     const key = keyFor(hash);
     sending.current = hash;
     try {
+      // 화면을 먼저 잠가야 저장을 기다리는 동안 고친 내용이 빠지거나 두 번 보내지지 않는다.
+      const elsewhere = await saving.flush();
+      if (turn !== run.current) return;
+      if (elsewhere) return unfixed(next, SAVED_ELSEWHERE);
       const j = await edit(site, jobId, body, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.
       dropKey(hash, key);
@@ -699,8 +782,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     say("");
     const hash = JSON.stringify(body);
     const key = keyFor(hash);
-    if (own && made) keepSent(made);
     try {
+      // 남은 저장을 끝낸 뒤 지금처럼 초안을 직접 보낸다. 저장에 실패해도 공개한다.
+      if (own) await saving.flush();
+      if (own && made) keepSent(made);
       const result = await publish(site, body, key);
       if (result.status === "failed") {
         writes.current.delete(hash);
@@ -781,7 +866,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   if (screen === "#login")
     return (
       <Login
+        failed={loginFailed}
         onLogin={(provider) => {
+          setLoginFailed(false);
           login(provider);
           // FE 모의 실행은 페이지를 떠나지 않으니 여기서 상태를 다시 읽는다.
           if (offline) me().then(sign);
@@ -917,6 +1004,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 text: questions.request,
                 answers: questions.count,
               });
+          }}
+          onAskReviews={() => {
+            // 고른 요소가 있으면 입력창이 그 요소를 고치는 데 쓰여 후기가 수정 요청으로 간다. 먼저 푼다.
+            editing.clear();
+            questions.open([REVIEWS]);
           }}
           shown={pane === "chat"}
           preview={
@@ -1059,11 +1151,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 />
               )
             )}
-            {notice && view !== "check" && view !== "review" && (
-              <div className="notice" role="status">
-                {notice}
-              </div>
-            )}
+            {(notice || saving.trouble) &&
+              view !== "check" &&
+              view !== "review" && (
+                <div className="notice" role="status">
+                  {notice || saving.trouble}
+                </div>
+              )}
           </main>
           {view === "a" && spec && (
             <EditBar
@@ -1089,6 +1183,23 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       >
         <p>지금 만들던 사이트가 새 사이트로 바뀌어요.</p>
       </Confirm>
+      {saving.conflict && !working && (
+        <Choose
+          title="다른 창에서 고친 내용이 있어요"
+          options={[
+            ["이 창 내용 쓰기", saving.keepMine],
+            [
+              "새로 불러오기",
+              async () => {
+                const saved = await saving.reload();
+                if (saved) openSaved(saved);
+              },
+            ],
+          ]}
+        >
+          <p>새로 불러오면 이 창에서 고친 내용은 사라져요.</p>
+        </Choose>
+      )}
       {choice && (
         <Choose
           title="다른 창에서 공개한 내용이 있어요"
@@ -1096,11 +1207,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             [
               "공개된 내용 쓰기",
               () =>
-                pick({ ...choice.mine, spec: choice.job.spec }, choice.job),
+                pick({ jobId: choice.job.jobId, revision: choice.job.revision, spec: choice.job.spec }, choice.job),
             ],
             [
               "이 창에서 고친 내용 쓰기",
-              () => pick(choice.mine, choice.job),
+              () => pick(choice.mine, choice.mineJob),
             ],
           ]}
         >
