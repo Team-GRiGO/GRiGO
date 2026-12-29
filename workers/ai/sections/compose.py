@@ -4,6 +4,8 @@ import random
 import re
 from itertools import pairwise
 
+from .photos import can_be_hero_background
+
 LOGO = re.compile("로고")
 SCREEN = re.compile("(?<!첫 )화면|캡처|스크린샷")  # 공용 사진 설명의 "첫 화면용"은 캡처가 아니다
 # 운영자가 준 자료만 싣는 섹션. 그런 말이 있을 때만 자리를 만들고, 자료가 모자라면 AI가 뺀다.
@@ -106,12 +108,12 @@ def in_order(body, closing, strict):
 
 def heroes(photos):
     """{첫 화면: [variant]}. 받은 사진으로 만들 수 있는 것만. 기울인 화면 모양은 캡처를 받았을 때만 쓴다."""
-    photos = [about for about in photos.values() if not LOGO.search(about)]
+    photos = {key: about for key, about in photos.items() if not LOGO.search(about)}
     out = {"HeroStats": ["stats"], "HeroCenter": ["rings", "plain"]}
-    if photos:
+    if any(can_be_hero_background(key) for key in photos):
         out["HeroFull"] = ["background"]
     if len(photos) > 1:
-        out["HeroScreen"] = ["screen" if any(SCREEN.search(about) for about in photos) else "photo"]
+        out["HeroScreen"] = ["screen" if any(SCREEN.search(about) for about in photos.values()) else "photo"]
     return out
 
 

@@ -6,7 +6,8 @@ shortcut: 업종 낱말로만 찾는다. 맞는 업종이 없으면 사진 없�
 import re
 from functools import lru_cache
 
-from .parts import COMPONENTS, PREFIX, load_json
+from .components import build
+from .parts import COMPONENTS, PREFIX, catalog, load_json
 
 # 업종 이름에는 없지만 수업 요청에 자주 나오는 말
 MORE = {
@@ -45,7 +46,7 @@ def pattern(tag):
 @lru_cache(1)
 def topics():
     """{업종: (찾을 낱말, {이미지 ID: 설명})}. AI로 만든 사진은 쓰지 않기로 해서 뺀다."""
-    shared = load_json(COMPONENTS / "photos.json")
+    shared = inventory()
     photos = {a["id"]: a for a in shared["assets"]}
     out = {}
     for topic, info in shared["topics"].items():
@@ -65,3 +66,18 @@ def find(request):
         if hits := list(words.finditer(request)):
             found[topic] = (topic not in FORMS, sum(len(h[0].strip()) for h in hits), -hits[0].start()), photos
     return max(found.values(), key=lambda x: x[0])[1] if found else {}
+
+
+def can_be_hero_background(asset_id):
+    """Apply catalog approval when the installed component release provides it."""
+    if not asset_id.startswith(PREFIX):
+        return True
+    policy = catalog().get("x-media-policy")
+    if policy is None:
+        return True
+    return not build.hero_background_errors(asset_id, policy=policy, inventory=inventory())
+
+
+@lru_cache(1)
+def inventory():
+    return load_json(COMPONENTS / "photos.json")

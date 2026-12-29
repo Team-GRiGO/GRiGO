@@ -77,6 +77,13 @@ def schema(choices, images, targets):
         used |= new
         queue += [small["$defs"][name] for name in new]
     small["$defs"] = {name: node for name, node in small["$defs"].items() if name in used}
+    if "HeroFull" in choices and images:
+        background = small["$defs"]["HeroFull"]["properties"]["props"]["properties"]["backgroundImage"]
+        background.pop("$ref", None)
+        background.update(type="string", enum=sorted(
+            asset_id for asset_id in images
+            if not compose.LOGO.search(images[asset_id]) and photos.can_be_hero_background(asset_id)
+        ))
     return small
 
 
@@ -193,6 +200,14 @@ def outline(plan):
     return "\n".join(f"{i}. {'필수' if x['required'] else '선택'}: {x['type']}({x['variant']})" for i, x in enumerate(plan, 1))
 
 
+def selection_guide(plan):
+    rules = parts.catalog().get("x-selection", {})
+    selected = {entry["type"]: rules[entry["type"]] for entry in plan if entry["type"] in rules}
+    if not selected:
+        return ""
+    return "\n<섹션선택기준>\n" + json.dumps(selected, ensure_ascii=False) + "\n</섹션선택기준>\n"
+
+
 def finish(data, prompt, images, plan, facts):
     """AI의 답에 서버가 정하는 값을 붙이고 검사한다."""
     page = {k: v for k, v in data.items() if k != "reason"}
@@ -229,7 +244,7 @@ def generate(prompt, stopped=lambda: False, rng=random, files=()):
         data = answer(raw)
         return {"page": finish(data, prompt, images, plan, facts), "reason": data.get("reason")}
 
-    rules = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8") + RULES + FORM + json.dumps(form, ensure_ascii=False)
+    rules = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8") + RULES + selection_guide(plan) + FORM + json.dumps(form, ensure_ascii=False)
     done = provider.ask(rules, message, check, stopped, "sections", TOKENS, files)
     page = done["page"]
     parts.fill_photos(page, images)
