@@ -68,7 +68,7 @@ def publish(p):
 
 @pytest.mark.parametrize("mode", [None, "mock"])
 def test_mock(mode, monkeypatch, isolated):
-    # P1 기본 모드와 모의 모드는 준비된 시안만 반환한다.
+    # P1 저장된 시안이 없으면 기본·모의 모드는 AI를 부르지 않고 준비된 시안을 반환한다.
     if mode is None:
         monkeypatch.delenv("GRIGO_AI_MODE")
     else:
@@ -125,6 +125,37 @@ def test_concurrent(isolated):
         unblock.set()
         assert first.result() == second.result()
         assert first.result()["candidate"] == candidate
+    isolated.assert_called_once()
+
+
+@pytest.mark.parametrize("first_ai", [True, False])
+def test_restore_then_apply_other_proposal(isolated, first_ai):
+    made = proposal()
+    first, second = (made, prepared) if first_ai else (prepared, made)
+    publish(first)
+    history = control.get(b + "releases", headers=hb).json()
+    restore = {
+        "expectedGeneration": 2,
+        "targetGeneration": 1,
+        "targetHash": history[-1]["specHash"],
+    }
+    restore_headers = {**hb, "Idempotency-Key": "restore"}
+    assert control.post(b + "releases", headers=restore_headers, json=restore).status_code == 202
+    assert public.get("/sites/founder-b").json()["spec"] == B["current"]
+
+    def reapply(p, key):
+        body = {k: p[k] for k in ("proposalId", "candidateHash", "baseRelease")}
+        return control.post(
+            b + "releases", headers={**hb, "Idempotency-Key": key}, json=body
+        )
+
+    assert reapply(made, "stale-ai").status_code == 409
+    assert reapply(prepared, "stale-prepared").status_code == 409
+    assert proposal() == {**made, "baseRelease": "v3"}
+    assert reapply({**second, "baseRelease": "v3"}, "reapply").status_code == 202
+    page = public.get("/sites/founder-b").json()
+    assert page["releaseId"] == "v4" and page["spec"] == second["candidate"]
+    assert proposal() == {**second, "baseRelease": "v3"}
     isolated.assert_called_once()
 
 
@@ -258,5 +289,37 @@ def test_applied_then_restored(ai_made, isolated):
     )
     assert response.status_code == 202
     assert public.get("/sites/founder-b").json()["spec"] == B["current"]
-    assert proposal() == p
+    assert proposal() == {**p, "baseRelease": "v3"}
     assert isolated.call_count == calls
+
+
+@pytest.mark.parametrize("restore_candidate", [False, True])
+def test_ai_version_after_reapply_or_restore(isolated, monkeypatch, restore_candidate):
+    # Restoring V2 and applying again after restoring V1 both produce V4.
+    made = proposal()
+    publish(made)
+
+    def restore(generation, target, spec):
+        result = control.post(
+            b + "releases", headers={**hb, "Idempotency-Key": f"restore-{generation}"},
+            json=dict(expectedGeneration=generation, targetGeneration=target, targetHash=digest(spec)),
+        )
+        assert result.status_code == 202
+
+    restore(2, 1, B["current"])
+    if restore_candidate:
+        restore(3, 2, candidate)
+    else:
+        fresh = proposal()
+        body = {k: fresh[k] for k in ("proposalId", "baseRelease", "candidateHash")}
+        response = control.post(b + "releases", headers={**hb, "Idempotency-Key": "reapply"}, json=body)
+        assert response.status_code == 202
+    live = public.get("/sites/founder-b").json()
+    assert live["releaseId"] == "v4" and live["spec"] == made["candidate"]
+    for mode in ("openai", "mock"):
+        monkeypatch.setenv("GRIGO_AI_MODE", mode)
+        assert proposal() == {**made, "baseRelease": "v3"}
+    report = control.get(b + "report", headers=hb).json()
+    assert report["baseRelease"] == "v3"
+    assert release(made, baseRelease="v3").status_code == 409
+    isolated.assert_called_once()

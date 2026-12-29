@@ -145,14 +145,24 @@ def current_generation(conn, site):
     return generation
 
 
-def applied_hash(conn, site: str) -> str | None:
-    """Hash of the proposal applied last, even after the original page was restored."""
-    newest = current_generation(conn, site)
-    original = get(conn, site, "release-history", "1")["specHash"]
-    for generation in range(newest, 1, -1):
-        found = get(conn, site, "release-history", str(generation))["specHash"]
-        if found != original:
-            return found
+def proposal_base(conn, generation: int) -> str | None:
+    """Only the original B page, or a verified restore of it, can take a proposal."""
+    site = B["siteId"]
+    active = get(conn, site, "active", "current")
+    if not active:
+        return B["baseRelease"]
+    if active["spec"] != B["current"]:
+        return None
+    entry = get(conn, site, "release-history", str(generation))
+    if (
+        generation >= 3
+        and entry
+        and entry["restoredFrom"] is not None
+        and entry["releaseId"] == active["releaseId"] == f"v{generation}"
+        and entry["spec"] == B["current"]
+        and entry["specHash"] == spec_hash(B["current"])
+    ):
+        return active["releaseId"]
     return None
 
 
@@ -438,16 +448,18 @@ def publish(
                 raise HTTPException(403)
             # Only pages the server showed the founder: the prepared one and the AI one.
             offers = {(B["proposalId"], CANDIDATE_HASH): B["candidate"]}
-            if made := get(c, siteId, "proposal", B["reportId"]):
+            made = get(c, siteId, "proposal", B["reportId"])
+            if made and made["current"] == B["current"]:
                 offers[made["proposalId"], made["candidateHash"]] = made["candidate"]
             spec = offers.get((body.proposalId, body.candidateHash))
             if (
                 not spec
                 or spec_hash(spec) != body.candidateHash
-                or not base == body.baseRelease == B["baseRelease"]
+                or body.baseRelease != base
+                or base != proposal_base(c, generation)
             ):
                 raise HTTPException(409, "stale or unapproved proposal")
-            version = B["expectedRelease"]
+            version = f"v{generation + 1}"
         snapshot = {
             "spec": spec,
             "specHash": spec_hash(spec),

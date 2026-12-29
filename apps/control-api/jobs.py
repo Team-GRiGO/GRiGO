@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from packages.local import blocked, db, get, put, once, owner, CANDIDATE_HASH
-from releases import applied_hash, spec_hash
+from releases import current_generation, spec_hash
 from packages.sitespec import (
     A,
     B,
@@ -455,8 +455,11 @@ def update_draft(siteId: str, body: DraftSave):
 def report(siteId: str):
     if siteId != B["siteId"]:
         raise HTTPException(404)
+    with db() as c:
+        base = comparison_base(c)
     return dict(
         synthetic=True,
+        baseRelease=base,
         **{
             k: B[k]
             for k in (
@@ -466,7 +469,6 @@ def report(siteId: str):
                 "dailyVisitors",
                 "payments",
                 "incidents",
-                "baseRelease",
             )
         },
     )
@@ -483,12 +485,13 @@ def proposal(siteId: str, reportId: str):
     ready = dict(
         prepared=True,
         candidateHash=CANDIDATE_HASH,
-        **{k: B[k] for k in ("proposalId", "baseRelease", "current", "candidate")},
+        **{k: B[k] for k in ("proposalId", "current", "candidate")},
     )
     from workers.ai.provider import LIVE
 
     if os.getenv("GRIGO_AI_MODE") not in LIVE:
-        return ready
+        with db() as c:
+            return shown(c, siteId, reportId, ready) or ready
     mine = Future()
     first = PROPOSING.setdefault(reportId, mine)
     if first is not mine:
@@ -503,13 +506,33 @@ def proposal(siteId: str, reportId: str):
     return mine.result()
 
 
+def comparison_base(c) -> str:
+    """Studio labels a comparison by its base and the following release."""
+    site = B["siteId"]
+    active = get(c, site, "active", "current")
+    if not active:
+        return B["baseRelease"]
+    if active["spec"] == B["current"]:
+        return active["releaseId"]
+    # Restoring a candidate creates a new release too. The restored request
+    # points at a history entry, not at the original proposal's base.
+    return f"v{current_generation(c, site) - 1}"
+
+
 def shown(c, site: str, report_id: str, ready: dict) -> dict | None:
-    """The applied proposal, else the stored AI one. None when the AI should write one."""
+    """Prefer the live candidate even when model calls have been disabled."""
+    ready["baseRelease"] = comparison_base(c)
     made = get(c, site, "proposal", report_id)
-    applied = applied_hash(c, site)
-    if applied and not (made and made["candidateHash"] == applied):
+    active = get(c, site, "active", "current")
+    if made and made["current"] == B["current"] and (
+        not active or active["spec"] in (B["current"], made["candidate"])
+    ):
+        return {**made, "baseRelease": ready["baseRelease"]}
+    # After restoring the baseline the prepared proposal can be reissued
+    # without a new model call, even if the original analysis failed.
+    if active:
         return ready
-    return made
+    return None
 
 
 def choose(site: str, report_id: str, ready: dict) -> dict:
@@ -531,7 +554,7 @@ def choose(site: str, report_id: str, ready: dict) -> dict:
         if found := shown(c, site, report_id, ready):
             return found
         put(c, site, "proposal", report_id, made)
-    return made
+    return {**made, "baseRelease": ready["baseRelease"]}
 
 
 def propose(ready: dict) -> dict:

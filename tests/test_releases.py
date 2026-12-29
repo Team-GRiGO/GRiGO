@@ -199,6 +199,65 @@ def test_restore_b_creates_new_generation_and_preserves_session(clients):
     assert all("spec" not in v for v in history)
 
 
+def test_reapply_after_restore_requires_fresh_matching_proposal(clients):
+    control, public = clients
+    site = "/v1/sites/founder-b"
+    path = site + "/releases"
+    url = "/sites/founder-b"
+    owner = headers("read", "b")
+    initial = public.get(url).json()
+    original = control.get(path, headers=owner).json()[0]
+    proposal = json.loads((ROOT / "fixtures/requests.json").read_text("utf8"))["publishB"]
+    assert control.post(path, headers=headers("first", "b"), json=proposal).status_code == 202
+    for generation in (2, 4):
+        restore = {
+            "expectedGeneration": generation,
+            "targetGeneration": 1,
+            "targetHash": original["specHash"],
+        }
+        key = headers(f"restore-{generation}", "b")
+        assert control.post(path, headers=key, json=restore).status_code == 202
+        base = f"v{generation + 1}"
+        assert public.get(url).json() == {**initial, "releaseId": base}
+        report = control.get(site + "/report", headers=owner).json()
+        assert report["baseRelease"] == base
+        fresh = control.get(
+            site + "/reports/" + report["reportId"] + "/proposal", headers=owner
+        ).json()
+        assert fresh["baseRelease"] == base
+        assert control.post(path, headers=headers("stale", "b"), json=proposal).status_code == 409
+        proposal = {k: fresh[k] for k in proposal}
+        assert control.post(path, headers=headers("other"), json=proposal).status_code == 403
+        for field in ("proposalId", "candidateHash", "baseRelease"):
+            bad = {**proposal, field: "wrong"}
+            assert control.post(path, headers=headers("bad", "b"), json=bad).status_code == 409
+        key = headers(f"apply-{generation}", "b")
+        receipt = control.post(path, headers=key, json=proposal)
+        assert receipt.status_code == 202
+        assert control.post(path, headers=key, json=proposal).json() == receipt.json()
+        assert public.get(url).json() == {
+            "siteId": "founder-b", "releaseId": f"v{generation + 2}", "spec": fresh["candidate"]
+        }
+        assert control.post(path, headers=headers("replay", "b"), json=proposal).status_code == 409
+
+
+def test_reapply_rejects_changed_restored_content(clients):
+    control, public = clients
+    site = "founder-b"
+    path = f"/v1/sites/{site}/releases"
+    proposal = json.loads((ROOT / "fixtures/requests.json").read_text("utf8"))["publishB"]
+    assert control.post(path, headers=headers("first", "b"), json=proposal).status_code == 202
+    with db() as conn:
+        active = get(conn, site, "active", "current")
+        active["spec"]["blocks"][0]["text"] = "다른 강좌"
+        releases.archive(conn, site, 3, "v3", active["spec"], restored_from=1)
+        put(conn, site, "active", "current", {**active, "releaseId": "v3"})
+    assert control.post(
+        path, headers=headers("fresh", "b"), json={**proposal, "baseRelease": "v3"}
+    ).status_code == 409
+    assert public.get("/sites/" + site).json()["spec"] == active["spec"]
+
+
 def test_restore_a_checks_history_and_rejects_stale_edits(clients, monkeypatch):
     control, public = clients
     path = "/v1/sites/founder-a/releases"
