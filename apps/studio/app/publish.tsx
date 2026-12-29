@@ -1,6 +1,6 @@
 import { RefObject, useEffect, useRef, useState } from "react";
 import { Landing, Spec } from "@grigo/renderer";
-import { ownerUrl, UNPUBLISH_READY } from "./api";
+import { ownerUrl, PublicationUnknown } from "./api";
 import { Confirm } from "./confirm";
 import type { Release } from "./release";
 
@@ -211,15 +211,19 @@ export function TakeDown({
   onTakeDown: () => Promise<void>;
 }) {
   const [busy, lock] = useState(false),
-    [failed, fail] = useState(false);
+    [failure, fail] = useState("");
   async function run() {
     lock(true);
-    fail(false);
+    fail("");
     try {
       await onTakeDown();
       pop.current?.close();
-    } catch {
-      fail(true);
+    } catch (e) {
+      fail(
+        e instanceof PublicationUnknown
+          ? e.message
+          : "공개를 내리지 못했어요. 잠시 후 다시 눌러주세요.",
+      );
     } finally {
       lock(false);
     }
@@ -230,20 +234,17 @@ export function TakeDown({
       title="공개를 내릴까요?"
       action={busy ? "내리는 중…" : "공개 내리기"}
       onAction={run}
-      disabled={!UNPUBLISH_READY}
       busy={busy}
-      onClose={() => fail(false)}
+      onClose={() => fail("")}
     >
       <p>방문자에게는 점검 중 화면이 보여요.</p>
       <p className="g-dialog-box">
         <b>일주일 동안은 바로 다시 열 수 있어요.</b>
         <br />그 뒤에는 공개하기를 눌러주세요.
       </p>
-      {failed && (
+      {failure && (
         <p className="g-dialog-error" role="alert">
-          공개를 내리지 못했어요.
-          <br />
-          잠시 후 다시 눌러주세요.
+          {failure}
         </p>
       )}
     </Confirm>

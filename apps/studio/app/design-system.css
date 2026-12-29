@@ -268,19 +268,8 @@
 .g-cols b{margin-bottom:4px;font-weight:400}
 .g-cols span{position:absolute;inset:auto 0 0;height:32px;padding-top:8px;white-space:nowrap}
 .g-cols .on i{background:var(--g-lime)}.g-cols .on :is(b,span){font-weight:700;color:var(--g-ink)}
-.g-cols--days li{height:236px}.g-cols--days span{border-top:1px solid var(--g-line)}
-.g-cols--days li:is(:hover,:focus-visible):not(.on) i{background:var(--g-chart-before)}
-.g-cols--days li:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
-.g-cols .none i{height:4px;margin-bottom:8px;border-radius:var(--g-r-full)}
-.g-cols:not(:has(li:not(.none))) li{height:88px}
 .g-cols em{position:relative;margin-bottom:6px;padding:5px 10px;border-radius:var(--g-r-item);background:var(--g-ink);color:#fff;font-style:normal;font-weight:600;white-space:nowrap}
 .g-cols em::after{content:"";position:absolute;left:50%;top:100%;transform:translateX(-50%);border:5px solid transparent;border-top-color:var(--g-ink);border-bottom:0}
-.g-cols s{position:absolute;left:-50%;width:100%;margin-bottom:32px;border-top:1px dashed var(--g-line-strong)}
-.g-cols small{position:absolute;z-index:1;left:50%;display:none;margin-bottom:60px;padding:10px 14px;transform:translateX(-50%);border-radius:var(--g-r-field);background:var(--g-bg);box-shadow:0 0 0 1px var(--g-line);font:inherit;letter-spacing:0;color:var(--g-mute);text-align:left;white-space:nowrap}
-.g-cols small strong{display:block;font-size:15px;color:var(--g-ink)}
-.g-cols li:nth-child(-n+2) small{left:0;transform:none}.g-cols li:nth-last-child(-n+2) small{left:auto;right:0;transform:none}
-.g-cols li:is(:hover,:focus-visible)>small{display:block}
-.g-cols:has(li:not(.on):is(:hover,:focus-visible)) em{visibility:hidden}
 @media(max-width:860px){.g-stat{padding:20px 16px}.g-stat h2{font-size:19px}}
 /* @facts */
 /* 숫자 카드. 제목과 설명은 왼쪽, 숫자는 오른쪽 */
@@ -379,6 +368,14 @@
 .g-empty h2{font-size:var(--g-title);font-weight:700;line-height:1.35;letter-spacing:-.035em;max-width:24em}
 .g-empty p{margin-top:8px;font-size:13px;color:var(--g-mute)}
 .g-empty .g-btn{margin-top:20px}
+
+/* @status */
+/* 404와 500 화면. 빈 화면에 숫자와 로고의 별을 더한다. 숫자는 404에만 쓴다. */
+.g-status-code{position:relative;width:max-content;margin:0 auto 12px;font-size:88px;font-weight:700;line-height:1;letter-spacing:-.045em;color:var(--g-icon-disabled)}
+.g-status-star{display:block;width:56px;height:56px;margin:0 auto 14px;fill:var(--g-lime)}
+.g-status-code .g-status-star{position:absolute;left:100%;top:-18px;width:44px;height:44px;margin:0 0 0 -4px}
+.g-empty a.g-btn{display:inline-flex;align-items:center}
+@media(max-width:860px){.g-status-code{font-size:72px}.g-status-code .g-status-star{top:-14px;width:36px;height:36px}}
 
 /* @base에서 필요한 움직임만 */
 @keyframes g-blink{50%{opacity:0}}

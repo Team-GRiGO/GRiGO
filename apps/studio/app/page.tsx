@@ -13,6 +13,7 @@ import {
   setCollects,
   isApplied,
   unpublish,
+  PublicationUnknown,
   reopen,
   addressOf,
   me,
@@ -29,6 +30,7 @@ import {
 import {
   Analysis,
   briefing,
+  canAdvise,
   emptyReport,
   NotCollecting,
   NotOpen,
@@ -43,7 +45,7 @@ import { Login } from "./login";
 import { pitchOf } from "./proposal";
 import { LATER, LIMIT, useQuestions } from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
-import { useRelease } from "./release";
+import { reopenExpired, useRelease } from "./release";
 import {
   Account,
   Chat,
@@ -212,7 +214,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     add({
       who: "ai",
       text: briefing(stage, r),
-      briefing: stage === "ready",
+      briefing: !!r && stage === "ready" && canAdvise(r),
     });
   }, [view, stage, r]);
   // 만든 뒤 AI가 묻는 것. 요소를 골라 둔 동안에는 입력창이 그 요소를 고치는 데 쓰인다.
@@ -757,10 +759,21 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     lock(true);
     say("");
     try {
-      await reopen();
-      publication.reopen();
-    } catch {
-      say("사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.");
+      const until = await reopen(site);
+      if (until) {
+        publication.takeDown(until);
+        if (!reopenExpired(until))
+          say("게시가 진행 중이에요. 게시가 끝날 때까지 기다려 주세요.");
+      } else {
+        publication.reopen();
+      }
+    } catch (e) {
+      if (statusOf(e) === 401) return expire();
+      say(
+        e instanceof PublicationUnknown
+          ? e.message
+          : "사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.",
+      );
     } finally {
       lock(false);
     }
@@ -930,6 +943,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             {view === "a" && release === "closed" && (
               <ClosedNotice until={closed} />
             )}
+            {view === "a" && closed && release === "draft" && (
+              <div className="g-closed" role="status">
+                다시 열기 기한이 지났어요. ‘공개하기’로 현재 초안을 공개해 주세요.
+              </div>
+            )}
             {/* 오른쪽 내용은 AI 생성 화면이 정해질 때까지 기존 것을 그대로 쓴다. */}
             {view === "a" ? (
               <div
@@ -1092,9 +1110,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       <TakeDown
         pop={takeDown}
         onTakeDown={async () => {
-          const { reopenUntil } = await unpublish();
-          publication.takeDown(reopenUntil);
-          go("a");
+          try {
+            publication.takeDown(await unpublish(site));
+            go("a");
+          } catch (e) {
+            // 로그인이 풀렸으면 로그인 화면으로 보내고, 나머지는 팝업이 알린다.
+            if (statusOf(e) === 401) return expire();
+            throw e;
+          }
         }}
       />
     </>
