@@ -128,6 +128,36 @@ def test_concurrent(isolated):
     isolated.assert_called_once()
 
 
+@pytest.mark.parametrize("first_ai", [True, False])
+def test_restore_then_apply_other_proposal(isolated, first_ai):
+    made = proposal()
+    first, second = (made, prepared) if first_ai else (prepared, made)
+    publish(first)
+    history = control.get(b + "releases", headers=hb).json()
+    restore = {
+        "expectedGeneration": 2,
+        "targetGeneration": 1,
+        "targetHash": history[-1]["specHash"],
+    }
+    restore_headers = {**hb, "Idempotency-Key": "restore"}
+    assert control.post(b + "releases", headers=restore_headers, json=restore).status_code == 202
+    assert public.get("/sites/founder-b").json()["spec"] == B["current"]
+    def reapply(p, key):
+        body = {k: p[k] for k in ("proposalId", "candidateHash", "baseRelease")}
+        return control.post(
+            b + "releases", headers={**hb, "Idempotency-Key": key}, json=body
+        )
+
+    assert reapply(made, "stale-ai").status_code == 409
+    assert reapply(prepared, "stale-prepared").status_code == 409
+    assert proposal() == {**made, "baseRelease": "v3"}
+    assert reapply({**second, "baseRelease": "v3"}, "reapply").status_code == 202
+    page = public.get("/sites/founder-b").json()
+    assert page["releaseId"] == "v4" and page["spec"] == second["candidate"]
+    assert proposal() == {**second, "baseRelease": "v3"}
+    isolated.assert_called_once()
+
+
 def test_publish_ai(isolated):
     # P5 AI 시안을 공개한 뒤에도 적용한 시안을 그대로 조회한다.
     p = proposal()

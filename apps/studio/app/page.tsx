@@ -844,6 +844,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         // 새로고침하면 적용한 기록이 사라지므로 공개 이력에서 되살린다.
         if (await isApplied(site, value.candidate))
           setApplied({ id: value.proposalId, url: addressOf(site) });
+        else if (p?.baseRelease !== value.baseRelease)
+          setApplied(undefined);
         compare(value);
         openView();
         go("review");

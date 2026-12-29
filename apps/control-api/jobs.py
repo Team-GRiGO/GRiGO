@@ -7,7 +7,7 @@ from threading import Lock
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from packages.local import db, get, put, once, owner, CANDIDATE_HASH
-from releases import current_generation, spec_hash
+from releases import current_generation, proposal_base, spec_hash
 from packages.sitespec import (
     A,
     B,
@@ -354,8 +354,11 @@ def update_draft(siteId: str, body: DraftSave):
 def report(siteId: str):
     if siteId != B["siteId"]:
         raise HTTPException(404)
+    with db() as conn:
+        base = proposal_base(conn)
     return dict(
         synthetic=True,
+        baseRelease=base or B["baseRelease"],
         **{
             k: B[k]
             for k in (
@@ -365,7 +368,6 @@ def report(siteId: str):
                 "dailyVisitors",
                 "payments",
                 "incidents",
-                "baseRelease",
             )
         },
     )
@@ -379,10 +381,20 @@ def report(siteId: str):
 def proposal(siteId: str, reportId: str):
     if (siteId, reportId) != (B["siteId"], B["reportId"]):
         raise HTTPException(404)
+    with db() as conn:
+        base = proposal_base(conn)
+        if not base:
+            generation = get(conn, siteId, "release-generation", "current")
+            entry = get(conn, siteId, "release-history", str(generation))
+            if entry and entry["requestId"]:
+                snapshot = get(conn, siteId, "release-input", entry["requestId"])
+                if snapshot and "proposalId" in snapshot["source"]:
+                    base = snapshot["baseRelease"]
     ready = dict(
         prepared=True,
         candidateHash=CANDIDATE_HASH,
-        **{k: B[k] for k in ("proposalId", "baseRelease", "current", "candidate")},
+        baseRelease=base or B["baseRelease"],
+        **{k: B[k] for k in ("proposalId", "current", "candidate")},
     )
     from workers.ai.provider import LIVE
 
@@ -391,15 +403,16 @@ def proposal(siteId: str, reportId: str):
     with PROPOSING:
         with db() as c:
             made = get(c, siteId, "proposal", reportId)
-            # Also writes the history of a database older than it. Generation 1 is the
-            # page both proposals start from, 2 the applied one.
-            current_generation(c, siteId)
-            applied = get(c, siteId, "release-history", "2")
-            if applied:
-                same = made and made["candidateHash"] == applied["specHash"]
-                return made if same else ready
+            generation = current_generation(c, siteId)
+            base = proposal_base(c)
+            if not base:
+                applied = get(c, siteId, "release-history", str(generation))
+                if made and applied and made["candidateHash"] == applied["specHash"]:
+                    return {**made, "baseRelease": ready["baseRelease"]}
+                return ready
+            ready["baseRelease"] = base
             if made:
-                return made
+                return {**made, "baseRelease": base}
             try:
                 consume_generation(c, siteId)
             except HTTPException:

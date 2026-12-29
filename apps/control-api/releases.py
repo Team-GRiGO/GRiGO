@@ -91,6 +91,29 @@ def active_version(conn, site):
     return B["baseRelease"] if site == B["siteId"] else None
 
 
+def proposal_base(conn):
+    """Reissue the prepared B proposal only for a verified restore of its source."""
+    site = B["siteId"]
+    active = get(conn, site, "active", "current")
+    if not active:
+        return B["baseRelease"]
+    if active["spec"] != B["current"]:
+        return None
+    generation = get(conn, site, "release-generation", "current")
+    if not generation or generation < 3:
+        return None
+    entry = get(conn, site, "release-history", str(generation))
+    if (
+        entry
+        and entry["restoredFrom"] is not None
+        and entry["releaseId"] == active["releaseId"] == f"v{generation}"
+        and entry["spec"] == B["current"]
+        and entry["specHash"] == spec_hash(B["current"])
+    ):
+        return active["releaseId"]
+    return None
+
+
 def archive(conn, site, generation, version, spec, request_id=None, restored_from=None):
     entry = HistoryEntry(
         generation=generation,
@@ -396,12 +419,17 @@ def publish(
                 raise HTTPException(403)
             # Only pages the server showed the founder: the prepared one and the AI one.
             offers = {(B["proposalId"], CANDIDATE_HASH): B["candidate"]}
-            if made := get(c, siteId, "proposal", B["reportId"]):
+            made = get(c, siteId, "proposal", B["reportId"])
+            if (
+                made
+                and made["current"] == B["current"]
+                and spec_hash(made["candidate"]) == made["candidateHash"]
+            ):
                 offers[made["proposalId"], made["candidateHash"]] = made["candidate"]
             spec = offers.get((body.proposalId, body.candidateHash))
-            if not spec or not base == body.baseRelease == B["baseRelease"]:
+            if not spec or not base == body.baseRelease == proposal_base(c):
                 raise HTTPException(409, "stale or unapproved proposal")
-            version = B["expectedRelease"]
+            version = f"v{generation + 1}"
         snapshot = {
             "spec": spec,
             "specHash": spec_hash(spec),

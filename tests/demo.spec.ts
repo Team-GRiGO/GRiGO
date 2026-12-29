@@ -1991,6 +1991,30 @@ test("비교 화면 · 번갈아 보고, 적용에 실패하면 남아 있고, �
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 });
 
+test("비교 화면 · V1 복원 후 같은 탭에서 V4를 적용한다", async ({ page }) => {
+  await signIn(page, "kakao");
+  let baseRelease = "v1";
+  await page.route("**/proposal", async (route) => {
+    const res = await route.fetch();
+    await route.fulfill(answer({ ...(await res.json()), baseRelease }));
+  });
+  await page.route(HISTORY, (route) => {
+    if (route.request().method() === "GET") return route.fulfill(answer([]));
+    expect(route.request().postDataJSON().baseRelease).toBe(baseRelease);
+    return route.fulfill(answer({ requestId: "req", status: "live", publicUrl: "http://127.0.0.1:3001/?site=b" }));
+  });
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.getByRole("button", { name: "분석", exact: true }).click();
+  const data = page.getByLabel("미리보기", { exact: true });
+  for (const version of ["V2", "V4"]) {
+    await data.getByRole("button", { name: "개선 시안 보기" }).click();
+    await data.getByRole("button", { name: version + " 적용" }).click();
+    await expect(data.getByRole("status")).toContainText(version + "를 적용했어요");
+    baseRelease = "v3";
+    await data.getByRole("button", { name: /분석으로 돌아가기/ }).click();
+  }
+});
+
 test("비교 화면 · 다른 창에서 먼저 적용했으면 오류 대신 적용한 상태를 보여준다", async ({ page }) => {
   await signIn(page, "kakao");
   let hash = "",
