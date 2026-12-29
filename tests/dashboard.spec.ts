@@ -43,14 +43,17 @@ test("B manages independent pages and opens the original analysis", async ({
   ).toBeVisible();
   await directory.click();
   await expect(page.getByText("최근 7일 방문 수 · 예시")).toBeVisible();
-  await page.getByRole("button", { name: "공개 내리기" }).click();
-  await page
-    .getByRole("alertdialog")
-    .getByRole("button", { name: "공개 내리기" })
-    .click();
+  await expect(page.getByRole("button", { name: "공개 내리기" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /공개 페이지/ })).toHaveCount(2);
+  await expect(page.locator(".page-search svg")).toBeVisible();
+  await page.getByRole("link", { name: "관리하기" }).click();
+  await page.getByRole("banner").getByRole("button", { name: "공개 내리기" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "공개 내리기" }).click();
+  await expect(page.getByRole("banner").getByRole("button", { name: "다시 열기" })).toBeVisible();
+  await directory.click();
   await expect(page.getByText(/다시 열기 기한/)).toBeVisible();
   await page.getByRole("button", { name: "다시 열기" }).click();
-  await expect(page.getByRole("button", { name: "공개 내리기" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /공개 페이지/ })).toHaveCount(2);
   await page.getByRole("button", { name: "분석 보기" }).click();
   await expect(
     page.getByRole("button", { name: "분석", exact: true }),

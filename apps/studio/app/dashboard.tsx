@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { Landing, offline } from "@grigo/renderer";
 import {
   reopen,
-  unpublish,
   addressOf,
   createPage,
   listPages,
@@ -14,7 +13,7 @@ import {
   type Report,
 } from "./api";
 import { HomeLink, nameOf } from "./logo";
-import { TakeDown } from "./publish";
+import { Icon } from "./icons";
 
 import "./dashboard.css";
 
@@ -62,8 +61,6 @@ export function Dashboard({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
-  const takeDown = useRef<HTMLDialogElement>(null);
-  const [target, setTarget] = useState<ManagedPage>();
   const [changing, setChanging] = useState(false);
   const request = useRef<{ name: string; key: string }>(null);
 
@@ -113,13 +110,13 @@ export function Dashboard({
     }
   }
 
-  async function visibility(page: ManagedPage) {
+  async function reopenPage(page: ManagedPage) {
     setChanging(true);
     setError("");
     const site = idOf(page);
     try {
-      const until = page.status === "live" ? await unpublish(site) : await reopen(site);
-      if (page.status === "unpublished" && until) {
+      const until = await reopen(site);
+      if (until) {
         setError("다시 열 수 없어요. 관리 화면에서 공개 상태를 확인해 주세요.");
         return;
       }
@@ -128,15 +125,14 @@ export function Dashboard({
           item.siteId === page.siteId
             ? {
                 ...item,
-                status: page.status === "live" ? "unpublished" : "live",
-                reopenUntil: until || null,
+                status: "live",
+                reopenUntil: null,
               }
             : item,
         ),
       );
     } catch (e) {
       if (statusOf(e) === 401) return onExpire();
-      if (page.status === "live") throw e;
       setError("다시 열지 못했어요. 새로고침해서 공개 상태를 확인해 주세요.");
     } finally {
       setChanging(false);
@@ -197,13 +193,16 @@ export function Dashboard({
                   ),
                 )}
               </div>
-              <input
-                type="search"
-                aria-label="페이지 검색"
-                placeholder="페이지 이름 검색"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
+              <label className="page-search">
+                <Icon size={18} weight={2} d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6" />
+                <input
+                  type="search"
+                  aria-label="페이지 검색"
+                  placeholder="페이지 이름 검색"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </label>
             </div>
             {error && !dialog.current?.open && <p role="alert">{error}</p>}
             {!shown?.length && (
@@ -225,13 +224,13 @@ export function Dashboard({
                       )}
                     </div>
                     <div className="page-info">
-                      <h2>{page.name}</h2>
                       <span
                         className="page-status"
                         data-live={page.status === "live"}
                       >
                         {labels[page.status]}
                       </span>
+                      <h2>{page.name}</h2>
                       {page.releaseId && <small className="page-address" title={addressOf(site)}>
                         {addressOf(site)}
                       </small>}
@@ -263,19 +262,14 @@ export function Dashboard({
                           공개 페이지 ↗
                         </a>
                       )}
-                      {site !== "b" && !offline && page.status !== "never" && (
+                      {site !== "b" && !offline && page.status === "unpublished" && (
                         <button
                           className="g-btn"
                           disabled={changing || page.publishing ||
                             (!!page.reopenUntil && Date.parse(page.reopenUntil) <= Date.now())}
-                          onClick={() => {
-                            if (page.status === "unpublished")
-                              return visibility(page);
-                            setTarget(page);
-                            takeDown.current?.showModal();
-                          }}
+                          onClick={() => reopenPage(page)}
                         >
-                          {page.status === "live" ? "공개 내리기" : "다시 열기"}
+                          다시 열기
                         </button>
                       )}
                       {site === "b" ? (
@@ -307,13 +301,6 @@ export function Dashboard({
           </>
         )}
       </main>
-      <TakeDown
-        pop={takeDown}
-        title={target?.name}
-        onTakeDown={async () => {
-          if (target) await visibility(target);
-        }}
-      />
       <dialog
         ref={dialog}
         aria-labelledby="new-page-title"

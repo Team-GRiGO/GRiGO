@@ -207,11 +207,9 @@ export function ClosedNotice({ until }: { until: string }) {
 // 공개 내리기 확인 팝업. 상단 버튼과 다시 공개 확인 화면에서 함께 연다.
 export function TakeDown({
   pop,
-  title,
   onTakeDown,
 }: {
   pop: RefObject<HTMLDialogElement | null>;
-  title?: string;
   onTakeDown: () => Promise<void>;
 }) {
   const [busy, lock] = useState(false),
@@ -235,7 +233,7 @@ export function TakeDown({
   return (
     <Confirm
       pop={pop}
-      title={title ? title + " 공개를 내릴까요?" : "공개를 내릴까요?"}
+      title="공개를 내릴까요?"
       action={busy ? "내리는 중…" : "공개 내리기"}
       onAction={run}
       busy={busy}
