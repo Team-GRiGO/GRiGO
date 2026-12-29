@@ -29,8 +29,6 @@ export default function Runtime() {
     if (params.has("denied")) say("로그인 동의를 취소했습니다.");
     if (offline) {
       const releaseId = params.get("preview") || "v1";
-      // 공개 API에는 공개를 내린 상태가 아직 없어 모의 실행에서만 보여준다.
-      // 404는 공개한 적 없는 사이트에도 나오므로 점검 중으로 바꾸지 않는다.
       if (releaseId === "closed") return close(true);
       let spec =
         id === "founder-b"
@@ -74,6 +72,12 @@ export default function Runtime() {
     fetch(api + "/sites/" + id, { cache: "no-store" })
       .then((r) => {
         if (r.status === 404) return say("공개본이 없습니다.");
+        // 서버 장애로 온 503은 점검 중으로 보여주지 않는다.
+        if (r.status === 503)
+          return r.json().then((e) => {
+            if (e.errorCode !== "SITE_UNPUBLISHED") throw Error();
+            close(true);
+          });
         if (!r.ok) throw Error();
         return r.json().then(set);
       })
