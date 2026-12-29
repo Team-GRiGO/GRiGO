@@ -89,6 +89,30 @@
         "title": "Blocks",
         "type": "object"
       },
+      "ChatHistoryItem": {
+        "properties": {
+          "role": {
+            "enum": [
+              "bot",
+              "user"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "text"
+        ],
+        "title": "ChatHistoryItem",
+        "type": "object"
+      },
       "Collect": {
         "additionalProperties": false,
         "properties": {
@@ -1486,6 +1510,51 @@
           "releases"
         ],
         "title": "SiteOverview",
+        "type": "object"
+      },
+      "SupportChatRequest": {
+        "properties": {
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/ChatHistoryItem"
+            },
+            "maxItems": 20,
+            "title": "History",
+            "type": "array"
+          },
+          "message": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "SupportChatRequest",
+        "type": "object"
+      },
+      "SupportChatResponse": {
+        "properties": {
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "llm",
+              "fallback"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reply",
+          "source"
+        ],
+        "title": "SupportChatResponse",
         "type": "object"
       },
       "Task": {
@@ -3189,6 +3258,47 @@
           }
         ],
         "summary": "Unpublish"
+      }
+    },
+    "/v1/support/chat": {
+      "post": {
+        "operationId": "post_support_chat_v1_support_chat_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportChatResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Support Chat",
+        "tags": [
+          "support"
+        ]
       }
     }
   }

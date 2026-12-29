@@ -53,6 +53,7 @@ def create_app():
     from files import router as files
     from jobs import router as jobs
     from releases import router as releases
+    from support_chat import router as support_chat
     from packages.login import login_router
     import runtime
 
@@ -62,6 +63,7 @@ def create_app():
     app.include_router(files)
     app.include_router(releases)
     app.include_router(admin)
+    app.include_router(support_chat)
     app.include_router(login_router(founder=False))
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
     app.post("/sites/{siteId}/events", status_code=204)(runtime.events)
