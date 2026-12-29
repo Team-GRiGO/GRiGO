@@ -4,7 +4,7 @@ import { Avatar, HomeLink, nameOf } from "./logo";
 import { ownerUrl, type Founder } from "./api";
 import { Confirm } from "./confirm";
 import { Ask, Find } from "./find";
-import { Icon } from "./icons";
+import { DOWN, Icon, RETRY } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
 import type { Release } from "./release";
@@ -200,11 +200,7 @@ function RetryButton({
       onClick={onClick}
     >
       <Icon
-        d={
-          checking
-            ? "M18 11a7 7 0 1 1-14 0a7 7 0 0 1 14 0M16 16l5 5"
-            : "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"
-        }
+        d={checking ? "M18 11a7 7 0 1 1-14 0a7 7 0 0 1 14 0M16 16l5 5" : RETRY}
       />
       {checking ? (
         <span>
@@ -310,7 +306,7 @@ function PagePicker({
       >
         <b>{SITE}</b>
         {page > 0 && <span>{PAGES[page]}</span>}
-        <Icon d="m6 9 6 6 6-6" />
+        <Icon d={DOWN} />
       </button>
       {open && (
         <ul className="g-pages-list">

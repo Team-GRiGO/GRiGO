@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Avatar, nameOf, HomeLink } from "./logo";
 import type { Founder } from "./api";
 import { Confirm } from "./confirm";
-import { Icon } from "./icons";
+import { DOWN, Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
 
@@ -105,7 +105,7 @@ function AccountMenu({
       >
         <Avatar founder={founder} />
         <span>{nameOf(founder)}</span>
-        <Icon d="m6 9 6 6 6-6" />
+        <Icon d={DOWN} />
       </button>
       {open && (
         <ul className="g-user-list">
