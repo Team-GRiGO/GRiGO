@@ -8,7 +8,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { Icon } from "./icons";
+import { CLOSE, Icon } from "./icons";
+import { LIMIT } from "./questions";
 
 const hasFiles = (data: DataTransfer | null) =>
   !!data && Array.from(data.types).includes("Files");
@@ -32,7 +33,7 @@ function Chip({
         aria-label={name + (picked ? " 선택 해제" : " 삭제")}
         onClick={onRemove}
       >
-        <Icon size={12} d="M18 6 6 18M6 6l12 12" />
+        <Icon size={12} d={CLOSE} />
       </button>
     </li>
   );
@@ -50,6 +51,7 @@ export function PromptBox({
   onStop,
   stopLabel,
   onBlocked,
+  attachable = true,
   typer,
   onFocusChange,
   input,
@@ -71,6 +73,8 @@ export function PromptBox({
   stopLabel?: string;
   // 있으면 입력을 막고 대신 부른다. 로그인 전 첫 화면에서 쓴다.
   onBlocked?: () => void;
+  // false면 파일을 받지 않는다. 로그인 상태를 확인하는 첫 화면에서 쓴다.
+  attachable?: boolean;
   typer?: ReactNode;
   onFocusChange?: (focused: boolean) => void;
   input?: RefObject<HTMLTextAreaElement | null>;
@@ -115,7 +119,7 @@ export function PromptBox({
     e.preventDefault();
     setDragging(false);
     if (onBlocked) onBlocked();
-    else attach(Array.from(e.dataTransfer.files));
+    else if (attachable) attach(Array.from(e.dataTransfer.files));
   }
   function send() {
     if (!busy && onSend(files.length)) setFiles([]);
@@ -148,7 +152,8 @@ export function PromptBox({
         onBlocked();
       }}
       onDragEnter={(e) => {
-        if (!onBlocked && hasFiles(e.dataTransfer)) setDragging(true);
+        if (!onBlocked && attachable && hasFiles(e.dataTransfer))
+          setDragging(true);
       }}
       onDrop={onDrop}
     >
@@ -174,7 +179,7 @@ export function PromptBox({
           ref={input}
           aria-label={label}
           placeholder={placeholder}
-          maxLength={2000}
+          maxLength={LIMIT}
           readOnly={!!onBlocked}
           value={value}
           onChange={(e) => onChange(e.target.value)}
@@ -201,6 +206,7 @@ export function PromptBox({
             className="g-plus"
             type="button"
             aria-label="파일 첨부"
+            disabled={!attachable}
             onClick={() => picker.current?.click()}
           >
             <Icon d="M12 5v14M5 12h14" />

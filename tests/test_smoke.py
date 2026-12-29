@@ -97,7 +97,7 @@ def test_interrupted_job_times_out():
         )
     failed = dict(jobId="interrupted", status="failed", errorCode="GENERATION_TIMEOUT")
     assert control.get(path, headers=ha).json() == failed
-    finish("founder-a", "interrupted", A["prompt"], None)
+    finish("founder-a", "interrupted", A["prompt"], None, 0)
     assert control.get(path, headers=ha).json() == failed
 
 
@@ -109,7 +109,7 @@ def test_expired_job_does_not_call_the_model(monkeypatch):
     expired = dict(jobId="expired", status="running", startedAt=time.time() - 131)
     with db() as c:
         put(c, "founder-a", "job", "expired", expired)
-    finish("founder-a", "expired", A["prompt"], None)
+    finish("founder-a", "expired", A["prompt"], None, 0)
     assert calls == []
     # Read the row itself: a GET would also mark the job as expired.
     with db() as c:

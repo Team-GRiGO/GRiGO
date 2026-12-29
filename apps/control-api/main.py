@@ -1,14 +1,20 @@
 import os
 
 from packages.local import app_for
+from support_chat import router as support_chat
 
 app = app_for("control")
+app.include_router(support_chat)
 role = os.getenv("GRIGO_ROLE", "all")
 if role in ("all", "be1"):
     from jobs import router as jobs
 
     app.include_router(jobs)
+    from files import router as files
+
+    app.include_router(files)
 if role in ("all", "be2"):
+    from admin import router as admin
     from releases import router as releases
 
     from packages.login import login_router
@@ -16,3 +22,4 @@ if role in ("all", "be2"):
     app.include_router(login_router(founder=True))
 
     app.include_router(releases)
+    app.include_router(admin)

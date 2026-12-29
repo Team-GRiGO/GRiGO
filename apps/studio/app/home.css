@@ -53,6 +53,13 @@
   font-size: 17px;
   color: var(--g-mute);
 }
+/* 로그아웃이나 로그인 확인에 실패했을 때. 아래 빈 줄에 두어 제목과 입력창이 움직이지 않는다. */
+.g-home .g-home-error {
+  grid-row: 4;
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--g-error-text);
+}
 /* 자동 타이핑: 입력창의 글자 위치와 겹친다. 첨부한 파일이 위에 생기면 함께 내려간다. */
 .g-write {
   position: relative;
@@ -168,4 +175,10 @@
     width: 26px;
     height: 26px;
   }
+}
+/* 로그인 상태를 확인하는 동안의 파일 첨부 버튼. 보내기 버튼과 같은 색으로 막힌 것을 알린다. */
+.g-home .g-plus:disabled {
+  background: var(--g-fill-disabled);
+  color: var(--g-icon-disabled);
+  cursor: default;
 }

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import os
 import time
 from datetime import UTC, datetime
@@ -9,10 +10,11 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field
 
-from packages.local import CANDIDATE_HASH, db, get, once, owner, put
-from packages.sitespec import A, B, Landing, Strict, within_edits
+from packages.local import blocked, db, get, once, owner, put
+from packages.sitespec import ROOT, A, B, Page, Strict, within_edits
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
+RELEASE_TTL = 30
 
 
 class Pending(Strict):
@@ -34,9 +36,10 @@ class Live(Strict):
 
 
 class Edited(Strict):
+    baseRelease: str | None = Field(default=None, min_length=1)
     jobId: str
     revision: int = Field(ge=1)
-    spec: Landing
+    spec: Page
 
 
 class Approved(Strict):
@@ -57,6 +60,7 @@ class HistoryEntry(Strict):
     specHash: str
     requestId: str | None
     restoredFrom: int | None
+    jobId: str | None = None
 
 
 def public_url(site):
@@ -91,13 +95,23 @@ def active_version(conn, site):
     return B["baseRelease"] if site == B["siteId"] else None
 
 
-def archive(conn, site, generation, version, spec, request_id=None, restored_from=None):
+def archive(
+    conn,
+    site,
+    generation,
+    version,
+    spec,
+    request_id=None,
+    restored_from=None,
+    job_id=None,
+):
     entry = HistoryEntry(
         generation=generation,
         releaseId=version,
         specHash=spec_hash(spec),
         requestId=request_id,
         restoredFrom=restored_from,
+        jobId=job_id,
     )
     # INSERT only: never replace an earlier generation, even on a retry.
     conn.execute(
@@ -105,6 +119,10 @@ def archive(conn, site, generation, version, spec, request_id=None, restored_fro
         (site, str(generation), json.dumps({**entry.model_dump(), "spec": spec})),
     )
     put(conn, site, "release-generation", "current", generation)
+
+
+def legacy_b():
+    return json.loads((ROOT / "fixtures/legacy-b.json").read_text(encoding="utf8"))
 
 
 def current_generation(conn, site):
@@ -115,12 +133,52 @@ def current_generation(conn, site):
     active = get(conn, site, "active", "current")
     generation = 0
     if site == B["siteId"]:
-        archive(conn, site, 1, B["baseRelease"], B["current"])
+        baseline = B["current"]
+        if active and active["releaseId"] == "v2":
+            # Pre-history databases stored only V2. Match the exact d40d49c fixture.
+            legacy = legacy_b()
+            if active["spec"] == legacy["v2"]:
+                baseline = legacy["v1"]
+        archive(conn, site, 1, B["baseRelease"], baseline)
         generation = 1
     if active:
         generation += 1
         archive(conn, site, generation, active["releaseId"], active["spec"])
     return generation
+
+
+def proposal_pages(conn) -> dict:
+    """Use the same approved pair for preview and publication, even after a restore."""
+    site = B["siteId"]
+    # A first visit to the comparison can precede the history screen.
+    current_generation(conn, site)
+    first = get(conn, site, "release-history", "1")
+    if first and first["spec"] != B["current"]:
+        legacy = legacy_b()
+        if first["spec"] == legacy["v1"] and first["specHash"] == spec_hash(legacy["v1"]):
+            return dict(proposalId="legacy-b-01", current=legacy["v1"], candidate=legacy["v2"])
+    return B
+
+
+def proposal_base(conn, generation: int, baseline: dict) -> str | None:
+    """Only the original B page, or a verified restore of it, can take a proposal."""
+    site = B["siteId"]
+    active = get(conn, site, "active", "current")
+    if not active:
+        return B["baseRelease"]
+    if active["spec"] != baseline:
+        return None
+    entry = get(conn, site, "release-history", str(generation))
+    if (
+        generation >= 3
+        and entry
+        and entry["restoredFrom"] is not None
+        and entry["releaseId"] == active["releaseId"] == f"v{generation}"
+        and entry["spec"] == baseline
+        and entry["specHash"] == spec_hash(baseline)
+    ):
+        return active["releaseId"]
+    return None
 
 
 @router.get("/releases", response_model=list[HistoryEntry])
@@ -273,6 +331,7 @@ def activate(conn, site, request_id, snapshot, *, delivered=False):
         spec,
         request_id,
         snapshot["source"].get("targetGeneration"),
+        snapshot["source"].get("jobId"),
     )
     put(
         conn,
@@ -324,9 +383,15 @@ def finish_publish(site, request_id):
         with db() as conn:
             if pending_request(conn, site) != request_id:
                 return
+            if blocked(conn, site, "publish"):
+                fail(conn, site, request_id, "PUBLISH_CANCELLED")
+                return
             snapshot = get(conn, site, "release-input", request_id)
             activate(conn, site, request_id, snapshot)
-    except Exception:  # noqa: BLE001 - background task boundary, record unexpected failures too
+    except Exception as exc:  # noqa: BLE001 - background task boundary, record unexpected failures too
+        logging.getLogger(__name__).error(
+            "PUBLISH_FAILED request_id=%s error_type=%s", request_id, type(exc).__name__
+        )
         # The activation transaction has rolled back before marking the request failed.
         with db() as conn:
             if pending_request(conn, site) == request_id:
@@ -342,6 +407,8 @@ def publish(
 ):
     def create(request_id):
         public_url(siteId)
+        if blocked(c, siteId, "publish"):
+            raise HTTPException(503, "Publishing is paused by operators")
         if pending_request(c, siteId):
             raise HTTPException(409, "release in progress")
         base = active_version(c, siteId)
@@ -384,7 +451,7 @@ def publish(
                 not job
                 or job["status"] != "succeeded"
                 or body.revision != job["revision"]
-                or job.get("baseRelease") != base
+                or (body.baseRelease or job.get("baseRelease")) != base
             ):
                 raise HTTPException(409, "invalid job or revision")
             spec = body.spec.model_dump(exclude_none=True)
@@ -394,25 +461,28 @@ def publish(
         else:
             if siteId != B["siteId"]:
                 raise HTTPException(403)
-            if base != B["baseRelease"] or (
-                body.proposalId,
-                body.baseRelease,
-                body.candidateHash,
-            ) != (
-                B["proposalId"],
-                B["baseRelease"],
-                CANDIDATE_HASH,
+            # Only pages the server showed the founder: the prepared one and the AI one.
+            pages = proposal_pages(c)
+            offers = {(pages["proposalId"], spec_hash(pages["candidate"])): pages["candidate"]}
+            made = get(c, siteId, "proposal", B["reportId"])
+            if made and made["current"] == pages["current"]:
+                offers[made["proposalId"], made["candidateHash"]] = made["candidate"]
+            spec = offers.get((body.proposalId, body.candidateHash))
+            if (
+                not spec
+                or spec_hash(spec) != body.candidateHash
+                or body.baseRelease != base
+                or base != proposal_base(c, generation, pages["current"])
             ):
                 raise HTTPException(409, "stale or unapproved proposal")
-            spec = B["candidate"]
-            version = B["expectedRelease"]
+            version = f"v{generation + 1}"
         snapshot = {
             "spec": spec,
             "specHash": spec_hash(spec),
             "baseRelease": base,
             "baseGeneration": generation,
             "releaseId": version,
-            "deadline": time.time() + 30,
+            "deadline": time.time() + RELEASE_TTL,
             "source": body.model_dump(exclude={"spec"}),
         }
         result = {"requestId": request_id, "status": "pending"}
@@ -423,7 +493,10 @@ def publish(
         return result
 
     with db() as c:
-        return once(c, siteId, "release", idempotency_key, body.model_dump(), create)
+        fields = body.model_dump()
+        if isinstance(body, Edited) and body.baseRelease is None:
+            fields.pop("baseRelease")
+        return once(c, siteId, "release", idempotency_key, fields, create)
 
 
 @router.get("/releases/{requestId}", response_model=Pending | Live | Failed)

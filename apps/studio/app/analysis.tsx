@@ -1,9 +1,10 @@
 import { type CSSProperties, type ReactNode, useId, useState } from "react";
 import type { Spec } from "@grigo/renderer";
 import type { Reaction, Report } from "./api";
-import { isExample, reactionOf, siteNameOf } from "./example";
+import { reactionOf, siteNameOf } from "./example";
 import { Star } from "./logo";
 import { nameOfSite } from "./proposal";
+import { objectOf } from "./talk";
 
 // 기준일에서 며칠 전의 날짜. 보는 사람의 시간대에 따라 하루가 밀리지 않게 UTC로만 계산한다.
 const dayOf = (asOf: string, ago = 0) => {
@@ -15,6 +16,11 @@ const dayOf = (asOf: string, ago = 0) => {
     date: day.getUTCDate(),
   };
 };
+// 큰 숫자는 세 자리마다 쉼표를 찍는다.
+const num = (n: number) => n.toLocaleString("ko-KR");
+// 눈금은 좁은 자리에 들어가게 만 단위로 줄인다.
+const tick = (n: number) =>
+  n >= 10000 ? `${+(n / 10000).toFixed(1)}만명` : `${num(n)}명`;
 const lastTwo = (r: Report) => [
   r.dailyVisitors.at(-1) ?? 0,
   r.dailyVisitors.at(-2) ?? 0,
@@ -60,7 +66,9 @@ export const stageOf = (r: Report): Stage => {
 
 // 개선 제안은 최근 7일 방문자를 더해 10명부터 한다(2026-12-29 사용자 확정). 첫날에는 하지 않는다.
 const ENOUGH = 10;
+// 실제로 모은 기록에는 아직 시안을 주는 API가 없어 권하지 않는다.
 export const canAdvise = (r: Report) =>
+  r.synthetic !== false &&
   stageOf(r) === "ready" &&
   r.dailyVisitors.reduce((sum, count) => sum + count, 0) >= ENOUGH;
 
@@ -70,7 +78,7 @@ export const emptyReport = (spec?: Spec): Report => ({
   asOf: new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }),
   dailyVisitors: Array(7).fill(0),
   siteName: spec && nameOfSite(spec),
-  cta: spec?.blocks.some((b) => b.type === "button")
+  cta: spec?.blocks.some((b) => b.type === "button" || b.props)
     ? { seen: 0, clicked: 0 }
     : undefined,
 });
@@ -119,13 +127,6 @@ function factsOf(now: Reach, was: Reach = []): Fact[] {
   return facts;
 }
 
-// 받침에 맞춘 목적격 조사
-const objectOf = (word: string) => {
-  const c = word.charCodeAt(word.length - 1) - 0xac00;
-  if (c < 0 || c > 11171) return `${word}을(를)`;
-  return word + (c % 28 ? "을" : "를");
-};
-
 // 전날과의 차이. 화살표는 늘고 준 방향, 색은 좋고 나쁨(파랑, 빨강)을 따른다.
 function Delta({
   diff,
@@ -147,6 +148,8 @@ function Delta({
       aria-label={`전날보다 ${size} ${diff > 0 ? "늘어" : "줄어"} ${good ? "좋아졌어요" : "나빠졌어요"}`}
     >
       {diff > 0 ? "↑" : "↓"} {size}
+      {/* 색을 구분하기 어려워도 좋고 나쁨을 알 수 있게 말로도 쓴다. */}
+      <small>{good ? "좋아졌어요" : "나빠졌어요"}</small>
     </em>
   );
 }
@@ -275,7 +278,7 @@ function Visits({ report, stage }: { report: Report; stage: Stage }) {
       <div className="g-line-ticks" aria-hidden="true">
         {ticks.map((n) => (
           <span key={n} style={{ top: y(n) }}>
-            {n}명
+            {tick(n)}
           </span>
         ))}
       </div>
@@ -296,27 +299,27 @@ function Visits({ report, stage }: { report: Report; stage: Stage }) {
               key={i}
               className={now ? "on" : undefined}
               tabIndex={0}
-              aria-label={`${month}월 ${date}일 ${count}명`}
+              aria-label={`${month}월 ${date}일 ${num(count)}명`}
               style={{ "--y": `${y(count)}px` } as CSSProperties}
             >
               <i aria-hidden="true" />
               {now ? (
                 <em>
-                  {count}명
+                  {num(count)}명
                   {diff !== 0 && stage === "ready" && (
                     <b className={diff < 0 ? "g-down" : undefined}>
                       {diff > 0 ? "+" : "−"}
-                      {Math.abs(diff)}명
+                      {num(Math.abs(diff))}명
                     </b>
                   )}
                 </em>
               ) : (
                 <small>
-                  <strong>{count}명</strong>
+                  <strong>{num(count)}명</strong>
                   {!i
                     ? `${month}월 ${date}일`
                     : diff
-                      ? `전날보다 ${Math.abs(diff)}명 ${diff > 0 ? "늘었어요" : "줄었어요"}`
+                      ? `전날보다 ${num(Math.abs(diff))}명 ${diff > 0 ? "늘었어요" : "줄었어요"}`
                       : "전날과 같아요"}
                 </small>
               )}
@@ -450,6 +453,16 @@ function HowCounted() {
   );
 }
 
+// 어제를 골랐는데 그날 기록이 없을 때. 장 제목만 남지 않게 안내한다.
+function NoRecord() {
+  return (
+    <section className="g-stat">
+      <h2>이날은 모은 기록이 없어요</h2>
+      <p>‘오늘’을 누르면 오늘 기록을 볼 수 있어요.</p>
+    </section>
+  );
+}
+
 // 큰 숫자 옆에 전날과의 차이, 이름 옆에 전날 숫자를 회색 뱃지로 둔다.
 function Numbers({ facts }: { facts: Fact[] }) {
   if (!facts.length) return null;
@@ -494,7 +507,7 @@ function Parts({ reach, facts }: { reach: Reach; facts: Fact[] }) {
         <h2>
           {reach.some((p) => p.seen)
             ? "이날은 줄어든 구간이 없어요"
-            : "이날은 방문자가 없었어요"}
+            : "이날은 이 페이지를 본 기록이 없어요"}
         </h2>
       )}
       <ol className="g-cols g-cols--parts" aria-label="구간별로 본 사람">
@@ -579,15 +592,18 @@ function Press({
 // 상자마다 하나씩 두는 주요 버튼
 function MainButton({
   onClick,
+  disabled,
   children,
 }: {
   onClick: () => void;
+  disabled?: boolean;
   children: ReactNode;
 }) {
   return (
     <button
       className="g-btn g-btn--primary g-btn--lg"
       type="button"
+      disabled={disabled}
       onClick={onClick}
     >
       {children}
@@ -667,11 +683,13 @@ function Advice({
   report,
   stage,
   url,
+  proposing,
   onProposal,
 }: {
   report: Report;
   stage: Stage;
   url?: string;
+  proposing: boolean;
   onProposal: () => void;
 }) {
   return (
@@ -687,26 +705,17 @@ function Advice({
       ) : (
         <>
           <div>
-            {isExample(report) ? (
-              <>
-                <p className="g-advice-why">
-                  버튼까지 보게 하려면 이렇게 해보세요
-                </p>
-                <h2>휴대폰에서 보이는 제목을 바꿔보세요</h2>
-                <p>효과는 적용한 뒤에 확인할 수 있어요.</p>
-              </>
-            ) : (
-              <>
-                <h2>개선 시안을 확인해 보세요</h2>
-                <p>
-                  지금 화면과 번갈아 보면서 비교할 수 있어요.
-                  <br />
-                  효과는 적용한 뒤에 확인할 수 있어요.
-                </p>
-              </>
-            )}
+            {/* 시안은 열 때 만들어지므로 무엇을 바꾸는지 미리 말하지 않는다. */}
+            <h2>개선 시안을 확인해 보세요</h2>
+            <p>
+              지금 화면과 번갈아 보면서 비교할 수 있어요.
+              <br />
+              효과는 적용한 뒤에 확인할 수 있어요.
+            </p>
           </div>
-          <MainButton onClick={onProposal}>개선 시안 보기</MainButton>
+          <MainButton disabled={proposing} onClick={onProposal}>
+            {proposing ? "시안을 만드는 중…" : "개선 시안 보기"}
+          </MainButton>
         </>
       )}
     </section>
@@ -717,12 +726,15 @@ function Advice({
 export function Analysis({
   report,
   url,
+  proposing,
   onProposal,
   onStop,
 }: {
   report: Report;
   // 공개한 사이트 주소
   url?: string;
+  // 개선 시안을 불러오는 중. 처음에는 AI가 만드느라 몇 초 걸린다.
+  proposing: boolean;
   onProposal: () => void;
   // 공개한 사이트에서만 넘긴다.
   onStop?: () => void;
@@ -752,8 +764,14 @@ export function Analysis({
       onPick={setAgo}
     />
   );
-  const advice = (
-    <Advice report={report} stage={stage} url={url} onProposal={onProposal} />
+  const advice = (waiting || report.synthetic !== false) && (
+    <Advice
+      report={report}
+      stage={stage}
+      url={url}
+      proposing={proposing}
+      onProposal={onProposal}
+    />
   );
   return (
     <div className="g-data">
@@ -761,10 +779,10 @@ export function Analysis({
         {waiting
           ? "방문 기록을 모으고 있어요"
           : cta
-            ? `오늘 ${today}명이 왔고, ${cta.clicked}명이 버튼을 눌렀어요`
+            ? `오늘 ${num(today)}명이 왔고, ${num(cta.clicked)}명이 버튼을 눌렀어요`
             : stopOf(reach)
-              ? `오늘 ${today}명이 왔고, ${reach!.at(-1)!.seen}명이 끝까지 봤어요`
-              : `오늘 ${today}명이 왔어요`}
+              ? `오늘 ${num(today)}명이 왔고, ${num(reach!.at(-1)!.seen)}명이 끝까지 봤어요`
+              : `오늘 ${num(today)}명이 왔어요`}
         {stage !== "ready" && <span className="g-state">수집 중</span>}
       </h1>
       <p className="g-data-from">
@@ -782,7 +800,7 @@ export function Analysis({
             {waiting
               ? "아직 방문자가 없어요"
               : !prev
-                ? `오늘 방문자는 ${today}명이에요`
+                ? `오늘 방문자는 ${num(today)}명이에요`
                 : compared(today, prev)}
           </h2>
           <p>
@@ -807,6 +825,8 @@ export function Analysis({
               labels={["끝까지 본 사람", "구간 감소 인원"]}
               list="페이지 반응"
             />
+          ) : day && !(now.reach && now.reach.length > 1) ? (
+            <NoRecord />
           ) : (
             now.reach &&
             now.reach.length > 1 && (
@@ -824,6 +844,8 @@ export function Analysis({
         <Chapter title="버튼은 몇 명이 눌렀나요?" right={!seenChapter && pick}>
           {waiting ? (
             <Waiting labels={["버튼을 누른 사람"]} list="버튼 반응" />
+          ) : day && !now.cta ? (
+            <NoRecord />
           ) : (
             now.cta && <Press cta={now.cta} before={was?.cta} />
           )}

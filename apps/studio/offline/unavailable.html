@@ -1,0 +1,53 @@
+<!doctype html>
+<!--
+  Studio 502·503·504 화면(#35). 앱 서버가 멈춰도 nginx가 바로 내보내도록 이 파일 하나로 끝낸다.
+  글꼴·그림·스크립트를 밖에서 받지 않는다. 모양은 apps/studio/app/status.tsx의 500 화면과 같다.
+  다시 시도는 지금 주소를 다시 여는 링크다. 링크만으로는 주소의 # 뒤가 빠져 제작 화면(#make)이 첫 화면으로
+  바뀌므로, 누를 때 새로고침하는 한 줄만 스크립트를 쓴다.
+-->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>잠시 이용할 수 없어요 · GRIGO</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Pretendard Variable',Pretendard,-apple-system,'Apple SD Gothic Neo',sans-serif;color:#111216;background:#fff;line-height:1.5;-webkit-font-smoothing:antialiased;word-break:keep-all;overflow-wrap:anywhere}
+a{color:inherit;text-decoration:none}
+a:focus-visible{outline:2px solid #1a8fd0;outline-offset:2px}
+header{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;height:58px;padding:0 20px 0 28px;background:#fff;border-bottom:1px solid rgba(17,18,22,.08)}
+.logo{display:block;height:22px;width:auto}
+main{display:grid;place-items:center;min-height:100vh;min-height:100svh;padding:58px 24px 0;text-align:center}
+.star{display:block;width:56px;height:56px;margin:0 auto 14px;fill:#CAF301}
+h1{font-size:clamp(21px,2.3vw,28px);font-weight:700;line-height:1.35;letter-spacing:-.035em}
+p{margin-top:8px;font-size:13px;color:#6b6f7b}
+.retry{display:inline-flex;align-items:center;gap:6px;height:42px;margin-top:20px;padding:0 24px;border-radius:999px;font-size:15px;font-weight:700;color:#111216;background:#CAF301}
+.retry:hover{background:#b9df00}
+@media(max-width:860px){.logo{height:17px}}
+</style>
+</head>
+<body>
+<header>
+  <svg class="logo" viewBox="97 90 418 77" fill="black" role="img" aria-label="GRIGO">
+    <path d="M137.205 127.157H175.565V138.91C171.69 158.8 155.546 166.55 135.914 166.55C111.115 166.55 97.1663 149.889 97.1663 129.223C97.1663 107.396 111.115 90.7342 135.914 90.7342C157.354 90.7342 170.657 99.9044 173.757 116.824H160.841C158.516 105.975 150.508 102.358 136.043 102.358C117.573 102.358 110.082 112.045 110.082 129.223C110.082 145.239 117.573 154.926 136.043 154.926C148.829 154.926 159.55 152.343 162.262 138.91H137.205V127.157Z"/>
+    <path d="M250.638 93.3174C263.166 93.3174 270.011 101.067 270.011 115.016C270.011 123.153 267.687 129.094 263.424 132.84C268.72 139.427 271.303 150.276 271.303 165.387H258.387C258.387 144.335 253.996 137.102 240.434 137.102H212.924V165.387H199.75V93.3174H250.638ZM212.924 125.349H244.309C252.575 125.349 257.096 121.732 257.096 115.145C257.096 108.558 252.575 104.942 244.309 104.942H212.924V125.349Z"/>
+    <path d="M299.333 121H312.248L312.248 165.258H299.333L299.333 121Z"/>
+    <path d="M377.205 127.157H415.565V138.91C411.69 158.8 395.546 166.55 375.914 166.55C351.115 166.55 337.166 149.889 337.166 129.223C337.166 107.396 351.115 90.7342 375.914 90.7342C397.354 90.7342 410.657 99.9044 413.757 116.824H400.841C398.516 105.975 390.508 102.358 376.043 102.358C357.573 102.358 350.082 112.045 350.082 129.223C350.082 145.239 357.573 154.926 376.043 154.926C388.829 154.926 399.55 152.343 402.262 138.91H377.205V127.157Z"/>
+    <path d="M475.268 154.926C493.479 154.926 501.616 144.593 501.616 128.707C501.616 112.82 493.479 102.488 475.268 102.488C456.927 102.488 448.791 112.82 448.791 128.707C448.791 144.593 456.927 154.926 475.268 154.926ZM435.875 128.707C435.875 107.912 449.953 90.8633 475.268 90.8633C500.454 90.8633 514.532 107.912 514.532 128.707C514.532 149.501 500.454 166.55 475.268 166.55C449.953 166.55 435.875 149.501 435.875 128.707Z"/>
+    <path d="M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z"/>
+  </svg>
+</header>
+<main>
+  <div role="alert">
+    <svg class="star" viewBox="294 90 24 24" aria-hidden="true"><path d="M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z"/></svg>
+    <h1>잠시 이용할 수 없어요</h1>
+    <p>점검 중이거나 연결이 끊겼어요.<br>잠시 후 다시 시도해 주세요.</p>
+    <a class="retry" href="" onclick="location.reload();return false">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"/></svg>
+      다시 시도
+    </a>
+  </div>
+</main>
+</body>
+</html>

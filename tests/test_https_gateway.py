@@ -11,7 +11,7 @@ def test_https_launch(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path("apps/control-api").resolve()))
     from infra.ec2 import gateway
 
-    origin = "https://api.example.test"
+    origin = "https://grigo.site"
     monkeypatch.setattr(gateway, "ORIGIN", origin)
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     monkeypatch.setenv("GRIGO_OPENAI_SECRET_ARN", "test")
@@ -39,23 +39,49 @@ def test_https_launch(tmp_path, monkeypatch):
         (folder / "index.html").write_text(frontend)
     monkeypatch.setattr(gateway, "ROOT", tmp_path)
     with TestClient(gateway.create_app(), base_url=origin, follow_redirects=False) as c:
+        legacy = c.get("https://api.grigo.site/?site=founder-b")
+        assert legacy.status_code == 307
+        assert legacy.headers["location"] == origin + "/?site=founder-b"
+        assert c.get("/v1/auth/me").json() == {}
         assert c.get("/").text == "studio"
         assert c.get("/?site=founder-b").text == "runtime-web"
         assert c.get("/docs").status_code == 404
         for prefix in ("/v1/auth", "/auth"):
             for provider in ("google", "kakao"):
                 path = f"{prefix}/{provider}"
-                result = c.get(path + "/start")
+                for host in ("https://api.grigo.site", "https://origin.grigo.site", origin):
+                    first = c.get(host + path + "/start")
+                    assert first.status_code == 307
+                    assert "set-cookie" not in first.headers
+                    assert first.headers["location"] == origin + path + "/start?_root=1"
+                result = c.get(first.headers["location"])
                 assert result.status_code == 307
                 assert parse_qs(urlsplit(result.headers["location"]).query)["redirect_uri"] == [
                     origin + path + "/callback"
                 ]
                 assert "Secure" in result.headers["set-cookie"]
                 assert "no-store" in result.headers["cache-control"]
+                from packages import oauth
+                monkeypatch.setattr(oauth, "exchange", lambda *args: ("fixture", "Test", None))
+                query = parse_qs(urlsplit(result.headers["location"]).query)
+                callback = c.get(origin + path + "/callback", params={"code": "test", "state": query["state"][0]})
+                assert callback.headers["location"].startswith(origin + "/")
+                assert "loginError" not in callback.headers["location"]
+                assert c.get(prefix + "/me").json()["provider"] == provider
+                assert c.post(prefix + "/logout", headers={"Origin": origin}).status_code == 200
+                assert c.get(prefix + "/me").json() == {}
         assert c.get("/v1/sites/founder-a/report", headers={"Authorization": "Bearer dev-a"}).status_code in (401, 403)
         assert c.get("/v1/sites/founder-a/draft").status_code == 401
+        assert c.get("/v1/admin/overview").status_code == 401
+        # The gateway lists its routers itself, apart from main.py.
+        ask = c.post("/v1/support/chat", json={"message": "로그인이 안 돼요"}, headers={"Origin": origin})
+        assert ask.status_code == 200
         assert c.post("/v1/sites/founder-a/generations", headers={"Origin":"https://bad.example"}).status_code == 403
         assert c.get("/sites/founder-b").status_code == 200
+        event = dict(eventId="e1", visitorId="v1", releaseId="v1", type="visit")
+        assert c.post("/sites/founder-b/events", json=event, headers={"Origin": origin}).status_code == 204
+        assert c.post("/sites/founder-b/events", json=event, headers={"Origin": "https://bad.example"}).status_code == 403
+        assert c.get("/v1/sites/founder-a/collect").status_code == 401
         assert "GRIGO_DAILY_JOB_LIMIT" not in gateway.os.environ
         from jobs import consume_generation
         from packages.local import db

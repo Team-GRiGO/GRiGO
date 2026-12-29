@@ -14,7 +14,7 @@ export type Report = Pick<
 > & {
   // 측정한 값이 아니라 만든 데이터인지
   synthetic?: boolean;
-  // 아래는 아직 서버가 주지 않는 값. before는 전날의 반응이다.
+  // 아래는 서버가 시연용 보고에는 주지 않는 값. before는 전날의 반응이다.
   siteName?: string;
   before?: Reaction;
 } & Reaction;
@@ -24,8 +24,14 @@ export type Proposal = {
   candidateHash: string;
   baseRelease: string;
   proposalId: string;
+  // 미리 준비한 시안인지. false면 AI가 만든 시안이고 아래 세 값이 함께 온다.
+  prepared?: boolean;
+  title?: string;
+  reason?: string;
+  about?: string;
 };
 export type Job = {
+  conflict?: { releaseId: string; jobId: string };
   status: string;
   jobId: string;
   spec?: Spec;
@@ -38,6 +44,7 @@ export type Job = {
   errorCode?: string;
 };
 type Edit = {
+  baseRelease?: string;
   revision: number;
   spec: Spec;
   request: string;
@@ -68,7 +75,7 @@ const publicSite = (site: string) => publicOrigin() + "/?site=founder-" + site;
 // 화면에 보여줄 사이트 주소. 모의 실행의 공개 주소에는 페이지 내용이 함께 붙어 있어 그대로 보여주지 않는다.
 export const addressOf = (site: string, publicUrl?: string) =>
   offline || !publicUrl ? publicSite(site) : publicUrl;
-const control = () =>
+export const control = () =>
   (process.env.NEXT_PUBLIC_CONTROL_API || "http://127.0.0.1:8000").replace(
     /\/$/,
     "",
@@ -120,6 +127,7 @@ export async function me(): Promise<Founder | null> {
   const body = await res.json();
   return body.userId ? body : null;
 }
+export const LOGOUT_FAILED = "로그아웃하지 못했어요. 잠시 후 다시 눌러 주세요.";
 export async function logout() {
   if (offline) return sessionStorage.removeItem(MOCK_LOGIN);
   const res = await fetch(control() + "/v1/auth/logout", {
@@ -134,13 +142,15 @@ export async function logout() {
 class ApiError extends Error {
   constructor(
     readonly status: number,
-    message: string,
+    // 서버가 오류 본문에 적은 이유. 같은 상태 코드의 경우를 나눌 때 쓴다.
+    readonly detail = "",
   ) {
-    super(message);
+    super(status + " · 요청을 확인하세요.");
   }
 }
 export const statusOf = (e: unknown) =>
   e instanceof ApiError ? e.status : undefined;
+export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
 
 // 응답이 없으면 계속 기다리지 않는다.
 const patience = () => AbortSignal.timeout(10_000);
@@ -174,12 +184,32 @@ async function call(
   if (!res.ok)
     throw new ApiError(
       res.status,
-      res.status === 409
-        ? "409 · 이미 적용됐거나 기준 버전이 달라졌습니다."
-        : res.status + " · 요청을 확인하세요.",
+      await res.json().then(
+        (b) => (typeof b?.detail === "string" ? b.detail : ""),
+        () => "",
+      ),
     );
   return res.json();
 }
+// 서버에 저장한 이 사이트의 초안 하나. version은 저장할 때마다 오르며, 저장할 때 마지막으로 받은 값을 보낸다.
+// FE 모의 실행에는 이 API가 없어 지금처럼 탭에만 남긴다.
+export type SavedDraft = {
+  spec: Spec;
+  jobId: string;
+  revision: number;
+  version: number;
+  savedAt?: string;
+};
+export const loadDraft = (site: string): Promise<SavedDraft> =>
+  call(site, "draft", undefined, undefined, patience());
+// 같은 내용을 다시 보내도 안전해 Idempotency-Key가 필요 없다.
+export const saveDraft = (
+  site: string,
+  // baseRelease는 다른 창의 공개를 확인하고 이 초안을 고른 것이다. 사용자에게 묻지 않고 채우지 않는다.
+  draft: Omit<SavedDraft, "savedAt"> & { baseRelease?: string },
+): Promise<SavedDraft> => call(site, "draft", draft, undefined, patience());
+// 서버가 다른 탭의 저장 때문에 거절했을 때의 이유. 다른 공개나 오래된 revision과 구분한다.
+export const DRAFT_CHANGED = "draft changed elsewhere";
 // site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
 export const start = (
   site: string,
@@ -255,11 +285,20 @@ export const cancel = (site: string, id: string): Promise<void> =>
         () => {},
       );
 export const report = (site: string): Promise<Report> =>
-  offline ? Promise.resolve(b) : call(site, "report");
+  offline
+    ? Promise.resolve(b)
+    : call(site, "report", undefined, undefined, patience());
 export const proposal = (site: string, id: string): Promise<Proposal> =>
   offline
     ? Promise.resolve({ ...b, candidateHash: "local" })
-    : call(site, "reports/" + id + "/proposal");
+    : // 처음 열 때는 서버가 AI의 답을 25초까지 기다린다.
+      call(
+        site,
+        "reports/" + id + "/proposal",
+        undefined,
+        undefined,
+        AbortSignal.timeout(35_000),
+      );
 export async function publish(site: string, body: object, key: string) {
   if (offline)
     return {
@@ -337,17 +376,25 @@ export function ownerUrl(url: string) {
   next.searchParams.set("owner", "1");
   return next.href;
 }
-// 방문 기록을 모을지. 관리 API에 저장하는 곳이 아직 없어 이 브라우저에만 남긴다. 처음에는 켜져 있다.
-// 저장하는 API가 생기면 아래 두 함수에 연결한다. 방문은 공개 API가 collect: true로 답한 사이트에서만 센다.
+// 방문 기록을 모을지. 관리 API에 저장하고 처음에는 켜져 있다. FE 모의 실행에서는 이 브라우저에만 남긴다.
+// 방문은 공개 API가 collect: true로 답한 사이트에서만 센다.
 const COLLECT = "grigo-collect-";
-export function collects(site: string) {
+export async function collects(site: string): Promise<boolean> {
+  let off = false;
   try {
-    return localStorage.getItem(COLLECT + site) !== "off";
+    off = localStorage.getItem(COLLECT + site) === "off";
   } catch {
-    return true;
+    // 저장할 수 없는 브라우저에는 남긴 선택도 없다.
   }
+  if (offline) return !off;
+  if (!off) return (await call(site, "collect")).collect;
+  // 서버에 저장하기 전에 이 브라우저에서 꺼 둔 선택을 한 번 옮긴다.
+  await setCollects(site, false);
+  localStorage.removeItem(COLLECT + site);
+  return false;
 }
-export function setCollects(site: string, on: boolean) {
+export async function setCollects(site: string, on: boolean) {
+  if (!offline) return void (await call(site, "collect", { collect: on }));
   try {
     if (on) localStorage.removeItem(COLLECT + site);
     else localStorage.setItem(COLLECT + site, "off");

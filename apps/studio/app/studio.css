@@ -570,7 +570,8 @@
   left: 50%;
   z-index: 1;
   padding: 5px 10px;
-  transform: translate(-50%, calc(-100% - 20px));
+  /* 오늘은 맨 오른쪽 점이라 말풍선을 왼쪽으로 펼쳐 눈금을 가리지 않게 한다. */
+  transform: translate(calc(-100% + 18px), calc(-100% - 20px));
   border-radius: 8px;
   background: var(--g-ink);
   font-size: 13px;
@@ -584,8 +585,7 @@
   content: "";
   position: absolute;
   top: 100%;
-  left: 50%;
-  margin-left: -5px;
+  right: 13px;
   border: 5px solid transparent;
   border-top-color: var(--g-ink);
 }
@@ -705,6 +705,15 @@
 }
 .g-data .g-bad {
   color: var(--g-error-text);
+}
+/* 증감 옆의 말. 색과 함께 좋고 나쁨을 글로도 알린다. */
+.g-data :is(.g-nums, .g-press-rate) :is(.g-good, .g-bad) small {
+  margin: 0 0 0 4px;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
 }
 /* 질문 하나가 제목인 장. 구역 제목 위 32px, 위쪽 1px 선으로 나눈다(DESIGN.md 간격). */
 .g-data :is(.g-chapter, .g-advice) + .g-chapter {
@@ -1022,11 +1031,6 @@
   font-size: 16px;
   line-height: 1.5;
   letter-spacing: -0.02em;
-}
-.g-data .g-advice .g-advice-why {
-  margin-bottom: 4px;
-  font-size: 13px;
-  color: var(--g-mute);
 }
 .g-advice > div {
   flex: 1;

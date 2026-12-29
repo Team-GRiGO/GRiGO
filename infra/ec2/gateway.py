@@ -1,14 +1,16 @@
 """Single-host HTTPS origin. Run with the repository root on PYTHONPATH."""
 import json
+import mimetypes
 import os
 from pathlib import Path
 
-from fastapi import Response
-from fastapi.responses import FileResponse
+from fastapi import Request, Response
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = os.getenv("GRIGO_CONTROL_ORIGIN", "")
+mimetypes.add_type("image/webp", ".webp")  # Python 3.12 does not know the section photos
 
 def validate_origin():
     if not ORIGIN.startswith("https://") or "/" in ORIGIN[8:]:
@@ -23,6 +25,8 @@ def configure():
     os.environ["GRIGO_ROLE"] = "all"
     os.environ["GRIGO_ENABLE_NAVER"] = "0"
     os.environ["GRIGO_AI_MODE"] = "openai"
+    # GRIGO_SECTIONS=0 in alpha.env goes back to pages of plain text blocks.
+    os.environ.setdefault("GRIGO_SECTIONS", "1")
     if not os.getenv("GRIGO_OPENAI_SECRET_ARN"):
         raise RuntimeError("OpenAI secret reference required")
 
@@ -45,24 +49,45 @@ def create_app():
         raise RuntimeError("OAuth secret unavailable or incomplete") from None
 
     from fastapi import FastAPI
+    from admin import router as admin
+    from files import router as files
     from jobs import router as jobs
     from releases import router as releases
+    from support_chat import router as support_chat
     from packages.login import login_router
     import runtime
 
     app = FastAPI(openapi_url=None)
     app.include_router(login_router(founder=True))
     app.include_router(jobs)
+    app.include_router(files)
     app.include_router(releases)
+    app.include_router(admin)
+    app.include_router(support_chat)
     app.include_router(login_router(founder=False))
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
+    app.post("/sites/{siteId}/events", status_code=204)(runtime.events)
+
+    starts = {
+        f"{prefix}/{provider}/start"
+        for prefix in ("/v1/auth", "/auth")
+        for provider in ("google", "kakao")
+    }
 
     @app.middleware("http")
     async def protect(request, call_next):
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             if request.headers.get("origin") != ORIGIN:
                 return Response(status_code=403)
-        response = await call_next(request)
+        # CloudFront replaces Host. Canonicalize before creating the state
+        # cookie even when the EC2 origin cannot see the viewer hostname.
+        path = request.url.path.rstrip("/")
+        if (ORIGIN == "https://grigo.site" and request.method == "GET" and path in starts
+                and (request.query_params.get("_root") != "1" or request.url.hostname == "api.grigo.site")):
+            query = request.url.include_query_params(_root="1").query
+            response = RedirectResponse(f"{ORIGIN}{path}?{query}", status_code=307)
+        else:
+            response = await call_next(request)
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -73,7 +98,11 @@ def create_app():
     runtime_web = ROOT / "apps/runtime-web/out"
 
     @app.get("/", include_in_schema=False)
-    def home(site: str | None = None):
+    def home(request: Request, site: str | None = None):
+        # Keep legacy bookmarks on the host that receives the session cookie.
+        if ORIGIN == "https://grigo.site" and request.url.hostname == "api.grigo.site":
+            return RedirectResponse(ORIGIN + "/" + ("?" + request.url.query if request.url.query else ""),
+                                    status_code=307)
         return FileResponse((runtime_web if site is not None else studio) / "index.html")
 
     app.mount("/class", StaticFiles(directory=runtime_web, html=True))

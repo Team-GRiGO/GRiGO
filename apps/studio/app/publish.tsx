@@ -20,6 +20,7 @@ export function PublishCheck({
   notice,
   collect,
   onCollect,
+  saving,
   onPublish,
   onBack,
   onTakeDown,
@@ -32,6 +33,8 @@ export function PublishCheck({
   // 방문 기록을 모을지
   collect: boolean;
   onCollect: (on: boolean) => void;
+  // 방문 기록 설정을 저장하는 중. 끈 것이 저장되기 전에 공개하지 않는다.
+  saving: boolean;
   onPublish: () => void;
   onBack: () => void;
   onTakeDown: () => void;
@@ -91,6 +94,8 @@ export function PublishCheck({
           <ul>
             <li>가격과 날짜가 맞나요?</li>
             <li>연락처와 장소가 맞나요?</li>
+            {/* AI가 첫 생성 때 후기를 예시로 채울 수 있다. 막지 않고 한 번 더 보게 한다(2026-12-29). */}
+            <li>후기가 있다면 실제로 받은 후기인가요?</li>
             <li>공개하면 안 되는 개인정보가 없나요?</li>
           </ul>
           <label>
@@ -108,7 +113,7 @@ export function PublishCheck({
         <button
           type="button"
           className="g-btn g-btn--xl g-btn--primary"
-          disabled={busy || (!again && !checked)}
+          disabled={busy || saving || (!again && !checked)}
           onClick={onPublish}
         >
           {busy ? "공개 중…" : again ? "다시 공개하기" : "공개하기"}

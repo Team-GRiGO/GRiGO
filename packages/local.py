@@ -179,6 +179,11 @@ def put(c, site, kind, key, data):
     c.execute(sql, (site, kind, key, json.dumps(data)))
 
 
+def blocked(c, site, target):
+    """Whether operators stopped new "ai" or "publish" work here or on every site."""
+    return any(get(c, scope, "control", target) for scope in (site, "*"))
+
+
 def once(c, site, kind, key, body, create):
     digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
     old = get(c, site, kind + "-key", key)
