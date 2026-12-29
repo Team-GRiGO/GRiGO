@@ -12,8 +12,10 @@ export const TAB = {
   // 지금 초안을 만든 작업과 처음 요청한 문장
   job: key("grigo-job"),
   prompt: key("grigo-prompt"),
-  // 지금 화면의 초안. 공개하지 않은 직접 편집은 서버에 없어 여기에만 있다.
+  // 지금 화면의 초안. 서버에도 1초 뒤 저장하지만, 저장하지 못한 편집은 여기에만 있다.
   draft: key("grigo-draft"),
+  // 서버에 저장한 초안의 번호. 이 탭이 마지막으로 받은 값이다. 되돌리기 기록과 따로 둔다.
+  version: key("grigo-version"),
   // 고치던 요청과 고치기 전 초안
   fix: key("grigo-edit"),
   // 지금 초안이 새로 만든 뒤 아직 공개하지 않은 페이지라는 표시. AI가 고치면 작업 번호가 바뀌어 번호로는 알 수 없다.
@@ -43,7 +45,7 @@ export function forgetAll() {
   for (const name of Object.keys(sessionStorage)) {
     if (/^[ab]-[a-f0-9]{32}-grigo-/.test(name)) sessionStorage.removeItem(name);
   }
-  for (const name of ["user", "job", "prompt", "draft", "edit", "new", "sent"])
+  for (const name of ["user", "job", "prompt", "draft", "version", "edit", "new", "sent"])
     sessionStorage.removeItem("grigo-" + name);
 }
 export function forget() {

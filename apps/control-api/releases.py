@@ -308,6 +308,7 @@ def activate(conn, site, request_id, snapshot, *, delivered=False):
         },
     )
     put(conn, site, "publication", "reopenUntil", None)
+    put(conn, site, "publication", "updatedAt", datetime.now(UTC).isoformat())
     # The published draft can be edited and published again, but only by a screen
     # that saw this result: other tabs still hold the old revision.
     job_id = snapshot["source"].get("jobId")

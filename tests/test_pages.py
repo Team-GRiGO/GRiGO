@@ -33,9 +33,12 @@ def test_page_ownership_and_publication(tmp_path, monkeypatch):
         assert [p["siteId"] for p in pages] == ["founder-b", site]
         assert pages[1]["status"] == "live"
         assert pages[1]["preview"] == draft["spec"]
+        assert pages[1]["updatedAt"]
         assert public.get("/sites/" + site).json()["spec"] == draft["spec"]
         assert client.post(path + "/unpublish", headers=b).status_code == 200
-        assert client.get(root, headers=b).json()[1]["status"] == "unpublished"
+        closed = client.get(root, headers=b).json()[1]
+        assert closed["status"] == "unpublished"
+        assert closed["reopenUntil"]
         assert public.get("/sites/" + site).status_code == 503
         assert client.post(path + "/reopen", headers={**b, "Idempotency-Key": "reopen"}).status_code == 200
         assert public.get("/sites/" + site).status_code == 200

@@ -563,6 +563,18 @@
             ],
             "title": "Releaseid"
           },
+          "reopenUntil": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reopenuntil"
+          },
           "siteId": {
             "title": "Siteid",
             "type": "string"
@@ -575,6 +587,18 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updatedat"
           }
         },
         "required": [
@@ -584,7 +608,9 @@
           "releaseId",
           "publishing",
           "hasDraft",
-          "preview"
+          "preview",
+          "updatedAt",
+          "reopenUntil"
         ],
         "title": "Page",
         "type": "object"

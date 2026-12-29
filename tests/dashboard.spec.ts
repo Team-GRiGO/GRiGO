@@ -24,6 +24,12 @@ test("B manages independent pages and opens the original analysis", async ({
   await directory.click();
   await expect(page.getByText("초안 저장됨")).toBeVisible();
   await expect(page.locator(".page-preview .landing")).toHaveCount(2);
+  await page.getByRole("button", { name: "새 페이지" }).click();
+  await page.getByLabel("관리용 이름").fill("가을 독서 모임");
+  await page.getByRole("button", { name: "추가하기" }).click();
+  await page.getByRole("link", { name: "제작 시작" }).click();
+  await expect(page.getByRole("button", { name: "공개하기", exact: true })).toBeDisabled();
+  await directory.click();
   await page.getByRole("link", { name: "관리하기" }).click();
   await page
     .getByRole("banner")
@@ -42,6 +48,7 @@ test("B manages independent pages and opens the original analysis", async ({
     .getByRole("alertdialog")
     .getByRole("button", { name: "공개 내리기" })
     .click();
+  await expect(page.getByText(/다시 열기 기한/)).toBeVisible();
   await page.getByRole("button", { name: "다시 열기" }).click();
   await expect(page.getByRole("button", { name: "공개 내리기" })).toBeVisible();
   await page.getByRole("button", { name: "분석 보기" }).click();

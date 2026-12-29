@@ -19,6 +19,9 @@ import { TakeDown } from "./publish";
 import "./dashboard.css";
 
 const labels = { live: "공개 중", never: "공개 전", unpublished: "공개 중단" };
+const dateOf = new Intl.DateTimeFormat("ko-KR", {
+  dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul",
+});
 const idOf = (page: ManagedPage) => page.siteId.replace(/^founder-/, "");
 
 function Visits({ data }: { data: Report }) {
@@ -115,8 +118,8 @@ export function Dashboard({
     setError("");
     const site = idOf(page);
     try {
-      if (page.status === "live") await unpublish(site);
-      else if (await reopen(site)) {
+      const until = page.status === "live" ? await unpublish(site) : await reopen(site);
+      if (page.status === "unpublished" && until) {
         setError("다시 열 수 없어요. 관리 화면에서 공개 상태를 확인해 주세요.");
         return;
       }
@@ -126,6 +129,7 @@ export function Dashboard({
             ? {
                 ...item,
                 status: page.status === "live" ? "unpublished" : "live",
+                reopenUntil: until || null,
               }
             : item,
         ),
@@ -228,6 +232,11 @@ export function Dashboard({
                       >
                         {labels[page.status]}
                       </span>
+                      {page.releaseId && <small className="page-address" title={addressOf(site)}>
+                        {addressOf(site)}
+                      </small>}
+                      {page.updatedAt && <small>최근 수정 {dateOf.format(new Date(page.updatedAt))}</small>}
+                      {page.reopenUntil && <small>다시 열기 기한 {dateOf.format(new Date(page.reopenUntil))}</small>}
                       <small>
                         {page.publishing
                           ? "공개 처리 중"
@@ -257,7 +266,8 @@ export function Dashboard({
                       {site !== "b" && !offline && page.status !== "never" && (
                         <button
                           className="g-btn"
-                          disabled={changing || page.publishing}
+                          disabled={changing || page.publishing ||
+                            (!!page.reopenUntil && Date.parse(page.reopenUntil) <= Date.now())}
                           onClick={() => {
                             if (page.status === "unpublished")
                               return visibility(page);

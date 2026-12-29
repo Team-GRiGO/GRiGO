@@ -3,18 +3,45 @@ import { readFileSync } from "node:fs";
 const demo = JSON.parse(readFileSync("fixtures/demo.json", "utf8"));
 // 관리 API의 모의 로그인으로 들어가 Studio 첫 화면에서 로그인 확인이 끝날 때까지 기다린다.
 // 모의 인증은 구글이 창업자 A, 카카오가 창업자 B다.
+// 한 사이트는 동시에 2건까지 만든다. 시험이 시작한 작업이 서버에서 끝난 뒤에 다음 시험으로 넘어간다.
+const started: Promise<string>[] = [];
+test.afterEach(async ({ request }) => {
+  const headers = { Authorization: "Bearer dev-a" };
+  for (const id of await Promise.all(started.splice(0)))
+    await expect
+      .poll(async () => {
+        const url = "http://127.0.0.1:8000/v1/sites/founder-a/generations/" + id;
+        return (await (await request.get(url, { headers })).json()).status;
+      })
+      .not.toBe("running");
+});
 async function signIn(page: Page, provider = "google") {
+  page.on("response", (r) => {
+    if (r.status() === 202 && /\/generations(\/[^/]+\/edits)?$/.test(r.url()))
+      started.push(r.json().then((job) => job.jobId, () => "none"));
+  });
   await page.goto(`http://127.0.0.1:8000/v1/auth/${provider}/start`);
   await expect(page).toHaveURL("http://127.0.0.1:3000/");
   await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
 }
 // 모든 시험이 서버 하나를 함께 쓴다. 앞 시험의 공개 기록이 보이지 않게 이력을 비워 두고, 이력을 보는 시험만 푼다.
 const HISTORY = /\/releases$/;
-test.beforeEach(({ page }) =>
-  page.route(HISTORY, (route) =>
+// 서버의 초안도 모든 시험이 함께 쓴다. 앞 시험의 초안이 열리거나 저장이 409로 막히지 않게,
+// 초안이 없는 것처럼 답하고 저장은 받은 그대로 돌려준다. 초안을 보는 시험만 푼다.
+const DRAFT = /\/sites\/[^/]+\/draft$/;
+const fakeDraft = (page: Page) =>
+  page.route(DRAFT, (route) => {
+    if (route.request().method() === "GET") return route.fulfill(answer({ detail: "Not Found" }, 404));
+    if (route.request().method() !== "POST") return route.fallback();
+    const body = route.request().postDataJSON();
+    return route.fulfill(answer({ ...body, version: body.version + 1, savedAt: new Date().toISOString() }));
+  });
+test.beforeEach(async ({ page }) => {
+  await page.route(HISTORY, (route) =>
     route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
-  ),
-);
+  );
+  await fakeDraft(page);
+});
 // 공개하기는 확인 화면을 열고, 거기서 한 번 더 눌러야 공개된다. 처음 공개할 때만 확인란을 체크한다.
 async function publish(page: Page, again = false) {
   const name = again ? "다시 공개하기" : "공개하기";
@@ -220,6 +247,24 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   // 새로고침해도 공개한 편집본에서 이어서 고친다.
   await page.reload();
   await expect(title).toContainText("토요 클래스");
+});
+
+test("제작 화면 · 만들고 있는 작업이 많으면 안내하고 쓴 글을 돌려놓는다", async ({ page }) => {
+  await page.route("**/generations", (route) => route.fulfill(answer({ detail: "busy" }, 429)));
+  await signIn(page);
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  const text = "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요.";
+  const message = page.getByText(text);
+  await expect(message).toBeVisible();
+  expect(await message.innerText()).toBe(text.replace(". ", ".\n"));
+  await expect(page.getByText(/사이트를 만들지 못했어요/)).toBeHidden();
+  const ask = page.getByLabel("바꾸고 싶은 점");
+  await expect(ask).toHaveValue(demo.a.prompt);
+  await page.unroute("**/generations");
+  await ask.press("Enter");
+  await expect(page.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
 });
 
 test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => {
@@ -434,6 +479,7 @@ async function twoWindows(page: Page) {
   await other.route(HISTORY, (route) =>
     route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
   );
+  await fakeDraft(other);
   await other.addInitScript((saved) => {
     if (sessionStorage.length) return;
     for (const [key, value] of Object.entries(JSON.parse(saved)))
@@ -1141,6 +1187,10 @@ async function make(page: Page) {
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
   await prompt.fill(demo.a.prompt);
   await prompt.press("Enter");
+  // 서버에 저장한 초안이 열려 있으면 새로 만들기 전에 묻는다.
+  await page.waitForFunction(() => location.hash === "#make" || !!document.querySelector("dialog[open]"));
+  const renew = page.getByRole("alertdialog", { name: "새로 만들까요?" });
+  if (await renew.isVisible()) await renew.getByRole("button", { name: "새로 만들기" }).click();
   await expect(page).toHaveURL(/#make$/);
   return page.getByRole("region", { name: "채팅" });
 }
@@ -1440,8 +1490,9 @@ test("채팅 수정 · 실패하면 페이지를 두고 같은 요청을 다시 
   await retitle("직접 고친 제목");
   await title.click();
   const sent: { url: string; key: string }[] = [];
+  // 고치기 전에 보내는 초안 저장은 세지 않는다.
   page.on("request", (r) => {
-    if (r.method() === "POST")
+    if (r.method() === "POST" && !DRAFT.test(r.url()))
       sent.push({ url: r.url(), key: r.headers()["idempotency-key"] });
   });
   await send("mock:fail");
@@ -1479,6 +1530,7 @@ test("채팅 수정 · 거절, 시간 초과, 하지 못한 이유를 알린다"
   for (const [status, text] of [
     [403, "로그인한 계정이 바뀌어서 고치지 못했어요. 새로고침한 뒤 계정을 확인해주세요."],
     [422, "지금 페이지에 고칠 수 없는 내용이 있어요. 되돌리기를 누른 뒤 다시 보내주세요."],
+    [429, "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요."],
   ] as const) {
     await page.route(EDITS, (route) => route.fulfill(answer({ detail: "refused" }, status)));
     await send("새 제목");
@@ -1492,7 +1544,11 @@ test("채팅 수정 · 거절, 시간 초과, 하지 못한 이유를 알린다"
 
   let result: object = { status: "failed", errorCode: "GENERATION_TIMEOUT" };
   await page.unroute(POLL);
-  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "x", ...result })));
+  // 서버 작업이 끝난 뒤에 결과를 바꿔 준다. 먼저 끝내면 남은 작업이 동시 2건 한도에 걸린다.
+  await page.route(POLL, async (route) => {
+    const { status } = await (await route.fetch()).json();
+    await route.fulfill(answer({ jobId: "x", ...(status === "running" ? { status } : result) }));
+  });
   await send("새 제목");
   await shown(/시간이 너무 오래 걸려서/);
   result = { status: "failed", errorCode: "INVALID_OUTPUT" };
@@ -2816,6 +2872,306 @@ test("대화 찾기 · 긴 대화에서 예전 요청으로 돌아간다", async
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
+});
+
+// 서버에 초안을 저장해 탭을 닫거나 다른 탭에서 열어도 이어 쓴다(#97).
+// 같은 계정의 새 탭은 로그인은 같고 탭에 남는 값은 비어 있다.
+async function savedDraft(page: Page) {
+  await page.unroute(DRAFT);
+  const here = await drafted(page);
+  await page.unroute(POLL);
+  const saves: { status: number; body: { version: number } }[] = [];
+  page.on("response", async (r) => {
+    if (DRAFT.test(r.url()) && r.request().method() === "POST")
+      saves.push({ status: r.status(), body: r.request().postDataJSON() });
+  });
+  // 편집을 마치고 1초 뒤에 저장된 것을 기다린다. 앞선 저장과 헷갈릴 수 있으면 제목까지 본다.
+  const saved = (text = "") =>
+    page.waitForResponse(
+      (r) =>
+        DRAFT.test(r.url()) &&
+        r.request().method() === "POST" &&
+        r.ok() &&
+        (r.request().postData() ?? "").includes(text),
+    );
+  async function open() {
+    const other = await page.context().newPage();
+    await other.route(HISTORY, (route) =>
+      route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
+    );
+    await other.goto("http://127.0.0.1:3000/#make");
+    return other;
+  }
+  return { ...here, saves, saved, open };
+}
+
+test("초안 저장 · 편집하고 1초 뒤 저장해 새 탭에서도 이어 쓴다", async ({ page }) => {
+  const { retitle, saved, saves, open } = await savedDraft(page);
+  const done = saved();
+  await retitle("저장한 제목");
+  await retitle("저장한 제목 둘");
+  await done;
+  // 연달아 고쳐도 마지막 내용을 한 번만 보낸다.
+  expect(saves).toHaveLength(1);
+  const other = await open();
+  await expect(other.locator('[data-block="title"]')).toContainText("저장한 제목 둘");
+  await expect(other.getByRole("region", { name: "채팅" }).getByText("첫 화면이 완성됐어요")).toBeVisible();
+  // 새 탭에서 이어 고친 것도 저장되고 공개할 수 있다.
+  const title = other.locator('[data-block="title"]');
+  await title.dblclick();
+  await other.getByLabel("제목", { exact: true }).fill("새 탭에서 고친 제목");
+  await other.keyboard.press("Enter");
+  await other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+  await publish(other);
+  await other.goto("http://127.0.0.1:3001/?site=founder-a");
+  await expect(other.getByText("새 탭에서 고친 제목")).toBeVisible();
+});
+
+test("초안 저장 · 탭을 닫은 사이에 끝난 생성 결과를 다시 연다", async ({ page }) => {
+  await page.unroute(DRAFT);
+  await signIn(page);
+  // 앞 시험의 초안이 열려 있으면 탭에 그 작업 번호가 남아 있다. 새로 보낸 작업의 번호를 응답에서 읽는다.
+  const started = page.waitForResponse(
+    (r) => /\/generations$/.test(r.url()) && r.request().method() === "POST",
+  );
+  await make(page);
+  const made = (await (await started).json()).jobId;
+  const context = page.context();
+  await page.close();
+  // 모의 생성이 끝나 서버에 초안이 저장될 때까지 새 탭을 다시 연다. 탭에 남은 값이 없어야 서버의 초안을 연다.
+  const reopen = async () => {
+    const other = await context.newPage();
+    await other.route(HISTORY, (route) =>
+      route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
+    );
+    await other.goto("http://127.0.0.1:3000/#make");
+    await expect(other.locator('[data-block="title"]')).toBeVisible();
+    return other;
+  };
+  let other = await reopen();
+  await expect
+    .poll(
+      async () => {
+        if ((await job(other)) === made) return made;
+        await other.close();
+        other = await reopen();
+        return job(other);
+      },
+      { timeout: 20_000, intervals: [1000] },
+    )
+    .toBe(made);
+  await expect(other.locator('[data-block="title"]')).toContainText(demo.a.spec.blocks[0].text);
+});
+
+test("초안 저장 · 두 탭에서 고쳐도 말없이 덮어쓰지 않는다", async ({ page }) => {
+  const { retitle, saved, saves, open, title } = await savedDraft(page);
+  let done = saved();
+  await retitle("이 탭의 제목");
+  await done;
+  const other = await open();
+  const otherTitle = other.locator('[data-block="title"]');
+  await expect(otherTitle).toContainText("이 탭의 제목");
+  await otherTitle.dblclick();
+  await other.getByLabel("제목", { exact: true }).fill("다른 탭의 제목");
+  await other.keyboard.press("Enter");
+  await other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+
+  // 다른 탭이 먼저 저장했으면 덮어쓰지 않고 묻는다.
+  await retitle("이 탭에서 또 고친 제목");
+  const pop = page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" });
+  await expect(pop).toBeVisible();
+  expect(saves.at(-1)?.status).toBe(409);
+  // 새로 불러오면 다른 탭의 내용이 열린다. 묻는 동안에는 더 저장하지 않는다.
+  const count = saves.length;
+  await pop.getByRole("button", { name: "새로 불러오기" }).click();
+  await expect(pop).toBeHidden();
+  await expect(title).toContainText("다른 탭의 제목");
+  await page.waitForTimeout(1500);
+  expect(saves).toHaveLength(count);
+
+  // 이 탭의 내용을 고르면 다른 탭의 저장 위에 덮어쓴다. 이번에는 다른 탭이 409를 받는다.
+  done = saved();
+  await retitle("이 탭으로 덮을 제목");
+  await done;
+  await otherTitle.dblclick();
+  await other.getByLabel("제목", { exact: true }).fill("다른 탭에서 또 고친 제목");
+  await other.keyboard.press("Enter");
+  const otherPop = other.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" });
+  await expect(otherPop).toBeVisible();
+  done = other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+  await otherPop.getByRole("button", { name: "이 창 내용 쓰기" }).click();
+  await done;
+  await expect(otherTitle).toContainText("다른 탭에서 또 고친 제목");
+  const fresh = await open();
+  await expect(fresh.locator('[data-block="title"]')).toContainText("다른 탭에서 또 고친 제목");
+});
+
+test("초안 저장 · 저장에 실패해도 편집 내용이 남고 공개할 수 있다", async ({ page }) => {
+  const { retitle, title, saves } = await savedDraft(page);
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "POST" ? route.fulfill(answer({ detail: "down" }, 503)) : route.fallback(),
+  );
+  await retitle("저장하지 못한 제목");
+  // 한 번 실패하면 조용히 다시 저장하고, 또 실패하면 안내 줄에 알린다.
+  const notice = page.getByRole("status").filter({ hasText: "저장하지 못했어요." });
+  await expect(notice).toBeVisible({ timeout: 10_000 });
+  expect(saves.filter((s) => s.status === 503).length).toBeGreaterThanOrEqual(2);
+  await expect(title).toContainText("저장하지 못한 제목");
+  // 새로고침해도 탭에 남은 내용으로 이어 간다.
+  await page.reload();
+  await expect(title).toContainText("저장하지 못한 제목");
+  await publish(page);
+  await page.goto("http://127.0.0.1:3001/?site=founder-a");
+  await expect(page.getByText("저장하지 못한 제목")).toBeVisible();
+});
+
+test("초안 저장 · 다른 창에서 공개한 뒤 이 창의 내용을 고르면 다시 묻지 않고 저장한다", async ({ page }) => {
+  const { retitle, saved, saves, open, title } = await savedDraft(page);
+  let done = saved();
+  await retitle("이 창에서 고친 제목");
+  await done;
+  const other = await open();
+  const otherTitle = other.locator('[data-block="title"]');
+  await otherTitle.dblclick();
+  await other.getByLabel("제목", { exact: true }).fill("다른 창에서 공개한 제목");
+  await other.keyboard.press("Enter");
+  await other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+  await publish(other);
+
+  // 새로고침하면 어떤 내용으로 이어 쓸지 묻고, 이 창의 내용을 고르면 그대로 저장한다.
+  await page.reload();
+  await page
+    .getByRole("alertdialog", { name: "다른 창에서 공개한 내용이 있어요" })
+    .getByRole("button", { name: "이 창에서 고친 내용 쓰기" })
+    .click();
+  await expect(title).toContainText("이 창에서 고친 제목");
+  done = saved("고른 뒤에 고친 제목");
+  await retitle("고른 뒤에 고친 제목");
+  await done;
+  await expect(page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" })).toBeHidden();
+  expect(saves.filter((s) => s.status === 409)).toHaveLength(0);
+  const fresh = await open();
+  await expect(fresh.locator('[data-block="title"]')).toContainText("고른 뒤에 고친 제목");
+});
+
+test("초안 저장 · 다른 창에서 AI로 고쳐 공개한 뒤 이 창의 내용을 골라도 저장이 이어진다", async ({ page }) => {
+  const { retitle, saved, saves, open, title } = await savedDraft(page);
+  let done = saved();
+  await retitle("이 창에서 고친 제목");
+  await done;
+  const other = await open();
+  const theirs = other.getByLabel("바꾸고 싶은 점");
+  await expect(other.locator('[data-block="title"]')).toContainText("이 창에서 고친 제목");
+  await theirs.fill("다른 창의 AI 제목");
+  await theirs.press("Enter");
+  await expect(other.locator('[data-block="title"]')).toContainText("다른 창의 AI 제목");
+  await publish(other);
+
+  // 이 창의 내용을 고르면 확인한 공개본 번호를 함께 보내 저장한다.
+  await page.reload();
+  const mine = { name: "이 창에서 고친 내용 쓰기" };
+  await page
+    .getByRole("alertdialog", { name: "다른 창에서 공개한 내용이 있어요" })
+    .getByRole("button", mine)
+    .click();
+  done = saved("고른 뒤에 고친 제목");
+  await retitle("고른 뒤에 고친 제목");
+  await done;
+  await expect(title).toContainText("고른 뒤에 고친 제목");
+  expect(saves.filter((s) => s.status === 409)).toHaveLength(0);
+
+  // 새 탭은 고른 적이 없으므로 저장한 초안과 공개본 중에서 묻고, 고른 뒤에 저장한다.
+  const fresh = await open();
+  const choice = fresh.getByRole("alertdialog", { name: "다른 창에서 공개한 내용이 있어요" });
+  await expect(choice).toBeVisible();
+  // 고르는 사이 다른 창이 또 저장하면, 고른 내용으로 말없이 덮어쓰지 않고 다시 묻는다.
+  const third = other.locator('[data-block="title"]');
+  await other.getByRole("button", { name: "사이트", exact: true }).click();
+  await third.dblclick();
+  await other.getByLabel("제목", { exact: true }).fill("고르는 사이 저장한 제목");
+  await other.keyboard.press("Enter");
+  const stored = other.waitForResponse(
+    (r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok(),
+  );
+  const changed = { name: "다른 창에서 고친 내용이 있어요" };
+  await other
+    .getByRole("alertdialog", changed)
+    .getByRole("button", { name: "이 창 내용 쓰기" })
+    .click();
+  await stored;
+  await choice.getByRole("button", mine).click();
+  const heading = fresh.locator('[data-block="title"]');
+  await expect(heading).toContainText("고른 뒤에 고친 제목");
+  const kept = fresh.waitForResponse(
+    (r) =>
+      DRAFT.test(r.url()) && r.ok() && (r.request().postData() ?? "").includes("새 탭에서 고친 제목"),
+  );
+  await heading.dblclick();
+  await fresh.getByLabel("제목", { exact: true }).fill("새 탭에서 고친 제목");
+  await fresh.keyboard.press("Enter");
+  await fresh
+    .getByRole("alertdialog", changed)
+    .getByRole("button", { name: "이 창 내용 쓰기" })
+    .click();
+  await kept;
+});
+
+test("초안 저장 · AI로 고치기 전 저장을 기다리는 동안 편집하거나 또 보낼 수 없다", async ({ page }) => {
+  const { chat, ask, retitle, send, title } = await savedDraft(page);
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  const edits: string[] = [];
+  page.on("request", (r) => {
+    if (EDITS.test(r.url()) && r.method() === "POST") edits.push(r.postDataJSON().spec.blocks[0].text);
+  });
+  await retitle("보내기 직전에 고친 제목");
+  await send("더 짧은 제목");
+  // 저장이 끝나기 전에도 보낸 글이 보이고 화면은 고치는 중이다.
+  await expect(chat.getByText("더 짧은 제목")).toBeVisible();
+  await expect(page.getByRole("button", { name: "고치기 멈추기" })).toBeVisible();
+  await ask.fill("또 보내는 글");
+  await ask.press("Enter");
+  await title.dblclick({ force: true });
+  await expect(page.getByLabel("제목", { exact: true })).toHaveCount(0);
+  expect(edits).toHaveLength(0);
+  release();
+  await expect(title).toContainText("더 짧은 제목");
+  expect(edits).toEqual(["보내기 직전에 고친 제목"]);
+});
+
+test("초안 저장 · AI로 고치기 전에 다른 탭이 저장했으면 보내지 않고 먼저 묻는다", async ({ page }) => {
+  const { retitle, saved, open, send, ask, title } = await savedDraft(page);
+  const done = saved();
+  await retitle("이 탭의 제목");
+  await done;
+  const other = await open();
+  const otherTitle = other.locator('[data-block="title"]');
+  await otherTitle.dblclick();
+  await other.getByLabel("제목", { exact: true }).fill("다른 탭의 제목");
+  await other.keyboard.press("Enter");
+  await other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+
+  const edits: string[] = [];
+  page.on("request", (r) => {
+    if (EDITS.test(r.url())) edits.push(r.url());
+  });
+  // 저장을 기다리지 않고 바로 고쳐 달라고 보낸다. 남은 저장이 거절되면 요청을 보내지 않는다.
+  await retitle("이 탭에서 또 고친 제목");
+  await send("더 짧은 제목");
+  const pop = page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" });
+  await expect(pop).toBeVisible();
+  expect(edits).toHaveLength(0);
+  await expect(ask).toHaveValue("더 짧은 제목");
+  await expect(page.getByText("다른 창에서 고친 내용이 있어서 아직 보내지 않았어요.")).toBeVisible();
+  // 이 탭의 내용을 고르면 덮어쓴 뒤 다시 보낼 수 있다.
+  const overwrite = saved();
+  await pop.getByRole("button", { name: "이 창 내용 쓰기" }).click();
+  await overwrite;
+  await expect(title).toContainText("이 탭에서 또 고친 제목");
 });
 
 

@@ -1,5 +1,6 @@
 """Page directory for the authenticated founder's primary site."""
 import json
+from datetime import datetime, UTC
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -23,6 +24,8 @@ class Page(PageName):
     publishing: bool
     hasDraft: bool
     preview: Landing | ExistingPage | None
+    updatedAt: datetime | None
+    reopenUntil: datetime | None
 
 
 def summary(conn, site, name=None):
@@ -38,10 +41,15 @@ def summary(conn, site, name=None):
              if block["type"] == "heading" and block.get("text")),
             "내 사이트",
         )
+    published = get(conn, site, "publication", "updatedAt")
+    saved = draft and draft.get("savedAt")
+    times = [datetime.fromisoformat(value) for value in (published, saved) if value]
     return Page(
         siteId=site, name=name[:60], status=state.status,
         releaseId=active_version(conn, site),
         preview=spec,
+        updatedAt=max(times, default=None),
+        reopenUntil=state.reopenUntil,
         publishing=bool(pending_request(conn, site)), hasDraft=bool(draft),
     )
 
