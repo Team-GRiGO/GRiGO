@@ -91,12 +91,19 @@ export default function Runtime() {
         .catch(() => say("로그인 상태 확인 실패"));
   }, []);
   async function logout() {
-    if (!offline)
-      await fetch(api + "/auth/logout", {
-        method: "POST",
-        credentials: "include",
-      });
-    user("");
+    say("");
+    try {
+      if (!offline) {
+        const res = await fetch(api + "/auth/logout", {
+          method: "POST",
+          credentials: "include",
+        });
+        if (!res.ok) throw Error();
+      }
+      user("");
+    } catch {
+      say("로그아웃하지 못했어요.\n잠시 후 다시 눌러 주세요.");
+    }
   }
   if (instead === "closed") return <Closed />;
   if (instead === "missing") return <Missing />;
