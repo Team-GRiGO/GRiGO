@@ -610,6 +610,63 @@ for (const useMine of [true, false]) {
   });
 }
 
+test("채팅에서 주제를 바꾸면 확인 후 새 주제로 생성하고 실패하면 초안을 보존한다", async ({ page }) => {
+  const { chat, held, title, ask, send } = await drafted(page);
+  held.on = false;
+  const original = await title.innerText();
+  const pop = page.getByRole("alertdialog", { name: "새로 만들까요?" });
+  const prompt = "직장인을 위한 기타 클래스 홍보 페이지로 바꿔줘";
+  await send(prompt);
+  await expect(pop).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveValue(prompt);
+  await page.route("**/generations", (route) => route.fulfill(answer({}, 422)));
+  const pottery = "도예 공방 사이트로 바꿔줘. 주말 일정을 넣어줘.";
+  for (const text of [
+    "코딩 학원을 " + pottery,
+    "코딩 학원 말고 " + pottery,
+    "코딩 학원 대신 " + pottery,
+    "요가 수업을 소개하는 페이지로 만들어줘",
+    "수채화를 배우는 원데이 클래스 페이지로 바꿔줘",
+    "초등학생을 대상으로 하는 코딩 학원 사이트로 바꿔줘",
+    "웹 디자인 학원 사이트로 바꿔줘",
+    "코딩 학원 홍보 페이지로 만들어줘. 할인 대신 무료 체험 페이지로 만들어줘",
+    "코딩 학원 홍보 페이지로 만들어줘. 할인 말고 무료 체험 페이지로 만들어줘",
+    "사진을 가르치는 학원 사이트로 바꿔줘",
+  ]) {
+    await send(text);
+    const posted = page.waitForRequest(/\/generations$/);
+    await pop.getByRole("button", { name: "새로 만들기" }).click();
+    const wanted = /^코딩 학원 (?:말고|대신) /.test(text) ? pottery : text;
+    expect((await posted).postDataJSON().prompt).toBe(wanted);
+    // 이전 실패 안내도 화면에 남아 있다. 이번 요청이 입력창에 돌아올 때까지 기다린다.
+    await expect(ask).toHaveValue(wanted);
+    await expect(chat.getByText(/사이트를 만들지 못했어요/).last()).toBeVisible();
+    await expect(ask).toBeEnabled();
+  }
+  await expect(title).toHaveText(original, { useInnerText: true });
+  await page.unroute("**/generations");
+  await send(prompt);
+  await pop.getByRole("button", { name: "새로 만들기" }).click();
+  await expect(title).toContainText(prompt);
+});
+
+test("채팅에서 제목·모양·언어·길이는 새로 만들지 않고 현재 초안을 수정한다", async ({ page }) => {
+  const { held, send, title } = await drafted(page);
+  held.on = false;
+  for (const text of [
+    "제목을 도예 공방 사이트로 바꿔줘",
+    "더 고급스러운 사이트로 바꿔줘",
+    "더 밝은 느낌의 페이지로 바꿔줘",
+    "모바일에서 보기 좋은 페이지로 바꿔줘",
+    "영어 페이지로 바꿔줘",
+    "한 페이지로 만들어줘",
+  ]) {
+    await send(text);
+    await expect(title).toContainText(text);
+  }
+});
+
 test("다시 만들기에 실패한 뒤 · 고른 부분이 없으면 새로 만들기 전에 묻는다", async ({ page }) => {
   const { chat, held, ask, title, retitle, button, send } = await drafted(page);
   held.on = false;

@@ -385,6 +385,46 @@ def test_edit(reply):
 
 
 @components
+def test_edit_scope(reply, page):
+    from workers.ai.sections.edit import edit
+
+    page["blocks"] = reply["blocks"]
+    hero = deepcopy(page["blocks"][1])
+    ident = hero.pop("id")
+    hero["props"]["title"]["line1"] = "함께 배우는"
+    title = {"op": "replace", "id": ident, "section": hero}
+    style = {"op": "setBrand", "brandColor": "#123ABC", "font": "jua"}
+    reply["answer"] = {"changes": [title]}
+    result = edit(page, "제목을 바꿔줘")["spec"]
+    assert result["blocks"][1] == dict(hero, id=ident)
+    assert result["blocks"][2:] == page["blocks"][2:]
+    with pytest.raises(ValueError, match="다른 모양"):
+        edit(page, "Hero를 바꿔줘")
+    extra = deepcopy(title)
+    extra["section"]["props"]["description"] = "함께 시작해요."
+    reply["answer"] = {"changes": [extra]}
+    with pytest.raises(ValueError, match="title"):
+        edit(page, "첫 화면 제목을 바꿔줘")
+    reply["answer"] = {"changes": [style]}
+    assert edit(page, "전체적인 분위기를 바꿔줘")["spec"] == dict(page, brandColor="#123ABC", font="jua")
+    reply["answer"] = {"changes": [dict(style, tone="hapnida")]}
+    assert edit(page, "분위기를 바꿔줘")["spec"] == dict(page, brandColor="#123ABC", font="jua", tone="hapnida")
+    with pytest.raises(ValueError, match="디자인"):
+        edit(page, "디자인을 바꿔줘")
+    reason = "지원하지 않는 변경이에요."
+    reply["answer"] = {"changes": [], "reason": reason}
+    for request in ("제목을 바꿔줘", "디자인을 바꿔줘", "첫 화면 바꿔줘"):
+        assert edit(page, request) == {"spec": page, "reason": reason}
+    reply["answer"] = {"changes": [style, title]}
+    for request in ("제목을 바꿔줘", "전체적인 분위기를 바꿔줘"):
+        with pytest.raises(ValueError):
+            edit(page, request)
+    reply["answer"] = {"changes": [], "reason": "정확한 강좌명을 알려주세요."}
+    with pytest.raises(ValueError, match="강좌명"):
+        edit(page, "직장인을 위한 강의로 수정")
+
+
+@components
 @pytest.mark.parametrize("prompt", [
     "대표 색만 바꿔줘",
     "페이지 전체 색을 바꿔줘",

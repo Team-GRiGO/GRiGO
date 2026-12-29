@@ -29,6 +29,8 @@ RULES = """
 
 ## 이번 작업: 이미 만든 페이지 수정
 - 위 작성 규칙을 지키면서 <수정요청>에 필요한 변경만 changes에 쓰세요. 요청하지 않은 섹션과 문구는 바꾸지 마세요.
+- 강좌명을 되묻지 마세요. 이름이 없으면 현재 페이지와 요청의 핵심 낱말을 쓰세요. 제목만 바꿀 때는 고른 부분(없으면 첫 화면)의 제목만 고치세요.
+- 전체 분위기나 디자인을 바꿀 때는 setBrand로 대표 색, 글꼴, 모서리, 색 칸, 간격을 조합해 바꾸세요. 분위기 요청에는 말투 설정(tone)도 함께 바꿀 수 있어요. 문구와 구성은 따로 요청할 때만 바꾸세요.
 - changes는 위에서부터 차례로 적용돼요. id와 after에는 <현재페이지>의 섹션 id를 쓰세요.
   - replace: 섹션 하나를 고친 내용 전체로 바꿔요. 바꾸지 않을 문구도 그대로 옮겨 쓰세요.
   - add: after 섹션 바로 아래에 새 섹션을 넣어요.
@@ -179,6 +181,58 @@ def usable(page, request, images=(), picked=None):
     return {**(heroes if swap else {}), **out}
 
 
+def check_scope(page, new, request, selected, hero_request, changes):
+    """명확한 단일 요청에서 바뀌어야 할 부분과 보존할 부분을 검사한다."""
+    command = r"\s*(?:바꿔|변경해|수정해)(?:\s*(?:줘|주세요))?[.!]?"
+    if page == new:
+        return
+    only_color = re.fullmatch(
+        r"(?:(?:첫\s*화면|히어로|메인)(?:은|는)?\s*그대로\s*두고[,\s]*)?"
+        r"(?:메인|대표|브랜드|페이지\s*전체)\s*(?:색상?|컬러)(?:만|을|를)?\s*"
+        r"(?:[#\w]+로\s*)?(?:바꿔|변경해?)\s*(?:줘요?|주세요|부탁해요?)?[.!?]*",
+        request.strip(),
+    )
+    if only_color:
+        if {**new, "brandColor": None} != {**page, "brandColor": None}:
+            raise ValueError("다른 내용은 유지하고 대표 색상만 변경하세요.")
+        return
+    if re.fullmatch(r"(?:메인\s*|첫\s*화면\s*)?제목[을만]?" + command, request):
+        for i, section in enumerate(page["sections"]):
+            target = section["id"] == selected if selected else section["type"] in compose.HEROES
+            if target and "title" in section["props"]:
+                expected = copy.deepcopy(page)
+                if i < len(new["sections"]):
+                    expected["sections"][i]["props"]["title"] = new["sections"][i]["props"].get("title")
+                if new != expected:
+                    raise ValueError(f"{section['id']}의 title만 바꾸세요.")
+                return
+    explicit = re.fullmatch(r"(?:첫\s*화면|히어로|hero)[를을만]?" + command, request, re.I)
+    only_hero = hero_request and re.search("바꿔|바꾸|교체|변경|다른|새로|대체", request) and not re.search(
+        "전체 ?(색|테마|디자인)|페이지 전체|상단바|메뉴|푸터|하단|추가|그리고|바꾸고", request
+    )
+    if explicit or only_hero:
+        for i, old in enumerate(page["sections"]):
+            if old["type"] not in compose.HEROES:
+                continue
+            if any(
+                c["op"] != "replace" or c["id"] != old["id"] or c["section"]["type"] not in compose.HEROES
+                for c in changes
+            ):
+                raise ValueError("기존 ID를 유지하고 첫 화면만 교체하세요.")
+            replacement = new["sections"][i]
+            if explicit and (replacement["type"], replacement["variant"]) == (old["type"], old["variant"]):
+                raise ValueError("기존 첫 화면과 다른 모양을 선택하세요.")
+            if new["sections"][2:] != page["sections"][2:]:
+                raise ValueError("다른 섹션은 유지하고 첫 화면만 교체하세요.")
+            return
+    if re.fullmatch(r"(?:전체(?:적인)?\s*)?(?:분위기|디자인|스타일)[를을만]?" + command, request):
+        visual = {"brandColor", "theme", "font", "fill", "space"}
+        if "분위기" in request:
+            visual.add("tone")
+        if any(new.get(k) != page.get(k) for k in (new.keys() | page.keys()) - visual):
+            raise ValueError("setBrand로 디자인 속성만 바꾸세요. 문구와 구성은 그대로 두세요.")
+
+
 def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=()):
     """{"spec", "reason"}. spec은 고친 페이지, reason은 하지 못한 것이다."""
     if not request.strip():
@@ -199,7 +253,6 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
     images = {**dict.fromkeys(used, "페이지에 있는 이미지"), **photos.find(f"{prompt}\n{request}")}
     kind = next((s["type"] for s in page["sections"] if s["id"] == selected), None)
     choices = usable(page, request, images, kind)
-    hero = next((s for s in page["sections"] if s["type"] in compose.HEROES), None)
     hero_request = targets_hero(request, kind)
     if hero_request:
         asked = [name for name, words in compose.HEROES.items() if name.lower() in request.lower() or compose.pattern(words).search(request)]
@@ -208,15 +261,6 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
                 header_change(page["sections"], asked[0])
             except ValueError as error:
                 return {"spec": spec, "reason": str(error)}
-    only_color = re.fullmatch(
-        r"(?:(?:첫\s*화면|히어로|메인)(?:은|는)?\s*그대로\s*두고[,\s]*)?"
-        r"(?:메인|대표|브랜드|페이지\s*전체)\s*(?:색상?|컬러)(?:만|을|를)?\s*"
-        r"(?:[#\w]+로\s*)?(?:바꿔|변경해?)\s*(?:줘요?|주세요|부탁해요?)?[.!?]*",
-        request.strip(),
-    )
-    only_hero = hero_request and not only_color and re.search("바꿔|바꾸|교체|변경|다른|새로|대체", request) and not re.search(
-        "전체 ?(색|테마|디자인)|페이지 전체|상단바|메뉴|푸터|하단|추가|그리고|바꾸고", request
-    )
     form = change_schema(choices, images, set(choices), [s["id"] for s in page["sections"]])
     now = {k: v for k, v in page.items() if k not in ("siteId", "courseId", "baseVersion")}
     message = "\n\n".join([
@@ -233,25 +277,19 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
 
     def check(raw):
         data = answer(raw)
-        if only_hero and hero and any(
-            c["op"] != "replace" or c["id"] != hero["id"] or c["section"]["type"] not in compose.HEROES
-            for c in data["changes"]
-        ):
-            raise ValueError("기존 ID를 유지하고 첫 화면만 교체하세요.")
         new = apply(page, data["changes"])
-        if only_color and {**new, "brandColor": None} != {**page, "brandColor": None}:
-            raise ValueError("다른 내용은 유지하고 대표 색상만 변경하세요.")
+        check_scope(page, new, request.strip(), selected, hero_request, data["changes"])
         for section in new["sections"]:
             name = section["type"]
             if name in compose.HEROES and section["variant"] not in choices.get(name, []):
                 raise ValueError("첫 화면 후보에 있는 종류와 모양만 선택하세요.")
-        if only_hero and hero and new["sections"][2:] != page["sections"][2:]:
-            raise ValueError("다른 섹션은 유지하고 첫 화면만 교체하세요.")
         types = [s["type"] for s in new["sections"]]
         errors = [e for e in page_errors(new, facts, images) if e not in known]
         if len(types) < 3 or parts.place(new["sections"][0]) != parts.place(page["sections"][0]) or (before[-1] in FOOTERS and types[-1] not in FOOTERS):
             errors.append("맨 위 메뉴와 맨 아래 정보는 지울 수 없다")
-        if new == page and not data.get("reason"):
+        if new == page and "강좌명" in (data.get("reason") or ""):
+            errors.append("강좌명을 되묻지 말고 페이지와 요청에서 제목을 정해 수정하세요.")
+        elif new == page and not data.get("reason"):
             errors.append("바뀐 내용이 없다. 요청대로 고치거나 못 하는 이유를 reason에 쓴다")
         if errors:
             raise ValueError("\n".join(errors))
