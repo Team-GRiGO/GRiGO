@@ -48,7 +48,7 @@ npm.cmd run dev
 | POST generations/{jobId}/cancel | 실행 중인 생성이나 수정을 멈춘다. 본문과 Idempotency-Key는 없다. 200으로 작업의 최종 상태를 반환하며 취소되면 failed와 CANCELLED, 이미 끝난 작업은 그 결과 그대로다. 다시 보내도 같다. 없는 작업은 404. 취소한 뒤 도착한 결과는 버린다. 이미 시작한 모델 호출은 끊지 않고, 취소와 거의 동시에 시작되는 호출은 막지 못할 수 있어 그 비용은 든다. 다시 만들 때는 새 Idempotency-Key를 쓴다 |
 | GET draft | A 사이트의 현재 초안 하나. jobId·spec·version·savedAt과, 지금 공개할 때 보낼 revision을 반환한다. 생성이나 수정이 성공하면 서버가 결과를 초안으로 저장하고, 실패·취소되거나 작업 중에 다른 공개가 끝났으면 기존 초안을 유지한다. 초안이 없으면 404 |
 | POST draft | saveDraft 예제 → 200과 새 version. version은 화면이 마지막으로 받은 번호이고 초안이 없으면 0. 같은 내용은 다시 보내도 번호가 오르지 않아 Idempotency-Key가 없다. 다른 탭이 먼저 저장했거나, 오래된 revision, 완성되지 않은 작업, 다른 공개가 끝난 작업이면 409. 없는 작업은 404, 원본에 없는 블록은 422 |
-| GET report → GET reports/report-b-01/proposal | B의 고정 집계와 사전 제작한 시안. 수치에서 이탈 원인을 단정하지 않는다 |
+| GET report → GET reports/report-b-01/proposal | B의 고정 집계와 개선 시안. 실제 AI 모드에서 시안을 처음 조회하면 AI가 한 번 만들어 저장하고(최대 25초, 일일 작업 한도에 포함) prepared false와 title·reason·about을 함께 반환한다. 다시 조회하면 저장한 시안이다. 모의 모드, AI 실패, 한도 초과에는 사전 제작한 시안(prepared true)을 반환한다. 수치에서 이탈 원인을 단정하지 않는다 |
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 202 pending 후 live 또는 failed까지 조회 |
 | GET /sites/{siteId} | 8001 공개 API에서 B의 v1 또는 v2 확인. A는 첫 게시 전 404 |
 | GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |

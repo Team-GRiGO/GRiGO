@@ -836,7 +836,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       .catch((e) => (statusOf(e) === 404 ? stats(null) : error(e)));
   }
   function openProposal() {
-    if (!r) return;
+    if (!r || busy) return;
+    lock(true);
+    say("");
     proposal(site, r.reportId)
       .then(async (value) => {
         // 새로고침하면 적용한 기록이 사라지므로 공개 이력에서 되살린다.
@@ -856,7 +858,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           },
         );
       })
-      .catch(error);
+      .catch(error)
+      .finally(() => lock(false));
   }
   function showView() {
     if (view === "me") go("a");
@@ -1019,6 +1022,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 <Analysis
                   report={r}
                   url={open ? published?.url : undefined}
+                  proposing={busy}
                   onProposal={openProposal}
                   onStop={open ? () => record(false) : undefined}
                 />

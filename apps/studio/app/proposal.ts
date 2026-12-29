@@ -30,15 +30,40 @@ export function changesOf(current: Spec, candidate: Spec): Change[] {
   const was = current.blocks.filter((b) => after.has(b.id)),
     now = candidate.blocks.filter((b) => before.has(b.id));
   const at = (list: Block[], id: string) => list.findIndex((b) => b.id === id);
-  // 버튼이 있으면 버튼의 위아래로, 없으면 몇 번째인지로 말한다.
+  // 하나를 멀리 옮기면 그 사이의 블록도 모두 자리가 밀린다. 순서가 그대로인 가장 긴 묶음을 두고
+  // 나머지만 옮긴 것으로 말한다. 길이가 같으면 버튼이 있는 묶음을 고른다.
   const button = was.find((b) => b.type === "button");
+  const size = (list: Block[]) =>
+    list.length + (button && list.some((b) => b.id === button.id) ? 0.5 : 0);
+  const longest = (runs: Block[][]) =>
+    runs.reduce((a, b) => (size(b) > size(a) ? b : a), []);
+  const runs: Block[][] = [];
+  for (const b of now)
+    runs.push([
+      ...longest(
+        runs.filter((run) => at(was, run.at(-1)!.id) < at(was, b.id)),
+      ),
+      b,
+    ]);
+  const kept = new Set(longest(runs).map((b) => b.id));
+  const moved = now.filter((b) => !kept.has(b.id));
+  // 버튼을 넘어간 것 하나면 버튼의 위아래로, 아니면 바로 위에 있는 글로 말한다.
   const side = (list: Block[], id: string) =>
     at(list, id) < at(list, button!.id) ? "위" : "아래";
-  const crossed = button
-    ? now.filter(
-        (b) => b.id !== button.id && side(was, b.id) !== side(now, b.id),
-      )
-    : [];
+  const crossed =
+    moved.length === 1 &&
+    button &&
+    kept.has(button.id) &&
+    side(was, moved[0].id) !== side(now, moved[0].id);
+  const place = (list: Block[], id: string) => {
+    if (crossed) return `‘${button.text}’ 버튼 ${side(list, id)}`;
+    const above = list
+      .slice(0, at(list, id))
+      .filter((b) => kept.has(b.id))
+      .at(-1)?.text;
+    if (!above) return "맨 위";
+    return `‘${above.length > 20 ? above.slice(0, 20) + "…" : above}’ 아래`;
+  };
   const list: Change[] = [];
   for (const b of candidate.blocks) {
     const old = before.get(b.id),
@@ -46,18 +71,11 @@ export function changesOf(current: Spec, candidate: Spec): Change[] {
     if (!old) list.push({ name, from: "없음", to: b.text });
     else if (old.text !== b.text)
       list.push({ name, from: old.text, to: b.text });
-    if (!old) continue;
-    if (crossed.includes(b))
+    if (moved.includes(b))
       list.push({
         name: name + " 위치",
-        from: `‘${button!.text}’ 버튼 ${side(was, b.id)}`,
-        to: `‘${button!.text}’ 버튼 ${side(now, b.id)}`,
-      });
-    else if (!crossed.length && at(was, b.id) !== at(now, b.id))
-      list.push({
-        name: name + " 순서",
-        from: at(was, b.id) + 1 + "번째",
-        to: at(now, b.id) + 1 + "번째",
+        from: place(was, b.id),
+        to: place(now, b.id),
       });
   }
   for (const b of current.blocks)
@@ -74,8 +92,8 @@ export type Pitch = {
   said: string;
 };
 
-// 제안의 제목과 근거. 제안 API가 아직 주지 않아 미리 준비한 시안의 말만 여기에 둔다.
-// API에 생기면 PREPARED를 지우고 응답 값을 쓴다. 근거를 모르는 시안에는 숫자를 지어내지 않는다.
+// 제안의 제목과 근거. AI가 만든 시안은 응답 값을 쓰고, 미리 준비한 시안의 말만 여기에 둔다.
+// 근거를 모르는 시안에는 숫자를 지어내지 않는다.
 const PREPARED: Record<string, Omit<Pitch, "reason">> = {
   "hint-b-01": {
     title: "휴대폰에서 보이는 제목을 바꿔보세요",
@@ -84,6 +102,8 @@ const PREPARED: Record<string, Omit<Pitch, "reason">> = {
   },
 };
 export function pitchOf(p: Proposal, r: Report): Pitch {
+  if (p.title && p.reason && p.about)
+    return { title: p.title, reason: p.reason, about: p.about, said: p.about };
   const count = changesOf(p.current, p.candidate).length,
     about = `지금 화면에서 ${count}곳을 바꾼 시안이에요.`;
   const ready = isExample(r) ? PREPARED[p.proposalId] : undefined,

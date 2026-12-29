@@ -1,10 +1,13 @@
 from typing import Literal
+import logging
 import os
 import time
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from packages.local import db, get, put, once, owner, CANDIDATE_HASH
+from releases import current_generation, spec_hash
 from packages.sitespec import (
     A,
     B,
@@ -18,6 +21,11 @@ from packages.sitespec import (
 )
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
+# The request waits for the AI proposal, and CloudFront gives up after 30 seconds by default.
+PROPOSAL_SECONDS = 25
+# shortcut: one server process, so two first opens pay for one call. Move to a job
+# row when several processes serve one site.
+PROPOSING = Lock()
 
 
 def consume_generation(c, site):
@@ -91,6 +99,10 @@ class Proposal(Strict):
     baseRelease: str
     current: ExistingPage
     candidate: ExistingPage
+    # Only when the AI wrote it: what to do, the counted fact and a guess at the cause.
+    title: str | None = None
+    reason: str | None = None
+    about: str | None = None
 
 
 class Prompt(Strict):
@@ -367,8 +379,55 @@ def report(siteId: str):
 def proposal(siteId: str, reportId: str):
     if (siteId, reportId) != (B["siteId"], B["reportId"]):
         raise HTTPException(404)
-    return dict(
+    ready = dict(
         prepared=True,
         candidateHash=CANDIDATE_HASH,
         **{k: B[k] for k in ("proposalId", "baseRelease", "current", "candidate")},
     )
+    from workers.ai.provider import LIVE
+
+    if os.getenv("GRIGO_AI_MODE") not in LIVE:
+        return ready
+    with PROPOSING:
+        with db() as c:
+            made = get(c, siteId, "proposal", reportId)
+            # Also writes the history of a database older than it. Generation 1 is the
+            # page both proposals start from, 2 the applied one.
+            current_generation(c, siteId)
+            applied = get(c, siteId, "release-history", "2")
+            if applied:
+                same = made and made["candidateHash"] == applied["specHash"]
+                return made if same else ready
+            if made:
+                return made
+            try:
+                consume_generation(c, siteId)
+            except HTTPException:
+                return ready
+        try:
+            made = propose(ready)
+        except Exception as error:
+            # The founder still gets the prepared page, and the next open tries again.
+            logging.getLogger(__name__).warning(
+                "proposal failed: %s", type(error).__name__
+            )
+            return ready
+        with db() as c:
+            put(c, siteId, "proposal", reportId, made)
+        return made
+
+
+def propose(ready):
+    from workers.ai.analyze import analyze
+
+    found = analyze(B, ready["current"], seconds=PROPOSAL_SECONDS)
+    page = found.pop("spec")
+    digest = spec_hash(page)
+    return {
+        **ready,
+        **found,
+        "prepared": False,
+        "proposalId": "ai-" + digest[:12],
+        "candidateHash": digest,
+        "candidate": page,
+    }

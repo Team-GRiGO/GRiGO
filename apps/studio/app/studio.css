@@ -1023,11 +1023,6 @@
   line-height: 1.5;
   letter-spacing: -0.02em;
 }
-.g-data .g-advice .g-advice-why {
-  margin-bottom: 4px;
-  font-size: 13px;
-  color: var(--g-mute);
-}
 .g-advice > div {
   flex: 1;
 }

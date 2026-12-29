@@ -394,17 +394,13 @@ def publish(
         else:
             if siteId != B["siteId"]:
                 raise HTTPException(403)
-            if base != B["baseRelease"] or (
-                body.proposalId,
-                body.baseRelease,
-                body.candidateHash,
-            ) != (
-                B["proposalId"],
-                B["baseRelease"],
-                CANDIDATE_HASH,
-            ):
+            # Only pages the server showed the founder: the prepared one and the AI one.
+            offers = {(B["proposalId"], CANDIDATE_HASH): B["candidate"]}
+            if made := get(c, siteId, "proposal", B["reportId"]):
+                offers[made["proposalId"], made["candidateHash"]] = made["candidate"]
+            spec = offers.get((body.proposalId, body.candidateHash))
+            if not spec or not base == body.baseRelease == B["baseRelease"]:
                 raise HTTPException(409, "stale or unapproved proposal")
-            spec = B["candidate"]
             version = B["expectedRelease"]
         snapshot = {
             "spec": spec,

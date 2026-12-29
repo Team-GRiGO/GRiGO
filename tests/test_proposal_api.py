@@ -1,0 +1,199 @@
+import hashlib
+import json
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from threading import Event
+from unittest.mock import Mock
+
+import pytest
+from fastapi.testclient import TestClient
+from main import app
+from runtime import app as runtime
+from packages.local import db, put
+from packages.sitespec import B, GenerationTimeout, InvalidOutput
+
+control = TestClient(app)
+public = TestClient(runtime)
+b = "/v1/sites/founder-b/"
+path = b + "reports/report-b-01/proposal"
+hb = {"Authorization": "Bearer dev-b", "Idempotency-Key": "request"}
+candidate = deepcopy(B["current"])
+candidate["blocks"][0]["text"] = "주말에 코딩을 시작해요"
+ai = dict(title="제목 개선", reason="버튼 도달률이 낮아요", about="제목을 쉽게 바꿨어요")
+
+
+def digest(page):
+    return hashlib.sha256(json.dumps(page, sort_keys=True).encode()).hexdigest()
+
+
+prepared = dict(
+    prepared=True, proposalId=B["proposalId"], baseRelease="v1", current=B["current"],
+    candidate=B["candidate"], candidateHash=digest(B["candidate"]),
+)
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    monkeypatch.delenv("GRIGO_DAILY_JOB_LIMIT", raising=False)
+    public.cookies.clear()
+    analyze = Mock(return_value=dict(ai, spec=candidate))
+    monkeypatch.setattr("workers.ai.analyze.analyze", analyze)
+    return analyze
+
+
+def proposal():
+    response = control.get(path, headers=hb)
+    assert response.status_code == 200
+    return response.json()
+
+
+def release(p, **changes):
+    data = {k: p[k] for k in ("proposalId", "candidateHash", "baseRelease")}
+    return control.post(b + "releases", headers=hb, json={**data, **changes})
+
+
+def publish(p):
+    response = release(p)
+    assert response.status_code == 202
+    result = control.get(b + "releases/" + response.json()["requestId"], headers=hb).json()
+    assert result["status"] == "live" and result["releaseId"] == "v2"
+    page = public.get("/sites/founder-b").json()
+    assert page["releaseId"] == "v2" and page["spec"] == p["candidate"]
+
+
+@pytest.mark.parametrize("mode", [None, "mock"])
+def test_mock(mode, monkeypatch, isolated):
+    # P1 기본 모드와 모의 모드는 준비된 시안만 반환한다.
+    if mode is None:
+        monkeypatch.delenv("GRIGO_AI_MODE")
+    else:
+        monkeypatch.setenv("GRIGO_AI_MODE", mode)
+    assert proposal() == prepared
+    isolated.assert_not_called()
+
+
+def test_ai_proposal(isolated):
+    # P2 보고서와 현재 페이지를 한 번 분석하고 같은 시안을 재사용한다.
+    p = proposal()
+    isolated.assert_called_once()
+    report, page = isolated.call_args.args
+    for key in ("cta", "reach", "dailyVisitors"):
+        assert report[key] == B[key]
+    assert page == B["current"] and isolated.call_args.kwargs["seconds"] == 25
+    assert p["proposalId"].startswith("ai-") and p["proposalId"] != B["proposalId"]
+    assert p == dict(
+        ai, prepared=False, proposalId=p["proposalId"], baseRelease="v1",
+        current=B["current"], candidate=candidate, candidateHash=digest(candidate),
+    )
+    assert proposal() == p
+    isolated.assert_called_once()
+
+
+@pytest.mark.parametrize("error", [RuntimeError, GenerationTimeout, InvalidOutput, ValueError])
+def test_retry(error, isolated, caplog):
+    # P3 실패 내용은 숨기고 임시로 반환한 시안은 저장하지 않는다.
+    caplog.set_level(logging.DEBUG)
+    secret = "private-analysis-error"
+    isolated.side_effect = [error(secret), isolated.return_value]
+    assert proposal() == prepared
+    p = proposal()
+    assert p["prepared"] is False and p["candidate"] == candidate
+    assert isolated.call_count == 2
+    assert secret not in json.dumps(p) and secret not in caplog.text
+
+
+def test_concurrent(isolated):
+    # P4 첫 조회가 겹쳐도 분석은 한 번만 실행한다.
+    entered, unblock = Event(), Event()
+
+    def analyze(*args, **kwargs):
+        entered.set()
+        assert unblock.wait(5)
+        return isolated.return_value
+
+    isolated.side_effect = analyze
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(proposal)
+        assert entered.wait(2)
+        second = pool.submit(proposal)
+        unblock.wait(0.1)
+        unblock.set()
+        assert first.result() == second.result()
+        assert first.result()["candidate"] == candidate
+    isolated.assert_called_once()
+
+
+def test_publish_ai(isolated):
+    # P5 AI 시안을 공개한 뒤에도 적용한 시안을 그대로 조회한다.
+    p = proposal()
+    assert p["candidate"] == candidate
+    publish(p)
+    assert proposal() == p
+    isolated.assert_called_once()
+
+
+@pytest.mark.parametrize("changes", [
+    {"candidateHash": "0" * 64},
+    {"candidateHash": prepared["candidateHash"]},
+    {"proposalId": prepared["proposalId"]},
+    {"baseRelease": "v2"},
+    {"proposalId": "ai-never-stored"},
+])
+def test_reject_mismatch(changes):
+    # P6 승인 정보가 맞지 않으면 게시를 거절하고 공개본을 유지한다.
+    p = proposal()
+    assert p["prepared"] is False
+    assert release(p, **changes).status_code == 409
+    page = public.get("/sites/founder-b").json()
+    assert page["releaseId"] == "v1" and page["spec"] == B["current"]
+
+
+def test_publish_prepared_over_ai(isolated):
+    # P7 AI 시안이 있어도 준비된 시안을 적용하면 그 시안이 우선한다.
+    assert proposal()["candidate"] == candidate
+    publish(prepared)
+    assert proposal() == prepared
+    isolated.assert_called_once()
+
+
+def test_already_applied(isolated):
+    # P8 준비된 시안을 먼저 적용했으면 새로 분석하지 않는다.
+    publish(prepared)
+    assert proposal() == prepared
+    isolated.assert_not_called()
+
+
+def test_daily_limit(monkeypatch, isolated):
+    # P9 한도가 0이면 준비된 시안을 쓰고 허용된 분석만 한 건 차감한다.
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "0")
+    assert proposal() == prepared
+    isolated.assert_not_called()
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "1")
+    assert proposal()["candidate"] == candidate
+    isolated.assert_called_once()
+    with db() as c:
+        assert c.execute(
+            "SELECT data FROM records WHERE site=? AND kind='daily-job-count'",
+            (B["siteId"],),
+        ).fetchall() == [("1",)]
+
+
+def test_access(isolated):
+    # P10 소유자와 보고서를 확인한 뒤에만 분석한다.
+    assert control.get(path, headers={"Authorization": "Bearer dev-a"}).status_code == 403
+    assert control.get(path).status_code == 401
+    assert control.get(b + "reports/unknown/proposal", headers=hb).status_code == 404
+    isolated.assert_not_called()
+
+
+def test_before_history(isolated):
+    # P11 이력을 남기기 전에 시안을 적용한 DB에서도 적용한 시안을 보여준다.
+    with db() as c:
+        put(c, "founder-b", "active", "current", dict(releaseId="v2", spec=B["candidate"]))
+    assert proposal() == prepared
+    isolated.assert_not_called()
