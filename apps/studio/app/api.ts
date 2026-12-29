@@ -203,7 +203,8 @@ export const loadDraft = (site: string): Promise<SavedDraft> =>
 // 같은 내용을 다시 보내도 안전해 Idempotency-Key가 필요 없다.
 export const saveDraft = (
   site: string,
-  draft: Omit<SavedDraft, "savedAt">,
+  // baseRelease는 다른 창의 공개를 확인하고 이 초안을 고른 것이다. 사용자에게 묻지 않고 채우지 않는다.
+  draft: Omit<SavedDraft, "savedAt"> & { baseRelease?: string },
 ): Promise<SavedDraft> => call(site, "draft", draft, undefined, patience());
 // 서버가 다른 탭의 저장 때문에 거절했을 때의 이유. 다른 공개나 오래된 revision과 구분한다.
 export const DRAFT_CHANGED = "draft changed elsewhere";

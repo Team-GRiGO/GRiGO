@@ -2846,9 +2846,15 @@ async function savedDraft(page: Page) {
     if (DRAFT.test(r.url()) && r.request().method() === "POST")
       saves.push({ status: r.status(), body: r.request().postDataJSON() });
   });
-  // 편집을 마치고 1초 뒤에 저장된 것을 기다린다.
-  const saved = () =>
-    page.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+  // 편집을 마치고 1초 뒤에 저장된 것을 기다린다. 앞선 저장과 헷갈릴 수 있으면 제목까지 본다.
+  const saved = (text = "") =>
+    page.waitForResponse(
+      (r) =>
+        DRAFT.test(r.url()) &&
+        r.request().method() === "POST" &&
+        r.ok() &&
+        (r.request().postData() ?? "").includes(text),
+    );
   async function open() {
     const other = await page.context().newPage();
     await other.route(HISTORY, (route) =>
@@ -3000,13 +3006,102 @@ test("초안 저장 · 다른 창에서 공개한 뒤 이 창의 내용을 고�
     .getByRole("button", { name: "이 창에서 고친 내용 쓰기" })
     .click();
   await expect(title).toContainText("이 창에서 고친 제목");
-  done = saved();
+  done = saved("고른 뒤에 고친 제목");
   await retitle("고른 뒤에 고친 제목");
   await done;
   await expect(page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" })).toBeHidden();
   expect(saves.filter((s) => s.status === 409)).toHaveLength(0);
   const fresh = await open();
   await expect(fresh.locator('[data-block="title"]')).toContainText("고른 뒤에 고친 제목");
+});
+
+test("초안 저장 · 다른 창에서 AI로 고쳐 공개한 뒤 이 창의 내용을 골라도 저장이 이어진다", async ({ page }) => {
+  const { retitle, saved, saves, open, title } = await savedDraft(page);
+  let done = saved();
+  await retitle("이 창에서 고친 제목");
+  await done;
+  const other = await open();
+  const theirs = other.getByLabel("바꾸고 싶은 점");
+  await expect(other.locator('[data-block="title"]')).toContainText("이 창에서 고친 제목");
+  await theirs.fill("다른 창의 AI 제목");
+  await theirs.press("Enter");
+  await expect(other.locator('[data-block="title"]')).toContainText("다른 창의 AI 제목");
+  await publish(other);
+
+  // 이 창의 내용을 고르면 확인한 공개본 번호를 함께 보내 저장한다.
+  await page.reload();
+  const mine = { name: "이 창에서 고친 내용 쓰기" };
+  await page
+    .getByRole("alertdialog", { name: "다른 창에서 공개한 내용이 있어요" })
+    .getByRole("button", mine)
+    .click();
+  done = saved("고른 뒤에 고친 제목");
+  await retitle("고른 뒤에 고친 제목");
+  await done;
+  await expect(title).toContainText("고른 뒤에 고친 제목");
+  expect(saves.filter((s) => s.status === 409)).toHaveLength(0);
+
+  // 새 탭은 고른 적이 없으므로 저장한 초안과 공개본 중에서 묻고, 고른 뒤에 저장한다.
+  const fresh = await open();
+  const choice = fresh.getByRole("alertdialog", { name: "다른 창에서 공개한 내용이 있어요" });
+  await expect(choice).toBeVisible();
+  // 고르는 사이 다른 창이 또 저장하면, 고른 내용으로 말없이 덮어쓰지 않고 다시 묻는다.
+  const third = other.locator('[data-block="title"]');
+  await other.getByRole("button", { name: "사이트", exact: true }).click();
+  await third.dblclick();
+  await other.getByLabel("제목", { exact: true }).fill("고르는 사이 저장한 제목");
+  await other.keyboard.press("Enter");
+  const stored = other.waitForResponse(
+    (r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok(),
+  );
+  const changed = { name: "다른 창에서 고친 내용이 있어요" };
+  await other
+    .getByRole("alertdialog", changed)
+    .getByRole("button", { name: "이 창 내용 쓰기" })
+    .click();
+  await stored;
+  await choice.getByRole("button", mine).click();
+  const heading = fresh.locator('[data-block="title"]');
+  await expect(heading).toContainText("고른 뒤에 고친 제목");
+  const kept = fresh.waitForResponse(
+    (r) =>
+      DRAFT.test(r.url()) && r.ok() && (r.request().postData() ?? "").includes("새 탭에서 고친 제목"),
+  );
+  await heading.dblclick();
+  await fresh.getByLabel("제목", { exact: true }).fill("새 탭에서 고친 제목");
+  await fresh.keyboard.press("Enter");
+  await fresh
+    .getByRole("alertdialog", changed)
+    .getByRole("button", { name: "이 창 내용 쓰기" })
+    .click();
+  await kept;
+});
+
+test("초안 저장 · AI로 고치기 전 저장을 기다리는 동안 편집하거나 또 보낼 수 없다", async ({ page }) => {
+  const { chat, ask, retitle, send, title } = await savedDraft(page);
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  const edits: string[] = [];
+  page.on("request", (r) => {
+    if (EDITS.test(r.url()) && r.method() === "POST") edits.push(r.postDataJSON().spec.blocks[0].text);
+  });
+  await retitle("보내기 직전에 고친 제목");
+  await send("더 짧은 제목");
+  // 저장이 끝나기 전에도 보낸 글이 보이고 화면은 고치는 중이다.
+  await expect(chat.getByText("더 짧은 제목")).toBeVisible();
+  await expect(page.getByRole("button", { name: "고치기 멈추기" })).toBeVisible();
+  await ask.fill("또 보내는 글");
+  await ask.press("Enter");
+  await title.dblclick({ force: true });
+  await expect(page.getByLabel("제목", { exact: true })).toHaveCount(0);
+  expect(edits).toHaveLength(0);
+  release();
+  await expect(title).toContainText("더 짧은 제목");
+  expect(edits).toEqual(["보내기 직전에 고친 제목"]);
 });
 
 test("초안 저장 · AI로 고치기 전에 다른 탭이 저장했으면 보내지 않고 먼저 묻는다", async ({ page }) => {
@@ -3032,11 +3127,14 @@ test("초안 저장 · AI로 고치기 전에 다른 탭이 저장했으면 보�
   await expect(pop).toBeVisible();
   expect(edits).toHaveLength(0);
   await expect(ask).toHaveValue("더 짧은 제목");
+  await expect(page.getByText("다른 창에서 고친 내용이 있어서 아직 보내지 않았어요.")).toBeVisible();
   // 이 탭의 내용을 고르면 덮어쓴 뒤 다시 보낼 수 있다.
   const overwrite = saved();
   await pop.getByRole("button", { name: "이 창 내용 쓰기" }).click();
   await overwrite;
   await expect(title).toContainText("이 탭에서 또 고친 제목");
+});
+
 
 test("로그인 콜백 실패 시 창업자와 수강생에게 다시 로그인 안내", async ({ page }) => {
   await page.goto("http://127.0.0.1:8000/v1/auth/google/callback?state=expired");

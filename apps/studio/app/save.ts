@@ -100,6 +100,7 @@ export function useDraftSave({
           jobId: d.jobId,
           revision: d.revision,
           spec: d.spec,
+          baseRelease: d.baseRelease,
           version: version.current,
         }),
       );
@@ -183,13 +184,15 @@ export function useDraftSave({
     flush,
     // 생성이나 AI 수정이 끝나 새 초안을 열었다. 서버의 초안이 같은 내용이면 version을 맞춘다.
     // 작업 번호가 다르면 그 결과는 초안으로 저장되지 않은 것이라 다음 저장에서 알게 된다.
-    // chosen은 두 내용 중 하나를 사용자가 고른 것이다. 서버의 초안이 달라도 덮어쓰도록 그 번호를 받는다.
-    sync(next: Draft, chosen = false) {
+    // shown은 사용자가 고를 때 본 내용들이다. 서버의 초안이 그중 하나면 덮어쓰도록 그 번호를 받는다.
+    // 고르는 사이 다른 탭이 또 저장한 내용이면 받지 않는다. 다음 저장이 거절되어 다시 묻는다.
+    sync(next: Draft, shown: Draft[] = []) {
       if (!on) return;
       resume();
       syncing.current = loadDraft(site)
         .then((d) => {
-          if (chosen || keyOf(d.jobId, d.spec) === keyOf(next.jobId, next.spec))
+          const key = keyOf(d.jobId, d.spec);
+          if ([next, ...shown].some((s) => keyOf(s.jobId, s.spec) === key))
             keep(d);
         })
         .catch(() => {})
