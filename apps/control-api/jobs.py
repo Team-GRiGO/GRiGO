@@ -133,6 +133,10 @@ def view(result):
     return result
 
 
+def draft_version(c, site):
+    return (get(c, site, "draft", "current") or dict(version=0))["version"]
+
+
 def save_draft(c, site, job, spec):
     """Replace the site's only draft. The same content keeps its version."""
     draft = get(c, site, "draft", "current") or dict(version=0)
@@ -143,7 +147,7 @@ def save_draft(c, site, job, spec):
     return draft
 
 
-def finish(site, job, prompt, base_release, edit=None):
+def finish(site, job, prompt, base_release, draft_base, edit=None):
     def stopped():
         with db() as c:
             return current(c, site, job)["status"] != "running"
@@ -190,8 +194,11 @@ def finish(site, job, prompt, base_release, edit=None):
             put(c, site, "job", job, {**result, "baseRelease": base_release})
             active = get(c, site, "active", "current")
             # After another publish this result can no longer be published or saved.
-            if result["status"] == "succeeded" and base_release == (
-                active["releaseId"] if active else None
+            # A draft saved while the job ran is newer, so it stays (#103).
+            if (
+                result["status"] == "succeeded"
+                and base_release == (active["releaseId"] if active else None)
+                and draft_base == draft_version(c, site)
             ):
                 save_draft(c, site, job, result["spec"])
 
@@ -214,7 +221,8 @@ def generate(
         put(c, siteId, "job-prompt", job, body.prompt)
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
-        background.add_task(finish, siteId, job, body.prompt, base_release)
+        draft_base = draft_version(c, siteId)
+        background.add_task(finish, siteId, job, body.prompt, base_release, draft_base)
         return result
 
     with db() as c:
@@ -257,7 +265,8 @@ def edit(
         prompt = get(c, siteId, "job-prompt", jobId) or ""
         put(c, siteId, "job-prompt", new, prompt)
         change = dict(spec=page, request=body.request, selected=body.selected)
-        background.add_task(finish, siteId, new, prompt, base_release, change)
+        draft_base = draft_version(c, siteId)
+        background.add_task(finish, siteId, new, prompt, base_release, draft_base, change)
         return result
 
     with db() as c:
