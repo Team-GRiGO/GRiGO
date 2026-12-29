@@ -278,14 +278,22 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     setCollect(on);
     setStoring((n) => n + 1);
     // 빠르게 여러 번 바꿔도 누른 순서대로 저장한다.
-    saved.current = saved.current
+    const mine: Promise<void> = saved.current
       .then(() => setCollects(site, on))
-      .catch(async (e) => {
-        error(e);
-        // 저장된 뒤 응답만 끊겼을 수 있으니 서버의 지금 값을 보여준다.
-        setCollect(await collects(site).catch(() => !on));
-      })
-      .finally(() => setStoring((n) => n - 1));
+      .then(
+        () => on,
+        (e) => {
+          error(e);
+          // 저장된 뒤 응답만 끊겼을 수 있으니 서버의 지금 값을 보여준다.
+          return collects(site).catch(() => !on);
+        },
+      )
+      .then((now) => {
+        // 그사이 또 바꿨으면 마지막 결과만 보여준다.
+        if (saved.current === mine) setCollect(now);
+        setStoring((n) => n - 1);
+      });
+    saved.current = mine;
   }
   function go(next: string) {
     setView(next);
@@ -351,7 +359,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     return () => query.removeEventListener("change", sync);
   }, []);
   useEffect(() => {
-    if (site) collects(site).then(setCollect, error);
+    if (!site) return;
+    const before = saved.current;
+    // 답을 기다리는 동안 바꿨으면 바꾼 것을 둔다.
+    collects(site).then((on) => {
+      if (saved.current === before) setCollect(on);
+    }, error);
   }, [site]);
   // 공개 확인·완료 화면과 비교 화면은 늘 처음부터 보여준다.
   useEffect(() => {

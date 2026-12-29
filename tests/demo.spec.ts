@@ -2534,7 +2534,7 @@ test("분석 화면 · 공개 전, 수집 중, 첫날을 구분한다", async ({
   );
   await button("사이트").click();
   await button("분석").click();
-  await expect(data.getByText("이날은 방문자가 없었어요")).toBeVisible();
+  await expect(data.getByText("이날은 이 페이지를 본 기록이 없어요")).toBeVisible();
   await expect(data).not.toContainText("다음에 가장 많이 줄었어요");
   await button("어제").click();
   await expect(data.getByText("제목 다음에 가장 많이 줄었어요")).toBeVisible();
@@ -2620,9 +2620,16 @@ test("방문 기록 · 묻지 않고 방문, 본 부분, 누른 버튼만 보낸
   await page.reload();
   await expect.poll(names).toContain("visit");
   expect(sent[0].visitorId).toBe(visitorId);
+  // 자정 전에 끝까지 본 탭에서 자정 뒤에 스크롤만 해도 새 번호로 새날의 방문부터 보낸다. 새로고침해도 그 번호를 쓴다.
+  const blocks = page.locator("[data-block]");
+  for (const block of await blocks.all()) {
+    await block.scrollIntoViewIfNeeded();
+    await expect.poll(names).toContain("seen:" + (await block.getAttribute("data-block")));
+  }
   sent = [];
   await page.clock.setFixedTime(new Date("2026-12-30T00:10:00+09:00"));
-  // 자정을 넘긴 탭에서 누르면 새 번호로 새날의 방문부터 보내고, 새로고침해도 그 번호를 쓴다.
+  await page.evaluate(() => scrollTo(0, 0));
+  await expect.poll(names).toContain("visit");
   await form.click();
   await expect.poll(names).toContain("click:form");
   expect(names()[0]).toBe("visit");
@@ -2723,6 +2730,25 @@ test("방문 기록 모으기 · 공개할 때 켜고 끄고 분석에서 바꾼
   await page.unroute("**/collect");
   // 서버에 저장되므로 다음 시험을 위해 다시 켠다.
   await button("방문 기록 모으기").click();
+  await expect(button("방문 기록 그만 모으기")).toBeVisible();
+  // 끈 답이 끊기기 전에 다시 켜도 마지막에 고른 값이 남는다.
+  let cut = () => {},
+    posts = 0;
+  const waiting = new Promise<void>((done) => (cut = done));
+  await page.route("**/collect", async (route) => {
+    if (route.request().method() === "GET" || ++posts > 1) return route.continue();
+    await route.fetch();
+    await waiting;
+    await route.abort();
+  });
+  await button("방문 기록 그만 모으기").click();
+  await button("방문 기록 모으기").click();
+  const again = page.waitForResponse(
+    (r) => r.url().endsWith("/collect") && r.request().method() === "POST" && r.ok(),
+  );
+  cut();
+  expect(await (await again).json()).toEqual({ collect: true });
+  await page.waitForTimeout(300);
   await expect(button("방문 기록 그만 모으기")).toBeVisible();
 });
 

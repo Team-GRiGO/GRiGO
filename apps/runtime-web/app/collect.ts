@@ -59,6 +59,7 @@ function watch(
     if (visitorId !== now) {
       visitorId = now;
       sent.clear();
+      eye.disconnect(); // 다시 지켜봐야 지금 보이는 부분도 새날의 기록으로 온다.
       send("visit");
       page.querySelectorAll("[data-block]").forEach((e) => eye.observe(e));
     }
@@ -84,10 +85,8 @@ function watch(
   const eye = new IntersectionObserver(
     (list) => {
       for (const e of list)
-        if (isSeen(e)) {
-          send("seen", blockOf(e.target));
-          eye.unobserve(e.target);
-        }
+        // 이미 본 부분도 계속 지켜봐야 자정 뒤에 스크롤만 한 사람도 센다. 같은 기록은 send가 거른다.
+        if (isSeen(e)) send("seen", blockOf(e.target));
     },
     { threshold: [0, 0.25, 0.5, 0.75, 1] },
   );

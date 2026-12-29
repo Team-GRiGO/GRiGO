@@ -513,7 +513,7 @@ function Parts({ reach, facts }: { reach: Reach; facts: Fact[] }) {
         <h2>
           {reach.some((p) => p.seen)
             ? "이날은 줄어든 구간이 없어요"
-            : "이날은 방문자가 없었어요"}
+            : "이날은 이 페이지를 본 기록이 없어요"}
         </h2>
       )}
       <ol className="g-cols g-cols--parts" aria-label="구간별로 본 사람">
