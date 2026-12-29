@@ -13,7 +13,7 @@ from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
-from packages.sitespec import ExistingPage, Landing, Strict
+from packages.sitespec import ExistingPage, Page, Strict
 
 
 class ReleaseEvent(Strict):
@@ -23,7 +23,7 @@ class ReleaseEvent(Strict):
     expected_generation: int = Field(strict=True, ge=0)
     generation: int = Field(strict=True, ge=1)
     release_id: str = Field(min_length=1, max_length=128)
-    spec: Landing | ExistingPage
+    spec: Page | ExistingPage
 
 
 def checksum(event: ReleaseEvent) -> str:

@@ -31,6 +31,18 @@ for name, schema in [
             ),
             saveDraft=dict(jobId=A["jobId"], revision=1, spec=A["spec"], version=1),
             publishA=dict(jobId=A["jobId"], revision=1, spec=A["spec"]),
+            confirmedPublishA={
+                "jobId": A["jobId"],
+                "revision": 1,
+                "spec": A["spec"],
+                "baseRelease": "a-7c1e",
+            },
+            confirmedEdit={
+                "revision": 1,
+                "spec": A["spec"],
+                "request": "제목을 더 짧게 바꿔줘.",
+                "baseRelease": "a-7c1e",
+            },
             publishB=dict(
                 proposalId=B["proposalId"],
                 baseRelease=B["baseRelease"],

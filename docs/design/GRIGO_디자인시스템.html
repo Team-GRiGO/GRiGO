@@ -343,9 +343,9 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 /* 점: 진한 점에 옅게 번지는 원. 오늘이 아닌 날은 마우스를 올렸을 때만 보인다. */
 .g-data .g-line-days i{position:absolute;top:var(--y);left:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--g-link);box-shadow:0 0 0 8px color-mix(in srgb, var(--g-link) 22%, transparent);opacity:0}
 .g-data .g-line-days :is(.on, li:hover, li:focus-visible) i{opacity:1}
-/* 오늘 말풍선: 점 바로 위 가운데, 아래로 꼬리 */
-.g-data .g-line-days em{position:absolute;top:var(--y);left:50%;z-index:1;padding:5px 10px;transform:translate(-50%, calc(-100% - 20px));border-radius:8px;background:var(--g-ink);font-size:13px;font-weight:600;font-style:normal;line-height:1.5;white-space:nowrap;color:#fff}
-.g-data .g-line-days em::after{content:"";position:absolute;top:100%;left:50%;margin-left:-5px;border:5px solid transparent;border-top-color:var(--g-ink)}
+/* 오늘 말풍선: 점 바로 위, 아래로 꼬리. 맨 오른쪽 점이라 왼쪽으로 펼쳐 눈금을 가리지 않는다. */
+.g-data .g-line-days em{position:absolute;top:var(--y);left:50%;z-index:1;padding:5px 10px;transform:translate(calc(-100% + 18px), calc(-100% - 20px));border-radius:8px;background:var(--g-ink);font-size:13px;font-weight:600;font-style:normal;line-height:1.5;white-space:nowrap;color:#fff}
+.g-data .g-line-days em::after{content:"";position:absolute;top:100%;right:13px;border:5px solid transparent;border-top-color:var(--g-ink)}
 .g-data .g-line-days em b{margin-left:6px;font-weight:700;color:#9cc4ff}
 .g-data .g-line-days em b.g-down{color:#ffa7a7}
 /* 다른 날 설명: 마우스를 올리거나 키보드로 고르면 점 위에 */
@@ -363,6 +363,8 @@ button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 /* 증감 글자: 좋아지면 파랑, 나빠지면 빨강 */
 .g-data .g-good{color:var(--g-link)}
 .g-data .g-bad{color:var(--g-error-text)}
+/* 증감 옆의 말. 색과 함께 좋고 나쁨을 글로도 알린다. */
+.g-data :is(.g-nums,.g-press-rate) :is(.g-good,.g-bad) small{margin:0 0 0 4px;padding:0;background:none;color:inherit;font-size:12px;font-weight:600}
 /* 구간 세로 막대. 회색 막대에 가장 많이 줄어든 곳 하나만 라임, 말풍선은 빨강 */
 .g-data .g-funnel > :is(h2, p){overflow-wrap:anywhere}
 .g-data .g-gap{padding:1px 6px;border-radius:var(--g-r-tag);background:color-mix(in srgb, var(--g-error) 12%, transparent);font-weight:700;white-space:nowrap;color:var(--g-error-text)}
@@ -1284,7 +1286,7 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
     </div>
   </section>
 </div>
-</div><ul class="d-ul"><li>선은 <code>--g-link</code> 2.5px의 부드러운 곡선이고, 아래는 같은 색을 18%에서 0으로 옅어지게 채웁니다.</li><li>가로 보조선은 세 줄, 오른쪽 눈금은 0과 가운데, 위 끝입니다. 위 끝은 가장 큰 값보다 크거나 같은 보기 좋은 수입니다.</li><li>오늘만 점과 말풍선을 늘 보여줍니다. 말풍선에는 수와 전날과의 차이를 함께 적고, 차이는 늘면 연한 파랑 <code>#9cc4ff</code>, 줄면 연한 빨강 <code>#ffa7a7</code>(<code>.g-down</code>)입니다.</li><li>다른 날은 마우스를 올리거나 키보드로 고르면 점과 설명을 보여줍니다. 날마다 숫자를 적지 않습니다.</li><li>기록이 없는 날은 점을 찍지 않고 날짜만 둡니다.</li><li>카드 제목은 화면의 첫 결론이라 26px(좁으면 22px)로 키우고, 결론 부분에 라임 형광펜 <code>&lt;mark&gt;</code>를 칠합니다. 형광펜은 글자 아래 절반에만 칠합니다.</li></ul><h3 class="d-h3">구간 막대와 숫자 줄</h3><p class="d-p">페이지 구간마다 세로 막대를 하나씩 두고, 가장 많이 줄어든 곳을 알려줍니다.</p><div class="demo w" data-code="parts">
+</div><ul class="d-ul"><li>선은 <code>--g-link</code> 2.5px의 부드러운 곡선이고, 아래는 같은 색을 18%에서 0으로 옅어지게 채웁니다.</li><li>가로 보조선은 세 줄, 오른쪽 눈금은 0과 가운데, 위 끝입니다. 위 끝은 가장 큰 값보다 크거나 같은 보기 좋은 수입니다.</li><li>오늘만 점과 말풍선을 늘 보여줍니다. 말풍선에는 수와 전날과의 차이를 함께 적고, 차이는 늘면 연한 파랑 <code>#9cc4ff</code>, 줄면 연한 빨강 <code>#ffa7a7</code>(<code>.g-down</code>)입니다.</li><li>다른 날은 마우스를 올리거나 키보드로 고르면 점과 설명을 보여줍니다. 날마다 숫자를 적지 않습니다.</li><li>기록이 없는 날은 점을 찍지 않고 날짜만 둡니다.</li><li>오늘 말풍선은 맨 오른쪽 점에 달리므로 왼쪽으로 펼칩니다. 꼬리는 말풍선 오른쪽 끝에서 13px 안쪽이라 숫자가 커져도 눈금을 가리지 않습니다(#99).</li><li>방문자 수와 차이는 세 자리마다 쉼표를 찍습니다(‘123,456명 +5,456명’). 1만 이상 눈금은 ‘15만명’, ‘7.5만명’처럼 만 단위로 줄입니다.</li><li>카드 제목은 화면의 첫 결론이라 26px(좁으면 22px)로 키우고, 결론 부분에 라임 형광펜 <code>&lt;mark&gt;</code>를 칠합니다. 형광펜은 글자 아래 절반에만 칠합니다.</li></ul><h3 class="d-h3">구간 막대와 숫자 줄</h3><p class="d-p">페이지 구간마다 세로 막대를 하나씩 두고, 가장 많이 줄어든 곳을 알려줍니다.</p><div class="demo w" data-code="parts">
 <div class="g-data">
   <section class="g-stat g-funnel">
     <h2>수업 소개 다음에 가장 많이 줄었어요</h2>
@@ -1297,8 +1299,8 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
       <li><b>52명</b><i style="height:61.39px"></i><span>수강 신청 버튼</span></li>
     </ol>
     <ul class="g-nums" aria-label="전날과 비교">
-      <li><span>끝까지 본 사람<small>전날 45명</small></span><b>52명<em class="g-good" role="img" aria-label="전날보다 7명 늘어 좋아졌어요">↑ 7명</em></b></li>
-      <li><span>수업 소개 다음에 줄어든 사람<small>전날 50명</small></span><b>59명<em class="g-bad" role="img" aria-label="전날보다 9명 늘어 나빠졌어요">↑ 9명</em></b></li>
+      <li><span>끝까지 본 사람<small>전날 45명</small></span><b>52명<em class="g-good" role="img" aria-label="전날보다 7명 늘어 좋아졌어요">↑ 7명<small>좋아졌어요</small></em></b></li>
+      <li><span>수업 소개 다음에 줄어든 사람<small>전날 50명</small></span><b>59명<em class="g-bad" role="img" aria-label="전날보다 9명 늘어 나빠졌어요">↑ 9명<small>나빠졌어요</small></em></b></li>
     </ul>
   </section>
 </div>
@@ -1307,7 +1309,7 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
   <section class="g-stat g-press">
     <div>
       <h2>버튼을 본 52명 중 18명이 눌렀어요</h2>
-      <p class="g-press-rate" aria-label="버튼을 누른 비율 35%"><b>35%</b><em class="g-good" role="img" aria-label="전날보다 1% 늘어 좋아졌어요">↑ 1%</em></p>
+      <p class="g-press-rate" aria-label="버튼을 누른 비율 35%"><b>35%</b><em class="g-good" role="img" aria-label="전날보다 1% 늘어 좋아졌어요">↑ 1%<small>좋아졌어요</small></em></p>
       <ul class="g-press-legend"><li class="on">버튼을 누른 사람 18명</li><li>보고 누르지 않은 사람 34명</li></ul>
     </div>
     <div class="g-ring" role="img" aria-label="버튼을 본 52명 중 18명이 눌렀어요" style="--p:34.6%">
@@ -1316,7 +1318,14 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
     </div>
   </section>
 </div>
-</div><ul class="d-ul"><li>누름은 <code>--g-lime</code>, 안 누름은 <code>--g-line-step</code>입니다. 라임 구간 가운데에 비율 알약을 답니다.</li><li>세 조각 이상으로 나누는 원 그래프는 쓰지 않습니다.</li><li>좁아져도 고리는 오른쪽에 두고 220px에서 116px까지 크기만 줄입니다. 카드가 420px 이하이면 가운데에 숫자만 남깁니다.</li><li>비율은 56px(좁으면 44px)이고, 증감은 ‘%p’ 대신 ‘%’로 적습니다. 반올림하기 전 비율끼리 뺀 뒤 반올림합니다.</li></ul><h3 class="d-h3">증감 표시</h3><p class="d-p">화살표는 늘고 준 방향, 색은 좋고 나쁨입니다. 화살표와 숫자를 늘 함께 쓰고, 화면 낭독기에는 좋고 나쁨을 <code>aria-label</code>로 읽어 줍니다.</p><div class="scroll"><table class="d-t "><thead><tr><th>상황</th><th>표시</th><th>색</th></tr></thead><tbody><tr><td>끝까지 본 사람이 늘어남</td><td><b style="color:var(--g-link)">↑ 7명</b></td><td><code>--g-link</code> (<code>.g-good</code>)</td></tr><tr><td>끝까지 본 사람이 줄어듦</td><td><b style="color:var(--g-error-text)">↓ 7명</b></td><td><code>--g-error-text</code> (<code>.g-bad</code>)</td></tr><tr><td>줄어든 사람이 늘어남</td><td><b style="color:var(--g-error-text)">↑ 9명</b></td><td><code>--g-error-text</code> (<code>.g-bad</code>)</td></tr><tr><td>줄어든 사람이 줄어듦</td><td><b style="color:var(--g-link)">↓ 9명</b></td><td><code>--g-link</code> (<code>.g-good</code>)</td></tr></tbody></table></div>
+</div><ul class="d-ul"><li>누름은 <code>--g-lime</code>, 안 누름은 <code>--g-line-step</code>입니다. 라임 구간 가운데에 비율 알약을 답니다.</li><li>세 조각 이상으로 나누는 원 그래프는 쓰지 않습니다.</li><li>좁아져도 고리는 오른쪽에 두고 220px에서 116px까지 크기만 줄입니다. 카드가 420px 이하이면 가운데에 숫자만 남깁니다.</li><li>비율은 56px(좁으면 44px)이고, 증감은 ‘%p’ 대신 ‘%’로 적습니다. 반올림하기 전 비율끼리 뺀 뒤 반올림합니다.</li></ul><h3 class="d-h3">증감 표시</h3><p class="d-p">화살표는 늘고 준 방향, 색은 좋고 나쁨입니다. 화살표와 숫자를 늘 함께 쓰고, 화면 낭독기에는 좋고 나쁨을 <code>aria-label</code>로 읽어 줍니다.</p><div class="scroll"><table class="d-t "><thead><tr><th>상황</th><th>표시</th><th>색</th></tr></thead><tbody><tr><td>끝까지 본 사람이 늘어남</td><td><b style="color:var(--g-link)">↑ 7명 <small>좋아졌어요</small></b></td><td><code>--g-link</code> (<code>.g-good</code>)</td></tr><tr><td>끝까지 본 사람이 줄어듦</td><td><b style="color:var(--g-error-text)">↓ 7명 <small>나빠졌어요</small></b></td><td><code>--g-error-text</code> (<code>.g-bad</code>)</td></tr><tr><td>줄어든 사람이 늘어남</td><td><b style="color:var(--g-error-text)">↑ 9명 <small>나빠졌어요</small></b></td><td><code>--g-error-text</code> (<code>.g-bad</code>)</td></tr><tr><td>줄어든 사람이 줄어듦</td><td><b style="color:var(--g-link)">↓ 9명 <small>좋아졌어요</small></b></td><td><code>--g-link</code> (<code>.g-good</code>)</td></tr></tbody></table></div><ul class="d-ul"><li>색을 구분하기 어려워도 알 수 있게 증감 옆에 같은 색으로 ‘좋아졌어요’, ‘나빠졌어요’를 적습니다. 12px 600, 간격 4px, 바탕 없음(#99). 이름 옆 ‘전날 45명’ 같은 회색 뱃지와 헷갈리지 않게 바탕을 두지 않습니다.</li></ul><h3 class="d-h3">고른 날의 기록이 없을 때</h3><p class="d-p">‘어제’를 골랐는데 그날 구간이나 버튼 기록이 없으면, 장 제목만 남기지 않고 그 자리에 막대 카드 모양으로 안내합니다(#99).</p><div class="demo w" data-code="">
+<div class="g-data">
+  <section class="g-stat">
+    <h2>이날은 모은 기록이 없어요</h2>
+    <p>‘오늘’을 누르면 오늘 기록을 볼 수 있어요.</p>
+  </section>
+</div>
+</div>
 <h3 class="d-h3">숫자 카드</h3><p class="d-p">흐름을 볼 필요가 없는 숫자는 그래프 없이 보여줍니다. 분석 화면에서는 수집 중의 0명 카드에만 씁니다.</p><div class="demo w" data-code="facts">
 <ul class="g-facts"><li class="none"><div><span>끝까지 본 사람</span><small>모으고 있어요</small></div><b>0명</b></li><li class="none"><div><span>구간 감소 인원</span><small>모으고 있어요</small></div><b>0명</b></li></ul>
 </div><ul class="d-ul"><li>제목과 설명은 왼쪽, 숫자는 오른쪽에 36px로 크게 씁니다.</li><li>카드가 276px보다 좁아지면 다음 줄로 넘깁니다. 모바일은 한 줄에 하나입니다.</li><li>이름이 길면 앞부분만 ‘…’으로 줄입니다.</li><li>수집 중에는 설명에 ‘모으고 있어요’를 쓰고 숫자를 <code>--g-mute</code>로 옅게 합니다.</li></ul>
@@ -1344,7 +1353,9 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
 </div><ul class="d-ul"><li>‘다시 시도’를 누르면 <a href="#retry">대화의 다시 시도</a>와 같이 돋보기와 ‘확인하는 중…’으로 바뀝니다.</li><li>확인에 실패해도 만들던 작업 정보는 지우지 않습니다. 로그인하지 않은 것이 확인되면 로그인 화면으로 보냅니다.</li></ul><h3 class="d-h3">404와 500 화면</h3><p class="d-p">없는 주소를 열었거나 화면에서 오류가 났을 때 보여줍니다.</p><div class="demo w" data-code="status">
 <div class="g-empty"><div><div class="g-status-code">404<svg class="g-status-star" viewBox="294 90 24 24" aria-hidden="true"><path d="M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z"/></svg></div><h2>찾는 페이지가 없어요</h2><p>주소가 바뀌었거나 지워진 페이지예요.</p><a class="g-btn g-btn--primary g-btn--lg" href="#empty">첫 화면으로 가기</a></div></div>
 <div class="g-empty"><div><svg class="g-status-star" viewBox="294 90 24 24" aria-hidden="true"><path d="M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z"/></svg><h2>화면을 열지 못했어요</h2><p>잠시 후 다시 시도해 주세요.</p><button type="button" class="g-btn g-btn--primary g-btn--lg g-retry"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"/></svg>다시 시도</button></div></div>
-</div><ul class="d-ul"><li>숫자는 404에만 씁니다. 500은 뜻을 모르는 사람이 많고 원인도 여러 가지라 쓰지 않습니다.</li><li>숫자는 88px(860px 이하 72px) 700 <code>--g-icon-disabled</code>, 별은 <code>--g-lime</code>입니다. 별은 장식이라 화면 낭독기에서 숨깁니다.</li><li>방문자 화면은 고객 사이트 영역(<code>apps/runtime-web</code>)이라 로고와 라임 버튼 없이 숫자와 별만 같은 모양으로 씁니다.</li></ul></section>
+</div><ul class="d-ul"><li>숫자는 404에만 씁니다. 500은 뜻을 모르는 사람이 많고 원인도 여러 가지라 쓰지 않습니다.</li><li>숫자는 88px(860px 이하 72px) 700 <code>--g-icon-disabled</code>, 별은 <code>--g-lime</code>입니다. 별은 장식이라 화면 낭독기에서 숨깁니다.</li><li>방문자 화면은 고객 사이트 영역(<code>apps/runtime-web</code>)이라 로고와 라임 버튼 없이 숫자와 별만 같은 모양으로 씁니다.</li></ul><h3 class="d-h3">앱 서버가 멈췄을 때(502·503·504)</h3><p class="d-p">점검 중이거나 앱 서버가 응답하지 않을 때 nginx가 내보내는 정적 화면입니다(#35). 모양은 500 화면과 같습니다.</p><div class="demo w" data-code="">
+<div class="g-empty"><div><svg class="g-status-star" viewBox="294 90 24 24" aria-hidden="true"><path d="M295.783 103.4C294.483 102.919 294.483 101.081 295.783 100.6C299.868 99.0887 303.089 95.8678 304.6 91.7826C305.081 90.4833 306.919 90.4833 307.4 91.7826C308.911 95.8678 312.132 99.0887 316.217 100.6C317.517 101.081 317.517 102.919 316.217 103.4C312.132 104.911 308.911 108.132 307.4 112.217C306.919 113.517 305.081 113.517 304.6 112.217C303.089 108.132 299.868 104.911 295.783 103.4Z"/></svg><h2>잠시 이용할 수 없어요</h2><p>점검 중이거나 연결이 끊겼어요.<br>잠시 후 다시 시도해 주세요.</p><a class="g-btn g-btn--primary g-btn--lg g-retry" href="" style="text-decoration:none"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"/></svg>다시 시도</a></div></div>
+</div><ul class="d-ul"><li>파일은 <code>apps/studio/offline/unavailable.html</code>과 방문자용 <code>apps/runtime-web/offline/unavailable.html</code> 두 개입니다. Next 빌드에 넣지 않고 nginx가 <code>error_page 502 503 504</code>로 직접 내보냅니다.</li><li>앱 서버가 멈춰도 보여야 하므로 CSS와 SVG를 파일 안에 두고 글꼴·그림·스크립트를 밖에서 받지 않습니다.</li><li>‘다시 시도’는 스크립트 없이 지금 주소를 다시 여는 링크(<code>href=""</code>)입니다. 스튜디오만 제작 화면(<code>#make</code>)으로 돌아가도록 누를 때 새로고침하는 한 줄을 예외로 둡니다.</li><li>방문자용은 로고 없이 ‘사이트를 잠시 열 수 없어요’, ‘잠시 후 다시 시도해 주세요.’와 검정 버튼을 씁니다.</li></ul></section>
 <section id="draw"><h2 class="d-h">그리기 표시</h2><p class="d-p">GRIGO가 사이트를 만드는 과정을 커서와 틀로 보여줍니다.</p><div class="demo w" data-code="draw">
 <div style="position:relative;height:150px;margin:6px 80px 34px 6px;border-radius:10px;background:#f3f4f7">
   <div class="g-frame"><b>메인 배너</b></div>
@@ -1377,7 +1388,15 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
     <div class="g-dialog-btns g-dialog-btns--choice"><button type="button" class="g-dialog-cancel">공개된 내용 쓰기</button><button type="button" class="g-dialog-cancel">이 창에서 고친 내용 쓰기</button></div>
   </div>
 </div>
-</div><ul class="d-ul"><li>어느 쪽도 위험한 선택이 아니라 빨간 버튼을 쓰지 않습니다.</li><li>화면 너비가 440px 이하면 버튼을 위아래로 쌓습니다(<code>.g-dialog-btns--choice</code>).</li></ul></section>
+</div><ul class="d-ul"><li>어느 쪽도 위험한 선택이 아니라 빨간 버튼을 쓰지 않습니다.</li><li>화면 너비가 440px 이하면 버튼을 위아래로 쌓습니다(<code>.g-dialog-btns--choice</code>).</li></ul><h3 class="d-h3">다른 창에서 고친 내용</h3><p class="d-p">다른 탭이 먼저 초안을 저장해 이 탭의 자동 저장이 거절되면 묻습니다. 고를 때까지 자동 저장을 멈춥니다(이슈 #97).</p><div class="demo w" data-code="dialog">
+<div style="display:grid;place-items:center;padding:28px 12px;border-radius:10px;background:rgba(17,18,22,.42)">
+  <div class="g-dialog" role="alertdialog" aria-labelledby="d-saved-t">
+    <h2 id="d-saved-t">다른 창에서 고친 내용이 있어요</h2>
+    <p>새로 불러오면 이 창에서 고친 내용은 사라져요.</p>
+    <div class="g-dialog-btns g-dialog-btns--choice"><button type="button" class="g-dialog-cancel">이 창 내용 쓰기</button><button type="button" class="g-dialog-cancel">새로 불러오기</button></div>
+  </div>
+</div>
+</div><ul class="d-ul"><li>저장 중이나 저장됨은 보여주지 않습니다. 저장이 두 번 연달아 실패할 때만 미리보기 아래 안내 줄에 ‘저장하지 못했어요.’와 ‘고친 내용은 이 창에 남아 있고, 잠시 뒤 다시 저장해요.’를 두 줄로 띄웁니다.</li><li>다른 창의 공개로 막히면 채팅 수정·공개와 같은 409 안내를 씁니다. 계정이 바뀌었거나(403) 서버에 없는 작업(404)이면 저장을 멈추고 알립니다. 이 두 문구는 <b class="tag p">제안</b>입니다.</li></ul></section>
 <section id="user"><h2 class="d-h">계정 메뉴 <b class="tag p">제안</b></h2><p class="d-p">첫 화면 오른쪽 위에서 사진·이름·∨를 누르면 펼쳐집니다. 만든 뒤 로고로 첫 화면에 나와도 하던 사이트로 돌아갈 수 있게 하려는 것입니다.</p><div class="demo w" data-code="user">
 <div class="g-user" style="display:flex;justify-content:flex-end;min-height:220px">
   <button class="g-user-btn" type="button" aria-expanded="true"><img class="g-avatar" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath fill='%23f1f2f6' d='M0 0h30v30H0z'/%3E%3Cg fill='%238a8e98'%3E%3Ccircle cx='15' cy='12' r='5'/%3E%3Cellipse cx='15' cy='26' rx='9' ry='7'/%3E%3C/g%3E%3C/svg%3E"><span>송하우</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
@@ -1434,6 +1453,7 @@ pre code{padding:0;background:none;font-size:inherit;overflow-wrap:normal}
   <ul>
     <li>가격과 날짜가 맞나요?</li>
     <li>연락처와 장소가 맞나요?</li>
+    <li>후기가 있다면 실제로 받은 후기인가요?</li>
     <li>공개하면 안 되는 개인정보가 없나요?</li>
   </ul>
   <label><input type="checkbox"> 내용을 모두 확인했어요</label>
