@@ -7,8 +7,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
-from packages.local import blocked, db, get, put, once, owner, CANDIDATE_HASH
-from releases import applied_hash, spec_hash
+from packages.local import blocked, db, get, put, once, owner
+from releases import current_generation, proposal_pages, spec_hash
 from packages.sitespec import (
     A,
     B,
@@ -505,8 +505,11 @@ def report(siteId: str):
         if not result:
             raise HTTPException(404, "no public page")
         return result
+    with db() as c:
+        base = comparison_base(c)
     return dict(
         synthetic=True,
+        baseRelease=base,
         **{
             k: B[k]
             for k in (
@@ -516,7 +519,6 @@ def report(siteId: str):
                 "dailyVisitors",
                 "payments",
                 "incidents",
-                "baseRelease",
             )
         },
     )
@@ -530,15 +532,17 @@ def report(siteId: str):
 def proposal(siteId: str, reportId: str):
     if (siteId, reportId) != (B["siteId"], B["reportId"]):
         raise HTTPException(404)
-    ready = dict(
-        prepared=True,
-        candidateHash=CANDIDATE_HASH,
-        **{k: B[k] for k in ("proposalId", "baseRelease", "current", "candidate")},
-    )
     from workers.ai.provider import LIVE
 
-    if os.getenv("GRIGO_AI_MODE") not in LIVE:
-        return ready
+    with db() as c:
+        pages = proposal_pages(c)
+        ready = dict(
+            prepared=True,
+            candidateHash=spec_hash(pages["candidate"]),
+            **{k: pages[k] for k in ("proposalId", "current", "candidate")},
+        )
+        if os.getenv("GRIGO_AI_MODE") not in LIVE or pages["current"] != B["current"]:
+            return shown(c, siteId, reportId, ready) or ready
     mine = Future()
     first = PROPOSING.setdefault(reportId, mine)
     if first is not mine:
@@ -553,13 +557,33 @@ def proposal(siteId: str, reportId: str):
     return mine.result()
 
 
+def comparison_base(c) -> str:
+    """Studio labels a comparison by its base and the following release."""
+    site = B["siteId"]
+    active = get(c, site, "active", "current")
+    if not active:
+        return B["baseRelease"]
+    if active["spec"] == proposal_pages(c)["current"]:
+        return active["releaseId"]
+    # Restoring a candidate creates a new release too. The restored request
+    # points at a history entry, not at the original proposal's base.
+    return f"v{current_generation(c, site) - 1}"
+
+
 def shown(c, site: str, report_id: str, ready: dict) -> dict | None:
-    """The applied proposal, else the stored AI one. None when the AI should write one."""
+    """Prefer the live candidate even when model calls have been disabled."""
+    ready["baseRelease"] = comparison_base(c)
     made = get(c, site, "proposal", report_id)
-    applied = applied_hash(c, site)
-    if applied and not (made and made["candidateHash"] == applied):
+    active = get(c, site, "active", "current")
+    if made and made["current"] == ready["current"] and (
+        not active or active["spec"] in (ready["current"], made["candidate"])
+    ):
+        return {**made, "baseRelease": ready["baseRelease"]}
+    # After restoring the baseline the prepared proposal can be reissued
+    # without a new model call, even if the original analysis failed.
+    if active:
         return ready
-    return made
+    return None
 
 
 def choose(site: str, report_id: str, ready: dict) -> dict:
@@ -581,7 +605,7 @@ def choose(site: str, report_id: str, ready: dict) -> dict:
         if found := shown(c, site, report_id, ready):
             return found
         put(c, site, "proposal", report_id, made)
-    return made
+    return {**made, "baseRelease": ready["baseRelease"]}
 
 
 def propose(ready: dict) -> dict:
