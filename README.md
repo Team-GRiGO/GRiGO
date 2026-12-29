@@ -35,6 +35,34 @@ npm.cmd run dev
 | `openai` | OpenAI Responses API를 직접 부른다. `OPENAI_API_KEY`가 필요하고 `GRIGO_AI_MODEL` 기본값은 `gpt-6.1-terra`다. AWS와 별도로 과금된다. |
 | `cli` | 내 PC에 설치하고 로그인한 Claude Code(`claude`)를 그 로그인으로 부른다. 구독 사용량을 쓰고 요청 문장이 Anthropic으로 전송된다. **개발자 본인의 로컬 시험 전용이다.** 개인 계정으로 다른 사람의 요청을 처리하지 않도록 배포 서버에는 쓰지 않는다. `GRIGO_FOUNDER_AUTH_MODE=oauth`이면 거절한다. 결과는 Bedrock 모델의 품질을 뜻하지 않는다 |
 
+## 컴포넌트 받기
+
+페이지 섹션의 디자인과 규칙은 비공개 컴포넌트 저장소에 있다. 이 저장소에는 사용할 버전만 `components.lock.json`에 적고, 받은 파일은 커밋하지 않는다. 받을 때마다 모든 파일의 체크섬을 확인한다.
+
+| 곳 | 받는 방법 |
+|---|---|
+| 배포 서버 | `infra/ec2/deploy.sh`가 비공개 S3에서 받는다. 실패하면 새 배포만 멈추고 기존 서버는 그대로 둔다 |
+| 개발 PC | 이 저장소 옆에 컴포넌트 저장소를 받아 두고 아래 첫 명령을 실행한다. AWS 계정은 필요 없다 |
+
+```powershell
+.venv\Scripts\python.exe -X utf8 scripts/components.py ../GRiGO-components
+```
+
+새 버전으로 바꿀 때는 컴포넌트 저장소의 main에 병합되어 S3에 올라간 뒤 아래 명령을 실행하고, 바뀐 `components.lock.json`을 develop으로 PR을 보낸다.
+
+```powershell
+git -C ../GRiGO-components fetch origin
+.venv\Scripts\python.exe -X utf8 scripts/components.py ../GRiGO-components --pin origin/main
+```
+
+서버가 S3를 읽으려면 AWS 관리자가 `infra/ec2/aws-components.sh <인스턴스 ID>`를 먼저 한 번 실행해야 한다.
+
+받은 컴포넌트로 페이지를 만들려면 `GRIGO_SECTIONS`를 `1`로 둔다. 새 페이지마다 코드가 섹션 구성을 새로 뽑고 AI는 글을 쓴다. 두지 않으면 제목·글·카드·버튼으로 된 기존 화면을 만든다. 배포 서버에서는 켜져 있고, 끄려면 서버 환경 파일에 `GRIGO_SECTIONS=0`을 적고 다시 시작한다. 이미 만든 페이지는 만들 때의 형식 그대로 보인다.
+
+```powershell
+$env:GRIGO_SECTIONS="1"; npm.cmd run dev
+```
+
 ## API와 예제
 
 [관리 OpenAPI](packages/contracts/control.json) · [공개 OpenAPI](packages/contracts/runtime.json) · [A 출력 스키마](packages/contracts/landing.json) · [공통 데이터](fixtures/demo.json) · [요청 본문](fixtures/requests.json)
@@ -48,9 +76,12 @@ npm.cmd run dev
 | POST generations/{jobId}/cancel | 실행 중인 생성이나 수정을 멈춘다. 본문과 Idempotency-Key는 없다. 200으로 작업의 최종 상태를 반환하며 취소되면 failed와 CANCELLED, 이미 끝난 작업은 그 결과 그대로다. 다시 보내도 같다. 없는 작업은 404. 취소한 뒤 도착한 결과는 버린다. 이미 시작한 모델 호출은 끊지 않고, 취소와 거의 동시에 시작되는 호출은 막지 못할 수 있어 그 비용은 든다. 다시 만들 때는 새 Idempotency-Key를 쓴다 |
 | GET draft | A 사이트의 현재 초안 하나. jobId·spec·version·savedAt과, 지금 공개할 때 보낼 revision을 반환한다. 생성이나 수정이 성공하면 서버가 결과를 초안으로 저장하고, 실패·취소되거나 작업 중에 다른 공개가 끝났으면 기존 초안을 유지한다. 초안이 없으면 404 |
 | POST draft | saveDraft 예제 → 200과 새 version. version은 화면이 마지막으로 받은 번호이고 초안이 없으면 0. 같은 내용은 다시 보내도 번호가 오르지 않아 Idempotency-Key가 없다. 다른 탭이 먼저 저장했거나, 오래된 revision, 완성되지 않은 작업, 다른 공개가 끝난 작업이면 409. 없는 작업은 404, 원본에 없는 블록은 422 |
-| GET report → GET reports/report-b-01/proposal | B의 고정 집계와 사전 제작한 시안. 수치에서 이탈 원인을 단정하지 않는다 |
-| POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 202 pending 후 live 또는 failed까지 조회 |
-| GET /sites/{siteId} | 8001 공개 API에서 B의 v1 또는 v2 확인. A는 첫 게시 전 404 |
+| GET report → GET reports/report-b-01/proposal | B의 고정 집계와 개선 시안. 실제 AI 모드에서 시안을 처음 조회하면 AI가 한 번 만들어 저장하고(최대 25초, 일일 작업 한도에 포함) prepared false와 title·reason·about을 함께 반환한다. 이미 적용한 시안은 모의 모드로 바꿔도 공개본과 일치하는 저장본을 우선한다. 저장된 시안이 없으면 모의 모드, AI 실패, 한도 초과에 사전 제작한 시안(prepared true)을 반환한다. 수치에서 이탈 원인을 단정하지 않는다 |
+| GET report (A) | 실제로 모은 방문 기록의 집계(synthetic=false). 공개 중이 아니면 404. 모두 하루의 사람 수이고 날짜는 한국 시간이다. cta와 reach는 지금 공개본의 기록만 세고, 어제 같은 공개본의 기록이 있을 때만 before를 준다. 시안(proposal)은 아직 B에만 있다 |
+| GET collect, POST collect | 방문 기록을 모을지. 처음에는 true. collect 예제를 보내면 다시 공개하지 않아도 바로 적용되고 이미 모은 기록은 남는다. 같은 값을 다시 보내도 같아 Idempotency-Key가 없다 |
+| POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 이력이 없는 구버전 B도 기존 공개본이 fixtures/legacy-b.json의 v2와 일치하면 해당 예시의 신청 코드 안내 시안을 사용한다. V1 내용을 V3로 복원하면 시안을 다시 조회해 새 baseRelease(v3)와 새 Idempotency-Key로 V4를 적용한다. 이전 V1 기준 요청은 새 키로 보내면 409다. 202 pending 후 live 또는 failed까지 조회 |
+| GET /sites/{siteId} | 8001 공개 API에서 B의 최신 releaseId와 내용을 확인한다. 복원도 새 번호를 발급한다. A는 첫 게시 전 404. collect가 true일 때만 공개 페이지가 방문 기록을 보낸다 |
+| POST /sites/{siteId}/events | 8001에서 event 예제 → 204. 로그인과 Idempotency-Key는 없고 같은 eventId는 한 번만 저장한다. 방문 기록을 끔 403, 공개본 없음 404, 예전 releaseId 409, 없는 blockId나 형식 오류 422, 사이트별 하루 5만 건 초과 429 |
 | GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |
 
 생성과 수정은 합쳐서 한 사이트가 동시에 2건까지 한다. 넘으면 429이며, 앞 작업이 끝나거나 취소되면 다시 보낼 수 있다.

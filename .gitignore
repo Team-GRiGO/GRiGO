@@ -75,6 +75,7 @@ Thumbs.db
 !/.python-version
 !/.env.example
 !/compose.yaml
+!/components.lock.json
 !/playwright.config.ts
 next-env.d.ts
 .next/
@@ -104,3 +105,8 @@ playwright-report/
 **/infra/terraform/**/plan.json
 **/infra/terraform/**/plan.out
 **/infra/terraform/**/tfplan
+
+# 비공개 컴포넌트에서 받은 파일. scripts/components.py가 만든다
+/.components/
+/apps/*/public/sections/
+/workers/ai/sections/components/

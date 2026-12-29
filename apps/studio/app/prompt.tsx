@@ -8,7 +8,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { Icon } from "./icons";
+import { CLOSE, Icon } from "./icons";
+import { LIMIT } from "./questions";
 
 const hasFiles = (data: DataTransfer | null) =>
   !!data && Array.from(data.types).includes("Files");
@@ -32,7 +33,7 @@ function Chip({
         aria-label={name + (picked ? " 선택 해제" : " 삭제")}
         onClick={onRemove}
       >
-        <Icon size={12} d="M18 6 6 18M6 6l12 12" />
+        <Icon size={12} d={CLOSE} />
       </button>
     </li>
   );
@@ -174,7 +175,7 @@ export function PromptBox({
           ref={input}
           aria-label={label}
           placeholder={placeholder}
-          maxLength={2000}
+          maxLength={LIMIT}
           readOnly={!!onBlocked}
           value={value}
           onChange={(e) => onChange(e.target.value)}

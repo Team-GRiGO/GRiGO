@@ -1,12 +1,14 @@
 from typing import Literal
 import asyncio
+import logging
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
-from packages.local import blocked, db, get, put, once, owner, CANDIDATE_HASH
+from packages.local import blocked, db, get, put, once, owner
+from releases import current_generation, proposal_pages, spec_hash
 from packages.sitespec import (
     A,
     B,
@@ -14,12 +16,20 @@ from packages.sitespec import (
     ExistingPage,
     GenerationTimeout,
     InvalidOutput,
-    Landing,
+    NotPageRequest,
+    PAGE,
+    Page,
     Strict,
     within_edits,
 )
+from packages.visits import collecting, set_collecting, split, visit_report, visit_store
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
+# The request waits for the AI proposal, and CloudFront gives up after 30 seconds by default.
+PROPOSAL_SECONDS = 25
+# shortcut: one server process, so two first opens pay for one call. Move to a job
+# row when several processes serve one site.
+PROPOSING: dict[str, Future] = {}
 SITE_JOBS = 2  # generations and edits one site can run at once
 # AI jobs wait on the model for seconds. In the default pool they would take the threads
 # that answer every other request, public pages included.
@@ -84,9 +94,9 @@ class Done(Strict):
     conflict: PublishedDraft | None = None
     jobId: str
     status: Literal["succeeded"]
-    spec: Landing
+    spec: Page
     revision: int
-    # Only for edits: what the model could not do, in its own words.
+    # What the model could not do, in its own words.
     reason: str | None = None
     # Only for a new page: what the first request left out.
     questions: list[Question] | None = None
@@ -96,19 +106,48 @@ class Failed(Strict):
     jobId: str
     status: Literal["failed"]
     errorCode: Literal[
-        "GENERATION_FAILED", "INVALID_OUTPUT", "GENERATION_TIMEOUT", "CANCELLED"
+        "GENERATION_FAILED",
+        "INVALID_OUTPUT",
+        "GENERATION_TIMEOUT",
+        "CANCELLED",
+        "NOT_PAGE_REQUEST",
     ]
 
 
-class Report(Strict):
+class Cta(Strict):
+    seen: int
+    clicked: int
+
+
+class Part(Strict):
+    name: str
+    seen: int
+
+
+class Reaction(Strict):
+    """Numbers of people on one day. reach follows the page order."""
+
+    cta: Cta | None = None
+    reach: list[Part] | None = None
+
+
+class Report(Reaction):
     synthetic: bool
     reportId: str
     asOf: str
     timezone: str
     dailyVisitors: list[int]
-    payments: int
-    incidents: dict[str, int]
+    # Only in the prepared report of founder B.
+    payments: int | None = None
+    incidents: dict[str, int] | None = None
     baseRelease: str
+    siteName: str | None = None
+    # The day before, when it can be compared.
+    before: Reaction | None = None
+
+
+class Collect(Strict):
+    collect: bool
 
 
 class Proposal(Strict):
@@ -118,6 +157,10 @@ class Proposal(Strict):
     baseRelease: str
     current: ExistingPage
     candidate: ExistingPage
+    # Only when the AI wrote it: what to do, the counted fact and a guess at the cause.
+    title: str | None = None
+    reason: str | None = None
+    about: str | None = None
 
 
 class Prompt(Strict):
@@ -127,7 +170,7 @@ class Prompt(Strict):
 class Edit(Strict):
     baseRelease: str | None = Field(default=None, min_length=1)
     revision: int = Field(ge=1)
-    spec: Landing
+    spec: Page
     request: str = Field(min_length=1, max_length=2000)
     selected: ID | None = None
 
@@ -195,7 +238,10 @@ def finish(site, job, prompt, base_release, draft_base, edit=None):
             raw = edit["spec"] if edit else A["spec"]
             reason = "BE1 단독 모드에서는 페이지를 고치지 않습니다." if edit else None
         elif edit:
-            from workers.ai.edit import edit as edit_page
+            if edit["spec"]["schemaVersion"] == 2:
+                from workers.ai.sections.edit import edit as edit_page
+            else:
+                from workers.ai.edit import edit as edit_page
 
             edited = edit_page(**edit, prompt=prompt, stopped=stopped)
             raw, reason = edited["spec"], edited["reason"]
@@ -203,11 +249,18 @@ def finish(site, job, prompt, base_release, draft_base, edit=None):
             from workers.ai.provider import LIVE, generate
             from workers.ai.questions import questions
 
-            raw, reason = generate(prompt, stopped=stopped), None
+            # Pages made of components. Without it, the text blocks of schemaVersion 1.
+            if os.getenv("GRIGO_SECTIONS") == "1":
+                from workers.ai.sections.generate import generate as generate_sections
+
+                made = generate_sections(prompt, stopped=stopped)
+                raw, reason = made["spec"], made["reason"]
+            else:
+                raw, reason = generate(prompt, stopped=stopped), None
             # The mock page is a fixed example, so nothing is missing from it.
             if os.getenv("GRIGO_AI_MODE") in LIVE:
                 asks = questions(prompt)
-        spec = Landing.model_validate(raw).model_dump(exclude_none=True)
+        spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         if reason:
             result["reason"] = reason
@@ -215,6 +268,8 @@ def finish(site, job, prompt, base_release, draft_base, edit=None):
             result["questions"] = asks
     except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
+    except NotPageRequest:
+        result = dict(jobId=job, status="failed", errorCode="NOT_PAGE_REQUEST")
     except GenerationTimeout:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
     except Exception:
@@ -367,7 +422,7 @@ def cancel(siteId: str, jobId: str):
 class DraftFields(Strict):
     jobId: str
     revision: int = Field(ge=1)
-    spec: Landing
+    spec: Page
     # The number this screen last received, or 0 when the site has no draft.
     version: int = Field(ge=0)
 
@@ -422,12 +477,39 @@ def update_draft(siteId: str, body: DraftSave):
         }
 
 
-@router.get("/report", response_model=Report)
+@router.get("/collect", response_model=Collect)
+def collect(siteId: str):
+    with db() as c:
+        return {"collect": collecting(c, siteId)}
+
+
+@router.post(
+    "/collect",
+    response_model=Collect,
+    responses={501: {"description": "Collection unavailable in split DB test mode"}},
+)
+def update_collect(siteId: str, body: Collect):
+    """Turn visit collection on or off at once. Events already stored are kept."""
+    if split():
+        raise HTTPException(501, "Collection is unavailable in split DB test mode")
+    with db() as c:
+        set_collecting(c, siteId, body.collect)
+        return body
+
+
+@router.get("/report", response_model=Report, response_model_exclude_none=True)
 def report(siteId: str):
     if siteId != B["siteId"]:
-        raise HTTPException(404)
+        with visit_store() as c:
+            result = visit_report(c, siteId)
+        if not result:
+            raise HTTPException(404, "no public page")
+        return result
+    with db() as c:
+        base = comparison_base(c)
     return dict(
         synthetic=True,
+        baseRelease=base,
         **{
             k: B[k]
             for k in (
@@ -437,7 +519,6 @@ def report(siteId: str):
                 "dailyVisitors",
                 "payments",
                 "incidents",
-                "baseRelease",
             )
         },
     )
@@ -451,8 +532,94 @@ def report(siteId: str):
 def proposal(siteId: str, reportId: str):
     if (siteId, reportId) != (B["siteId"], B["reportId"]):
         raise HTTPException(404)
-    return dict(
-        prepared=True,
-        candidateHash=CANDIDATE_HASH,
-        **{k: B[k] for k in ("proposalId", "baseRelease", "current", "candidate")},
-    )
+    from workers.ai.provider import LIVE
+
+    with db() as c:
+        pages = proposal_pages(c)
+        ready = dict(
+            prepared=True,
+            candidateHash=spec_hash(pages["candidate"]),
+            **{k: pages[k] for k in ("proposalId", "current", "candidate")},
+        )
+        if os.getenv("GRIGO_AI_MODE") not in LIVE or pages["current"] != B["current"]:
+            return shown(c, siteId, reportId, ready) or ready
+    mine = Future()
+    first = PROPOSING.setdefault(reportId, mine)
+    if first is not mine:
+        # Also shares a failure: a second call would pass the response time limit.
+        return first.result()
+    try:
+        mine.set_result(choose(siteId, reportId, ready))
+    except Exception as error:
+        mine.set_exception(error)
+    finally:
+        del PROPOSING[reportId]
+    return mine.result()
+
+
+def comparison_base(c) -> str:
+    """Studio labels a comparison by its base and the following release."""
+    site = B["siteId"]
+    active = get(c, site, "active", "current")
+    if not active:
+        return B["baseRelease"]
+    if active["spec"] == proposal_pages(c)["current"]:
+        return active["releaseId"]
+    # Restoring a candidate creates a new release too. The restored request
+    # points at a history entry, not at the original proposal's base.
+    return f"v{current_generation(c, site) - 1}"
+
+
+def shown(c, site: str, report_id: str, ready: dict) -> dict | None:
+    """Prefer the live candidate even when model calls have been disabled."""
+    ready["baseRelease"] = comparison_base(c)
+    made = get(c, site, "proposal", report_id)
+    active = get(c, site, "active", "current")
+    if made and made["current"] == ready["current"] and (
+        not active or active["spec"] in (ready["current"], made["candidate"])
+    ):
+        return {**made, "baseRelease": ready["baseRelease"]}
+    # After restoring the baseline the prepared proposal can be reissued
+    # without a new model call, even if the original analysis failed.
+    if active:
+        return ready
+    return None
+
+
+def choose(site: str, report_id: str, ready: dict) -> dict:
+    with db() as c:
+        if found := shown(c, site, report_id, ready):
+            return found
+        try:
+            consume_generation(c, site)
+        except HTTPException:
+            return ready
+    try:
+        made = propose(ready)
+    except Exception as error:
+        # The founder still gets the prepared page, and the next open tries again.
+        logging.getLogger(__name__).warning("proposal failed: %s", type(error).__name__)
+        return ready
+    with db() as c:
+        # Another tab may have applied the prepared page while the AI worked.
+        if found := shown(c, site, report_id, ready):
+            return found
+        put(c, site, "proposal", report_id, made)
+    return {**made, "baseRelease": ready["baseRelease"]}
+
+
+def propose(ready: dict) -> dict:
+    """Ask the AI for one change and return it as a proposal, ready to store."""
+    from workers.ai.analyze import analyze
+
+    found = analyze(B, ready["current"], seconds=PROPOSAL_SECONDS)
+    page = found.pop("spec")
+    digest = spec_hash(page)
+    return {
+        **ready,
+        **found,
+        "prepared": False,
+        "proposalId": "ai-" + digest[:12],
+        "candidateHash": digest,
+        "candidate": page,
+    }

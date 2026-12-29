@@ -44,9 +44,25 @@ const isSeen = (e: IntersectionObserverEntry) =>
     e.intersectionRect.height >= (e.rootBounds?.height ?? Infinity) / 2);
 
 // 페이지를 한 번 여는 동안의 기록을 보낸다. 보내지 못해도 페이지에는 영향을 주지 않는다.
-function watch(api: string, site: string, releaseId: string, visitorId: string) {
+function watch(
+  api: string,
+  site: string,
+  releaseId: string,
+  page: Document,
+) {
   const sent = new Set<string>();
+  let visitorId: string | undefined;
   function send(type: "visit" | "seen" | "click", blockId?: string) {
+    const now = visitorOf(site);
+    if (!now) return;
+    // 열어 둔 채 날짜가 바뀌면 새 번호로 새날의 방문부터 다시 센다.
+    if (visitorId !== now) {
+      visitorId = now;
+      sent.clear();
+      eye.disconnect(); // 다시 지켜봐야 지금 보이는 부분도 새날의 기록으로 온다.
+      send("visit");
+      page.querySelectorAll("[data-block]").forEach((e) => eye.observe(e));
+    }
     const what = type + ":" + (blockId ?? "");
     if (sent.has(what)) return;
     sent.add(what);
@@ -68,25 +84,26 @@ function watch(api: string, site: string, releaseId: string, visitorId: string) 
     e.closest<HTMLElement>("[data-block]")?.dataset.block;
   const eye = new IntersectionObserver(
     (list) => {
+      send("visit"); // 새로 본 부분이 없어도 날짜가 바뀌었는지 확인한다. 같은 날이면 보내지 않는다.
       for (const e of list)
-        if (isSeen(e)) {
-          send("seen", blockOf(e.target));
-          eye.unobserve(e.target);
-        }
+        // 이미 본 부분도 계속 지켜봐야 자정 뒤에 스크롤만 한 사람도 센다. 같은 기록은 send가 거른다.
+        if (isSeen(e)) send("seen", blockOf(e.target));
     },
     { threshold: [0, 0.25, 0.5, 0.75, 1] },
   );
   const onClick = (e: MouseEvent) => {
-    const button = (e.target as Element).closest?.("[data-block] button");
+    // 섹션 페이지에서는 신청 버튼만 센다. 화살표와 탭은 버튼으로 세지 않고, 서버도 받지 않는다.
+    const button = (e.target as Element).closest?.(
+      page === document ? "[data-block] button" : "[data-block] a[data-action]",
+    );
     if (button) send("click", blockOf(button));
   };
   send("visit");
-  document.querySelectorAll("[data-block]").forEach((e) => eye.observe(e));
   // 버튼의 동작보다 먼저 기록한다.
-  document.addEventListener("click", onClick, true);
+  page.addEventListener("click", onClick, true);
   return () => {
     eye.disconnect();
-    document.removeEventListener("click", onClick, true);
+    page.removeEventListener("click", onClick, true);
   };
 }
 
@@ -94,10 +111,11 @@ function watch(api: string, site: string, releaseId: string, visitorId: string) 
 export function useCollect(
   api: string,
   site?: { siteId: string; releaseId: string; collect?: boolean },
+  // 섹션 페이지는 iframe 안의 문서를 넘긴다. 다 그려지기 전에는 비어 있다.
+  page?: Document,
 ) {
   useEffect(() => {
-    if (!site?.collect) return;
-    const visitorId = visitorOf(site.siteId);
-    if (visitorId) return watch(api, site.siteId, site.releaseId, visitorId);
-  }, [api, site]);
+    if (site?.collect && page)
+      return watch(api, site.siteId, site.releaseId, page);
+  }, [api, site, page]);
 }

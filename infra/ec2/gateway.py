@@ -1,5 +1,6 @@
 """Single-host HTTPS origin. Run with the repository root on PYTHONPATH."""
 import json
+import mimetypes
 import os
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = os.getenv("GRIGO_CONTROL_ORIGIN", "")
+mimetypes.add_type("image/webp", ".webp")  # Python 3.12 does not know the section photos
 
 def validate_origin():
     if not ORIGIN.startswith("https://") or "/" in ORIGIN[8:]:
@@ -23,6 +25,8 @@ def configure():
     os.environ["GRIGO_ROLE"] = "all"
     os.environ["GRIGO_ENABLE_NAVER"] = "0"
     os.environ["GRIGO_AI_MODE"] = "openai"
+    # GRIGO_SECTIONS=0 in alpha.env goes back to pages of plain text blocks.
+    os.environ.setdefault("GRIGO_SECTIONS", "1")
     if not os.getenv("GRIGO_OPENAI_SECRET_ARN"):
         raise RuntimeError("OpenAI secret reference required")
 
@@ -58,6 +62,7 @@ def create_app():
     app.include_router(admin)
     app.include_router(login_router(founder=False))
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
+    app.post("/sites/{siteId}/events", status_code=204)(runtime.events)
 
     @app.middleware("http")
     async def protect(request, call_next):

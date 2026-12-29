@@ -6,7 +6,8 @@ from fastapi.responses import JSONResponse
 
 from packages.local import app_for, db, get
 from packages.login import login_router
-from packages.sitespec import B, ExistingPage, Landing, Strict
+from packages.sitespec import B, ExistingPage, Page, Strict
+from packages.visits import Event, collecting, live_page, record, split, visit_store
 
 app = app_for("runtime")
 app.include_router(login_router(founder=False))
@@ -15,7 +16,9 @@ app.include_router(login_router(founder=False))
 class Public(Strict):
     siteId: str
     releaseId: str
-    spec: Landing | ExistingPage
+    spec: Page | ExistingPage
+    # Whether the page may send events. Left out where they cannot be stored.
+    collect: bool | None = None
 
 
 class Maintenance(Strict):
@@ -45,9 +48,30 @@ def public(siteId: str, response: Response):
                     status_code=503,
                     headers={"Cache-Control": "no-store"},
                 )
-            active = get(c, siteId, "active", "current")
+            active = live_page(c, siteId)
+            if active:
+                active["collect"] = collecting(c, siteId)
     if active:
         return active
     if siteId != B["siteId"]:
         raise HTTPException(404)
     return {"siteId": siteId, "releaseId": "v1", "spec": B["current"]}
+
+
+@app.post(
+    "/sites/{siteId}/events",
+    status_code=204,
+    responses={
+        403: {"description": "Collection is off"},
+        404: {"description": "No public release"},
+        409: {"description": "The page changed after this visitor opened it"},
+        429: {"description": "Daily event limit reached"},
+        501: {"description": "Events unavailable in split DB test mode"},
+    },
+)
+def events(siteId: str, event: Event):
+    """Store one visit, seen block or button click. The server sets the time."""
+    if split():
+        raise HTTPException(501, "Events are unavailable in split DB test mode")
+    with visit_store("runtime") as c:
+        record(c, siteId, event)

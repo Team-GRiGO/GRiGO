@@ -1,11 +1,26 @@
 "use client";
 import { Dispatch, SetStateAction, useEffect, useState } from "react";
-import type { Editor, Spec } from "@grigo/renderer";
+import { isSections, type Editor, type Spec } from "@grigo/renderer";
 import { Icon } from "./icons";
+import { Segment } from "./segment";
 
 export type Device = "pc" | "phone";
+const DEVICES = [
+  ["pc", "PC"],
+  ["phone", "모바일"],
+] as const;
 // 페이지 내용과 그 내용을 만든 작업. 서버는 셋이 맞아야 공개와 수정을 받으므로 늘 함께 바꾼다.
 export type Draft = { baseRelease?: string; spec: Spec; jobId: string; revision: number };
+// 자리를 바꾸거나 지우지 않는 섹션. 서버도 같은 것을 막는다.
+const FIXED = /^(SiteHeader|SiteFooter|Hero|SlideHero)/;
+// 섹션 안의 글 하나만 바꾼 사본
+function put(node: unknown, [key, ...rest]: (string | number)[], text: string): unknown {
+  if (key === undefined) return text;
+  if (Array.isArray(node))
+    return node.map((x, i) => (i === Number(key) ? put(x, rest, text) : x));
+  const own = node as Record<string, unknown>;
+  return { ...own, [key]: put(own[key], rest, text) };
+}
 type Tool = "select" | "text" | "ask";
 
 const TOOLS = [
@@ -88,8 +103,27 @@ export function useEditor({
       setSelected(id);
       setEditing(id);
     },
-    onText: (id, text) => {
+    tool,
+    onMove: (id, to) => {
+      if (!spec) return;
+      const blocks = [...spec.blocks];
+      const [from, at] = [id, to].map((x) => blocks.findIndex((b) => b.id === x));
+      if (from < 0 || at < 0) return;
+      blocks.splice(at, 0, ...blocks.splice(from, 1));
+      change({ ...spec, blocks });
+    },
+    onText: (id, text, path) => {
       setEditing("");
+      if (spec && path) {
+        const blocks = spec.blocks.map((b) =>
+          b.id === id
+            ? { ...b, props: put(b.props, path, text) as typeof b.props }
+            : b,
+        );
+        if (text && JSON.stringify(blocks) !== JSON.stringify(spec.blocks))
+          change({ ...spec, blocks });
+        return;
+      }
       if (!spec || !text || spec.blocks.find((b) => b.id === id)?.text === text)
         return;
       change({
@@ -130,6 +164,13 @@ export function useEditor({
         return say(
           "이 부분으로 이동하는 버튼이 있어요. 버튼을 먼저 지워주세요.",
         );
+      if (isSections(spec)) {
+        const body = spec.blocks.filter((b) => !FIXED.test(b.type));
+        if (!body.some((b) => b.id === selected))
+          return say("맨 위 메뉴와 첫 화면, 맨 아래 정보는 지울 수 없어요.");
+        if (body.length === 1)
+          return say("페이지에는 내용이 하나 이상 있어야 해요.");
+      }
       if (spec.blocks.length === 1)
         return say("페이지에는 내용이 하나 이상 있어야 해요.");
       change({ ...spec, blocks: spec.blocks.filter((b) => b.id !== selected) });
@@ -221,23 +262,12 @@ export function EditBar({
           {action("다시 하기", REDO, on.redo, on.canRedo)}
         </>
       )}
-      <div className="g-seg" role="group" aria-label="미리보기 너비">
-        {(
-          [
-            ["pc", "PC"],
-            ["phone", "모바일"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            type="button"
-            key={key}
-            aria-pressed={device === key}
-            onClick={() => onDevice(key)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Segment
+        label="미리보기 너비"
+        options={DEVICES}
+        value={device}
+        onPick={onDevice}
+      />
     </div>
   );
 }
