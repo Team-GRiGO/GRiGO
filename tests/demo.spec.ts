@@ -842,6 +842,45 @@ test("없는 주소 · 두 앱 모두 한국어 404 화면을 보여준다", asy
   await expect(page.getByLabel("어떤 홈페이지를 만들고 싶으세요?")).toBeVisible();
 });
 
+test("앱 서버 멈춤 · 두 앱 모두 정적 502·503·504 화면만으로 안내하고 다시 시도한다", async ({ page }) => {
+  // 앱 서버가 멈춘 배포 서버처럼 nginx가 정적 파일을 503으로 돌려준다. 다른 요청은 모두 끊는다.
+  const extra: string[] = [];
+  let opened = 0;
+  await page.route("**/*", (route) => {
+    const url = route.request().url();
+    if (!url.endsWith("/down/page")) {
+      extra.push(url);
+      return route.abort();
+    }
+    opened++;
+    const app = url.includes(":3000/") ? "studio" : "runtime-web";
+    return route.fulfill({ status: 503, path: `apps/${app}/offline/unavailable.html` });
+  });
+  await page.setViewportSize({ width: 375, height: 740 });
+  for (const [port, heading] of [
+    [3000, "잠시 이용할 수 없어요"],
+    [3001, "사이트를 잠시 열 수 없어요"],
+  ] as const) {
+    const res = await page.goto(`http://127.0.0.1:${port}/down/page`);
+    expect(res?.status()).toBe(503);
+    await expect(page.getByRole("heading", { name: heading })).toBeInViewport({ ratio: 1 });
+    const retry = page.getByRole("link", { name: "다시 시도" });
+    await expect(retry).toBeInViewport({ ratio: 1 });
+    const before = opened;
+    await retry.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => opened).toBe(before + 1);
+    await expect(page).toHaveURL(`http://127.0.0.1:${port}/down/page`);
+  }
+  // 제작 화면에서 멈췄으면 다시 시도해도 제작 화면 주소로 연다.
+  await page.goto("http://127.0.0.1:3000/down/page#make");
+  const before = opened;
+  await page.getByRole("link", { name: "다시 시도" }).click();
+  await expect.poll(() => opened).toBe(before + 1);
+  await expect(page).toHaveURL("http://127.0.0.1:3000/down/page#make");
+  expect(extra).toEqual([]);
+});
+
 test("화면 오류 · 오류 내용 없이 안내하고 다시 시도하면 이어서 고친다", async ({ page }) => {
   const { held, title, retitle } = await drafted(page);
   await retitle("오류 나기 전 제목");
