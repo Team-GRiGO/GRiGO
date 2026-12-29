@@ -5,7 +5,7 @@ import { Icon } from "./icons";
 
 export type Device = "pc" | "phone";
 // 페이지 내용과 그 내용을 만든 작업. 서버는 셋이 맞아야 공개와 수정을 받으므로 늘 함께 바꾼다.
-export type Draft = { spec: Spec; jobId: string; revision: number };
+export type Draft = { baseRelease?: string; spec: Spec; jobId: string; revision: number };
 type Tool = "select" | "text" | "ask";
 
 const TOOLS = [
@@ -108,7 +108,7 @@ export function useEditor({
     // 서버는 공개할 때마다 그 작업의 revision을 올리고, 다른 작업의 초안은 더 받지 않는다.
     // 같은 작업의 기록은 새 번호로 맞추고 다른 작업의 기록은 지운다.
     published(jobId: string) {
-      const bump = (d: Draft) => ({ ...d, revision: d.revision + 1 });
+      const bump = (d: Draft) => ({ ...d, baseRelease: undefined, revision: d.revision + 1 });
       const own = (list: Draft[]) =>
         list.filter((d) => d.jobId === jobId).map(bump);
       setDraft((now) => (now?.jobId === jobId ? bump(now) : now));

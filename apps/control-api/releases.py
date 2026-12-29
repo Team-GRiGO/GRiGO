@@ -35,6 +35,7 @@ class Live(Strict):
 
 
 class Edited(Strict):
+    baseRelease: str | None = Field(default=None, min_length=1)
     jobId: str
     revision: int = Field(ge=1)
     spec: Landing
@@ -58,6 +59,7 @@ class HistoryEntry(Strict):
     specHash: str
     requestId: str | None
     restoredFrom: int | None
+    jobId: str | None = None
 
 
 def public_url(site):
@@ -92,13 +94,23 @@ def active_version(conn, site):
     return B["baseRelease"] if site == B["siteId"] else None
 
 
-def archive(conn, site, generation, version, spec, request_id=None, restored_from=None):
+def archive(
+    conn,
+    site,
+    generation,
+    version,
+    spec,
+    request_id=None,
+    restored_from=None,
+    job_id=None,
+):
     entry = HistoryEntry(
         generation=generation,
         releaseId=version,
         specHash=spec_hash(spec),
         requestId=request_id,
         restoredFrom=restored_from,
+        jobId=job_id,
     )
     # INSERT only: never replace an earlier generation, even on a retry.
     conn.execute(
@@ -282,6 +294,7 @@ def activate(conn, site, request_id, snapshot, *, delivered=False):
         spec,
         request_id,
         snapshot["source"].get("targetGeneration"),
+        snapshot["source"].get("jobId"),
     )
     put(
         conn,
@@ -396,7 +409,7 @@ def publish(
                 not job
                 or job["status"] != "succeeded"
                 or body.revision != job["revision"]
-                or job.get("baseRelease") != base
+                or (body.baseRelease or job.get("baseRelease")) != base
             ):
                 raise HTTPException(409, "invalid job or revision")
             spec = body.spec.model_dump(exclude_none=True)
@@ -435,7 +448,10 @@ def publish(
         return result
 
     with db() as c:
-        return once(c, siteId, "release", idempotency_key, body.model_dump(), create)
+        fields = body.model_dump()
+        if isinstance(body, Edited) and body.baseRelease is None:
+            fields.pop("baseRelease")
+        return once(c, siteId, "release", idempotency_key, fields, create)
 
 
 @router.get("/releases/{requestId}", response_model=Pending | Live | Failed)
