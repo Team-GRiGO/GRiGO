@@ -3,6 +3,9 @@
 # Usage: deploy.sh <commit sha>
 # GitHub Actions shows stdout in a public log: print no server or build logs there.
 # Quick manual rollback, for example from 8011 back to the release kept on 8010:
+#   test -s /etc/systemd/system/grigo-web@.service.prev || exit 1
+#   install -m 644 /etc/systemd/system/grigo-web@.service.prev /etc/systemd/system/grigo-web@.service
+#   systemctl daemon-reload
 #   systemctl enable --now grigo-web@8010 && curl -fsS --retry 15 --retry-connrefused 127.0.0.1:8010 -o /dev/null
 #   grep -rl 127.0.0.1:8011 /etc/nginx | xargs sed -i s/127.0.0.1:8011/127.0.0.1:8010/ && nginx -t && nginx -s reload
 #   sleep 5 && systemctl disable --now grigo-web@8011
@@ -100,7 +103,9 @@ done
 # Login must return to this site. This also proves that the OAuth secret and the database work.
 for path in /v1/auth/google /v1/auth/kakao /auth/google /auth/kakao; do
   callback=$(sed 's|:|%3A|g; s|/|%2F|g' <<<"$origin$path/callback")
-  reply=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new$path/start")
+  first=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new$path/start")
+  [[ $first == "307 $origin$path/start?_root=1" ]]
+  reply=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new$path/start?_root=1")
   [[ $reply == "307 https://"*"redirect_uri=$callback"* ]]
 done
 point_nginx "$old" "$new"

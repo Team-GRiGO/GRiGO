@@ -49,13 +49,27 @@ def test_https_launch(tmp_path, monkeypatch):
         for prefix in ("/v1/auth", "/auth"):
             for provider in ("google", "kakao"):
                 path = f"{prefix}/{provider}"
-                result = c.get(path + "/start")
+                for host in ("https://api.grigo.site", "https://origin.grigo.site", origin):
+                    first = c.get(host + path + "/start")
+                    assert first.status_code == 307
+                    assert "set-cookie" not in first.headers
+                    assert first.headers["location"] == origin + path + "/start?_root=1"
+                result = c.get(first.headers["location"])
                 assert result.status_code == 307
                 assert parse_qs(urlsplit(result.headers["location"]).query)["redirect_uri"] == [
                     origin + path + "/callback"
                 ]
                 assert "Secure" in result.headers["set-cookie"]
                 assert "no-store" in result.headers["cache-control"]
+                from packages import oauth
+                monkeypatch.setattr(oauth, "exchange", lambda *args: ("fixture", "Test", None))
+                query = parse_qs(urlsplit(result.headers["location"]).query)
+                callback = c.get(origin + path + "/callback", params={"code": "test", "state": query["state"][0]})
+                assert callback.headers["location"].startswith(origin + "/")
+                assert "loginError" not in callback.headers["location"]
+                assert c.get(prefix + "/me").json()["provider"] == provider
+                assert c.post(prefix + "/logout", headers={"Origin": origin}).status_code == 200
+                assert c.get(prefix + "/me").json() == {}
         assert c.get("/v1/sites/founder-a/report", headers={"Authorization": "Bearer dev-a"}).status_code in (401, 403)
         assert c.get("/v1/sites/founder-a/draft").status_code == 401
         assert c.get("/v1/admin/overview").status_code == 401

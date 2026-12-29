@@ -64,12 +64,26 @@ def create_app():
     app.include_router(login_router(founder=False))
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
 
+    starts = {
+        f"{prefix}/{provider}/start"
+        for prefix in ("/v1/auth", "/auth")
+        for provider in ("google", "kakao")
+    }
+
     @app.middleware("http")
     async def protect(request, call_next):
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             if request.headers.get("origin") != ORIGIN:
                 return Response(status_code=403)
-        response = await call_next(request)
+        # CloudFront replaces Host. Canonicalize before creating the state
+        # cookie even when the EC2 origin cannot see the viewer hostname.
+        path = request.url.path.rstrip("/")
+        if (ORIGIN == "https://grigo.site" and request.method == "GET" and path in starts
+                and (request.query_params.get("_root") != "1" or request.url.hostname == "api.grigo.site")):
+            query = request.url.include_query_params(_root="1").query
+            response = RedirectResponse(f"{ORIGIN}{path}?{query}", status_code=307)
+        else:
+            response = await call_next(request)
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"

@@ -64,7 +64,10 @@ with httpx.Client(base_url="http://127.0.0.1:8010",trust_env=False) as c:
     for prefix in ("/v1/auth","/auth"):
         for provider in ("google","kakao"):
             path=f"{prefix}/{provider}"
-            result=c.get(path+"/start")
+            first=c.get(path+"/start")
+            assert first.headers["location"]=="https://grigo.site"+path+"/start?_root=1"
+            assert "set-cookie" not in first.headers
+            result=c.get(path+"/start?_root=1")
             assert result.status_code in (302,307), result.status_code
             assert parse_qs(urlsplit(result.headers["location"]).query)["redirect_uri"]==["https://grigo.site"+path+"/callback"]
     assert c.get("/v1/sites/founder-a/report",headers={"Authorization":"Bearer dev-a"}).status_code in (401,403)
