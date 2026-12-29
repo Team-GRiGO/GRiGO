@@ -126,10 +126,12 @@ export function Landing({
     caret = useRef<number | undefined>(undefined);
   const container = useRef<HTMLElement>(null);
   function move(to: number) {
-    if (!editor || from.current < 0) return;
-    const blocks = [...spec.blocks];
-    blocks.splice(to, 0, blocks.splice(from.current, 1)[0]);
+    const at = from.current;
     from.current = -1;
+    // 제자리에 놓은 것은 고친 것이 아니다.
+    if (!editor || at < 0 || at === to) return;
+    const blocks = [...spec.blocks];
+    blocks.splice(to, 0, blocks.splice(at, 1)[0]);
     editor.change({ ...spec, blocks });
   }
   // 만드는 화면에서는 버튼이 동작하지 않는다.
@@ -194,6 +196,8 @@ export function Landing({
                 from.current = i;
                 move((i + 1) % spec.blocks.length);
               }}
+              // 연달아 눌러도 글 고치기가 열리지 않게 한다.
+              onDoubleClick={(e) => e.stopPropagation()}
             >
               ↕
             </button>
