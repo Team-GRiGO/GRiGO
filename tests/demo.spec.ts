@@ -2221,6 +2221,34 @@ test("질문 · 후기 칩은 바로 보내지 않고 실제 후기를 먼저 �
   expect((await request).postDataJSON().request).toBe("배너 문구를 바꿔줘");
 });
 
+test("질문 · 요소를 고른 채 후기 칩을 눌러도 후기는 고른 요소가 아니라 답으로 들어간다", async ({ page }) => {
+  const { chat, held, title, about, button } = await drafted(page);
+  held.on = false;
+  const edits: { request: string; selected?: string }[] = [];
+  page.on("request", (r) => {
+    if (EDITS.test(r.url()) && r.method() === "POST") edits.push(r.postDataJSON());
+  });
+  await title.click();
+  await expect(about).toHaveText("제목");
+  // 칩을 누르면 고른 것을 풀고 후기를 묻는다. 입력창에 쓴 글은 후기 답이 된다.
+  await button("고객 후기를 추가해줘").click();
+  await expect(chat.getByText("실제로 받은 후기가 있나요?")).toBeVisible();
+  await expect(about).not.toContainText("제목");
+  // 답하는 동안 입력창은 후기 답을 받는다. 고른 요소가 남아 있으면 '바꾸고 싶은 점'으로 남아 수정 요청이 된다.
+  const input = page.getByLabel("후기 답", { exact: true });
+  await input.fill("이지은, 5점: 처음인데도 쉽게 따라 했어요");
+  await input.press("Enter");
+  expect(edits).toEqual([]);
+  await button("페이지에 넣기").click();
+  await expect(chat.getByText("답한 내용 1개를 넣었어요.")).toBeVisible();
+  expect(edits).toHaveLength(1);
+  expect(edits[0].request).toBe(
+    "아래 답한 내용을 페이지에 넣어줘.\n- 후기: 이지은, 5점: 처음인데도 쉽게 따라 했어요",
+  );
+  // 고른 요소의 수정이 아니라 답으로 보낸다.
+  expect(edits[0].selected).toBeUndefined();
+});
+
 test("대화 찾기 · 긴 대화에서 예전 요청으로 돌아간다", async ({ page }) => {
   const { chat, held, send } = await drafted(page);
   held.on = false;

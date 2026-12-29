@@ -902,7 +902,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 answers: questions.count,
               });
           }}
-          onAskReviews={() => questions.open([REVIEWS])}
+          onAskReviews={() => {
+            // 고른 요소가 있으면 입력창이 그 요소를 고치는 데 쓰여 후기가 수정 요청으로 간다. 먼저 푼다.
+            editing.clear();
+            questions.open([REVIEWS]);
+          }}
           shown={pane === "chat"}
           preview={
             narrow && spec ? (
