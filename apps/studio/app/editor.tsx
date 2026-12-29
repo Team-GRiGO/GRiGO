@@ -2,8 +2,13 @@
 import { Dispatch, SetStateAction, useEffect, useState } from "react";
 import { isSections, type Editor, type Spec } from "@grigo/renderer";
 import { Icon } from "./icons";
+import { Segment } from "./segment";
 
 export type Device = "pc" | "phone";
+const DEVICES = [
+  ["pc", "PC"],
+  ["phone", "모바일"],
+] as const;
 // 페이지 내용과 그 내용을 만든 작업. 서버는 셋이 맞아야 공개와 수정을 받으므로 늘 함께 바꾼다.
 export type Draft = { baseRelease?: string; spec: Spec; jobId: string; revision: number };
 // 자리를 바꾸거나 지우지 않는 섹션. 서버도 같은 것을 막는다.
@@ -257,23 +262,12 @@ export function EditBar({
           {action("다시 하기", REDO, on.redo, on.canRedo)}
         </>
       )}
-      <div className="g-seg" role="group" aria-label="미리보기 너비">
-        {(
-          [
-            ["pc", "PC"],
-            ["phone", "모바일"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            type="button"
-            key={key}
-            aria-pressed={device === key}
-            onClick={() => onDevice(key)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Segment
+        label="미리보기 너비"
+        options={DEVICES}
+        value={device}
+        onPick={onDevice}
+      />
     </div>
   );
 }
