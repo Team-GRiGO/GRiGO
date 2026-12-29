@@ -35,6 +35,34 @@ npm.cmd run dev
 | `openai` | OpenAI Responses API를 직접 부른다. `OPENAI_API_KEY`가 필요하고 `GRIGO_AI_MODEL` 기본값은 `gpt-6.1-terra`다. AWS와 별도로 과금된다. |
 | `cli` | 내 PC에 설치하고 로그인한 Claude Code(`claude`)를 그 로그인으로 부른다. 구독 사용량을 쓰고 요청 문장이 Anthropic으로 전송된다. **개발자 본인의 로컬 시험 전용이다.** 개인 계정으로 다른 사람의 요청을 처리하지 않도록 배포 서버에는 쓰지 않는다. `GRIGO_FOUNDER_AUTH_MODE=oauth`이면 거절한다. 결과는 Bedrock 모델의 품질을 뜻하지 않는다 |
 
+## 컴포넌트 받기
+
+페이지 섹션의 디자인과 규칙은 비공개 컴포넌트 저장소에 있다. 이 저장소에는 사용할 버전만 `components.lock.json`에 적고, 받은 파일은 커밋하지 않는다. 받을 때마다 모든 파일의 체크섬을 확인한다.
+
+| 곳 | 받는 방법 |
+|---|---|
+| 배포 서버 | `infra/ec2/deploy.sh`가 비공개 S3에서 받는다. 실패하면 새 배포만 멈추고 기존 서버는 그대로 둔다 |
+| 개발 PC | 이 저장소 옆에 컴포넌트 저장소를 받아 두고 아래 첫 명령을 실행한다. AWS 계정은 필요 없다 |
+
+```powershell
+.venv\Scripts\python.exe -X utf8 scripts/components.py ../GRiGO-components
+```
+
+새 버전으로 바꿀 때는 컴포넌트 저장소의 main에 병합되어 S3에 올라간 뒤 아래 명령을 실행하고, 바뀐 `components.lock.json`을 develop으로 PR을 보낸다.
+
+```powershell
+git -C ../GRiGO-components fetch origin
+.venv\Scripts\python.exe -X utf8 scripts/components.py ../GRiGO-components --pin origin/main
+```
+
+서버가 S3를 읽으려면 AWS 관리자가 `infra/ec2/aws-components.sh <인스턴스 ID>`를 먼저 한 번 실행해야 한다.
+
+받은 컴포넌트로 페이지를 만들려면 `GRIGO_SECTIONS`를 `1`로 둔다. 새 페이지마다 코드가 섹션 구성을 새로 뽑고 AI는 글을 쓴다. 두지 않으면 제목·글·카드·버튼으로 된 기존 화면을 만든다. 배포 서버에서는 켜져 있고, 끄려면 서버 환경 파일에 `GRIGO_SECTIONS=0`을 적고 다시 시작한다. 이미 만든 페이지는 만들 때의 형식 그대로 보인다.
+
+```powershell
+$env:GRIGO_SECTIONS="1"; npm.cmd run dev
+```
+
 ## API와 예제
 
 [관리 OpenAPI](packages/contracts/control.json) · [공개 OpenAPI](packages/contracts/runtime.json) · [A 출력 스키마](packages/contracts/landing.json) · [공통 데이터](fixtures/demo.json) · [요청 본문](fixtures/requests.json)
@@ -55,6 +83,8 @@ npm.cmd run dev
 | GET /sites/{siteId} | 8001 공개 API에서 B의 v1 또는 v2 확인. A는 첫 게시 전 404. collect가 true일 때만 공개 페이지가 방문 기록을 보낸다 |
 | POST /sites/{siteId}/events | 8001에서 event 예제 → 204. 로그인과 Idempotency-Key는 없고 같은 eventId는 한 번만 저장한다. 방문 기록을 끔 403, 공개본 없음 404, 예전 releaseId 409, 없는 blockId나 형식 오류 422, 사이트별 하루 5만 건 초과 429 |
 | GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |
+
+생성과 수정은 합쳐서 한 사이트가 동시에 2건까지 한다. 넘으면 429이며, 앞 작업이 끝나거나 취소되면 다시 보낼 수 있다.
 
 BE2 단독 실행 후 다른 PowerShell에서 아래 예제로 B를 전환할 수 있다.
 
@@ -91,6 +121,21 @@ Mock 시연에서는 기본적으로 Google은 A, 카카오는 B로 로그인한
 - 기존 시험용 GRIGO_MOCK_FOUNDER_SITE는 무시한다. 세션 시험 시 dev-a/dev-b 헤더를 생략하고 쿠키를 포함한다. 모의 개발 토큰은 별도 API 시험용이다.
 
 FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 기본 이미지를 표시한다. 로그아웃 POST 성공 후 로그인 화면으로 이동한다. 쿠키 기반 관리 API 요청에는 credentials: include를 사용한다.
+
+### 운영팀 API
+
+관리 API의 `GRIGO_ADMIN_USER_IDS`(운영 관리자)와 `GRIGO_ADMIN_VIEWER_IDS`(조회만)에 내부 userId를 쉼표로 구분해 넣고 재시작한다. 비어 있으면 아무도 쓸 수 없다. Studio 로그인 쿠키로 인증하며 `dev-a`/`dev-b` 토큰은 받지 않는다. Mock에서는 `mock-google`, `mock-kakao`를 넣는다.
+
+| 요청 | 역할 | 내용 |
+| --- | --- | --- |
+| `GET /v1/admin/overview` | 둘 다 | 내 역할, 전체 차단 상태, 사이트별 공개 상태·버전·차단 상태·작업 결과별 누적 건수 |
+| `GET /v1/admin/tasks` | 둘 다 | AI 작업과 공개 작업 목록, 최신순. `siteId`, `kind`(`job`, `release`), `outcome`, `limit`(기본 50, 최대 200) |
+| `POST /v1/admin/controls` | 관리자 | `{target: "ai" 또는 "publish", blocked, siteId, reason}`. `siteId`를 빼면 전체 사이트. `Idempotency-Key` 필요 |
+| `GET /v1/admin/controls` | 둘 다 | 차단·재개 이력, 최신순 |
+
+로그인하지 않으면 401, 권한이 없으면 403이다. 전체와 사이트 중 하나라도 차단이면 창업자의 새 생성·AI 수정 또는 새 공개(복원 포함)를 503으로 거절한다. 이미 접수된 작업은 모델 호출 전이나 공개 전환 전에 `CANCELLED`, `PUBLISH_CANCELLED`로 끝나며 재개해도 다시 실행하지 않는다. 직접 편집, 공개 중인 페이지, 공개 내리기·다시 열기는 그대로 동작한다.
+
+페이지 내용, 요청 문장, 회원 정보는 응답에 없다. 토큰과 비용은 아직 저장하지 않아 제공하지 않는다.
 
 ### 창업자 네이버 로그인 (기본 꺼짐)
 

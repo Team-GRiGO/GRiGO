@@ -125,6 +125,53 @@ def test_reaction_follows_the_live_release(monkeypatch):
     assert "before" not in body
 
 
+SECTIONS = {
+    "schemaVersion": 2,
+    "pageType": "landing",
+    "siteName": "공방",
+    "theme": "clean-blue",
+    "blocks": [
+        {"id": i, "type": kind, "variant": "basic", "props": props}
+        for i, kind, props in (
+            ("menu", "SiteHeaderCta", {"button": {"label": "신청", "action": "open-apply"}}),
+            ("hero", "HeroFull", {"title": {"line1": "첫 줄", "line2": "둘째 줄"}}),
+            ("about", "AboutSection", {"segments": [{"text": "공방 "}, {"text": "소개"}]}),
+            ("cards", "ToolCards", {
+                "heading": {"title": "도구"},
+                "cards": [{"button": {"label": "신청", "target": "open-apply"}}],
+            }),
+            ("news", "NewsCards", {
+                "heading": {"title": "소식"}, "cards": [{"title": "open-apply", "target": "cards"}],
+            }),
+            ("photos", "PhotoStrip", {"images": []}),
+            ("foot", "SiteFooter", {"links": []}),
+        )
+    ],
+}
+
+
+def test_section_page(monkeypatch):
+    live(spec=SECTIONS)
+    assert public.get("/sites/founder-a").json()["collect"] is True
+    names = ["첫 줄 둘째 줄", "공방 소개", "도구", "소식", "사진", "맨 아래 정보"]
+    body = report().json()
+    assert body["siteName"] == "공방"
+    assert body["reach"] == [{"name": n, "seen": 0} for n in names]
+    assert body["cta"] == {"seen": 0, "clicked": 0}
+
+    assert send("e1") == 204
+    assert send("e2", kind="seen", block="hero") == 204
+    assert send("e3", kind="click", block="cards") == 204
+    assert send("e4", "v2", "click", "menu") == 204
+    # Neither has a button to apply. The words of a card do not make one.
+    assert send("e5", kind="click", block="hero") == 422
+    assert send("e6", kind="click", block="news") == 422
+    body = report().json()
+    assert body["dailyVisitors"][-1] == 2
+    assert body["cta"] == {"seen": 2, "clicked": 2}
+    assert [p["seen"] for p in body["reach"]] == [1, 0, 1, 0, 0, 0]
+
+
 def test_yesterday_with_visits_only_is_still_compared(monkeypatch):
     live()
     send("e1", "v1")

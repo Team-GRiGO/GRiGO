@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from packages.local import app_for, db, get
 from packages.login import login_router
-from packages.sitespec import B, ExistingPage, Landing, Strict
+from packages.sitespec import B, ExistingPage, Page, Strict
 from packages.visits import Event, collecting, live_page, record, split, visit_store
 
 app = app_for("runtime")
@@ -16,7 +16,7 @@ app.include_router(login_router(founder=False))
 class Public(Strict):
     siteId: str
     releaseId: str
-    spec: Landing | ExistingPage
+    spec: Page | ExistingPage
     # Whether the page may send events. Left out where they cannot be stored.
     collect: bool | None = None
 

@@ -312,3 +312,6 @@ a:focus-visible {
     right: -90px;
   }
 }
+.section-page{display:block;width:100%;border:0;background:#fff}
+.section-page--full{position:fixed;inset:0;height:100%}
+.section-say{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);margin:0;padding:12px 20px;border-radius:12px;background:#111216;color:#fff}

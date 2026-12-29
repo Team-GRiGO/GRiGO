@@ -15,6 +15,16 @@ KST = timezone(timedelta(hours=9))
 # shortcut: anyone can post events, so one site stores at most this many a day.
 # Limit each sender instead when real traffic comes near it.
 DAILY_EVENTS = 50_000
+# Names of the section types that have no title of their own.
+NAMES = {
+    "SlideHero": "첫 화면",
+    "LogoMarquee": "로고",
+    "PhotoStrip": "사진",
+    "QuickLinks": "바로 가기",
+    "LinkCards": "바로 가기",
+    "SiteFooter": "맨 아래 정보",
+    "SiteFooterColumns": "맨 아래 정보",
+}
 Token = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9-]{1,64}$")]
 
 
@@ -69,6 +79,36 @@ def set_collecting(conn, site, on):
     put(conn, site, "collect", "current", on)
 
 
+def has_button(block):
+    """Whether pressing something in it counts as a click. collect.ts sends the same ones."""
+
+    def applies(value):
+        if isinstance(value, dict):
+            return any(
+                v == "open-apply" if k in ("action", "target") else applies(v)
+                for k, v in value.items()
+            )
+        return isinstance(value, list) and any(map(applies, value))
+
+    return applies(block["props"]) if "props" in block else block["type"] == "button"
+
+
+def name_of(block):
+    """What the founder calls this part of the page."""
+    if "props" not in block:
+        return block["text"]
+    props = block["props"]
+    title = props.get("title")
+    for key in ("heading", "lead"):
+        if not title and isinstance(props.get(key), dict):
+            title = props[key].get("title")
+    if isinstance(title, dict):  # a title of two lines
+        title = " ".join(title[k] for k in ("line1", "line2") if title.get(k))
+    if not title:  # a title in pieces
+        title = "".join(s["text"] for s in props.get("segments", [])).strip()
+    return title or NAMES.get(block["type"], "내용")
+
+
 def record(conn, site, event):
     page = live_page(conn, site)
     if not page:
@@ -77,10 +117,10 @@ def record(conn, site, event):
         raise HTTPException(403, "collection is off")
     if event.releaseId != page["releaseId"]:
         raise HTTPException(409, "page changed")
-    types = {b["id"]: b["type"] for b in page["spec"]["blocks"]}
-    if event.blockId and event.blockId not in types:
+    blocks = {b["id"]: b for b in page["spec"]["blocks"]}
+    if event.blockId and event.blockId not in blocks:
         raise HTTPException(422, "unknown block")
-    if event.type == "click" and types[event.blockId] != "button":
+    if event.type == "click" and not has_button(blocks[event.blockId]):
         raise HTTPException(422, "not a button")
     # Sending a stored event again succeeds, even past the daily limit.
     if conn.execute(
@@ -111,12 +151,14 @@ def reaction(conn, site, day, page):
         (site, day, page["releaseId"]),
     ).fetchall()
     blocks = page["spec"]["blocks"]
-    buttons = {b["id"] for b in blocks if b["type"] == "button"}
+    buttons = {b["id"] for b in blocks if has_button(b)}
     seen = {b["id"]: set() for b in blocks}
     for block, visitor, _ in rows:
         if block:  # a visit has none
             seen[block].add(visitor)
-    result = {"reach": [{"name": b["text"], "seen": len(seen[b["id"]])} for b in blocks]}
+    # The menu of a section page lies on its first screen, so it is not a part to reach.
+    parts = [b for b in blocks if not b["type"].startswith("SiteHeader")]
+    result = {"reach": [{"name": name_of(b), "seen": len(seen[b["id"]])} for b in parts]}
     if buttons:
         result["cta"] = {
             "seen": len(set().union(*(seen[i] for i in buttons))),
@@ -139,7 +181,10 @@ def visit_report(conn, site):
             (site, days[0]),
         ).fetchall()
     )
-    name = next((b["text"] for b in page["spec"]["blocks"] if b["type"] == "heading"), None)
+    spec = page["spec"]
+    name = spec.get("siteName") or next(
+        (b["text"] for b in spec["blocks"] if b["type"] == "heading"), None
+    )
     before, known = reaction(conn, site, days[-2], page)
     return {
         "synthetic": False,
