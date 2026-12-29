@@ -1815,6 +1815,13 @@ test("공개 확인 · 새로 만든 페이지는 확인 목록을 다시 보여
   await expect(sheet.getByText("지금 공개 중인 페이지가 이 페이지로 바뀌어요.")).toBeVisible();
   await expect(sheet.getByRole("button", { name: "공개하기", exact: true })).toBeDisabled();
   await expect(sheet.getByRole("button", { name: "공개 내리기" })).toBeVisible();
+  // 예시 후기가 남았는지도 한 번 더 묻는다. 막지는 않는다.
+  await expect(sheet.getByRole("listitem")).toHaveText([
+    "가격과 날짜가 맞나요?",
+    "연락처와 장소가 맞나요?",
+    "후기가 있다면 실제로 받은 후기인가요?",
+    "공개하면 안 되는 개인정보가 없나요?",
+  ]);
 
   // 서버가 실패라고 하면 접수 번호와 함께 알린다.
   await sheet.getByLabel("내용을 모두 확인했어요").check();
