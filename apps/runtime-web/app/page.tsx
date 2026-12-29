@@ -4,6 +4,7 @@ import { Landing, Brand, offline, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
 import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
+import { Broken, Missing } from "./status";
 const api = (process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001").replace(/\/$/, "");
 const realLogin = !offline && process.env.NEXT_PUBLIC_AUTH_MODE === "oauth";
 export default function Runtime() {
@@ -16,20 +17,22 @@ export default function Runtime() {
   }>();
   const [member, user] = useState(""),
     [message, say] = useState(""),
-    [closed, close] = useState(false);
+    // 사이트 대신 보여줄 화면
+    [instead, show] = useState<"" | "closed" | "missing" | "broken">("");
   useCollect(api, site);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const id = params.get("site") || "founder-b";
     if (!["founder-a", "founder-b"].includes(id)) {
-      say("사이트를 찾을 수 없습니다.");
+      show("missing");
       return;
     }
     markOwner(id);
+    if (params.has("loginError")) say("로그인을 완료하지 못했어요. 다시 로그인해 주세요.");
     if (params.has("denied")) say("로그인 동의를 취소했습니다.");
     if (offline) {
       const releaseId = params.get("preview") || "v1";
-      if (releaseId === "closed") return close(true);
+      if (releaseId === "closed") return show("closed");
       let spec =
         id === "founder-b"
           ? releaseId === "v2"
@@ -71,23 +74,22 @@ export default function Runtime() {
     }
     fetch(api + "/sites/" + id, { cache: "no-store" })
       .then((r) => {
-        if (r.status === 404) return say("공개본이 없습니다.");
+        if (r.status === 404) return show("missing");
         // 서버 장애로 온 503은 점검 중으로 보여주지 않는다.
         if (r.status === 503)
           return r.json().then((e) => {
             if (e.errorCode !== "SITE_UNPUBLISHED") throw Error();
-            close(true);
+            show("closed");
           });
         if (!r.ok) throw Error();
         return r.json().then(set);
       })
-      .catch(() => say("사이트를 불러오지 못했어요.\n잠시 후 다시 열어주세요."));
+      .catch(() => show("broken"));
     if (id === "founder-b")
       fetch(api + "/auth/me", { credentials: "include" })
         .then((r) => r.json())
         .then((m) => user(m.provider || ""))
-        // 사이트를 불러오지 못했다는 안내가 먼저다.
-        .catch(() => say((now) => now || "로그인 상태 확인 실패"));
+        .catch(() => say("로그인 상태 확인 실패"));
   }, []);
   async function logout() {
     if (!offline)
@@ -97,7 +99,9 @@ export default function Runtime() {
       });
     user("");
   }
-  if (closed) return <Closed />;
+  if (instead === "closed") return <Closed />;
+  if (instead === "missing") return <Missing />;
+  if (instead === "broken") return <Broken />;
   return (
     <>
       <nav>
