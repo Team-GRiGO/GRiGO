@@ -77,7 +77,10 @@ export function Compare({
       <h1 ref={title} tabIndex={-1}>
         {pitch.title}
       </h1>
-      <p className="g-compare-from">{name}, 미리 준비한 개선 시안</p>
+      <p className="g-compare-from">
+        {name}, {proposal.prepared === false ? "AI가 만든" : "미리 준비한"} 개선
+        시안
+      </p>
       <div className="g-compare-box">
         <Star />
         <div>

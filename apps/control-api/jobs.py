@@ -1,12 +1,14 @@
 from typing import Literal
 import asyncio
+import logging
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from packages.local import blocked, db, get, put, once, owner, CANDIDATE_HASH
+from releases import applied_hash, spec_hash
 from packages.sitespec import (
     A,
     B,
@@ -22,6 +24,11 @@ from packages.sitespec import (
 )
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
+# The request waits for the AI proposal, and CloudFront gives up after 30 seconds by default.
+PROPOSAL_SECONDS = 25
+# shortcut: one server process, so two first opens pay for one call. Move to a job
+# row when several processes serve one site.
+PROPOSING: dict[str, Future] = {}
 SITE_JOBS = 2  # generations and edits one site can run at once
 # AI jobs wait on the model for seconds. In the default pool they would take the threads
 # that answer every other request, public pages included.
@@ -124,6 +131,10 @@ class Proposal(Strict):
     baseRelease: str
     current: ExistingPage
     candidate: ExistingPage
+    # Only when the AI wrote it: what to do, the counted fact and a guess at the cause.
+    title: str | None = None
+    reason: str | None = None
+    about: str | None = None
 
 
 class Prompt(Strict):
@@ -469,8 +480,72 @@ def report(siteId: str):
 def proposal(siteId: str, reportId: str):
     if (siteId, reportId) != (B["siteId"], B["reportId"]):
         raise HTTPException(404)
-    return dict(
+    ready = dict(
         prepared=True,
         candidateHash=CANDIDATE_HASH,
         **{k: B[k] for k in ("proposalId", "baseRelease", "current", "candidate")},
     )
+    from workers.ai.provider import LIVE
+
+    if os.getenv("GRIGO_AI_MODE") not in LIVE:
+        return ready
+    mine = Future()
+    first = PROPOSING.setdefault(reportId, mine)
+    if first is not mine:
+        # Also shares a failure: a second call would pass the response time limit.
+        return first.result()
+    try:
+        mine.set_result(choose(siteId, reportId, ready))
+    except Exception as error:
+        mine.set_exception(error)
+    finally:
+        del PROPOSING[reportId]
+    return mine.result()
+
+
+def shown(c, site: str, report_id: str, ready: dict) -> dict | None:
+    """The applied proposal, else the stored AI one. None when the AI should write one."""
+    made = get(c, site, "proposal", report_id)
+    applied = applied_hash(c, site)
+    if applied and not (made and made["candidateHash"] == applied):
+        return ready
+    return made
+
+
+def choose(site: str, report_id: str, ready: dict) -> dict:
+    with db() as c:
+        if found := shown(c, site, report_id, ready):
+            return found
+        try:
+            consume_generation(c, site)
+        except HTTPException:
+            return ready
+    try:
+        made = propose(ready)
+    except Exception as error:
+        # The founder still gets the prepared page, and the next open tries again.
+        logging.getLogger(__name__).warning("proposal failed: %s", type(error).__name__)
+        return ready
+    with db() as c:
+        # Another tab may have applied the prepared page while the AI worked.
+        if found := shown(c, site, report_id, ready):
+            return found
+        put(c, site, "proposal", report_id, made)
+    return made
+
+
+def propose(ready: dict) -> dict:
+    """Ask the AI for one change and return it as a proposal, ready to store."""
+    from workers.ai.analyze import analyze
+
+    found = analyze(B, ready["current"], seconds=PROPOSAL_SECONDS)
+    page = found.pop("spec")
+    digest = spec_hash(page)
+    return {
+        **ready,
+        **found,
+        "prepared": False,
+        "proposalId": "ai-" + digest[:12],
+        "candidateHash": digest,
+        "candidate": page,
+    }

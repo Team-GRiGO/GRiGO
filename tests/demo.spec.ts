@@ -2281,6 +2281,102 @@ test("비교 화면 · 다른 사이트의 시안도 받은 내용대로 보여�
   await expect(view).not.toContainText(/V\d/);
 });
 
+test("비교 화면 · AI가 시안을 만드는 동안 알리고, 옮긴 버튼 하나만 바뀐 것으로 센다", async ({ page }) => {
+  await signIn(page, "kakao");
+  const { blocks } = demo.b.current,
+    form = blocks.at(-1)!;
+  const made = {
+    prepared: false,
+    proposalId: "ai-1",
+    candidateHash: "h",
+    baseRelease: "v1",
+    title: "신청 버튼을 소개 아래로 옮겨 보세요",
+    reason: "방문자 144명 중 92명은 버튼을 보지 못했어요.",
+    about: "버튼이 아래에 있어 보기 어려웠을 수 있어요.",
+    current: demo.b.current,
+    candidate: {
+      schemaVersion: 1,
+      blocks: [...blocks.slice(0, 2), form, ...blocks.slice(2, -1)],
+    },
+  };
+  let asked = 0,
+    finish = () => {};
+  const ready = new Promise<void>((resolve) => (finish = resolve));
+  await page.route("**/proposal", async (route) => {
+    asked++;
+    await ready;
+    await route.fulfill(answer(made));
+  });
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.getByRole("button", { name: "분석", exact: true }).click();
+  const chat = page.getByLabel("채팅", { exact: true }),
+    data = page.getByLabel("미리보기", { exact: true });
+  // 시안을 열기 전에는 무엇을 바꾸는지 말하지 않는다.
+  await expect(data).not.toContainText("제목을 바꿔보세요");
+  await data.getByRole("button", { name: "개선 시안 보기" }).click();
+  await expect(data.getByRole("button", { name: "시안을 만드는 중…" })).toBeDisabled();
+  await expect(chat.getByRole("button", { name: "개선 시안 보기" })).toBeDisabled();
+  finish();
+  const view = data.locator(".g-compare");
+  await expect(view.getByRole("heading", { level: 1 })).toHaveText(made.title);
+  expect(asked).toBe(1);
+  await expect(view).toContainText("AI가 만든 개선 시안");
+  await expect(view).toContainText(made.reason);
+  await expect(view).toContainText(made.about);
+  await expect(chat).toContainText(made.about);
+  await expect(view.getByRole("listitem")).toHaveText([
+    "버튼 위치‘토요일에는 기초를 배우고, 일요일에는…’ 아래→‘코딩 기초부터 차근차근 배우는 수업이…’ 아래",
+  ]);
+  await expect(view.getByRole("button", { name: "V2 적용" })).toBeEnabled();
+
+  // 버튼과 다른 블록을 함께 옮기면 둘 다 말한다.
+  const [first, second, third, ...others] = blocks.slice(0, -1);
+  made.candidate.blocks = [first, third, second, form, ...others];
+  await data.getByRole("button", { name: /분석으로 돌아가기/ }).click();
+  await data.getByRole("button", { name: "개선 시안 보기" }).click();
+  await expect(view.getByRole("listitem")).toHaveCount(2);
+  await expect(view.getByRole("listitem").filter({ hasText: "버튼 위치" })).toHaveCount(1);
+});
+
+test("비교 화면 · 시안이 바뀌면 채팅에 새 설명을 한 번만 남긴다", async ({ page }) => {
+  await signIn(page, "kakao");
+  const { blocks } = demo.b.current;
+  // AI가 제때 답하지 못하면 준비된 시안이 먼저 오고, 다시 열면 AI 시안이 온다.
+  const { proposalId, current, candidate } = demo.b,
+    prepared = { prepared: true, proposalId, candidateHash: "h", baseRelease: "v1", current, candidate };
+  const made = {
+    ...prepared,
+    prepared: false,
+    proposalId: "ai-1",
+    title: "신청 버튼을 소개 아래로 옮겨 보세요",
+    reason: "방문자 144명 중 92명은 버튼을 보지 못했어요.",
+    about: "버튼이 아래에 있어 보기 어려웠을 수 있어요.",
+    candidate: {
+      schemaVersion: 1,
+      blocks: [...blocks.slice(0, 2), blocks.at(-1)!, ...blocks.slice(2, -1)],
+    },
+  };
+  let body: typeof prepared = prepared;
+  await page.route("**/proposal", (route) => route.fulfill(answer(body)));
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.getByRole("button", { name: "분석", exact: true }).click();
+  const chat = page.getByLabel("채팅", { exact: true }),
+    data = page.getByLabel("미리보기", { exact: true });
+  const open = () => data.getByRole("button", { name: "개선 시안 보기" }).click(),
+    back = () => data.getByRole("button", { name: /분석으로 돌아가기/ }).click();
+  await open();
+  await expect(chat.getByText("휴대폰에서 보이는 제목을 바꾼 시안이에요.")).toHaveCount(1);
+  body = made;
+  await back();
+  await open();
+  await expect(chat.getByText(made.about)).toHaveCount(1);
+  // 같은 시안을 다시 열면 되풀이하지 않는다.
+  await back();
+  await open();
+  await expect(data.locator(".g-compare").getByRole("heading", { level: 1 })).toHaveText(made.title);
+  await expect(chat.getByText(made.about)).toHaveCount(1);
+});
+
 test("분석 화면 · 최근 7일 방문자가 10명이 되면 개선 제안을 보여준다", async ({ page }) => {
   await signIn(page, "kakao");
   const visit = async (days: number[]) => {

@@ -1,7 +1,7 @@
 import { type CSSProperties, type ReactNode, useId, useState } from "react";
 import type { Spec } from "@grigo/renderer";
 import type { Reaction, Report } from "./api";
-import { isExample, reactionOf, siteNameOf } from "./example";
+import { reactionOf, siteNameOf } from "./example";
 import { Star } from "./logo";
 import { nameOfSite } from "./proposal";
 import { objectOf } from "./talk";
@@ -590,15 +590,18 @@ function Press({
 // 상자마다 하나씩 두는 주요 버튼
 function MainButton({
   onClick,
+  disabled,
   children,
 }: {
   onClick: () => void;
+  disabled?: boolean;
   children: ReactNode;
 }) {
   return (
     <button
       className="g-btn g-btn--primary g-btn--lg"
       type="button"
+      disabled={disabled}
       onClick={onClick}
     >
       {children}
@@ -678,11 +681,13 @@ function Advice({
   report,
   stage,
   url,
+  proposing,
   onProposal,
 }: {
   report: Report;
   stage: Stage;
   url?: string;
+  proposing: boolean;
   onProposal: () => void;
 }) {
   return (
@@ -698,26 +703,17 @@ function Advice({
       ) : (
         <>
           <div>
-            {isExample(report) ? (
-              <>
-                <p className="g-advice-why">
-                  버튼까지 보게 하려면 이렇게 해보세요
-                </p>
-                <h2>휴대폰에서 보이는 제목을 바꿔보세요</h2>
-                <p>효과는 적용한 뒤에 확인할 수 있어요.</p>
-              </>
-            ) : (
-              <>
-                <h2>개선 시안을 확인해 보세요</h2>
-                <p>
-                  지금 화면과 번갈아 보면서 비교할 수 있어요.
-                  <br />
-                  효과는 적용한 뒤에 확인할 수 있어요.
-                </p>
-              </>
-            )}
+            {/* 시안은 열 때 만들어지므로 무엇을 바꾸는지 미리 말하지 않는다. */}
+            <h2>개선 시안을 확인해 보세요</h2>
+            <p>
+              지금 화면과 번갈아 보면서 비교할 수 있어요.
+              <br />
+              효과는 적용한 뒤에 확인할 수 있어요.
+            </p>
           </div>
-          <MainButton onClick={onProposal}>개선 시안 보기</MainButton>
+          <MainButton disabled={proposing} onClick={onProposal}>
+            {proposing ? "시안을 만드는 중…" : "개선 시안 보기"}
+          </MainButton>
         </>
       )}
     </section>
@@ -728,12 +724,15 @@ function Advice({
 export function Analysis({
   report,
   url,
+  proposing,
   onProposal,
   onStop,
 }: {
   report: Report;
   // 공개한 사이트 주소
   url?: string;
+  // 개선 시안을 불러오는 중. 처음에는 AI가 만드느라 몇 초 걸린다.
+  proposing: boolean;
   onProposal: () => void;
   // 공개한 사이트에서만 넘긴다.
   onStop?: () => void;
@@ -764,7 +763,13 @@ export function Analysis({
     />
   );
   const advice = (
-    <Advice report={report} stage={stage} url={url} onProposal={onProposal} />
+    <Advice
+      report={report}
+      stage={stage}
+      url={url}
+      proposing={proposing}
+      onProposal={onProposal}
+    />
   );
   return (
     <div className="g-data">

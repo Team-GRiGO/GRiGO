@@ -189,7 +189,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const asked = useRef(""),
     run = useRef(0);
   const briefed = useRef<Stage>(undefined),
-    proposed = useRef(false);
+    proposed = useRef(""); // 채팅에 마지막으로 설명한 시안
   const opened = useRef(false),
     focusChat = useRef(false);
   const making = screen === "#make" || screen === "#view";
@@ -947,8 +947,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       );
   }
   function openProposal() {
-    if (!r) return;
+    if (!r || busy) return;
     const at = visit.current;
+    lock(true);
     say("");
     proposal(site, r.reportId)
       .then(async (value) => {
@@ -958,9 +959,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         compare(value);
         openView();
         go("review");
-        // 채팅에는 처음 볼 때 한 번만 남긴다.
-        if (proposed.current) return;
-        proposed.current = true;
+        // 채팅에는 시안이 바뀔 때만 남긴다.
+        if (proposed.current === value.proposalId) return;
+        proposed.current = value.proposalId;
         add(
           { who: "me", text: "개선 시안 보기", stage: "분석" },
           {
@@ -975,7 +976,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           "개선 시안을 불러오지 못했어요.\n잠시 후 다시 눌러 주세요.",
           at,
         ),
-      );
+      )
+      .finally(() => lock(false));
   }
   function showView() {
     if (view === "me") go("a");
@@ -1143,6 +1145,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 <Analysis
                   report={r}
                   url={open ? published?.url : undefined}
+                  proposing={busy}
                   onProposal={openProposal}
                   onStop={open ? () => record(false) : undefined}
                 />
