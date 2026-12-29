@@ -12,6 +12,7 @@ FILES = (
     "uv.lock",
     "fixtures/demo.json",
     "apps/control-api/main.py",
+    "apps/control-api/support_chat.py",
     "apps/control-api/jobs.py",
     "apps/control-api/releases.py",
     "apps/runtime-api/runtime.py",
