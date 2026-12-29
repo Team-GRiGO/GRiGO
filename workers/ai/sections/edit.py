@@ -110,37 +110,61 @@ def apply(page, changes):
     return parts.fill(match_header(page))
 
 
-def match_header(page):
-    """첫 화면을 바꾸면 짝이 맞는 상단바로 바꾼다. HeroScreen은 SiteHeaderPill과만, HeroFull은 SiteHeaderCta와 쓴다."""
-    header, types = page["sections"][0], [s["type"] for s in page["sections"]]
-    hero = next((s for s in page["sections"] if s["type"] in compose.HEROES), None)
-    if header["type"] not in HEADERS or not hero:
-        return page
-    if hero["type"] == "HeroScreen":
+def header_change(sections, hero_type):
+    header = sections[0]
+    if header["type"] not in HEADERS:
+        return None
+    if hero_type == "HeroScreen":
         wanted = "SiteHeaderPill"
-    elif hero["type"] == "HeroFull" or header["type"] == "SiteHeaderPill":
+    elif hero_type == "HeroFull" or header["type"] == "SiteHeaderPill":
         wanted = "SiteHeaderCta"
     else:
-        return page
+        return None
     if header["type"] == wanted:
+        return None
+    menu = header["props"]["menu"]
+    if wanted != "SiteHeaderPill" and any(m.get("children") for m in menu):
+        raise ValueError("이 첫 화면의 상단바에는 기존 하위 메뉴를 유지할 수 없어요.")
+    limits = parts.menu_limits(wanted)
+    targets = {m["target"] for m in menu}
+    spare = [t for t in dict.fromkeys(s["type"] for s in sections) if t in parts.MENU and t not in targets]
+    needed = max(0, limits["minItems"] - len(menu))
+    if len(spare) < needed or len(menu) > limits["maxItems"]:
+        raise ValueError(f"이 첫 화면은 상단 메뉴가 {limits['minItems']}~{limits['maxItems']}개 필요해요.")
+    return wanted, menu + [{"label": parts.MENU[t], "target": t} for t in spare[:needed]]
+
+
+def match_header(page):
+    sections = page["sections"]
+    hero = next((s for s in sections if s["type"] in compose.HEROES), None)
+    change = hero and header_change(sections, hero["type"])
+    if not change:
         return page
+    wanted, menu = change
+    header = sections[0]
     old, pill = header["props"], wanted == "SiteHeaderPill"
-    menu = [{"label": m["label"], "target": m["target"]} for m in old["menu"]]
-    spare = [t for t in types if t in parts.MENU and t not in {m["target"] for m in menu}]
-    menu += [{"label": parts.MENU[t], "target": t} for t in spare[: max(0, 2 - len(menu))]]  # 두 상단바는 메뉴가 2개부터다
     header.update(type=wanted, variant="basic" if pill else "menu-button")
     header["props"] = {
         **({"logo": old["logo"]} if "logo" in old else {}),
-        "menu": [{**m, "children": []} if pill else m for m in menu],
+        "menu": [{"children": [], **m} if pill else {"label": m["label"], "target": m["target"]} for m in menu],
         "button": old.get("button") or dict(hero["props"].get("primaryButton") or hero["props"]["button"]),
     }
     return page
 
 
+def targets_hero(request, picked):
+    return picked in compose.HEROES or re.search("첫 ?(화면|섹션)|히어로|hero|메인|맨 ?위", request, re.I)
+
+
 def usable(page, request, images=(), picked=None):
     """{섹션: [variant]}. 지금 있는 섹션과, 요청에서 말한 섹션. 무엇인지 말하지 않고 더해 달라고 하면 모두 연다."""
     heroes = compose.heroes(dict(images))
-    swap = picked in compose.HEROES or re.search("첫 ?(화면|섹션)|히어로|hero|메인|맨 ?위", request, re.IGNORECASE)
+    swap = targets_hero(request, picked)
+    for name in list(heroes):
+        try:
+            header_change(page["sections"], name)
+        except ValueError:
+            del heroes[name]
     words = {**compose.FREE, **compose.GIVEN}
     names = [name for name, pattern in words.items() if re.search(pattern, request)]
     more = "추가|넣어|더해" if picked in compose.HEROES else "추가|넣어|더해|섹션|다른"  # 첫 화면을 고르고 "다른 섹션으로"는 바꿔 달라는 말이다
@@ -175,6 +199,18 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False):
     images = {**dict.fromkeys(used, "페이지에 있는 이미지"), **photos.find(f"{prompt}\n{request}")}
     kind = next((s["type"] for s in page["sections"] if s["id"] == selected), None)
     choices = usable(page, request, images, kind)
+    hero = next((s for s in page["sections"] if s["type"] in compose.HEROES), None)
+    hero_request = targets_hero(request, kind)
+    if hero_request:
+        asked = [name for name, words in compose.HEROES.items() if name.lower() in request.lower() or compose.pattern(words).search(request)]
+        if asked and not any(name in choices for name in asked):
+            try:
+                header_change(page["sections"], asked[0])
+            except ValueError as error:
+                return {"spec": spec, "reason": str(error)}
+    only_hero = hero_request and re.search("바꿔|바꾸|교체|변경|다른|새로|대체", request) and not re.search(
+        "전체 ?(색|테마|디자인)|페이지 전체|상단바|메뉴|푸터|하단|추가|그리고|바꾸고", request
+    )
     form = change_schema(choices, images, set(choices), [s["id"] for s in page["sections"]])
     now = {k: v for k, v in page.items() if k not in ("siteId", "courseId", "baseVersion")}
     message = "\n\n".join([
@@ -191,7 +227,18 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False):
 
     def check(raw):
         data = answer(raw)
+        if only_hero and hero and any(
+            c["op"] != "replace" or c["id"] != hero["id"] or c["section"]["type"] not in compose.HEROES
+            for c in data["changes"]
+        ):
+            raise ValueError("기존 ID를 유지하고 첫 화면만 교체하세요.")
         new = apply(page, data["changes"])
+        for section in new["sections"]:
+            name = section["type"]
+            if name in compose.HEROES and section["variant"] not in choices.get(name, []):
+                raise ValueError("첫 화면 후보에 있는 종류와 모양만 선택하세요.")
+        if only_hero and hero and new["sections"][2:] != page["sections"][2:]:
+            raise ValueError("다른 섹션은 유지하고 첫 화면만 교체하세요.")
         types = [s["type"] for s in new["sections"]]
         errors = [e for e in page_errors(new, facts, images) if e not in known]
         if len(types) < 3 or parts.place(new["sections"][0]) != parts.place(page["sections"][0]) or (before[-1] in FOOTERS and types[-1] not in FOOTERS):

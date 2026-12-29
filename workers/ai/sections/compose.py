@@ -61,7 +61,11 @@ HEROES = {
     "HeroFull": f"꽉 찬 사진|배경 사진|{BIG_PHOTO}",
     "HeroScreen": f"캡처|스크린 ?샷|화면을? ?크게|{BIG_PHOTO}",
     "HeroCenter": "제목만|글자?만|미니멀|사진 ?없(이|는)",
-    "HeroStats": r"(수료생|수강생|만족도|재수강률|합격률|경력|누적)[^.\n]{0,8}\d",  # 아래 줄에 큰 숫자를 보여준다
+    "HeroStats": (
+        r"(?:(?:수료생|수강생|누적)[^.\n\d]{0,8}[\d,]+(?:\.\d+)?\s*만?\s*(?:명|건|회)"
+        r"|(?:만족도|재수강률|합격률)[^.\n\d]{0,8}\d+(?:\.\d+)?\s*[%점]"
+        r"|경력[^.\n\d]{0,8}\d+\s*년)"
+    ),
 }
 # 사진과 업종에 따라 우선순위만 바꾼다. 네 가지 모두 가능할 때의 비율은 4:3:2:1이다.
 PHOTO_FIRST = re.compile("카페|커피|디저트|베이커리|식당|음식점|레스토랑|브런치|맛집|병원|의원|치과|숙소|호텔|공방|포트폴리오")
@@ -122,9 +126,11 @@ def hero_weights(request: str, ready: dict[str, list[str]]) -> dict[str, int]:
 
 
 def draw_hero(request, photos, rng):
-    ready = heroes(photos)
-    asked = [name for name in ready if name in HEROES and pattern(HEROES[name]).search(request)]
-    if re.search(HEROES["HeroCenter"], request):  # "사진 없이"의 "없이"는 빼 달라는 말이 아니다
+    ready = {name: variants for name, variants in heroes(photos).items() if not refused(HEROES[name], request)}
+    if not ready:
+        raise ValueError("선택할 수 있는 첫 화면이 없습니다.")
+    asked = [name for name in ready if pattern(HEROES[name]).search(request)]
+    if "HeroCenter" in ready and re.search(HEROES["HeroCenter"], request):  # "사진 없이"의 "없이"는 빼 달라는 말이 아니다
         asked = ["HeroCenter"]
     weights = hero_weights(request, ready)
     if asked or not weights:
