@@ -9,7 +9,7 @@ from uuid import uuid4
 from pydantic import Field, ValidationError
 
 from packages.sitespec import ID, Block, Landing, Strict
-from workers.ai.provider import LIVE, ask, check_numbers, read, validate
+from workers.ai.provider import LIVE, Files, ask, check_numbers, read, validate, written
 
 RULES = """너는 이미 만든 한국어 랜딩페이지를 사용자의 요청대로 고친다.
 사용자 메시지는 JSON이다. firstRequest는 페이지를 만들 때의 요청, page는 현재 블록 목록, selected는 사용자가 화면에서 고른 블록의 id, request는 이번 수정 요청이다.
@@ -93,6 +93,7 @@ def edit(
     selected: str | None = None,
     prompt: str = "",
     stopped: Callable[[], bool] = lambda: False,
+    files: Files = (),
 ) -> dict:
     """Return {"spec", "reason"}. reason says what could not be done, or is None."""
     if not request.strip():
@@ -120,7 +121,7 @@ def edit(
         "selected": selected,
         "request": request,
     }
-    facts = "\n".join([prompt, request, *(b.text for b in page.blocks)])
+    facts = "\n".join([prompt, request, *(b.text for b in page.blocks), *written(files)])
 
     def check(raw):
         reply = Reply.model_validate(read(raw))
@@ -130,7 +131,8 @@ def edit(
             raise ValueError("바뀐 내용이 없음. 고치거나 못 하는 이유를 reason에 쓴다")
         return result(after, reply.reason)
 
-    return ask(RULES, json.dumps(message, ensure_ascii=False), check, stopped, "edit")
+    text = json.dumps(message, ensure_ascii=False)
+    return ask(RULES, text, check, stopped, "edit", files=files)
 
 
 def result(page: Landing, reason: str | None) -> dict:

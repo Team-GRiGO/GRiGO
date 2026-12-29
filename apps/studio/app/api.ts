@@ -75,7 +75,7 @@ const publicSite = (site: string) => publicOrigin() + "/?site=founder-" + site;
 // 화면에 보여줄 사이트 주소. 모의 실행의 공개 주소에는 페이지 내용이 함께 붙어 있어 그대로 보여주지 않는다.
 export const addressOf = (site: string, publicUrl?: string) =>
   offline || !publicUrl ? publicSite(site) : publicUrl;
-const control = () =>
+export const control = () =>
   (process.env.NEXT_PUBLIC_CONTROL_API || "http://127.0.0.1:8000").replace(
     /\/$/,
     "",

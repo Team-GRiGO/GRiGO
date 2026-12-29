@@ -57,3 +57,9 @@ when the test ends. Session output/logging settings can also affect secrecy.
 The team user's existing SSM permissions do not grant EC2 start/stop. An owner
 must stop the instance after testing to reduce compute charges; EBS charges
 continue. Stop is distinct from terminate, which currently deletes the root disk.
+
+## Attached files
+
+`POST /v1/sites/{siteId}/files` takes images up to 5 MB. nginx refuses bodies over 1 MB
+unless its `server` block sets `client_max_body_size 6m;`. The files are kept under
+`$GRIGO_DATA/files`, so back up that folder together with the SQLite file.

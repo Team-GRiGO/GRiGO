@@ -50,16 +50,20 @@ def create_app():
 
     from fastapi import FastAPI
     from admin import router as admin
+    from files import router as files
     from jobs import router as jobs
     from releases import router as releases
+    from support_chat import router as support_chat
     from packages.login import login_router
     import runtime
 
     app = FastAPI(openapi_url=None)
     app.include_router(login_router(founder=True))
     app.include_router(jobs)
+    app.include_router(files)
     app.include_router(releases)
     app.include_router(admin)
+    app.include_router(support_chat)
     app.include_router(login_router(founder=False))
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
     app.post("/sites/{siteId}/events", status_code=204)(runtime.events)

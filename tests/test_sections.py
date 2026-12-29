@@ -242,9 +242,9 @@ def reply(monkeypatch):
     monkeypatch.setenv("GRIGO_AI_MODE", "openai")
     data = {}
 
-    def ask(rules, message, check, stopped, kind, tokens=4096):
+    def ask(rules, message, check, stopped, kind, tokens=4096, files=()):
         assert tokens > 4096
-        data["message"] = message
+        data.update(message=message, files=files)
         content = [{"text": json.dumps(data["answer"])}]
         raw = {"stopReason": "end_turn", "output": {"message": {"content": content}}}
         return check(json.dumps(raw).encode())
@@ -312,6 +312,12 @@ def test_generate(reply, monkeypatch):
         reply["answer"]["sections"][1]["props"][key] = value
         with pytest.raises(ValueError):
             generate(prompt)
+    # A number written only in an attached text is known, one from nowhere is not.
+    reply["answer"]["sections"] = deepcopy(sections)
+    reply["answer"]["sections"][1]["props"]["description"] = "98765원"
+    files = [("notes.txt", "수강료 98,765원"), ("photo.jpg", b"webp")]
+    assert generate(prompt, files=files)["spec"]["blocks"][1]["props"]["description"] == "98765원"
+    assert reply["files"] == files
 
 
 @components
@@ -328,9 +334,9 @@ def test_edit(reply):
     }
     header, hero, category, classes, banner, footer = blocks
 
-    def run(*changes, reason=None, source=page):
+    def run(*changes, reason=None, source=page, files=()):
         reply["answer"] = {"changes": changes, "reason": reason}
-        return edit(deepcopy(source), "수업 수정")
+        return edit(deepcopy(source), "수업 수정", files=files)
 
     section = deepcopy(banner)
     ident = section.pop("id")
@@ -364,6 +370,13 @@ def test_edit(reply):
     assert added["spec"] == dict(
         page, blocks=blocks[:4] + [dict(section, id=new), footer]
     )
+    section["props"]["title"] = "모집 98765명"
+    priced = {"op": "replace", "id": ident, "section": section}
+    with pytest.raises(ValueError):
+        run(priced)
+    files = [("notes.txt", "모집 98765명")]
+    assert run(priced, files=files)["spec"]["blocks"][4]["props"] == section["props"]
+    assert reply["files"] == files
     with pytest.raises(ValueError):
         run({"op": "remove", "id": "unknown"})
     with pytest.raises(ValueError):

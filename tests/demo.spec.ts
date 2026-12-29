@@ -630,12 +630,14 @@ test("채팅에서 주제를 바꾸면 확인 후 새 주제로 생성하고 실
     "수채화를 배우는 원데이 클래스 페이지로 바꿔줘",
     "초등학생을 대상으로 하는 코딩 학원 사이트로 바꿔줘",
     "웹 디자인 학원 사이트로 바꿔줘",
+    "코딩 학원 홍보 페이지로 만들어줘. 할인 대신 무료 체험 페이지로 만들어줘",
+    "코딩 학원 홍보 페이지로 만들어줘. 할인 말고 무료 체험 페이지로 만들어줘",
     "사진을 가르치는 학원 사이트로 바꿔줘",
   ]) {
     await send(text);
     const posted = page.waitForRequest(/\/generations$/);
     await pop.getByRole("button", { name: "새로 만들기" }).click();
-    expect((await posted).postDataJSON().prompt).toBe(/말고|대신/.test(text) ? pottery : text);
+    expect((await posted).postDataJSON().prompt).toBe(/^코딩 학원 (?:말고|대신) /.test(text) ? pottery : text);
     await expect(chat.getByText(/사이트를 만들지 못했어요/).last()).toBeVisible();
     await expect(ask).toBeEnabled();
   }
@@ -652,6 +654,7 @@ test("채팅에서 제목·모양·언어·길이는 새로 만들지 않고 현
   for (const text of [
     "제목을 도예 공방 사이트로 바꿔줘",
     "더 고급스러운 사이트로 바꿔줘",
+    "더 밝은 느낌의 페이지로 바꿔줘",
     "모바일에서 보기 좋은 페이지로 바꿔줘",
     "영어 페이지로 바꿔줘",
     "한 페이지로 만들어줘",

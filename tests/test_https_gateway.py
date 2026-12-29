@@ -55,6 +55,9 @@ def test_https_launch(tmp_path, monkeypatch):
         assert c.get("/v1/sites/founder-a/report", headers={"Authorization": "Bearer dev-a"}).status_code in (401, 403)
         assert c.get("/v1/sites/founder-a/draft").status_code == 401
         assert c.get("/v1/admin/overview").status_code == 401
+        # The gateway lists its routers itself, apart from main.py.
+        ask = c.post("/v1/support/chat", json={"message": "로그인이 안 돼요"}, headers={"Origin": origin})
+        assert ask.status_code == 200
         assert c.post("/v1/sites/founder-a/generations", headers={"Origin":"https://bad.example"}).status_code == 403
         assert c.get("/sites/founder-b").status_code == 200
         event = dict(eventId="e1", visitorId="v1", releaseId="v1", type="visit")

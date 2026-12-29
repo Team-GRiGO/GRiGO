@@ -233,7 +233,7 @@ def check_scope(page, new, request, selected, hero_request, changes):
             raise ValueError("setBrand로 디자인 속성만 바꾸세요. 문구와 구성은 그대로 두세요.")
 
 
-def edit(spec, request, selected=None, prompt="", stopped=lambda: False):
+def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=()):
     """{"spec", "reason"}. spec은 고친 페이지, reason은 하지 못한 것이다."""
     if not request.strip():
         raise ValueError("empty request")
@@ -271,7 +271,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False):
         f"<수정요청>\n{request}\n</수정요청>",
         *([f"<고른부분>\n{selected}({kind}) 섹션을 고르고 한 요청이에요. '이거', '여기'는 이 섹션이고, 다른 곳을 말하지 않았으면 이 섹션만 고치세요.\n</고른부분>"] if kind else []),
     ])
-    facts = "\n".join([prompt, request, spec.get("siteName", ""), *texts([s["props"] for s in page["sections"]])])
+    facts = "\n".join([prompt, request, spec.get("siteName", ""), *texts([s["props"] for s in page["sections"]]), *provider.written(files)])
 
     known = page_errors(page, facts, images)  # 손으로 고친 글이 규칙과 달라도 다른 곳을 고치는 일은 막지 않는다
 
@@ -296,4 +296,4 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False):
         return {"spec": to_spec(new), "reason": data.get("reason")}
 
     rules = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8") + RULES + FORM + json.dumps(form, ensure_ascii=False)
-    return provider.ask(rules, message, check, stopped, "sections-edit", TOKENS)
+    return provider.ask(rules, message, check, stopped, "sections-edit", TOKENS, files)
