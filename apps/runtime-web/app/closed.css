@@ -11,7 +11,7 @@
   color: #17181c;
   background: #fff;
 }
-.closed svg {
+.closed > svg {
   margin-bottom: 18px;
   color: #6b6f7b;
 }
@@ -24,4 +24,52 @@
   margin: 0;
   line-height: 1.6;
   color: #555a64;
+}
+/* 404와 500 화면 */
+.closed-star {
+  display: block;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 14px;
+  fill: #caf301;
+}
+.closed-code {
+  position: relative;
+  width: max-content;
+  margin: 0 auto 12px;
+  font-size: 88px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.045em;
+  color: #a2a6af;
+}
+.closed-code .closed-star {
+  position: absolute;
+  left: 100%;
+  top: -18px;
+  width: 44px;
+  height: 44px;
+  margin: 0 0 0 -4px;
+}
+.closed button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  margin-top: 22px;
+  padding: 0 20px;
+  border: 0;
+  font-size: 15px;
+  color: #fff;
+  background: #17181c;
+}
+@media (max-width: 860px) {
+  .closed-code {
+    font-size: 72px;
+  }
+  .closed-code .closed-star {
+    top: -14px;
+    width: 36px;
+    height: 36px;
+  }
 }

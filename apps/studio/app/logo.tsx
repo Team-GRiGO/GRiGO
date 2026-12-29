@@ -26,18 +26,18 @@ function Logo() {
   );
 }
 
-// GRIGO가 직접 제안하는 상자에만 쓰는 로고의 별
-export function Star() {
+// GRIGO가 직접 제안하는 상자와 404·500 화면에만 쓰는 로고의 별
+export function Star({ className = "g-star" }: { className?: string }) {
   return (
-    <svg className="g-star" viewBox="294 90 24 24" aria-hidden="true">
+    <svg className={className} viewBox="294 90 24 24" aria-hidden="true">
       <path d={paths[5]} />
     </svg>
   );
 }
 
-export function HomeLink() {
+export function HomeLink({ href = "#" }: { href?: string }) {
   return (
-    <a className="g-home-link" href="#" aria-label="GRIGO 첫 화면">
+    <a className="g-home-link" href={href} aria-label="GRIGO 첫 화면">
       <Logo />
     </a>
   );

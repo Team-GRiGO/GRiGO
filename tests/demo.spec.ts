@@ -778,33 +778,88 @@ test("파일 첨부 · 보내면 아직 전달되지 않는다고 알린다", as
   await expect(notice).toHaveCount(2);
 });
 
-test("방문자 화면 · 서버 오류를 공개본이 없는 것과 구분한다", async ({ page }) => {
+test("방문자 화면 · 없는 사이트, 서버 오류, 점검 중을 구분한다", async ({ page }) => {
   const url = "http://127.0.0.1:3001/?site=founder-b";
   const headers = {
     "access-control-allow-origin": "http://127.0.0.1:3001",
     "access-control-allow-credentials": "true",
   };
-  const message = page.getByRole("status");
-  const failed = "사이트를 불러오지 못했어요.\n잠시 후 다시 열어주세요.";
-  // 로그인 확인까지 함께 실패해도 사이트 안내가 남는다.
+  const title = page.getByRole("heading", { level: 1 });
+  const missing = "사이트를 찾을 수 없어요";
+  const broken = "사이트를 불러오지 못했어요";
+  const reply = async (act: (route: Route) => unknown) => {
+    await page.unroute("**/sites/*");
+    await page.route("**/sites/*", act);
+    await page.goto(url);
+  };
+  // 로그인 확인까지 함께 실패해도 사이트 안내만 보인다.
   await page.route("**/auth/me", (route) => route.abort());
-  await page.route("**/sites/*", (route) => route.fulfill({ status: 500, json: {}, headers }));
-  await page.goto(url);
-  await expect(message).toHaveText(failed, { useInnerText: true });
-  await page.unroute("**/sites/*");
-  await page.route("**/sites/*", (route) => route.abort());
-  await page.reload();
-  await expect(message).toHaveText(failed, { useInnerText: true });
-  await page.unroute("**/sites/*");
-  await page.route("**/sites/*", (route) => route.fulfill({ status: 404, json: {}, headers }));
-  await page.reload();
-  await expect(message).toHaveText("공개본이 없습니다.");
+  await reply((route) => route.fulfill({ status: 500, json: {}, headers }));
+  await expect(title).toHaveText(broken);
+  await expect(page.getByText("로그인 상태 확인 실패")).toHaveCount(0);
+  await reply((route) => route.abort());
+  await expect(title).toHaveText(broken);
   // 공개를 내린 것이 아닌 503은 점검 중으로 보여주지 않는다.
+  await reply((route) => route.fulfill({ status: 503, json: {}, headers }));
+  await expect(title).toHaveText(broken);
+  // 받은 내용을 그리지 못해도 오류 내용 대신 같은 화면을 보여준다.
+  await reply((route) => route.fulfill({ json: { siteId: "founder-b", releaseId: "v1" }, headers }));
+  await expect(title).toHaveText(broken);
+  await expect(page.locator("body")).not.toContainText(/TypeError|undefined|error/i);
+  // 다시 시도를 키보드로 누르면 새로 불러온다.
   await page.unroute("**/sites/*");
-  await page.route("**/sites/*", (route) => route.fulfill({ status: 503, json: {}, headers }));
+  await page.getByRole("button", { name: "다시 시도" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("founder-b /")).toBeVisible();
+  await expect(page.getByText(broken)).toHaveCount(0);
+  await reply((route) => route.fulfill({ status: 404, json: {}, headers }));
+  await expect(title).toHaveText(missing);
+  await expect(page.getByRole("button")).toHaveCount(0);
+  await page.goto("http://127.0.0.1:3001/?site=nobody");
+  await expect(title).toHaveText(missing);
+});
+
+test("없는 주소 · 두 앱 모두 한국어 404 화면을 보여준다", async ({ page }) => {
+  // 배포 서버처럼 없는 주소에 빌드한 404.html을 404로 돌려준다.
+  for (const [port, app] of [
+    [3000, "studio"],
+    [3001, "runtime-web"],
+  ] as const)
+    await page.route(`http://127.0.0.1:${port}/no/such/page`, (route) =>
+      route.fulfill({ status: 404, path: `apps/${app}/out/404.html` }),
+    );
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto("http://127.0.0.1:3001/no/such/page");
+  await expect(page.getByRole("heading", { name: "사이트를 찾을 수 없어요" })).toBeInViewport({ ratio: 1 });
+  await page.goto("http://127.0.0.1:3000/no/such/page");
+  await expect(page.getByRole("heading", { name: "찾는 페이지가 없어요" })).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("body")).not.toContainText("This page could not be found");
+  const home = page.getByRole("link", { name: "첫 화면으로 가기" });
+  await expect(home).toBeInViewport({ ratio: 1 });
+  await home.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL("http://127.0.0.1:3000/");
+  await expect(page.getByLabel("어떤 홈페이지를 만들고 싶으세요?")).toBeVisible();
+});
+
+test("화면 오류 · 오류 내용 없이 안내하고 다시 시도하면 이어서 고친다", async ({ page }) => {
+  const { held, title, retitle } = await drafted(page);
+  await retitle("오류 나기 전 제목");
+  held.on = false;
+  // 그릴 수 없는 초안이 남은 것처럼 만든다.
+  const good = await page.evaluate(() => {
+    const draft = sessionStorage.getItem("grigo-draft")!;
+    sessionStorage.setItem("grigo-draft", JSON.stringify({ ...JSON.parse(draft), spec: {} }));
+    return draft;
+  });
   await page.reload();
-  await expect(message).toHaveText(failed, { useInnerText: true });
-  await expect(page.getByText("잠시 점검 중이에요")).toHaveCount(0);
+  const broken = page.getByRole("heading", { name: "화면을 열지 못했어요" });
+  await expect(broken).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(/TypeError|undefined|error/i);
+  await page.evaluate((draft) => sessionStorage.setItem("grigo-draft", draft), good);
+  await page.getByRole("button", { name: "다시 시도" }).click();
+  await expect(title).toContainText("오류 나기 전 제목");
+  await expect(broken).toHaveCount(0);
 });
 
 test("첫 화면 · 파일 첨부", async ({ page }) => {
