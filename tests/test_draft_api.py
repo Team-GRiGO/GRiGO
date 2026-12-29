@@ -132,6 +132,50 @@ def test_publish_during_a_job_keeps_the_draft(monkeypatch):
     assert load().json() == {**draft, "revision": 2}
 
 
+@pytest.mark.parametrize("kind", ["edit", "generation"])
+def test_save_during_a_job_is_kept(monkeypatch, kind):
+    make()
+    old = load().json()
+    late = reworded(old, "늦은 AI 결과")
+    saved = []
+
+    def run(*args, **kwargs):
+        saved.append(save(old, spec=reworded(old, "작업 중 저장")).json())
+        return {"spec": late, "reason": None} if kind == "edit" else late
+
+    if kind == "edit":
+        monkeypatch.setattr("workers.ai.edit.edit", run)
+        job = post(a + f"generations/{old['jobId']}/edits",
+                   {"revision": 1, "spec": old["spec"], "request": "짧게"}, "edit").json()["jobId"]
+    else:
+        monkeypatch.setattr("workers.ai.provider.generate", run)
+        job = make("second")
+    assert saved[0]["version"] == 2
+    assert load().json() == saved[0]
+    # The result is not lost: it can be read and chosen with the latest version.
+    result = control.get(a + f"generations/{job}", headers={"Authorization": "Bearer dev-a"}).json()
+    assert (result["status"], result["spec"]) == ("succeeded", late)
+    chosen = save({**result, "version": saved[0]["version"]})
+    assert chosen.status_code == 200
+    assert (chosen.json()["jobId"], chosen.json()["version"]) == (job, 3)
+    assert load().json() == chosen.json()
+
+
+def test_first_save_during_a_job_is_kept(monkeypatch):
+    make()
+    draft = load().json()
+    with db() as c:
+        c.execute("DELETE FROM records WHERE kind = 'draft'")
+
+    def run(*args, **kwargs):
+        assert save(draft, version=0).status_code == 200
+        return reworded(draft, "늦은 AI 결과")
+
+    monkeypatch.setattr("workers.ai.provider.generate", run)
+    make("second")
+    assert (load().json()["jobId"], load().json()["version"]) == (draft["jobId"], 1)
+
+
 def test_job_made_before_this_api_can_be_saved():
     make()
     draft = load().json()
