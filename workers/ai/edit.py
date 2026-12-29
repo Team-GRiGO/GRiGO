@@ -132,7 +132,7 @@ def edit(
         return result(after, reply.reason)
 
     text = json.dumps(message, ensure_ascii=False)
-    return ask(RULES, text, check, stopped, "edit", files)
+    return ask(RULES, text, check, stopped, "edit", files=files)
 
 
 def result(page: Landing, reason: str | None) -> dict:

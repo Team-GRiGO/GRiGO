@@ -177,7 +177,21 @@
           "spec": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Landing"
+                "discriminator": {
+                  "mapping": {
+                    "1": "#/components/schemas/Landing",
+                    "2": "#/components/schemas/Sections"
+                  },
+                  "propertyName": "schemaVersion"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Landing"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Sections"
+                  }
+                ]
               },
               {
                 "$ref": "#/components/schemas/ExistingPage"
@@ -192,6 +206,165 @@
           "spec"
         ],
         "title": "Public",
+        "type": "object"
+      },
+      "Section": {
+        "additionalProperties": false,
+        "description": "One section of a component page. The component catalog defines its props.",
+        "properties": {
+          "id": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "props": {
+            "additionalProperties": true,
+            "title": "Props",
+            "type": "object"
+          },
+          "type": {
+            "pattern": "^[A-Z][A-Za-z]{2,39}$",
+            "title": "Type",
+            "type": "string"
+          },
+          "variant": {
+            "pattern": "^[a-z][a-z-]{1,39}$",
+            "title": "Variant",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "variant",
+          "props"
+        ],
+        "title": "Section",
+        "type": "object"
+      },
+      "Sections": {
+        "additionalProperties": false,
+        "description": "A page made of component sections. workers/ai/sections checks the props.",
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/Section"
+            },
+            "maxItems": 9,
+            "minItems": 1,
+            "title": "Blocks",
+            "type": "array"
+          },
+          "brandColor": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brandcolor"
+          },
+          "fill": {
+            "anyOf": [
+              {
+                "enum": [
+                  "gradient",
+                  "solid"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill"
+          },
+          "font": {
+            "anyOf": [
+              {
+                "enum": [
+                  "jua",
+                  "paperlogy",
+                  "wanted-sans",
+                  "maru-buri",
+                  "pretendard"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font"
+          },
+          "pageType": {
+            "const": "landing",
+            "title": "Pagetype",
+            "type": "string"
+          },
+          "schemaVersion": {
+            "const": 2,
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "siteName": {
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Sitename",
+            "type": "string"
+          },
+          "space": {
+            "anyOf": [
+              {
+                "enum": [
+                  "narrow",
+                  "normal",
+                  "wide"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Space"
+          },
+          "theme": {
+            "enum": [
+              "clean-blue",
+              "warm-paper",
+              "bold-mono"
+            ],
+            "title": "Theme",
+            "type": "string"
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "enum": [
+                  "haeyo",
+                  "hapnida"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tone"
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "pageType",
+          "siteName",
+          "theme",
+          "blocks"
+        ],
+        "title": "Sections",
         "type": "object"
       },
       "ValidationError": {

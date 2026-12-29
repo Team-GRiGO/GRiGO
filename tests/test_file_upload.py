@@ -3,6 +3,8 @@
 import base64
 import io
 import json
+import sys
+from types import SimpleNamespace
 
 import files
 import pytest
@@ -183,6 +185,27 @@ def test_files_reach_the_ai(monkeypatch):
     reply = control.get(f"{a}generations/{new}", headers={"Authorization": "Bearer dev-a"})
     assert reply.json()["spec"]["blocks"][0]["text"] == "수업 3회"
     assert "3회 수업" in sent[1]["input"]
+
+
+def test_files_reach_section_pages(monkeypatch):
+    # The section code needs private components, so stand-ins check what the jobs hand over.
+    page = {"schemaVersion": 2, "pageType": "landing", "siteName": "꽃집", "theme": "clean-blue"}
+    page["blocks"] = [{"id": "el_001", "type": "CategoryCards", "variant": "basic", "props": {}}]
+    seen = []
+
+    def made(*_, files, **__):
+        seen.append(files)
+        return {"spec": page, "reason": None}
+
+    for name in ("generate", "edit"):
+        stand_in = SimpleNamespace(**{name: made})
+        monkeypatch.setitem(sys.modules, "workers.ai.sections." + name, stand_in)
+    monkeypatch.setenv("GRIGO_SECTIONS", "1")
+    text = upload("3회 수업".encode(), "notes.txt").json()["fileId"]
+    job = post("generations", {"prompt": "꽃집", "fileIds": [text]}).json()["jobId"]
+    change = {"revision": 1, "spec": page, "request": "줄여줘", "fileIds": [text]}
+    assert post(f"generations/{job}/edits", change, "edit").status_code == 202
+    assert seen == [[("notes.txt", "3회 수업")]] * 2
 
 
 def test_requests_without_files_are_unchanged(monkeypatch):
