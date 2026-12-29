@@ -6,7 +6,7 @@ import { naverEnabled, type Provider } from "./api";
 const GrigoIntro = dynamic(() => import("./GrigoIntro"), { ssr: false });
 
 // 버튼마다 해당 제공자의 로그인으로 보낸다.
-export function Login({ onLogin }: { onLogin: (provider: Provider) => void }) {
+export function Login({ onLogin, failed }: { failed: boolean; onLogin: (provider: Provider) => void }) {
   return (
     <div className="g-login">
       <div className="g-login-side">
@@ -15,7 +15,11 @@ export function Login({ onLogin }: { onLogin: (provider: Provider) => void }) {
         </header>
         <main className="g-login-body">
           <h1>로그인</h1>
-          <p>아이디어를 홈페이지로 만들어드려요</p>
+          {failed ? (
+            <p role="alert">로그인을 완료하지 못했어요. 다시 로그인해 주세요.</p>
+          ) : (
+            <p>아이디어를 홈페이지로 만들어드려요</p>
+          )}
           <div className="g-login-options">
             <button
               className="g-social g-social--google"
