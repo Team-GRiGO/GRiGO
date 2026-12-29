@@ -69,6 +69,7 @@ import {
   FIX_CHOICE,
   FIX_REASONS,
   fixOpening,
+  MAKE_REASONS,
   NO_SITE,
   object,
   opening,
@@ -580,7 +581,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       sessionStorage.removeItem(TAB.job);
       // 다시 열려던 초안이 서버에 없으면 이어 쓸 수 없다.
       if (keptDraft()?.jobId === id) sessionStorage.removeItem(TAB.draft);
-      failed(asked.current);
+      failed(asked.current, MAKE_REASONS[why]);
     }
     // 바로 실패해도 다시 확인한 것이 보이도록 잠깐 둔다.
     if (manual) timer = setTimeout(refresh, 600);

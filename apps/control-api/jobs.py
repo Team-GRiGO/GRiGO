@@ -15,6 +15,7 @@ from packages.sitespec import (
     GenerationTimeout,
     InvalidOutput,
     Landing,
+    NotPageRequest,
     Strict,
     within_edits,
 )
@@ -96,7 +97,11 @@ class Failed(Strict):
     jobId: str
     status: Literal["failed"]
     errorCode: Literal[
-        "GENERATION_FAILED", "INVALID_OUTPUT", "GENERATION_TIMEOUT", "CANCELLED"
+        "GENERATION_FAILED",
+        "INVALID_OUTPUT",
+        "GENERATION_TIMEOUT",
+        "CANCELLED",
+        "NOT_PAGE_REQUEST",
     ]
 
 
@@ -215,6 +220,8 @@ def finish(site, job, prompt, base_release, draft_base, edit=None):
             result["questions"] = asks
     except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
+    except NotPageRequest:
+        result = dict(jobId=job, status="failed", errorCode="NOT_PAGE_REQUEST")
     except GenerationTimeout:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
     except Exception:

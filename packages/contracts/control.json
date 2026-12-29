@@ -1124,7 +1124,8 @@
               "GENERATION_FAILED",
               "INVALID_OUTPUT",
               "GENERATION_TIMEOUT",
-              "CANCELLED"
+              "CANCELLED",
+              "NOT_PAGE_REQUEST"
             ],
             "title": "Errorcode",
             "type": "string"
