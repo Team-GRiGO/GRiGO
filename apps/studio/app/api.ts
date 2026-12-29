@@ -24,6 +24,11 @@ export type Proposal = {
   candidateHash: string;
   baseRelease: string;
   proposalId: string;
+  // 미리 준비한 시안인지. false면 AI가 만든 시안이고 아래 세 값이 함께 온다.
+  prepared?: boolean;
+  title?: string;
+  reason?: string;
+  about?: string;
 };
 export type Job = {
   conflict?: { releaseId: string; jobId: string };
@@ -286,12 +291,13 @@ export const report = (site: string): Promise<Report> =>
 export const proposal = (site: string, id: string): Promise<Proposal> =>
   offline
     ? Promise.resolve({ ...b, candidateHash: "local" })
-    : call(
+    : // 처음 열 때는 서버가 AI의 답을 25초까지 기다린다.
+      call(
         site,
         "reports/" + id + "/proposal",
         undefined,
         undefined,
-        patience(),
+        AbortSignal.timeout(35_000),
       );
 export async function publish(site: string, body: object, key: string) {
   if (offline)

@@ -123,17 +123,19 @@ def ask(
     stopped: Callable[[], bool],
     kind: str,
     tokens: int = 4096,
+    seconds: float | None = None,
 ) -> dict:
     """Return check(reply). If check rejects it, say why and call once more.
 
     stopped() is asked before each call: nobody waits for the result any more.
     Each call leaves one token log line, whatever its outcome. kind names the job there.
     tokens is the longest reply allowed.
+    seconds limits both calls together, for a caller that cannot wait for TIMEOUT.
     """
     mode = os.getenv("GRIGO_AI_MODE")
     call = claude if mode == "cli" else openai(tokens) if mode == "openai" else bedrock(tokens)
     parts = [message]
-    deadline = monotonic() + TIMEOUT
+    deadline = monotonic() + (seconds or TIMEOUT)
     call_id = uuid4().hex[:8]
     for attempt in (1, 2):
         if stopped():

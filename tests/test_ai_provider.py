@@ -1659,3 +1659,176 @@ def test_questions_offline(monkeypatch, network):
             assert questions(PROMPT) == baseline
         connect.assert_not_called()
     assert not network[0]
+
+
+FACTS = [
+    "‘수업 소개’ 다음 ‘이런 분께 맞아요’ 구간에서 120명 중 59명이 줄었어요.",
+    "방문자 144명 중 92명은 버튼을 보지 못했어요.",
+]
+ANALYSIS = {"evidence": "f2", "title": "소개를 바꿔 보세요", "about": "소개 문구 개선", "changes": [TEXT]}
+
+
+@pytest.fixture
+def report():
+    from packages.sitespec import B
+
+    original = {**B, "visitorId": PRIVATE}
+    data = json.loads(json.dumps(original))
+    yield data
+    assert data == original
+
+
+def run_analysis(*args, **kwargs):
+    from workers.ai.analyze import analyze
+
+    return analyze(*args, **kwargs)
+
+
+@pytest.mark.parametrize("fields,facts", [
+    ({}, FACTS),
+    ({"cta": None}, FACTS[:1]),
+    ({"reach": None, "cta": {"seen": 100, "clicked": 9}}, ["버튼을 본 100명 중 91명은 누르지 않았어요."]),
+    ({"reach": [{"name": "가", "seen": 10}, {"name": "나", "seen": 6}], "cta": None},
+     ["‘가’ 다음 ‘나’ 구간에서 10명 중 4명이 줄었어요."]),
+])
+def test_analyze_facts(real, report, caplog, fields, facts):
+    # A1 A3 A4 A8 근거와 기존 블록만 보내고 선택한 문장은 결과에만 남긴다.
+    data = {**report, **fields}
+    page = report["current"]
+    first, *rest = page["blocks"]
+    change = {**TEXT, "text": "주말 코딩 수업 안내"}
+    real[1].append(json.dumps({**ANALYSIS, "evidence": "f1", "title": "수업 안내", "changes": [change]}))
+    with caplog.at_level(logging.INFO):
+        assert run_analysis(data, page) == {
+            "title": "수업 안내", "reason": facts[0], "about": ANALYSIS["about"],
+            "spec": {**page, "blocks": [{**first, "text": change["text"]}, *rest]},
+        }
+    [(request, _)] = real[0]
+    [message] = json.loads(request.data)["messages"]
+    assert message["role"] == "user"
+    [part] = message["content"]
+    assert json.loads(part["text"]) == {
+        "facts": [{"id": f"f{i}", "text": text} for i, text in enumerate(facts, 1)],
+        "page": page["blocks"],
+    }
+    for secret in (PRIVATE, report["reportId"], "payments", "incidents", *report["incidents"]):
+        assert secret not in body_text(request)
+    [row] = token_lines(caplog)
+    assert row["kind"] == "analyze"
+    assert all(s not in caplog.text for s in [*facts, *(b["text"] for b in page["blocks"])])
+
+
+@pytest.mark.parametrize("mode", [None, "mock", "real", "cli"])
+def test_analyze_empty(monkeypatch, real, cli, report, mode):
+    # A2 자료가 없거나 기준 안이거나 사람이 적으면 어떤 모드에서도 호출하지 않는다.
+    if mode is None:
+        monkeypatch.delenv("GRIGO_AI_MODE")
+    else:
+        monkeypatch.setenv("GRIGO_AI_MODE", mode)
+    base = {k: v for k, v in report.items() if k not in ("reach", "cta")}
+    rising = {"reach": list(reversed(report["reach"])), "cta": {"seen": 144, "clicked": 144}}
+    normal = {"reach": [{"name": "가", "seen": 100}, {"name": "나", "seen": 61}], "cta": {"seen": 72, "clicked": 8}}
+    few = {"dailyVisitors": [9], "reach": [{"name": "가", "seen": 9}, {"name": "나", "seen": 0}], "cta": {"seen": 4, "clicked": 0}}
+    nobody = {"dailyVisitors": [0], "reach": [{"name": "가", "seen": 0}, {"name": "나", "seen": 0}], "cta": {"seen": 0, "clicked": 0}}
+    for fields in ({}, {"reach": None, "cta": None}, rising, normal, few, nobody):
+        with pytest.raises(ValueError, match="^no findings"):
+            run_analysis({**base, **fields}, PAGE)
+    assert not real[0] and not cli[0]
+
+
+def test_analyze_order(real, report, draft):
+    # A3 A4 세 변경을 순서대로 적용하고 페이지에 있던 숫자를 허용한다.
+    changes = [{**MOVE, "after": None}, {**MOVE, "id": "course", "after": "note"},
+               {**TEXT, "text": "12명 꽃 수업"}]
+    real[1].append(json.dumps({**ANALYSIS, "changes": changes}))
+    assert run_analysis(report, draft) == {
+        "title": ANALYSIS["title"], "reason": FACTS[1], "about": ANALYSIS["about"],
+        "spec": {**PAGE, "blocks": [NOTE, COURSE, {**BLOCK, "text": "12명 꽃 수업"}, GO]},
+    }
+
+
+@pytest.mark.parametrize("bad", [
+    {"evidence": "f99"}, {"extra": True}, {"title": ""},
+    {"title": "92명"}, {"about": "정원 12명"},
+    *({field: "안내" + char} for field in ("title", "about") for char in "<>"),
+    *({"changes": changes} for changes in [
+        [], [TEXT, MOVE, {**TEXT, "id": "course"}, {**TEXT, "id": "go"}],
+        [add(NEW)], [DROP[3]], [{**TEXT, "id": "missing"}], [{**MOVE, "after": "missing"}],
+        [{**TEXT, "id": "course", "text": "꽃 수업"}],
+        [{**TEXT, "extra": True}], [TEXT, {**TEXT, "text": BLOCK["text"]}],
+        *([{**TEXT, "text": value}] for value in ("꽃<", "꽃>", "59명")),
+    ]),
+])
+def test_analyze_invalid(real, report, draft, bad):
+    # A5 잘못된 근거·문구·변경은 한 번만 고친 뒤 실패한다.
+    real[1].extend([json.dumps({**ANALYSIS, **bad})] * 2)
+    with pytest.raises(provider.InvalidOutput) as error:
+        run_analysis(report, draft)
+    safe_error(error)
+    check_retry(real[0])
+
+
+def test_analyze_repair(real, report, draft):
+    # A5 숫자 오류를 사용자 메시지에 알리고 두 번째 응답만 반영한다.
+    bad = {**ANALYSIS, "changes": [MOVE, {**TEXT, "text": "59명"}]}
+    real[1].extend([json.dumps(bad), json.dumps(ANALYSIS)])
+    result = run_analysis(report, draft)
+    assert result["spec"] == {**PAGE, "blocks": [{**BLOCK, "text": TEXT["text"]}, COURSE, GO, NOTE]}
+    assert re.search("숫자|수치|number|numeric|digit|59", retry_hint(real[0]), re.I)
+
+
+@pytest.mark.parametrize("failure,kind", [
+    (TimeoutError(PRIVATE), provider.GenerationTimeout), (URLError(PRIVATE), RuntimeError),
+])
+def test_analyze_transport(real, report, draft, caplog, failure, kind):
+    # A6 통신 오류는 비밀 노출과 재시도 없이 전달한다.
+    real[1].append(failure)
+    with caplog.at_level(logging.DEBUG), pytest.raises(kind) as error:
+        run_analysis(report, draft)
+    if kind is RuntimeError:
+        assert str(error.value).startswith("provider call failed")
+    safe_error(error)
+    assert all(s not in caplog.text for s in (KEY, PROMPT, BLOCK["text"], *FACTS))
+    assert len(real[0]) == 1
+
+
+def test_analyze_stopped(real, report):
+    # A6 중단 요청이 있으면 호출하지 않는다.
+    with pytest.raises(RuntimeError):
+        run_analysis(report, PAGE, stopped=lambda: True)
+    assert not real[0]
+
+
+def test_analyze_seconds(monkeypatch, real, report, draft):
+    seen = {}
+    monkeypatch.setattr("workers.ai.analyze.ask", lambda *_, **options: seen.update(options))
+    run_analysis(report, draft, seconds=9)
+    assert seen == {"seconds": 9}  # by name: tokens comes first
+
+
+@pytest.mark.parametrize("source", ["landing", "existing", "full"])
+def test_analyze_mock(monkeypatch, network, report, draft, source):
+    # A7 모의 분석은 한 블록이 400자여도 유효한 변경을 만든다.
+    from packages.sitespec import ExistingPage
+
+    for name, value in SETTINGS.items():
+        monkeypatch.setenv(name, value)
+    page = {
+        "landing": draft,
+        "existing": report["current"],
+        "full": {**PAGE, "blocks": [{**BLOCK, "text": "꽃" * 400}]},
+    }[source]
+    result = run_analysis(report, page)
+    assert set(result) == {"title", "reason", "about", "spec"}
+    assert "모의" in result["title"] and isinstance(result["about"], str)
+    assert result["reason"] in FACTS and result["spec"] != page
+    (Landing if "pageType" in page else ExistingPage).model_validate(result["spec"])
+    assert not network[0]
+
+
+def test_analyze_invalid_page(real, report):
+    # A9 잘못된 페이지는 문구를 노출하거나 호출하지 않고 거절한다.
+    with pytest.raises(ValueError, match="^invalid page") as error:
+        run_analysis(report, {**PAGE, "blocks": [{**BLOCK, "text": PRIVATE + "<"}]})
+    safe_error(error)
+    assert not real[0]
