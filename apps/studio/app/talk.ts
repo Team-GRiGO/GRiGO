@@ -66,6 +66,7 @@ export const finish = (messages: Message[]) => {
 export const MAKE_REASONS: Record<string, string> = {
   NOT_PAGE_REQUEST:
     "저는 페이지를 만드는 일을 도와드려요. 어떤 페이지를 만들고 싶은지 알려주세요. 예: 토요일 요가 수업 소개 페이지",
+  403: "이 계정으로는 사이트를 만들 수 없어요. 로그인한 계정을 확인해주세요.",
 };
 // 그대로 다시 보내도 또 실패할 수 있는 경우에는 할 일을 알려준다. 서버의 상태 코드나 실패 코드로 찾는다.
 export const FIX_REASONS: Record<string, string> = {

@@ -122,6 +122,7 @@ export async function me(): Promise<Founder | null> {
   const body = await res.json();
   return body.userId ? body : null;
 }
+export const LOGOUT_FAILED = "로그아웃하지 못했어요. 잠시 후 다시 눌러 주세요.";
 export async function logout() {
   if (offline) return sessionStorage.removeItem(MOCK_LOGIN);
   const res = await fetch(control() + "/v1/auth/logout", {
@@ -136,11 +137,10 @@ export async function logout() {
 class ApiError extends Error {
   constructor(
     readonly status: number,
-    message: string,
     // 서버가 오류 본문에 적은 이유. 같은 상태 코드의 경우를 나눌 때 쓴다.
     readonly detail = "",
   ) {
-    super(message);
+    super(status + " · 요청을 확인하세요.");
   }
 }
 export const statusOf = (e: unknown) =>
@@ -179,9 +179,6 @@ async function call(
   if (!res.ok)
     throw new ApiError(
       res.status,
-      res.status === 409
-        ? "409 · 이미 적용됐거나 기준 버전이 달라졌습니다."
-        : res.status + " · 요청을 확인하세요.",
       await res.json().then(
         (b) => (typeof b?.detail === "string" ? b.detail : ""),
         () => "",
@@ -283,11 +280,19 @@ export const cancel = (site: string, id: string): Promise<void> =>
         () => {},
       );
 export const report = (site: string): Promise<Report> =>
-  offline ? Promise.resolve(b) : call(site, "report");
+  offline
+    ? Promise.resolve(b)
+    : call(site, "report", undefined, undefined, patience());
 export const proposal = (site: string, id: string): Promise<Proposal> =>
   offline
     ? Promise.resolve({ ...b, candidateHash: "local" })
-    : call(site, "reports/" + id + "/proposal");
+    : call(
+        site,
+        "reports/" + id + "/proposal",
+        undefined,
+        undefined,
+        patience(),
+      );
 export async function publish(site: string, body: object, key: string) {
   if (offline)
     return {
