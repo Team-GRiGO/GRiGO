@@ -110,6 +110,22 @@ const draftOf = ({ spec, jobId, revision }: SavedDraft): Draft => ({
 // 미리보기에서 고른 요소를 채팅에서 부르는 말. 나머지는 글이다.
 const KINDS: Record<string, string> = { heading: "제목", button: "버튼" };
 
+// 새 주제만 보내야 사진과 첫 화면을 고를 때 이전 업종이 섞이지 않는다.
+function newTopic(text: string) {
+  const change = text.match(
+    /^(.+?(?:사이트|페이지))로\s*(?:새로\s*)?(?:바꿔|바꾸|변경|전환|만들|교체|개편|리뉴얼)/s,
+  );
+  if (!change) return;
+  const part = /제목|문구|버튼|링크|메뉴|섹션|이미지|사진|배경|주소|이름|히어로|hero|첫\s*화면|디자인|분위기/i;
+  if (part.test(change[1])) return;
+  const target = change[1].replace(
+    /^.+?(?:사이트에서|페이지에서|대신|말고|[을를](?!\s*위한))\s+/,
+    "",
+  );
+  if (/^(?:다른|새|새로운)?\s*(?:사이트|홈페이지|페이지)$/.test(target)) return;
+  return target + text.slice(change[1].length);
+}
+
 // 로그아웃하면 key를 바꿔 화면을 새로 만든다. 이전 계정의 초안, 대화, 보고서가 메모리에 남지 않는다.
 export default function Page() {
   const [turn, next] = useState(0);
@@ -742,6 +758,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 보내면 새로 만들게 되는 글인지
   function renews(text: string) {
+    if (phase === "done" && made && !analysis && !picked) return !!newTopic(text);
     // 만들지 못해도 이전 초안은 남는다. 그 초안에서 고른 부분이 있으면 새로 만들지 않고 고친다.
     // 분석 화면에서 쓴 글은 질문이다. 만들지 못해 돌려놓은 요청을 다시 보낼 때만 새로 만든다.
     return (
@@ -1171,7 +1188,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           })
         }
         action="새로 만들기"
-        onAction={() => answerRenew(generate)}
+        onAction={() => answerRenew((text) => generate(newTopic(text) || text))}
       >
         <p>지금 만들던 사이트가 새 사이트로 바뀌어요.</p>
       </Confirm>

@@ -610,6 +610,37 @@ for (const useMine of [true, false]) {
   });
 }
 
+test("채팅에서 주제를 바꾸면 확인 후 새 주제로 생성하고 실패하면 초안을 보존한다", async ({ page }) => {
+  const { chat, held, title, ask, send } = await drafted(page);
+  held.on = false;
+  const original = await title.innerText();
+  const pop = page.getByRole("alertdialog", { name: "새로 만들까요?" });
+  const prompt = "직장인을 위한 기타 클래스 홍보 페이지로 바꿔줘";
+  await send(prompt);
+  await expect(pop).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveValue(prompt);
+  await send("코딩 학원을 도예 공방 사이트로 바꿔줘. 주말 일정을 넣어줘.");
+  await page.route("**/generations", (route) => route.fulfill(answer({}, 422)));
+  const posted = page.waitForRequest(/\/generations$/);
+  await pop.getByRole("button", { name: "새로 만들기" }).click();
+  expect((await posted).postDataJSON().prompt).toBe("도예 공방 사이트로 바꿔줘. 주말 일정을 넣어줘.");
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  await expect(title).toHaveText(original, { useInnerText: true });
+  await page.unroute("**/generations");
+  await send(prompt);
+  await pop.getByRole("button", { name: "새로 만들기" }).click();
+  await expect(title).toContainText(prompt);
+});
+
+test("채팅에서 제목만 바꾸면 새로 만들지 않고 현재 초안을 수정한다", async ({ page }) => {
+  const { held, send, title } = await drafted(page);
+  held.on = false;
+  const text = "제목을 도예 공방 사이트로 바꿔줘";
+  await send(text);
+  await expect(title).toContainText(text);
+});
+
 test("다시 만들기에 실패한 뒤 · 고른 부분이 없으면 새로 만들기 전에 묻는다", async ({ page }) => {
   const { chat, held, ask, title, retitle, button, send } = await drafted(page);
   held.on = false;
