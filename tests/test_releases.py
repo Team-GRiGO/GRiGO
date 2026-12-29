@@ -236,6 +236,7 @@ def test_reapply_after_restore_requires_fresh_matching_proposal(clients):
         assert receipt.status_code == 202
         assert control.post(path, headers=key, json=proposal).json() == receipt.json()
         assert public.get(url).json() == {
+            "collect": True,
             "siteId": "founder-b", "releaseId": f"v{generation + 2}", "spec": fresh["candidate"]
         }
         assert control.post(path, headers=headers("replay", "b"), json=proposal).status_code == 409
@@ -636,6 +637,7 @@ def test_restore_pre_history_b_uses_original_v1(clients):
     assert receipt.status_code == 202
     assert control.post(path, headers=key, json=fresh).json() == receipt.json()
     assert public.get("/sites/" + site).json() == {
+        "collect": True,
         "siteId": site, "releaseId": "v4", "spec": legacy["v2"]
     }
     assert control.get(

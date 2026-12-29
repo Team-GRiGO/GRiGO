@@ -89,6 +89,20 @@
         "title": "Blocks",
         "type": "object"
       },
+      "Collect": {
+        "additionalProperties": false,
+        "properties": {
+          "collect": {
+            "title": "Collect",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "collect"
+        ],
+        "title": "Collect",
+        "type": "object"
+      },
       "Control": {
         "additionalProperties": false,
         "properties": {
@@ -193,6 +207,25 @@
           "at"
         ],
         "title": "ControlEntry",
+        "type": "object"
+      },
+      "Cta": {
+        "additionalProperties": false,
+        "properties": {
+          "clicked": {
+            "title": "Clicked",
+            "type": "integer"
+          },
+          "seen": {
+            "title": "Seen",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seen",
+          "clicked"
+        ],
+        "title": "Cta",
         "type": "object"
       },
       "Done": {
@@ -757,6 +790,25 @@
         "title": "Overview",
         "type": "object"
       },
+      "Part": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "seen": {
+            "title": "Seen",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "seen"
+        ],
+        "title": "Part",
+        "type": "object"
+      },
       "Pending": {
         "additionalProperties": false,
         "properties": {
@@ -958,6 +1010,38 @@
         "title": "Question",
         "type": "object"
       },
+      "Reaction": {
+        "additionalProperties": false,
+        "description": "Numbers of people on one day. reach follows the page order.",
+        "properties": {
+          "cta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reach": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Part"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reach"
+          }
+        },
+        "title": "Reaction",
+        "type": "object"
+      },
       "Report": {
         "additionalProperties": false,
         "properties": {
@@ -969,6 +1053,26 @@
             "title": "Baserelease",
             "type": "string"
           },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reaction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "dailyVisitors": {
             "items": {
               "type": "integer"
@@ -977,19 +1081,58 @@
             "type": "array"
           },
           "incidents": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "Incidents",
-            "type": "object"
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incidents"
           },
           "payments": {
-            "title": "Payments",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payments"
+          },
+          "reach": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Part"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reach"
           },
           "reportId": {
             "title": "Reportid",
             "type": "string"
+          },
+          "siteName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sitename"
           },
           "synthetic": {
             "title": "Synthetic",
@@ -1006,8 +1149,6 @@
           "asOf",
           "timezone",
           "dailyVisitors",
-          "payments",
-          "incidents",
           "baseRelease"
         ],
         "title": "Report",
@@ -1878,6 +2019,106 @@
           }
         },
         "summary": "Start"
+      }
+    },
+    "/v1/sites/{siteId}/collect": {
+      "get": {
+        "operationId": "collect_v1_sites__siteId__collect_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collect"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Collect"
+      },
+      "post": {
+        "description": "Turn visit collection on or off at once. Events already stored are kept.",
+        "operationId": "update_collect_v1_sites__siteId__collect_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Collect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collect"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Collection unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Collect"
       }
     },
     "/v1/sites/{siteId}/draft": {

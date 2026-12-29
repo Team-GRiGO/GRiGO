@@ -155,7 +155,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     spec,
   );
   // 방문 기록을 모으는지
-  const [collect, setCollect] = useState(true);
+  const [collect, setCollect] = useState(true),
+    [storing, setStoring] = useState(0),
+    saved = useRef(Promise.resolve());
   const shipping = view === "check" || view === "done";
   // 분석이 없는 사이트는 공개했으면 기록을 모으는 중으로, 아니면 공개 전으로 보여준다.
   const shown = published?.spec ?? spec,
@@ -274,7 +276,27 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   function record(on: boolean) {
     setCollect(on);
-    setCollects(site, on);
+    setStoring((n) => n + 1);
+    // 빠르게 여러 번 바꿔도 누른 순서대로 저장한다.
+    const mine: Promise<void> = saved.current
+      .then(() => setCollects(site, on))
+      .then(
+        () => on,
+        (e) => {
+          // 저장된 뒤 응답만 끊겼을 수 있으니 다시 누르라고 하지 않고 서버의 지금 값을 보여준다.
+          error(
+            e,
+            "방문 기록 설정을 바꾸는 중에 문제가 생겼어요.\n지금 설정을 확인해 주세요.",
+          );
+          return collects(site).catch(() => !on);
+        },
+      )
+      .then((now) => {
+        // 그사이 또 바꿨으면 마지막 결과만 보여준다.
+        if (saved.current === mine) setCollect(now);
+        setStoring((n) => n - 1);
+      });
+    saved.current = mine;
   }
   // 화면을 옮긴 횟수. 늦게 온 실패를 이미 떠난 화면의 것으로 가려낸다.
   const visit = useRef(0);
@@ -343,7 +365,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     return () => query.removeEventListener("change", sync);
   }, []);
   useEffect(() => {
-    if (site) setCollect(collects(site));
+    if (!site) return;
+    const before = saved.current;
+    // 답을 기다리는 동안 바꿨으면 바꾼 것을 둔다.
+    collects(site).then(
+      (on) => {
+        if (saved.current === before) setCollect(on);
+      },
+      (e) =>
+        error(e, "방문 기록 설정을 불러오지 못했어요.\n새로고침해 주세요."),
+    );
   }, [site]);
   // 공개 확인·완료 화면과 비교 화면은 늘 처음부터 보여준다.
   useEffect(() => {
@@ -1125,6 +1156,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   notice={notice}
                   collect={collect}
                   onCollect={record}
+                  saving={!!storing}
                   onPublish={() => made && send(site, made)}
                   onBack={() => go("a")}
                   onTakeDown={askTakeDown}
