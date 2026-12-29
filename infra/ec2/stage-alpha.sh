@@ -12,6 +12,8 @@ if grep -q 'GRIGO_DAILY_JOB_LIMIT' infra/ec2/gateway.py; then exit 1; fi
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -q uv==0.14.0
 .venv/bin/uv sync --frozen --no-dev
+.venv/bin/python scripts/components.py --s3 >components.log 2>&1 || { echo "Components failed, see $release/components.log on the server"; exit 1; }
+.venv/bin/python -c 'from workers.ai.sections.generate import generate'
 export GRIGO_CONTROL_ORIGIN=https://grigo.site
 bash infra/ec2/build.sh >build.log 2>&1 || { tail -12 build.log; exit 1; }
 test -s apps/studio/out/index.html
