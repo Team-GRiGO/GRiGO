@@ -8,6 +8,9 @@ if role in ("all", "be1"):
     from jobs import router as jobs
 
     app.include_router(jobs)
+    from files import router as files
+
+    app.include_router(files)
 if role in ("all", "be2"):
     from admin import router as admin
     from releases import router as releases

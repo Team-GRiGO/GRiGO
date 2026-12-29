@@ -453,6 +453,22 @@
             ],
             "title": "Baserelease"
           },
+          "fileIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fileids"
+          },
           "request": {
             "maxLength": 2000,
             "minLength": 1,
@@ -878,6 +894,22 @@
       "Prompt": {
         "additionalProperties": false,
         "properties": {
+          "fileIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fileids"
+          },
           "prompt": {
             "maxLength": 2000,
             "minLength": 1,
@@ -1528,6 +1560,39 @@
           "outcome"
         ],
         "title": "Task",
+        "type": "object"
+      },
+      "Uploaded": {
+        "additionalProperties": false,
+        "properties": {
+          "fileId": {
+            "title": "Fileid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "image",
+              "text"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fileId",
+          "name",
+          "kind",
+          "size"
+        ],
+        "title": "Uploaded",
         "type": "object"
       },
       "ValidationError": {
@@ -2340,6 +2405,83 @@
           }
         ],
         "summary": "Update Draft"
+      }
+    },
+    "/v1/sites/{siteId}/files": {
+      "post": {
+        "description": "Store one file. The body is the file itself; its name tells image from text.",
+        "operationId": "upload_v1_sites__siteId__files_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Uploaded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload"
       }
     },
     "/v1/sites/{siteId}/generations": {

@@ -50,6 +50,7 @@ def create_app():
 
     from fastapi import FastAPI
     from admin import router as admin
+    from files import router as files
     from jobs import router as jobs
     from releases import router as releases
     from packages.login import login_router
@@ -58,6 +59,7 @@ def create_app():
     app = FastAPI(openapi_url=None)
     app.include_router(login_router(founder=True))
     app.include_router(jobs)
+    app.include_router(files)
     app.include_router(releases)
     app.include_router(admin)
     app.include_router(login_router(founder=False))
