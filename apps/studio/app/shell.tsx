@@ -9,6 +9,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <html lang="ko">
       <head>
+        {process.env.NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN === "https://grigo.site" && (
+          <script
+            dangerouslySetInnerHTML={{
+              __html: "if(location.origin==='https://api.grigo.site' && location.pathname==='/')location.replace('https://grigo.site/'+location.search+location.hash)",
+            }}
+          />
+        )}
         <link
           rel="stylesheet"
           href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"

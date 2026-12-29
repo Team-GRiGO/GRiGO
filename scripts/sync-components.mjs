@@ -1,5 +1,6 @@
 // 받은 컴포넌트에서 화면과 AI가 쓰는 파일만 뽑는다. scripts/components.py가 부른다. 만든 파일은 직접 고치지 않는다.
 import {
+  copyFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -8,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { constants } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -124,6 +126,12 @@ for (const out of outs)
     // 내용이 같은 사진을 두 번 저장하지 않게 링크로 둔다.
     const to = join(root, out, "photos", id.replace(/^asset_/, "") + ".webp");
     mkdirSync(dirname(to), { recursive: true });
-    linkSync(join(repo, "assets/image-set/images", file), to);
+    const source = join(repo, "assets/image-set/images", file);
+    try {
+      linkSync(source, to);
+    } catch (error) {
+      if (!["EPERM", "EXDEV", "ENOTSUP"].includes(error.code)) throw error;
+      copyFileSync(source, to, constants.COPYFILE_EXCL);
+    }
   }
 console.log(`만든 파일: ${Object.keys(files).length}개`);

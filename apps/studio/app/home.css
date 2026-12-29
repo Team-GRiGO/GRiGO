@@ -176,3 +176,9 @@
     height: 26px;
   }
 }
+/* 로그인 상태를 확인하는 동안의 파일 첨부 버튼. 보내기 버튼과 같은 색으로 막힌 것을 알린다. */
+.g-home .g-plus:disabled {
+  background: var(--g-fill-disabled);
+  color: var(--g-icon-disabled);
+  cursor: default;
+}

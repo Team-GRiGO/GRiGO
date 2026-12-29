@@ -253,6 +253,7 @@ export function Home({
         // 로그인 상태를 알기 전에는 글만 쓸 수 있고 보내지 않는다.
         busy={busy || !known}
         onBlocked={known && !founder ? onLogin : undefined}
+        attachable={known}
         typer={auto && <Typer />}
         onFocusChange={setFocused}
         input={input}

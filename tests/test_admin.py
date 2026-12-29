@@ -1,5 +1,6 @@
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import jobs
@@ -8,9 +9,13 @@ import releases
 from fastapi.testclient import TestClient
 from main import app
 
+from packages import admin_login
+from packages.admin_login import entry
 from packages.local import db, get, put
 
 URL = "/v1/admin/"
+PASSWORD = "correct horse battery"
+ACCOUNTS = [entry(user, role, PASSWORD) for user, role in (("ops", "admin"), ("eyes", "viewer"))]
 A = "/v1/sites/founder-a/"
 REQUESTS = json.loads(Path("fixtures/requests.json").read_text(encoding="utf8"))
 
@@ -20,17 +25,21 @@ def login(browser, provider="google"):
     browser.get(start.headers["location"], follow_redirects=False)
 
 
+def enter(browser, user="ops", password=PASSWORD):
+    return browser.post(URL + "login", json={"id": user, "password": password})
+
+
 @pytest.fixture
 def admin(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
-    monkeypatch.setenv("GRIGO_ADMIN_USER_IDS", "mock-google")
-    monkeypatch.setenv("GRIGO_ADMIN_VIEWER_IDS", "mock-kakao")
+    monkeypatch.setenv("GRIGO_ADMIN_ACCOUNTS", ", ".join(ACCOUNTS))
     monkeypatch.setenv("GRIGO_DELAY", "0")
     monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
     monkeypatch.delenv("GRIGO_DAILY_JOB_LIMIT", raising=False)
-    # Google is founder-a here, so one session acts as owner and operator.
+    # Two separate sessions in one browser: founder-a and the operator.
     with TestClient(app) as browser:
         login(browser)
+        assert enter(browser).json() == {"userId": "ops", "role": "admin"}
         yield browser
 
 
@@ -43,21 +52,102 @@ def control(browser, target, blocked, key, site=None):
     return send(browser, URL + "controls", body, key)
 
 
-def test_access(admin, monkeypatch):
-    paths = [URL + path for path in ("overview", "tasks", "controls")]
-    # An operator gets no access to another owner's site.
+def test_access(admin):
+    paths = [URL + path for path in ("me", "overview", "tasks", "controls")]
     assert admin.get("/v1/sites/founder-b/releases").status_code == 403
     with TestClient(app) as viewer:
         dev = {"Authorization": "Bearer dev-a"}
         assert {viewer.get(p, headers=dev).status_code for p in paths} == {401}
-        login(viewer, "kakao")
+        # A founder login does not open the operations API, nor the other way round.
+        login(viewer)
+        assert {viewer.get(p).status_code for p in paths} == {401}
+        viewer.cookies.clear()
+        cookie = enter(viewer, "eyes").headers["set-cookie"].lower()
+        assert "httponly" in cookie and "samesite=strict" in cookie
+        assert viewer.get(A + "releases").status_code == 401
         assert {viewer.get(p).status_code for p in paths} == {200}
         assert viewer.get(URL + "overview").json()["role"] == "viewer"
         assert control(viewer, "ai", True, "v").status_code == 403
         assert viewer.get(URL + "controls").json() == []
-    for ids in ("", "mock-google2, ,", "other"):
-        monkeypatch.setenv("GRIGO_ADMIN_USER_IDS", ids)
-        assert {admin.get(p).status_code for p in paths} == {403}
+        saved = dict(viewer.cookies)
+        assert viewer.post(URL + "logout").json() == {"ok": True}
+        viewer.cookies.update(saved)
+        assert viewer.get(URL + "me").status_code == 401
+    assert admin.get(URL + "me").status_code == 200
+
+
+def test_account_change_ends_session(admin, monkeypatch):
+    other = entry("ops", "admin", "another long password")
+    demoted = ACCOUNTS[0].replace(":admin:", ":viewer:")
+    for value, status in (("", 401), (other, 401), (demoted, 401), ("ops:admin", 503)):
+        monkeypatch.setenv("GRIGO_ADMIN_ACCOUNTS", value)
+        assert admin.get(URL + "overview").status_code == status
+    assert enter(admin).status_code == 503
+    monkeypatch.setenv("GRIGO_ADMIN_ACCOUNTS", ",".join([ACCOUNTS[0], other]))
+    assert enter(admin).status_code == 503
+
+
+def test_login_failures(admin, monkeypatch, caplog):
+    wrong, unknown = enter(admin, password="WRONG"), enter(admin, "SECRET")
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json() == unknown.json()
+    assert "WRONG" not in caplog.text and "SECRET" not in caplog.text
+    # Success starts the count over.
+    assert enter(admin).status_code == 200
+    for _ in range(admin_login.ACCOUNT_LIMIT):
+        assert enter(admin, password="WRONG").status_code == 401
+    locked = enter(admin)
+    assert locked.status_code == 429 and locked.headers["retry-after"] == "900"
+    # Another account and sessions already open still work.
+    assert enter(admin, "eyes").status_code == 200
+    now = time.time()
+    monkeypatch.setattr("packages.login.time", lambda: now + admin_login.LOCK_TTL + 1)
+    assert enter(admin).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"id": "ops", "password": "SECRET" + "x" * 200},
+        {"id": "SECRET" + "x" * 100, "password": "x"},
+        {"password": "SECRET"},
+        {"id": "ops", "password": "x", "extra": "SECRET"},
+        "SECRET",
+    ],
+)
+def test_invalid_login_does_not_repeat_the_input(admin, body):
+    refused = admin.post(URL + "login", json=body)
+    assert refused.status_code == 422
+    assert refused.json() == {"detail": "Invalid login request"}
+
+
+def test_two_passwords_are_checked_at_a_time(admin, monkeypatch):
+    running, seen = [], []
+
+    def slow(password, salt):
+        running.append(1)
+        seen.append(len(running))
+        time.sleep(0.1)
+        running.pop()
+        return b""
+
+    monkeypatch.setattr(admin_login, "hashed", slow)
+    with TestClient(app) as browser, ThreadPoolExecutor(6) as pool:
+        results = list(pool.map(lambda n: enter(browser, f"guess-{n}"), range(6)))
+    assert [r.status_code for r in results] == [401] * 6
+    assert max(seen) == 2
+
+
+def test_address_limit(admin, monkeypatch):
+    monkeypatch.setattr(admin_login, "ADDRESS_LIMIT", 2)
+
+    def guess(address):
+        with TestClient(app, client=(address, 1)) as browser:
+            return [enter(browser, f"guess-{n}").status_code for n in range(3)]
+
+    assert guess("203.0.113.7") == [401, 401, 429]
+    # Loopback is the proxy, not a person, so it is not counted.
+    assert guess("127.0.0.1") == [401, 401, 401]
 
 
 def test_reads_have_no_content_and_write_nothing(admin):
@@ -150,4 +240,4 @@ def test_control_log(admin):
     control(admin, "ai", False, "k2", "founder-a")
     log = admin.get(URL + "controls").json()
     assert [(e["before"], e["blocked"]) for e in log] == [(True, False), (False, True)]
-    assert log[0]["userId"] == "mock-google" and log[0]["reason"] == "test"
+    assert log[0]["userId"] == "ops" and log[0]["reason"] == "test"

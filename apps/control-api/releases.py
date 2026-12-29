@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field
 
-from packages.local import CANDIDATE_HASH, blocked, db, get, once, owner, put
+from packages.local import blocked, db, get, once, owner, put
 from packages.sitespec import ROOT, A, B, Page, Strict, within_edits
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
@@ -121,6 +121,10 @@ def archive(
     put(conn, site, "release-generation", "current", generation)
 
 
+def legacy_b():
+    return json.loads((ROOT / "fixtures/legacy-b.json").read_text(encoding="utf8"))
+
+
 def current_generation(conn, site):
     generation = get(conn, site, "release-generation", "current")
     if generation is not None:
@@ -132,9 +136,7 @@ def current_generation(conn, site):
         baseline = B["current"]
         if active and active["releaseId"] == "v2":
             # Pre-history databases stored only V2. Match the exact d40d49c fixture.
-            legacy = json.loads(
-                (ROOT / "fixtures/legacy-b.json").read_text(encoding="utf8")
-            )
+            legacy = legacy_b()
             if active["spec"] == legacy["v2"]:
                 baseline = legacy["v1"]
         archive(conn, site, 1, B["baseRelease"], baseline)
@@ -145,14 +147,37 @@ def current_generation(conn, site):
     return generation
 
 
-def applied_hash(conn, site: str) -> str | None:
-    """Hash of the proposal applied last, even after the original page was restored."""
-    newest = current_generation(conn, site)
-    original = get(conn, site, "release-history", "1")["specHash"]
-    for generation in range(newest, 1, -1):
-        found = get(conn, site, "release-history", str(generation))["specHash"]
-        if found != original:
-            return found
+def proposal_pages(conn) -> dict:
+    """Use the same approved pair for preview and publication, even after a restore."""
+    site = B["siteId"]
+    # A first visit to the comparison can precede the history screen.
+    current_generation(conn, site)
+    first = get(conn, site, "release-history", "1")
+    if first and first["spec"] != B["current"]:
+        legacy = legacy_b()
+        if first["spec"] == legacy["v1"] and first["specHash"] == spec_hash(legacy["v1"]):
+            return dict(proposalId="legacy-b-01", current=legacy["v1"], candidate=legacy["v2"])
+    return B
+
+
+def proposal_base(conn, generation: int, baseline: dict) -> str | None:
+    """Only the original B page, or a verified restore of it, can take a proposal."""
+    site = B["siteId"]
+    active = get(conn, site, "active", "current")
+    if not active:
+        return B["baseRelease"]
+    if active["spec"] != baseline:
+        return None
+    entry = get(conn, site, "release-history", str(generation))
+    if (
+        generation >= 3
+        and entry
+        and entry["restoredFrom"] is not None
+        and entry["releaseId"] == active["releaseId"] == f"v{generation}"
+        and entry["spec"] == baseline
+        and entry["specHash"] == spec_hash(baseline)
+    ):
+        return active["releaseId"]
     return None
 
 
@@ -437,17 +462,20 @@ def publish(
             if siteId != B["siteId"]:
                 raise HTTPException(403)
             # Only pages the server showed the founder: the prepared one and the AI one.
-            offers = {(B["proposalId"], CANDIDATE_HASH): B["candidate"]}
-            if made := get(c, siteId, "proposal", B["reportId"]):
+            pages = proposal_pages(c)
+            offers = {(pages["proposalId"], spec_hash(pages["candidate"])): pages["candidate"]}
+            made = get(c, siteId, "proposal", B["reportId"])
+            if made and made["current"] == pages["current"]:
                 offers[made["proposalId"], made["candidateHash"]] = made["candidate"]
             spec = offers.get((body.proposalId, body.candidateHash))
             if (
                 not spec
                 or spec_hash(spec) != body.candidateHash
-                or not base == body.baseRelease == B["baseRelease"]
+                or body.baseRelease != base
+                or base != proposal_base(c, generation, pages["current"])
             ):
                 raise HTTPException(409, "stale or unapproved proposal")
-            version = B["expectedRelease"]
+            version = f"v{generation + 1}"
         snapshot = {
             "spec": spec,
             "specHash": spec_hash(spec),

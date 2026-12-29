@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 import asyncio
 import logging
 import os
@@ -7,8 +7,9 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
-from packages.local import blocked, db, get, put, once, owner, CANDIDATE_HASH
-from releases import applied_hash, spec_hash
+from files import attached
+from packages.local import blocked, db, get, put, once, owner
+from releases import current_generation, proposal_pages, spec_hash
 from packages.sitespec import (
     A,
     B,
@@ -22,8 +23,10 @@ from packages.sitespec import (
     Strict,
     within_edits,
 )
+from packages.visits import collecting, set_collecting, split, visit_report, visit_store
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
+FileIds = Annotated[list[str], Field(min_length=1, max_length=5)]
 # The request waits for the AI proposal, and CloudFront gives up after 30 seconds by default.
 PROPOSAL_SECONDS = 25
 # shortcut: one server process, so two first opens pay for one call. Move to a job
@@ -124,15 +127,40 @@ class Failed(Strict):
     ]
 
 
-class Report(Strict):
+class Cta(Strict):
+    seen: int
+    clicked: int
+
+
+class Part(Strict):
+    name: str
+    seen: int
+
+
+class Reaction(Strict):
+    """Numbers of people on one day. reach follows the page order."""
+
+    cta: Cta | None = None
+    reach: list[Part] | None = None
+
+
+class Report(Reaction):
     synthetic: bool
     reportId: str
     asOf: str
     timezone: str
     dailyVisitors: list[int]
-    payments: int
-    incidents: dict[str, int]
+    # Only in the prepared report of founder B.
+    payments: int | None = None
+    incidents: dict[str, int] | None = None
     baseRelease: str
+    siteName: str | None = None
+    # The day before, when it can be compared.
+    before: Reaction | None = None
+
+
+class Collect(Strict):
+    collect: bool
 
 
 class Proposal(Strict):
@@ -150,6 +178,7 @@ class Proposal(Strict):
 
 class Prompt(Strict):
     prompt: str = Field(min_length=1, max_length=2000)
+    fileIds: FileIds | None = None
 
 
 class Generate(Prompt):
@@ -163,6 +192,7 @@ class Edit(Strict):
     spec: Page
     request: str = Field(min_length=1, max_length=2000)
     selected: ID | None = None
+    fileIds: FileIds | None = None
 
 
 def overdue(job):
@@ -206,7 +236,7 @@ def save_draft(c, site, job, spec):
     return draft
 
 
-def finish(site, job, prompt, base_release, draft_base, edit=None, asked=False):
+def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), asked=False):
     def stopped():
         with db() as c:
             result = current(c, site, job)
@@ -233,7 +263,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, asked=False):
             else:
                 from workers.ai.edit import edit as edit_page
 
-            edited = edit_page(**edit, prompt=prompt, stopped=stopped)
+            edited = edit_page(**edit, prompt=prompt, stopped=stopped, files=files)
             raw, reason = edited["spec"], edited["reason"]
         else:
             from workers.ai.provider import LIVE, generate
@@ -243,13 +273,15 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, asked=False):
             if os.getenv("GRIGO_SECTIONS") == "1":
                 from workers.ai.sections.generate import generate as generate_sections
 
-                made = generate_sections(prompt, stopped=stopped)
+                made = generate_sections(prompt, stopped=stopped, files=files)
                 raw, reason = made["spec"], made["reason"]
             else:
-                raw, reason = generate(prompt, stopped=stopped), None
+                raw, reason = generate(prompt, stopped=stopped, files=files), None
             # The mock page is a fixed example, so nothing is missing from it.
             if os.getenv("GRIGO_AI_MODE") in LIVE and not asked:
-                asks = questions(prompt)
+                # Code is left out: its 1/2 would read as a date.
+                notes = [text for name, text in files if name.lower().endswith((".txt", ".md"))]
+                asks = questions("\n".join([prompt, *notes]))
         spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         if reason:
@@ -332,6 +364,7 @@ def generate(
         raise HTTPException(403)
 
     def create(job):
+        files = attached(c, siteId, body.fileIds or [])
         claim(c, siteId, job)
         consume_generation(c, siteId)
         result = dict(jobId=job, status="running")
@@ -343,12 +376,12 @@ def generate(
         base_release = active["releaseId"] if active else None
         draft_base = draft_version(c, siteId)
         background.add_task(
-            run, siteId, job, body.prompt, base_release, draft_base, None, body.asked
+            run, siteId, job, body.prompt, base_release, draft_base, None, files, body.asked
         )
         return result
 
     with db() as c:
-        # Preserve the idempotency digest of clients predating asked.
+        # Preserve the idempotency digest of clients predating fileIds and asked.
         fields = body.model_dump(exclude_defaults=True)
         return once(c, siteId, "job", idempotency_key, fields, create)
 
@@ -382,6 +415,7 @@ def edit(
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
+        files = attached(c, siteId, body.fileIds or [])
         claim(c, siteId, new)
         consume_generation(c, siteId)
         result = dict(jobId=new, status="running")
@@ -392,7 +426,9 @@ def edit(
         put(c, siteId, "job-meta", new, dict(type="edit", createdAt=time.time()))
         change = dict(spec=page, request=body.request, selected=body.selected)
         draft_base = draft_version(c, siteId)
-        background.add_task(run, siteId, new, prompt, base_release, draft_base, change)
+        background.add_task(
+            run, siteId, new, prompt, base_release, draft_base, change, files
+        )
         return result
 
     with db() as c:
@@ -400,6 +436,8 @@ def edit(
         fields = body.model_dump()
         if body.baseRelease is None:
             fields.pop("baseRelease")
+        if body.fileIds is None:
+            fields.pop("fileIds")
         key_body = {"jobId": jobId, **fields}
         return once(c, siteId, "job", idempotency_key, key_body, create)
 
@@ -508,12 +546,39 @@ def update_draft(siteId: str, body: DraftSave):
         }
 
 
-@router.get("/report", response_model=Report)
+@router.get("/collect", response_model=Collect)
+def collect(siteId: str):
+    with db() as c:
+        return {"collect": collecting(c, siteId)}
+
+
+@router.post(
+    "/collect",
+    response_model=Collect,
+    responses={501: {"description": "Collection unavailable in split DB test mode"}},
+)
+def update_collect(siteId: str, body: Collect):
+    """Turn visit collection on or off at once. Events already stored are kept."""
+    if split():
+        raise HTTPException(501, "Collection is unavailable in split DB test mode")
+    with db() as c:
+        set_collecting(c, siteId, body.collect)
+        return body
+
+
+@router.get("/report", response_model=Report, response_model_exclude_none=True)
 def report(siteId: str):
     if siteId != B["siteId"]:
-        raise HTTPException(404)
+        with visit_store() as c:
+            result = visit_report(c, siteId)
+        if not result:
+            raise HTTPException(404, "no public page")
+        return result
+    with db() as c:
+        base = comparison_base(c)
     return dict(
         synthetic=True,
+        baseRelease=base,
         **{
             k: B[k]
             for k in (
@@ -523,7 +588,6 @@ def report(siteId: str):
                 "dailyVisitors",
                 "payments",
                 "incidents",
-                "baseRelease",
             )
         },
     )
@@ -537,15 +601,17 @@ def report(siteId: str):
 def proposal(siteId: str, reportId: str):
     if (siteId, reportId) != (B["siteId"], B["reportId"]):
         raise HTTPException(404)
-    ready = dict(
-        prepared=True,
-        candidateHash=CANDIDATE_HASH,
-        **{k: B[k] for k in ("proposalId", "baseRelease", "current", "candidate")},
-    )
     from workers.ai.provider import LIVE
 
-    if os.getenv("GRIGO_AI_MODE") not in LIVE:
-        return ready
+    with db() as c:
+        pages = proposal_pages(c)
+        ready = dict(
+            prepared=True,
+            candidateHash=spec_hash(pages["candidate"]),
+            **{k: pages[k] for k in ("proposalId", "current", "candidate")},
+        )
+        if os.getenv("GRIGO_AI_MODE") not in LIVE or pages["current"] != B["current"]:
+            return shown(c, siteId, reportId, ready) or ready
     mine = Future()
     first = PROPOSING.setdefault(reportId, mine)
     if first is not mine:
@@ -560,13 +626,33 @@ def proposal(siteId: str, reportId: str):
     return mine.result()
 
 
+def comparison_base(c) -> str:
+    """Studio labels a comparison by its base and the following release."""
+    site = B["siteId"]
+    active = get(c, site, "active", "current")
+    if not active:
+        return B["baseRelease"]
+    if active["spec"] == proposal_pages(c)["current"]:
+        return active["releaseId"]
+    # Restoring a candidate creates a new release too. The restored request
+    # points at a history entry, not at the original proposal's base.
+    return f"v{current_generation(c, site) - 1}"
+
+
 def shown(c, site: str, report_id: str, ready: dict) -> dict | None:
-    """The applied proposal, else the stored AI one. None when the AI should write one."""
+    """Prefer the live candidate even when model calls have been disabled."""
+    ready["baseRelease"] = comparison_base(c)
     made = get(c, site, "proposal", report_id)
-    applied = applied_hash(c, site)
-    if applied and not (made and made["candidateHash"] == applied):
+    active = get(c, site, "active", "current")
+    if made and made["current"] == ready["current"] and (
+        not active or active["spec"] in (ready["current"], made["candidate"])
+    ):
+        return {**made, "baseRelease": ready["baseRelease"]}
+    # After restoring the baseline the prepared proposal can be reissued
+    # without a new model call, even if the original analysis failed.
+    if active:
         return ready
-    return made
+    return None
 
 
 def choose(site: str, report_id: str, ready: dict) -> dict:
@@ -588,7 +674,7 @@ def choose(site: str, report_id: str, ready: dict) -> dict:
         if found := shown(c, site, report_id, ready):
             return found
         put(c, site, "proposal", report_id, made)
-    return made
+    return {**made, "baseRelease": ready["baseRelease"]}
 
 
 def propose(ready: dict) -> dict:
