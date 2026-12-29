@@ -1,3 +1,4 @@
+import { LIMIT } from "./questions";
 import { Message, STEPS } from "./studio";
 
 // 만들고 고치는 동안 채팅에 남기는 말
@@ -42,7 +43,7 @@ export const fixOpening = ({
     { who: "me", text, about },
     {
       who: "ai",
-      text: "네, " + object(kind) + " 고쳐볼게요.",
+      text: "네, " + objectOf(kind) + " 고쳐볼게요.",
       steps: [kind + " 고치기"],
     },
   ];
@@ -50,8 +51,12 @@ export const fixOpening = ({
 // 한 사이트에서 동시에 만들 수 있는 수를 넘었을 때(429). 새로 만들 때와 고칠 때 같이 쓴다.
 export const BUSY =
   "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요.";
-export const object = (kind: string) =>
-  kind + (kind === "페이지" ? "를" : "을");
+// 받침에 맞춘 목적격 조사
+export const objectOf = (word: string) => {
+  const c = word.charCodeAt(word.length - 1) - 0xac00;
+  if (c < 0 || c > 11171) return `${word}을(를)`;
+  return word + (c % 28 ? "을" : "를");
+};
 // 마지막 단계 목록을 끝까지 마친 것으로 표시한다. 뒤에 다른 요청이 와도 그대로 남는다.
 export const finish = (messages: Message[]) => {
   const last = messages.findLastIndex((m) => m.steps);
@@ -61,6 +66,7 @@ export const finish = (messages: Message[]) => {
 export const MAKE_REASONS: Record<string, string> = {
   NOT_PAGE_REQUEST:
     "저는 페이지를 만드는 일을 도와드려요. 어떤 페이지를 만들고 싶은지 알려주세요. 예: 토요일 요가 수업 소개 페이지",
+  403: "이 계정으로는 사이트를 만들 수 없어요. 로그인한 계정을 확인해주세요.",
 };
 // 그대로 다시 보내도 또 실패할 수 있는 경우에는 할 일을 알려준다. 서버의 상태 코드나 실패 코드로 찾는다.
 export const FIX_REASONS: Record<string, string> = {
@@ -81,8 +87,7 @@ export const SAVED_ELSEWHERE =
   "다른 창에서 고친 내용이 있어서 아직 보내지 않았어요. 어떤 내용을 쓸지 고른 뒤 다시 보내주세요.";
 export const FIX_FAILED =
   "잠시 문제가 생겨서 고치지 못했어요. 다시 한번 보내주세요.";
-export const TOO_LONG =
-  "글이 너무 길어요. 2000자 안으로 줄여서 다시 보내주세요.";
+export const TOO_LONG = `글이 너무 길어요. ${LIMIT}자 안으로 줄여서 다시 보내주세요.`;
 export const NO_SITE =
   "이 계정에는 아직 연결된 사이트가 없어요. 다른 계정으로 로그인하거나 담당자에게 문의해주세요.";
 // 파일을 보내는 API가 아직 없다. 생기면 onSend의 개수 대신 파일을 넘기고 지운다.

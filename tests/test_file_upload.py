@@ -203,6 +203,24 @@ def test_files_reach_the_ai(monkeypatch):
     assert "3회 수업" in sent[1]["input"]
 
 
+def test_attached_answers_are_not_asked_again(monkeypatch):
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    monkeypatch.setattr(provider, "generate", lambda *_, **__: PAGE)
+    notes = "토요일 오전 10시, 서울 마포구 작업실, 참가비 50,000원. 꽃다발 만들기, 꽃 포장, 관리법 안내"
+    text = upload(notes.encode(), "안내.TXT", "1").json()["fileId"]
+    css = upload("body { margin: 0; }\nh1 { color: red; }".encode(), "a.css", "2").json()["fileId"]
+    code = upload(b"def ratio(): return 1/2", "a.py", "3").json()["fileId"]
+    asked = []
+    for key, ids in (("typed", None), ("code", [css, code]), ("attached", [text])):
+        body = {"prompt": "첨부한 안내문으로 만들어줘", **({"fileIds": ids} if ids else {})}
+        job = post("generations", body, key).json()["jobId"]
+        reply = control.get(f"{a}generations/{job}", headers={"Authorization": "Bearer dev-a"})
+        asked.append([q["id"] for q in reply.json()["questions"]])
+    assert len(asked[0]) == 3
+    assert asked[1] == asked[0]  # code answers nothing
+    assert asked[2] == ["reviews"]
+
+
 def test_files_reach_section_pages(monkeypatch):
     # The section code needs private components, so stand-ins check what the jobs hand over.
     page = {"schemaVersion": 2, "pageType": "landing", "siteName": "꽃집", "theme": "clean-blue"}

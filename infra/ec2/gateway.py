@@ -64,6 +64,7 @@ def create_app():
     app.include_router(admin)
     app.include_router(login_router(founder=False))
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
+    app.post("/sites/{siteId}/events", status_code=204)(runtime.events)
 
     @app.middleware("http")
     async def protect(request, call_next):
