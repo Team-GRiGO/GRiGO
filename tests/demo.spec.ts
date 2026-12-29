@@ -3,7 +3,23 @@ import { readFileSync } from "node:fs";
 const demo = JSON.parse(readFileSync("fixtures/demo.json", "utf8"));
 // 관리 API의 모의 로그인으로 들어가 Studio 첫 화면에서 로그인 확인이 끝날 때까지 기다린다.
 // 모의 인증은 구글이 창업자 A, 카카오가 창업자 B다.
+// 한 사이트는 동시에 2건까지 만든다. 시험이 시작한 작업이 서버에서 끝난 뒤에 다음 시험으로 넘어간다.
+const started: Promise<string>[] = [];
+test.afterEach(async ({ request }) => {
+  const headers = { Authorization: "Bearer dev-a" };
+  for (const id of await Promise.all(started.splice(0)))
+    await expect
+      .poll(async () => {
+        const url = "http://127.0.0.1:8000/v1/sites/founder-a/generations/" + id;
+        return (await (await request.get(url, { headers })).json()).status;
+      })
+      .not.toBe("running");
+});
 async function signIn(page: Page, provider = "google") {
+  page.on("response", (r) => {
+    if (r.status() === 202 && /\/generations(\/[^/]+\/edits)?$/.test(r.url()))
+      started.push(r.json().then((job) => job.jobId, () => "none"));
+  });
   await page.goto(`http://127.0.0.1:8000/v1/auth/${provider}/start`);
   await expect(page).toHaveURL("http://127.0.0.1:3000/");
   await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
@@ -231,6 +247,24 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   // 새로고침해도 공개한 편집본에서 이어서 고친다.
   await page.reload();
   await expect(title).toContainText("토요 클래스");
+});
+
+test("제작 화면 · 만들고 있는 작업이 많으면 안내하고 쓴 글을 돌려놓는다", async ({ page }) => {
+  await page.route("**/generations", (route) => route.fulfill(answer({ detail: "busy" }, 429)));
+  await signIn(page);
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  const text = "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요.";
+  const message = page.getByText(text);
+  await expect(message).toBeVisible();
+  expect(await message.innerText()).toBe(text.replace(". ", ".\n"));
+  await expect(page.getByText(/사이트를 만들지 못했어요/)).toBeHidden();
+  const ask = page.getByLabel("바꾸고 싶은 점");
+  await expect(ask).toHaveValue(demo.a.prompt);
+  await page.unroute("**/generations");
+  await ask.press("Enter");
+  await expect(page.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
 });
 
 test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => {
@@ -1496,6 +1530,7 @@ test("채팅 수정 · 거절, 시간 초과, 하지 못한 이유를 알린다"
   for (const [status, text] of [
     [403, "로그인한 계정이 바뀌어서 고치지 못했어요. 새로고침한 뒤 계정을 확인해주세요."],
     [422, "지금 페이지에 고칠 수 없는 내용이 있어요. 되돌리기를 누른 뒤 다시 보내주세요."],
+    [429, "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요."],
   ] as const) {
     await page.route(EDITS, (route) => route.fulfill(answer({ detail: "refused" }, status)));
     await send("새 제목");
@@ -1509,7 +1544,11 @@ test("채팅 수정 · 거절, 시간 초과, 하지 못한 이유를 알린다"
 
   let result: object = { status: "failed", errorCode: "GENERATION_TIMEOUT" };
   await page.unroute(POLL);
-  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "x", ...result })));
+  // 서버 작업이 끝난 뒤에 결과를 바꿔 준다. 먼저 끝내면 남은 작업이 동시 2건 한도에 걸린다.
+  await page.route(POLL, async (route) => {
+    const { status } = await (await route.fetch()).json();
+    await route.fulfill(answer({ jobId: "x", ...(status === "running" ? { status } : result) }));
+  });
   await send("새 제목");
   await shown(/시간이 너무 오래 걸려서/);
   result = { status: "failed", errorCode: "INVALID_OUTPUT" };

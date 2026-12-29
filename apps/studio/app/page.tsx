@@ -61,6 +61,7 @@ import {
 import { useDraftSave } from "./save";
 import { forget, keepDraft, keepSent, keptDraft, sentDrafts, TAB } from "./tab";
 import {
+  BUSY,
   finish,
   FILES_UNSENT,
   Fix,
@@ -643,7 +644,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     } catch (e) {
       if (turn !== run.current) return;
       if (statusOf(e) === 401) expire();
-      else failed(text);
+      else failed(text, statusOf(e) === 429 ? BUSY : undefined);
     } finally {
       if (turn === run.current) lock(false);
     }
