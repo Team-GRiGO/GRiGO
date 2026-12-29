@@ -45,6 +45,7 @@ def create_app():
         raise RuntimeError("OAuth secret unavailable or incomplete") from None
 
     from fastapi import FastAPI
+    from admin import router as admin
     from jobs import router as jobs
     from releases import router as releases
     from packages.login import login_router
@@ -54,6 +55,7 @@ def create_app():
     app.include_router(login_router(founder=True))
     app.include_router(jobs)
     app.include_router(releases)
+    app.include_router(admin)
     app.include_router(login_router(founder=False))
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
 

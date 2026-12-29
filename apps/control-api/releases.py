@@ -10,10 +10,11 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field
 
-from packages.local import CANDIDATE_HASH, db, get, once, owner, put
+from packages.local import CANDIDATE_HASH, blocked, db, get, once, owner, put
 from packages.sitespec import ROOT, A, B, Landing, Strict, within_edits
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
+RELEASE_TTL = 30
 
 
 class Pending(Strict):
@@ -357,6 +358,9 @@ def finish_publish(site, request_id):
         with db() as conn:
             if pending_request(conn, site) != request_id:
                 return
+            if blocked(conn, site, "publish"):
+                fail(conn, site, request_id, "PUBLISH_CANCELLED")
+                return
             snapshot = get(conn, site, "release-input", request_id)
             activate(conn, site, request_id, snapshot)
     except Exception as exc:  # noqa: BLE001 - background task boundary, record unexpected failures too
@@ -378,6 +382,8 @@ def publish(
 ):
     def create(request_id):
         public_url(siteId)
+        if blocked(c, siteId, "publish"):
+            raise HTTPException(503, "Publishing is paused by operators")
         if pending_request(c, siteId):
             raise HTTPException(409, "release in progress")
         base = active_version(c, siteId)
@@ -448,7 +454,7 @@ def publish(
             "baseRelease": base,
             "baseGeneration": generation,
             "releaseId": version,
-            "deadline": time.time() + 30,
+            "deadline": time.time() + RELEASE_TTL,
             "source": body.model_dump(exclude={"spec"}),
         }
         result = {"requestId": request_id, "status": "pending"}
