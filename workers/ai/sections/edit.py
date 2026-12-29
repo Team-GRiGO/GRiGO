@@ -208,7 +208,13 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False):
                 header_change(page["sections"], asked[0])
             except ValueError as error:
                 return {"spec": spec, "reason": str(error)}
-    only_hero = hero_request and re.search("바꿔|바꾸|교체|변경|다른|새로|대체", request) and not re.search(
+    only_color = re.fullmatch(
+        r"(?:(?:첫\s*화면|히어로|메인)(?:은|는)?\s*그대로\s*두고[,\s]*)?"
+        r"(?:메인|대표|브랜드|페이지\s*전체)\s*(?:색상?|컬러)(?:만|을|를)?\s*"
+        r"(?:[#\w]+로\s*)?(?:바꿔|변경해?)\s*(?:줘요?|주세요|부탁해요?)?[.!?]*",
+        request.strip(),
+    )
+    only_hero = hero_request and not only_color and re.search("바꿔|바꾸|교체|변경|다른|새로|대체", request) and not re.search(
         "전체 ?(색|테마|디자인)|페이지 전체|상단바|메뉴|푸터|하단|추가|그리고|바꾸고", request
     )
     form = change_schema(choices, images, set(choices), [s["id"] for s in page["sections"]])
@@ -233,6 +239,8 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False):
         ):
             raise ValueError("기존 ID를 유지하고 첫 화면만 교체하세요.")
         new = apply(page, data["changes"])
+        if only_color and {**new, "brandColor": None} != {**page, "brandColor": None}:
+            raise ValueError("다른 내용은 유지하고 대표 색상만 변경하세요.")
         for section in new["sections"]:
             name = section["type"]
             if name in compose.HEROES and section["variant"] not in choices.get(name, []):

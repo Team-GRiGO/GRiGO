@@ -372,13 +372,20 @@ def test_edit(reply):
 
 
 @components
-def test_brand_preserves_hand_edited_footer(reply, page):
+@pytest.mark.parametrize("prompt", [
+    "대표 색만 바꿔줘",
+    "페이지 전체 색을 바꿔줘",
+    "메인 색상을 파란색으로 바꿔줘",
+    "메인 컬러 변경해줘",
+    "첫 화면은 그대로 두고 대표 색만 바꿔줘",
+])
+def test_brand_preserves_hand_edited_footer(reply, page, prompt):
     from workers.ai.sections.edit import edit
 
     page["blocks"] = reply["blocks"]
     page["blocks"][-1]["props"]["copyright"] = "© 공방"
     reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": "#123ABC"}]}
-    result = edit(deepcopy(page), "대표 색만 바꿔줘")
+    result = edit(deepcopy(page), prompt)
     assert result["spec"] == dict(page, brandColor="#123ABC")
 
 
@@ -434,6 +441,14 @@ def test_selected_hero_limits(reply, page):
     changes.append({"op": "setBrand", "brandColor": "#123ABC"})
     with pytest.raises(ValueError, match="첫 화면만"):
         edit(deepcopy(page), request_, old["id"])
+    with pytest.raises(ValueError, match="첫 화면만"):
+        edit(deepcopy(page), "첫 화면만 교체해줘")
+    with pytest.raises(ValueError, match="첫 화면만"):
+        edit(deepcopy(page), "대표 색은 그대로 두고 첫 화면만 교체해줘")
+    with pytest.raises(ValueError, match="대표 색상만"):
+        edit(deepcopy(page), "첫 화면은 그대로 두고 대표 색만 바꿔줘")
+    both = edit(deepcopy(page), "메인 색상을 바꾸고 첫 화면도 교체해줘")["spec"]
+    assert both["brandColor"] == "#123ABC" and both["blocks"][1]["type"] == "HeroScreen"
     changes[-1] = {"op": "remove", "id": page["blocks"][2]["id"]}
     with pytest.raises(ValueError, match="첫 화면만"):
         edit(deepcopy(page), request_, old["id"])
