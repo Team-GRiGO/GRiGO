@@ -28,8 +28,8 @@ CREATE POLICY runtime_public ON grigo.records FOR SELECT TO grigo_web_runtime
     USING (kind IN ('active','publication'));
 CREATE POLICY runtime_members ON grigo.records TO grigo_web_runtime
     USING (kind='member' AND site <> 'studio');
-CREATE POLICY studio_login ON grigo.logins TO grigo_web_control USING (site='studio');
-CREATE POLICY visitor_login ON grigo.logins TO grigo_web_runtime USING (site<>'studio');
+CREATE POLICY studio_login ON grigo.logins TO grigo_web_control USING (site IN ('studio','admin'));
+CREATE POLICY visitor_login ON grigo.logins TO grigo_web_runtime USING (site NOT IN ('studio','admin'));
 GRANT USAGE ON SCHEMA grigo TO grigo_web_control,grigo_web_runtime;
 GRANT SELECT,INSERT,UPDATE ON grigo.records TO grigo_web_control,grigo_web_runtime;
 GRANT SELECT,INSERT,DELETE ON grigo.logins TO grigo_web_control,grigo_web_runtime;

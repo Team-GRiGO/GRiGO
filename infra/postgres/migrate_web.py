@@ -12,7 +12,7 @@ import psycopg
 def migrate(source, connect, apply=False):
     # The public API reads active releases written by the control API.
     records = source.execute("SELECT site,kind,id,data FROM records").fetchall()
-    logins = source.execute("SELECT site,kind,id,provider,value,expires FROM logins").fetchall()
+    logins = source.execute("SELECT site,kind,id,provider,value,expires FROM logins WHERE site <> 'admin'").fetchall()
     if not records:
         raise ValueError("Unexpected empty source")
     for scope in ("control", "runtime"):

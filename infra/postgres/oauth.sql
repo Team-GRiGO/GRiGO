@@ -33,11 +33,12 @@ CREATE TABLE grigo.logins (
 ) PARTITION BY LIST (kind);
 CREATE TABLE grigo.oauth_states PARTITION OF grigo.logins FOR VALUES IN ('state');
 CREATE TABLE grigo.sessions PARTITION OF grigo.logins FOR VALUES IN ('session');
+CREATE TABLE grigo.admin_attempts PARTITION OF grigo.logins FOR VALUES IN ('attempt');
 CREATE INDEX login_expiry ON grigo.logins(expires);
 ALTER TABLE grigo.logins ENABLE ROW LEVEL SECURITY;
 CREATE POLICY owner_logins ON grigo.logins TO CURRENT_USER USING (true);
-CREATE POLICY studio_login ON grigo.logins TO grigo_web_control USING (site='studio');
-CREATE POLICY visitor_login ON grigo.logins TO grigo_web_runtime USING (site<>'studio');
+CREATE POLICY studio_login ON grigo.logins TO grigo_web_control USING (site IN ('studio','admin'));
+CREATE POLICY visitor_login ON grigo.logins TO grigo_web_runtime USING (site NOT IN ('studio','admin'));
 GRANT SELECT,INSERT,DELETE ON grigo.logins TO grigo_web_control,grigo_web_runtime;
 ALTER TABLE grigo.accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grigo.oauth_links ENABLE ROW LEVEL SECURITY;
