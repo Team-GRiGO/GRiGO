@@ -1,3 +1,4 @@
+import logging
 from contextlib import contextmanager
 from hashlib import sha256
 from os import getenv
@@ -169,6 +170,20 @@ def login_router(*, founder: bool):
         set_cookie(res, login_cookie, browser, STATE_TTL)
         return res
 
+    def callback_failure(request, provider, error, reason):
+        logging.getLogger(__name__).warning(
+            "LOGIN_FAILED founder=%s provider=%s status=%s reason=%s",
+            founder, provider, error.status_code, reason,
+        )
+        # Browser navigations need a safe retry page. API callers keep the original error.
+        if "text/html" not in request.headers.get("accept", "").lower():
+            raise error
+        suffix = "/?loginError=1#login" if founder else f"/?site={site}&loginError=1"
+        return RedirectResponse(
+            destination() + suffix,
+            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        )
+
     @router.get(
         "/{provider}/callback", response_class=RedirectResponse, status_code=307
     )
@@ -191,7 +206,9 @@ def login_router(*, founder: bool):
             if not row or not compare_digest(
                 row[0], digest(request.cookies.get(login_cookie, ""))
             ):
-                raise HTTPException(400, "invalid state")
+                return callback_failure(
+                    request, provider, HTTPException(400, "invalid state"), "invalid_state"
+                )
             conn.execute(
                 "DELETE FROM logins WHERE site=? AND kind='state' AND id=?",
                 (site, login_key(state)),
@@ -209,9 +226,14 @@ def login_router(*, founder: bool):
         if denied:
             return res
         if real and (error or not code):
-            raise HTTPException(400, "Login was not completed")
+            return callback_failure(
+                request, provider, HTTPException(400, "Login was not completed"), "incomplete"
+            )
         if real:
-            identity, name, photo = oauth.exchange(provider, code, state, founder)
+            try:
+                identity, name, photo = oauth.exchange(provider, code, state, founder)
+            except HTTPException as exc:
+                return callback_failure(request, provider, exc, "exchange_failed")
         else:
             name, photo = "Demo Founder", None
         sid = token_urlsafe()

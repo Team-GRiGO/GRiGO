@@ -48,6 +48,9 @@ export const fixOpening = ({
     },
   ];
 };
+// 한 사이트에서 동시에 만들 수 있는 수를 넘었을 때(429). 새로 만들 때와 고칠 때 같이 쓴다.
+export const BUSY =
+  "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요.";
 // 받침에 맞춘 목적격 조사
 export const objectOf = (word: string) => {
   const c = word.charCodeAt(word.length - 1) - 0xac00;
@@ -59,6 +62,11 @@ export const finish = (messages: Message[]) => {
   const last = messages.findLastIndex((m) => m.steps);
   return messages.map((m, i) => (i === last ? { ...m, done: true } : m));
 };
+// 새로 만들지 못한 이유. 서버의 실패 코드로 찾고, 없으면 failed()의 기본 문구를 쓴다.
+export const MAKE_REASONS: Record<string, string> = {
+  NOT_PAGE_REQUEST:
+    "저는 페이지를 만드는 일을 도와드려요. 어떤 페이지를 만들고 싶은지 알려주세요. 예: 토요일 요가 수업 소개 페이지",
+};
 // 그대로 다시 보내도 또 실패할 수 있는 경우에는 할 일을 알려준다. 서버의 상태 코드나 실패 코드로 찾는다.
 export const FIX_REASONS: Record<string, string> = {
   INVALID_OUTPUT:
@@ -68,10 +76,14 @@ export const FIX_REASONS: Record<string, string> = {
   403: "로그인한 계정이 바뀌어서 고치지 못했어요. 새로고침한 뒤 계정을 확인해주세요.",
   409: "이 페이지는 최신 상태가 아니에요. 새로고침한 뒤 다시 보내주세요.",
   422: "지금 페이지에 고칠 수 없는 내용이 있어요. 되돌리기를 누른 뒤 다시 보내주세요.",
+  429: BUSY,
 };
 // 다른 창에서 공개했고 새로고침하면 두 내용 중에서 고를 수 있을 때 409 대신 쓴다.
 export const FIX_CHOICE =
   "다른 창에서 공개한 내용이 있어요. 새로고침하면 어떤 내용으로 이어서 고칠지 고를 수 있어요.";
+// 보내기 전에 다른 탭이 먼저 저장한 것을 알았을 때. 고르는 팝업이 함께 뜬다.
+export const SAVED_ELSEWHERE =
+  "다른 창에서 고친 내용이 있어서 아직 보내지 않았어요. 어떤 내용을 쓸지 고른 뒤 다시 보내주세요.";
 export const FIX_FAILED =
   "잠시 문제가 생겨서 고치지 못했어요. 다시 한번 보내주세요.";
 export const TOO_LONG = `글이 너무 길어요. ${LIMIT}자 안으로 줄여서 다시 보내주세요.`;

@@ -1,0 +1,277 @@
+// 섹션 페이지를 그리는 iframe 안에서 돈다. scripts/sync-components.mjs가 받은 화면 코드 옆(/sections/page.js)에 둔다.
+// sections.tsx가 show()를 부르고, 누르거나 고친 일은 on의 함수로 알려준다.
+import lengths from "./lengths.js";
+import { render } from "./review/render.js";
+import { fonts, start } from "./start.js";
+
+const FIXED = /^(SiteHeader|SiteFooter|Hero|SlideHero)/; // 자리를 바꾸지 않는 섹션
+// 대표 색 하나에서 나머지 색을 만든다.
+const COLORS = {
+  action: "var(--brand)",
+  star: "var(--brand)",
+  "head-1": "var(--brand)",
+  "head-2": "color-mix(in srgb, var(--brand) 82%, #000)",
+  "head-3": "color-mix(in srgb, var(--brand) 64%, #000)",
+  band: "color-mix(in srgb, var(--brand) 82%, #000)",
+  surface: "color-mix(in srgb, var(--brand) 5%, #fff)",
+  line: "color-mix(in srgb, var(--brand) 18%, #fff)",
+  banner: "color-mix(in srgb, var(--brand) 14%, #fff)",
+  placeholder: "color-mix(in srgb, var(--brand) 26%, #fff)",
+};
+const css = document.createElement("style");
+css.textContent = `
+body { margin: 0; }
+.site-page { --site-font: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+/* 실제 사진을 넣은 첫 화면은 글이 읽히게 어둡게 하거나 옅게 한다. */
+.site-hero-full__bg img[src*="/photos/"] { filter: brightness(0.55); }
+.site-hero-screen:not(.site-hero-screen--photo) .site-hero-screen__bg:has(img[src*="/photos/"]) { opacity: 0.18; }
+/* 회색 구역이 이어지면 둘째를 흰색으로 나눈다. */
+:where(.site-section--surface) + .site-section--surface { background: var(--site-color-bg); }
+.site-logo { text-decoration: none; }
+/* 방문자 로그인은 아직 없다. */
+.site-login { display: none; }
+.edit [data-block] { cursor: pointer; }
+.edit[data-tool="text"] [data-block] { cursor: text; }
+.edit [data-block]:hover { outline: 1px solid rgba(17, 18, 22, 0.2); outline-offset: -1px; }
+.edit [data-block].picked, .edit [data-block]:focus-visible { outline: 3px solid #caf301; outline-offset: -3px; box-shadow: inset 0 0 0 4px rgba(17, 18, 22, 0.35); }
+.edit [data-block].over { outline: 3px dashed #1fa8f5; outline-offset: -3px; }
+.fixing { outline: 3px solid #1fa8f5; outline-offset: -3px; }
+[contenteditable] { outline: 2px solid #caf301; outline-offset: 3px; cursor: text; }
+.move { position: absolute; right: 12px; z-index: 50; padding: 6px 12px; border: 0; border-radius: 8px; background: #111216; color: #fff; font: 600 13px/1.4 sans-serif; cursor: grab; }
+@media (prefers-reduced-motion: reduce) { .site-page * { scroll-behavior: auto !important; animation: none !important; transition: none !important; } }`;
+const brand = document.createElement("style");
+document.head.append(brand, css);
+
+// 섹션 위아래 간격. normal은 컴포넌트의 기본값을 그대로 쓴다.
+const SPACE = {
+  narrow: "clamp(32px, 4.5vw, 56px)",
+  wide: "clamp(48px, 8vw, 96px)",
+};
+let spec, // 지금 그린 페이지
+  on = {},
+  view = {},
+  from, // 옮기는 중인 섹션
+  writing; // 고치는 중인 글
+const blocks = (id) =>
+  [...document.querySelectorAll("[data-block]")].filter(
+    (e) => e.dataset.block === id,
+  );
+const blockOf = (e) => e.closest?.("[data-block]");
+const typeOf = (id) => spec.blocks.find((b) => b.id === id)?.type ?? "";
+const motion = () =>
+  matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+
+function build() {
+  brand.textContent = spec.brandColor
+    ? `:root{--brand:${spec.brandColor};${Object.entries(COLORS)
+        .map(([name, value]) => `--site-color-${name}:${value}`)
+        .join(";")}}`
+    : "";
+  const page = document.createElement("main");
+  page.className = "site-page";
+  if (spec.font) page.dataset.siteFont = spec.font;
+  if (spec.fill === "solid") page.style.setProperty("--site-fill-depth", 0);
+  if (SPACE[spec.space])
+    page.style.setProperty("--site-section-pad", SPACE[spec.space]);
+  let top = []; // 상단바는 바로 아래 첫 화면 안에 들어간다.
+  for (const block of spec.blocks) {
+    top.push(block);
+    if (block.type.startsWith("SiteHeader")) continue;
+    const part = document.createElement("template");
+    part.innerHTML = render({ sections: top }, spec.siteName);
+    for (const e of part.content.children) e.dataset.block = block.id;
+    const header = part.content.querySelector("header");
+    if (header && top.length > 1) header.dataset.block = top[0].id;
+    page.append(part.content);
+    top = [];
+  }
+  for (const img of page.querySelectorAll('img[src^="assets/"]')) {
+    const name = img.getAttribute("src").slice(7, -4);
+    img.src = name.startsWith("stock_")
+      ? `/sections/photos/${name}.webp`
+      : `/sections/assets/${name}.svg`;
+    img.draggable = false;
+  }
+  // 가리키던 섹션을 지웠으면 메뉴와 버튼은 빼고, 카드는 링크만 뺀다.
+  for (const a of page.querySelectorAll('a[href^="#"]')) {
+    const id = a.getAttribute("href").slice(1);
+    if (!id || id === "top" || page.querySelector("#" + CSS.escape(id))) continue;
+    if (a.closest("nav") || a.matches(".site-button, .site-more-link, .site-round-link"))
+      (a.closest("li") ?? a).remove();
+    else a.removeAttribute("href");
+  }
+  document.documentElement.lang = "ko";
+  document.body.dataset.siteTheme = spec.theme;
+  document.body.replaceChildren(page);
+  for (const init of start) init();
+}
+
+// 편집 상태만 다시 입힌다. 글을 고치는 중에 화면을 새로 그리지 않는다.
+function dress() {
+  document.body.classList.toggle("edit", !!view.edit);
+  document.body.dataset.tool = view.tool ?? "";
+  document.body.classList.toggle("fixing", view.fixing === "");
+  document.querySelector(".move")?.remove();
+  for (const e of document.querySelectorAll("[data-block]")) {
+    const id = e.dataset.block;
+    e.classList.toggle("picked", !!view.edit && view.selected === id);
+    e.classList.toggle("fixing", !!view.fixing && view.fixing === id);
+    e.draggable = !!view.edit && !FIXED.test(typeOf(id));
+    if (view.edit) e.tabIndex = 0;
+    else e.removeAttribute("tabindex");
+  }
+  const picked = view.edit && view.selected && !FIXED.test(typeOf(view.selected));
+  const at = picked && blocks(view.selected)[0];
+  if (!at) return;
+  const next = spec.blocks[spec.blocks.findIndex((b) => b.id === view.selected) + 1];
+  if (!next || FIXED.test(next.type)) return;
+  const button = document.createElement("button");
+  button.className = "move";
+  button.type = "button";
+  button.textContent = "↓ 아래로 이동";
+  button.style.top = at.getBoundingClientRect().top + scrollY + 12 + "px";
+  button.onclick = () => on.move(view.selected, next.id);
+  document.body.append(button);
+}
+
+// ---------------------------------------------------------------- 글 고치기
+const plain = (text) => text.replace(/\s+/g, "");
+function words(props, path = []) {
+  return Object.entries(props).flatMap(([key, value]) =>
+    value && typeof value === "object"
+      ? words(value, [...path, key])
+      : typeof value === "string"
+        ? [{ path: [...path, key], text: value }]
+        : [],
+  );
+}
+// 누른 곳에서 바깥으로 나가며 섹션의 글 한 칸과 내용이 같은 요소를 찾는다.
+function wordAt(target) {
+  const root = blockOf(target);
+  if (!root) return;
+  const block = spec.blocks.find((b) => b.id === root.dataset.block);
+  const limits = lengths[block.type] ?? {};
+  const list = words(block.props)
+    .map((w) => ({ ...w, max: limits[w.path.filter((k) => !/^\d+$/.test(k)).join(".")] }))
+    .filter((w) => w.max);
+  for (let e = target; e && e !== root; e = e.parentElement) {
+    const same = list.filter((w) => plain(w.text) === plain(e.textContent));
+    if (!same.length) continue;
+    // 같은 글이 여러 칸에 있으면 화면에 나온 순서로 짝짓는다.
+    const twins = [...root.querySelectorAll(e.tagName)].filter(
+      (x) => plain(x.textContent) === plain(e.textContent) && x.className === e.className,
+    );
+    return { e, block, ...same[Math.min(twins.indexOf(e), same.length - 1)] };
+  }
+}
+function write(target) {
+  const word = wordAt(target);
+  if (!word) return false;
+  const { e, block, path, text, max } = word;
+  const before = e.innerHTML;
+  const outer = blockOf(e);
+  outer.draggable = false;
+  writing = e;
+  e.textContent = text;
+  e.contentEditable = "plaintext-only";
+  e.focus();
+  getSelection().selectAllChildren(e);
+  const clean = () => e.textContent.replace(/[<>]/g, "").replace(/\s+/g, " ");
+  e.oninput = () => {
+    if (clean().trim().length <= max) return;
+    e.textContent = clean().trim().slice(0, max);
+    getSelection().selectAllChildren(e);
+    getSelection().collapseToEnd();
+  };
+  const done = (save) => {
+    if (writing !== e) return;
+    writing = undefined;
+    const now = clean().trim();
+    e.oninput = e.onblur = e.onkeydown = null;
+    e.removeAttribute("contenteditable");
+    e.innerHTML = before;
+    outer.draggable = !FIXED.test(block.type);
+    on.text(block.id, save ? now : "", path);
+  };
+  e.onblur = () => done(true);
+  e.onkeydown = (event) => {
+    event.stopPropagation();
+    if (event.isComposing) return;
+    if (event.key === "Escape") done(false);
+    if (event.key === "Enter") {
+      event.preventDefault();
+      done(true);
+    }
+  };
+  return true;
+}
+
+// ---------------------------------------------------------------- 누르기와 옮기기
+document.addEventListener("click", (e) => {
+  const link = e.target.closest("a");
+  // iframe이 다른 주소로 바뀌지 않게 링크의 이동은 모두 여기서 한다.
+  if (link && !/^(tel|https?):/.test(link.getAttribute("href") ?? "")) e.preventDefault();
+  if (view.edit) {
+    if (link) e.preventDefault();
+    if (writing?.contains(e.target)) return;
+    const block = blockOf(e.target);
+    if (!block) return;
+    if (view.tool === "text" && write(e.target)) return;
+    return on.pick(block.dataset.block);
+  }
+  if (!link || view.still) return;
+  if (link.dataset.action) return on.apply?.();
+  const id = link.getAttribute("href")?.slice(1);
+  if (id) (id === "top" ? document.body : document.getElementById(id))?.scrollIntoView({ behavior: motion() });
+});
+document.addEventListener("dblclick", (e) => {
+  if (view.edit && !writing) write(e.target);
+});
+document.addEventListener("dragstart", (e) => {
+  from = view.edit ? blockOf(e.target)?.dataset.block : undefined;
+  if (from) e.dataTransfer.effectAllowed = "move";
+});
+const over = (e) => {
+  const to = from && blockOf(e.target);
+  return to && to.dataset.block !== from && !FIXED.test(typeOf(to.dataset.block)) ? to : undefined;
+};
+const unmark = () => document.querySelectorAll(".over").forEach((x) => x.classList.remove("over"));
+document.addEventListener("dragover", (e) => {
+  const to = over(e);
+  unmark();
+  if (!to) return;
+  e.preventDefault();
+  to.classList.add("over");
+});
+document.addEventListener("drop", (e) => {
+  const to = over(e);
+  if (!to) return;
+  e.preventDefault();
+  on.move(from, to.dataset.block);
+});
+document.addEventListener("dragend", () => {
+  from = undefined;
+  unmark();
+});
+document.addEventListener("keydown", (e) => {
+  if (!view.edit) return;
+  if (e.key === "Enter" && e.target.matches?.("[data-block]")) {
+    e.preventDefault();
+    return on.pick(e.target.dataset.block);
+  }
+  on.key(e); // 되돌리기, 지우기는 바깥 화면이 처리한다
+});
+
+for (const href of fonts)
+  document.head.append(
+    Object.assign(document.createElement("link"), { rel: "stylesheet", href }),
+  );
+window.show = (next, how, handlers) => {
+  const again = next !== spec;
+  spec = next;
+  view = how;
+  on = handlers;
+  if (again) build();
+  if (!writing) dress();
+};
+frameElement.dispatchEvent(new Event("ready"));

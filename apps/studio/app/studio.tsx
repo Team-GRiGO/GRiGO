@@ -46,7 +46,9 @@ export const STEPS = [
   "버튼 연결하기",
 ];
 // 색은 아직 바꿀 수 없어 권하지 않는다.
-const CHIPS = ["고객 후기를 추가해줘", "배너 문구를 바꿔줘"];
+// 후기 칩은 실제 후기를 먼저 묻는다. 나머지는 누르면 바로 보낸다.
+const REVIEW_CHIP = "고객 후기를 추가해줘";
+const CHIPS = [REVIEW_CHIP, "배너 문구를 바꿔줘"];
 
 // 공개 확인·완료 화면에서는 선택된 탭이 없다.
 // locked는 공개나 접수 요청을 보내고 기다리는 중이다.
@@ -477,6 +479,7 @@ export function Chat({
   onProposal,
   questions,
   onAnswers,
+  onAskReviews,
 }: {
   messages: Message[];
   step: number;
@@ -507,6 +510,7 @@ export function Chat({
   // 물어볼 것이 있을 때만 넘긴다.
   questions?: Questions;
   onAnswers: () => void;
+  onAskReviews: () => void;
 }) {
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -612,7 +616,9 @@ export function Chat({
                   type="button"
                   key={text}
                   disabled={busy}
-                  onClick={() => onSend(text, 0)}
+                  onClick={() =>
+                    text === REVIEW_CHIP ? onAskReviews() : onSend(text, 0)
+                  }
                 >
                   {text}
                 </button>

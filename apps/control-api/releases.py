@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import os
 import time
 from datetime import UTC, datetime
@@ -9,10 +10,11 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field
 
-from packages.local import CANDIDATE_HASH, db, get, once, owner, put
-from packages.sitespec import A, B, Landing, Strict, within_edits
+from packages.local import CANDIDATE_HASH, blocked, db, get, once, owner, put
+from packages.sitespec import ROOT, A, B, Page, Strict, within_edits
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
+RELEASE_TTL = 30
 
 
 class Pending(Strict):
@@ -34,9 +36,10 @@ class Live(Strict):
 
 
 class Edited(Strict):
+    baseRelease: str | None = Field(default=None, min_length=1)
     jobId: str
     revision: int = Field(ge=1)
-    spec: Landing
+    spec: Page
 
 
 class Approved(Strict):
@@ -57,6 +60,7 @@ class HistoryEntry(Strict):
     specHash: str
     requestId: str | None
     restoredFrom: int | None
+    jobId: str | None = None
 
 
 def public_url(site):
@@ -91,13 +95,23 @@ def active_version(conn, site):
     return B["baseRelease"] if site == B["siteId"] else None
 
 
-def archive(conn, site, generation, version, spec, request_id=None, restored_from=None):
+def archive(
+    conn,
+    site,
+    generation,
+    version,
+    spec,
+    request_id=None,
+    restored_from=None,
+    job_id=None,
+):
     entry = HistoryEntry(
         generation=generation,
         releaseId=version,
         specHash=spec_hash(spec),
         requestId=request_id,
         restoredFrom=restored_from,
+        jobId=job_id,
     )
     # INSERT only: never replace an earlier generation, even on a retry.
     conn.execute(
@@ -115,7 +129,15 @@ def current_generation(conn, site):
     active = get(conn, site, "active", "current")
     generation = 0
     if site == B["siteId"]:
-        archive(conn, site, 1, B["baseRelease"], B["current"])
+        baseline = B["current"]
+        if active and active["releaseId"] == "v2":
+            # Pre-history databases stored only V2. Match the exact d40d49c fixture.
+            legacy = json.loads(
+                (ROOT / "fixtures/legacy-b.json").read_text(encoding="utf8")
+            )
+            if active["spec"] == legacy["v2"]:
+                baseline = legacy["v1"]
+        archive(conn, site, 1, B["baseRelease"], baseline)
         generation = 1
     if active:
         generation += 1
@@ -273,6 +295,7 @@ def activate(conn, site, request_id, snapshot, *, delivered=False):
         spec,
         request_id,
         snapshot["source"].get("targetGeneration"),
+        snapshot["source"].get("jobId"),
     )
     put(
         conn,
@@ -324,9 +347,15 @@ def finish_publish(site, request_id):
         with db() as conn:
             if pending_request(conn, site) != request_id:
                 return
+            if blocked(conn, site, "publish"):
+                fail(conn, site, request_id, "PUBLISH_CANCELLED")
+                return
             snapshot = get(conn, site, "release-input", request_id)
             activate(conn, site, request_id, snapshot)
-    except Exception:  # noqa: BLE001 - background task boundary, record unexpected failures too
+    except Exception as exc:  # noqa: BLE001 - background task boundary, record unexpected failures too
+        logging.getLogger(__name__).error(
+            "PUBLISH_FAILED request_id=%s error_type=%s", request_id, type(exc).__name__
+        )
         # The activation transaction has rolled back before marking the request failed.
         with db() as conn:
             if pending_request(conn, site) == request_id:
@@ -342,6 +371,8 @@ def publish(
 ):
     def create(request_id):
         public_url(siteId)
+        if blocked(c, siteId, "publish"):
+            raise HTTPException(503, "Publishing is paused by operators")
         if pending_request(c, siteId):
             raise HTTPException(409, "release in progress")
         base = active_version(c, siteId)
@@ -384,7 +415,7 @@ def publish(
                 not job
                 or job["status"] != "succeeded"
                 or body.revision != job["revision"]
-                or job.get("baseRelease") != base
+                or (body.baseRelease or job.get("baseRelease")) != base
             ):
                 raise HTTPException(409, "invalid job or revision")
             spec = body.spec.model_dump(exclude_none=True)
@@ -412,7 +443,7 @@ def publish(
             "baseRelease": base,
             "baseGeneration": generation,
             "releaseId": version,
-            "deadline": time.time() + 30,
+            "deadline": time.time() + RELEASE_TTL,
             "source": body.model_dump(exclude={"spec"}),
         }
         result = {"requestId": request_id, "status": "pending"}
@@ -423,7 +454,10 @@ def publish(
         return result
 
     with db() as c:
-        return once(c, siteId, "release", idempotency_key, body.model_dump(), create)
+        fields = body.model_dump()
+        if isinstance(body, Edited) and body.baseRelease is None:
+            fields.pop("baseRelease")
+        return once(c, siteId, "release", idempotency_key, fields, create)
 
 
 @router.get("/releases/{requestId}", response_model=Pending | Live | Failed)
