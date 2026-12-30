@@ -3812,6 +3812,26 @@ test("먼저 묻기 · 바로 만들기는 남은 질문을 모두 건너뛴다"
   expect(starts).toEqual([{ prompt: demo.a.prompt, asked: true }]);
 });
 
+test("먼저 묻기 · 바로 만들기는 합친 요청이 2,000자를 넘으면 보내지 않는다", async ({ page }) => {
+  const { chat, starts, button } = await askedFirst(page);
+  const input = chat.getByLabel("강의 답", { exact: true });
+  const prefix = demo.a.prompt + "\n\n- 강의: ";
+  const fits = "가".repeat(2_000 - prefix.length);
+  const tooLong = fits + "가";
+
+  await input.fill(tooLong);
+  await button("바로 만들기").click();
+  await expect(chat.getByText(/글이 너무 길어요/)).toBeVisible();
+  await expect(chat.getByText("1/3")).toBeVisible();
+  await expect(input).toHaveValue(tooLong);
+  expect(starts).toEqual([]);
+
+  await input.fill(fits);
+  await button("바로 만들기").click();
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  expect(starts).toEqual([{ prompt: prefix + fits, asked: true }]);
+});
+
 test("먼저 묻기 · 묻는 중에 멈추면 처음 요청을 돌려놓고, 만들지 못해 다시 보낼 때는 또 묻지 않는다", async ({ page }) => {
   const { chat, asks, starts, button } = await askedFirst(page);
   await button("파이썬 교육").click();

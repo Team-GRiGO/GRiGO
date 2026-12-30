@@ -5,6 +5,7 @@ import os
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
@@ -39,6 +40,7 @@ POOL = ThreadPoolExecutor(20, "ai-job")
 # Sites whose questions are being written now, once per request.
 # shortcut: counted in this process only. Store it when the API runs in several.
 ASKING: list[str] = []
+ASKING_LOCK = Lock()
 
 
 def consume_generation(c, site, counter=""):
@@ -334,9 +336,10 @@ def ask_first(siteId: str, body: Prompt):
     # The mock page is a fixed example, so answers would change nothing.
     if os.getenv("GRIGO_AI_MODE") not in LIVE:
         return dict(questions=[])
-    if ASKING.count(siteId) >= SITE_JOBS:
-        raise HTTPException(429, "Too many running questions")
-    ASKING.append(siteId)
+    with ASKING_LOCK:
+        if ASKING.count(siteId) >= SITE_JOBS:
+            raise HTTPException(429, "Too many running questions")
+        ASKING.append(siteId)
     try:
         with db() as c:
             # Counted apart, so asking never uses up the pages left for today.
@@ -350,7 +353,8 @@ def ask_first(siteId: str, body: Prompt):
         # The provider already logged why, without the prompt.
         raise HTTPException(502, "Questions are unavailable") from None
     finally:
-        ASKING.remove(siteId)
+        with ASKING_LOCK:
+            ASKING.remove(siteId)
 
 
 @router.post("/generations", status_code=202, response_model=Running)

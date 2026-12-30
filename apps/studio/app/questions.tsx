@@ -69,6 +69,7 @@ export function useQuestions({
   input,
   onFocus,
   onLater,
+  onTooLong,
 }: {
   draft: string;
   setDraft: (value: string) => void;
@@ -76,6 +77,7 @@ export function useQuestions({
   onFocus: () => void;
   // 처음 닫을 때 한 번만 부른다.
   onLater: () => void;
+  onTooLong: () => void;
 }) {
   const [state, set] = useState<State>();
   const told = useRef(false);
@@ -146,6 +148,13 @@ export function useQuestions({
   const put = (text: string) =>
     state!.answers.map((a, i) => (i === state!.at ? text : a));
   const after = () => (state!.editing ? state!.list.length : state!.at + 1);
+  function over(text: string) {
+    return (
+      !!state?.before &&
+      withAnswers(state.before.first, state.list, put(text)).length > LIMIT
+    );
+  }
+
   return {
     state,
     now,
@@ -154,13 +163,15 @@ export function useQuestions({
     answered: !!saved,
     tooLong: request.length > LIMIT,
     // 답을 붙이면 한 번에 보낼 수 있는 길이를 넘는지
-    over: (text: string) =>
-      !!state?.before &&
-      withAnswers(state.before.first, state.list, put(text)).length > LIMIT,
+    over,
     open,
     ask,
     // 남은 질문을 모두 건너뛴다. 쓰던 답은 함께 보낸다.
-    make: () => finish(draft.trim() ? put(draft.trim()) : state!.answers),
+    make: () => {
+      const text = draft.trim();
+      if (text && over(text)) return onTooLong();
+      finish(text ? put(text) : state!.answers);
+    },
     close: () => set(undefined),
     answer: (text: string) => move(after(), put(text)),
     // 이미 답한 질문은 답을 그대로 두고 넘어간다.

@@ -265,6 +265,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (!narrow) chat.current?.focus();
     },
     onLater: () => add({ who: "ai", text: LATER }),
+    onTooLong: () => add({ who: "ai", text: TOO_LONG }),
   });
   // 분석 화면을 보는 중. 나머지 화면의 채팅은 내 사이트를 고친다.
   const analysis = view === "b" || view === "review";
