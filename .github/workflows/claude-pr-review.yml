@@ -52,6 +52,21 @@ jobs:
           SR_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           set -eu
+          python3 - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+          value = os.environ.get('SR_BASE_URL', '')
+          try:
+              url = urlsplit(value.strip())
+              print('Base URL set:', bool(value))
+              print('Surrounding whitespace:', value != value.strip())
+              print('HTTPS:', url.scheme == 'https')
+              print('Expected host:', url.hostname == 'api.sparerelay.com')
+              path = url.path.rstrip('/')
+              print('Path category:', path if path in ('', '/v1', '/v1/messages') else 'other')
+          except ValueError:
+              print('Base URL format invalid')
+          PY
           if [ "${SR_BASE_URL%/}" != 'https://api.sparerelay.com' ]; then
             echo 'Base URL does not match the expected SR origin.'
             exit 1
