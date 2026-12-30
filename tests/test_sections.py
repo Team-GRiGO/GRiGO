@@ -445,8 +445,12 @@ def test_brand_preserves_hand_edited_footer(reply, page, prompt):
 @components
 @pytest.mark.parametrize("request_, pick", [("첫 화면을 다른 걸로 바꿔줘", False), ("이거 다른 섹션으로 바꿔줘", True)])
 @pytest.mark.parametrize("kind, header", [("HeroFull", "SiteHeaderCta"), ("HeroStats", "SiteHeaderCta"), ("HeroScreen", "SiteHeaderPill")])
-def test_edit_swaps_hero(reply, page, request_, pick, kind, header):
+def test_edit_swaps_hero(reply, page, request_, pick, kind, header, monkeypatch):
     from workers.ai.sections.edit import edit
+    monkeypatch.setattr("workers.ai.sections.photos.find", lambda _: {
+        "asset_hero-bg": "제품 화면 캡처",
+        "asset_banner-art": "배경",
+    })
 
     page["blocks"] = reply["blocks"]
     old, button = page["blocks"][1], {"label": "자세히 보기", "action": "open-apply"}
@@ -456,7 +460,7 @@ def test_edit_swaps_hero(reply, page, request_, pick, kind, header):
         "HeroScreen": {**text, "backgroundImage": "asset_banner-art", "image": "asset_hero-bg"},
         "HeroStats": {"title": "주말 데이터 수업", "accent": "", "description": "직접 해 봐요.", "button": button, "visual": {"kind": "color"}, "stats": []},
     }[kind]
-    variant = {"HeroFull": "background", "HeroScreen": "photo", "HeroStats": "stats"}[kind]
+    variant = {"HeroFull": "background", "HeroScreen": "screen", "HeroStats": "stats"}[kind]
     section = {"type": kind, "variant": variant, "props": props}
     reply["answer"] = {"changes": [{"op": "replace", "id": old["id"], "section": section}]}
     blocks = edit(deepcopy(page), request_, old["id"] if pick else None)["spec"]["blocks"]
@@ -474,8 +478,12 @@ def center(hero):
 
 
 @components
-def test_selected_hero_limits(reply, page):
+def test_selected_hero_limits(reply, page, monkeypatch):
     from workers.ai.sections.edit import edit
+    monkeypatch.setattr("workers.ai.sections.photos.find", lambda _: {
+        "asset_hero-bg": "제품 화면 캡처",
+        "asset_banner-art": "배경",
+    })
 
     page["blocks"] = reply["blocks"]
     old = page["blocks"][1] = center(page["blocks"][1])
@@ -485,11 +493,11 @@ def test_selected_hero_limits(reply, page):
         "primaryButton": old["props"]["button"], "backgroundImage": "asset_banner-art", "image": "asset_hero-bg",
     }}
     reply["answer"] = {"changes": [{"op": "replace", "id": old["id"], "section": section}]}
-    for invalid in ("screen", "background-photo"):
+    for invalid in ("photo", "background-photo"):
         section["variant"] = invalid
         with pytest.raises(ValueError, match="첫 화면 후보"):
             edit(deepcopy(page), request_, old["id"])
-    section["variant"] = "photo"
+    section["variant"] = "screen"
     changes = reply["answer"]["changes"]
     changes.append({"op": "setBrand", "brandColor": "#123ABC"})
     with pytest.raises(ValueError, match="첫 화면만"):
@@ -537,7 +545,7 @@ def test_edit_keeps_current_hero_variant():
 
     photos = {"a": "예비 사진", "b": "예비 사진"}
     current = {"sections": [{"type": "HeroScreen", "variant": "background-photo"}]}
-    assert set(usable(current, "제목을 바꿔줘", photos)["HeroScreen"]) == {"photo", "background-photo"}
+    assert set(usable(current, "제목을 바꿔줘", photos)["HeroScreen"]) == {"background-photo"}
     current["sections"][0]["variant"] = "photo"
     assert usable(current, "첫 화면 바꿔줘", photos)["HeroScreen"] == ["photo"]
     assert "HeroStats" not in usable(current, "후기를 넣어줘", photos)

@@ -121,8 +121,8 @@ def heroes(photos):
     out = {"HeroStats": ["stats"], "HeroCenter": ["rings", "plain"]}
     if any(can_be_hero_background(key) for key in photos):
         out["HeroFull"] = ["background"]
-    if len(photos) > 1:
-        out["HeroScreen"] = ["screen" if any(SCREEN.search(about) for about in photos.values()) else "photo"]
+    if len(photos) > 1 and any(SCREEN.search(about) for about in photos.values()):
+        out["HeroScreen"] = ["screen"]
     return out
 
 
