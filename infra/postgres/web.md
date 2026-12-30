@@ -95,3 +95,12 @@ alpha.env의 원본 데이터 폴더와 실제 저장소, 로그인 및 기존 �
 ### 전환 직전 필수 시험
 
 운영과 분리된 PostgreSQL 17에서 web.sql → oauth.sql을 적용한 빈 전용 시험 DB와 두 로그인 역할을 준비한다. GRIGO_TEST_PG_PORT, GRIGO_TEST_PG_DB, GRIGO_OAUTH_PG_PORT, PGPASSWORD는 로컬 시험 환경에서만 지정한다. python -m pytest -q tests/test_rds_admin.py tests/test_rds_oauth.py tests/test_rds_cutover.py 를 실행하고 운영자 시험이 skip되면 전환을 중단한다. #120을 포함한 방문 수집 중단·역할 경계와 양 역할의 TLS 및 요청 시간은 별도로 기록한다.
+
+
+## 2026-12-30 · #135 이미 초기화한 서울 대상 확인
+
+스키마 소유자로 psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/inspect_web.sql 실행. 읽기 전용으로 최상위 테이블 건수와 역할·정책을 확인한다. 오류가 나거나 건수가 다르면 중단한다. 발표 전에는 조회만 허용한다.
+
+* 확인 당시 grigo_web의 grigo.records와 grigo.logins는 각 0건, 로그인 정책은 studio만 관리하고 나머지를 방문자에게 허용하는 구버전이다. accounts, oauth_links, visits는 없었다. 이 결과는 시험용 DB와 구분한다. 재확인 없이 DB를 삭제하거나 web.sql을 다시 실행하지 않는다.
+* 발표 뒤: 쓰기 중단·백업·소유권 및 양 역할 확인 후 다시 검사한다. 동일한 빈 기존 스키마라면 web.sql을 건너뛰고 oauth.sql을 적용한다. 이 스크립트가 기존 logins 권한을 회수하고 새 정책과 운영자 실패 파티션을 만든다. #120의 방문 테이블·인덱스·권한 및 runtime_public의 collect는 별도 증분 SQL을 받은 뒤 적용한다. 신규 대상은 최신 web.sql부터 적용한다.
+* 두 경로 모두 이관 전 운영자 기록의 관리 전용 접근, 수집 중지 설정의 공개 역할 조회와 쓰기 차단을 검증한다. 위 검사를 다시 실행해 전환 전후 건수를 비교한다. SQL이 준비되지 않았거나 대상에 예상 밖의 데이터가 있으면 기존 서비스를 유지한다.
