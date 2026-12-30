@@ -63,3 +63,21 @@ continue. Stop is distinct from terminate, which currently deletes the root disk
 `POST /v1/sites/{siteId}/files` takes images up to 5 MB. nginx refuses bodies over 1 MB
 unless its `server` block sets `client_max_body_size 6m;`. The files are kept under
 `$GRIGO_DATA/files`, so back up that folder together with the SQLite file.
+
+## Team invitations on SQLite
+
+Run `python -m packages.team_sites` from the application root with the control
+API's service account, Python environment, absolute `GRIGO_DATA` and HTTPS
+`GRIGO_STUDIO_ORIGIN`. Check these values before issuing a link. Share the
+printed link privately with one teammate. It expires in 24 hours and the first
+unassigned founder signed in via OAuth who opens it claims the site. A link
+can be forwarded, so confirm the recipient before sharing. An already signed-in
+teammate can open it in the same browser. Existing A/B assignments take priority.
+Each provider account has its own user ID.
+
+The SQLite records store the invitation digest and account assignment.
+Back up the database before rollout. Reverting the app hides personal workspaces
+and may hide their public URLs. Retain the database and restore the compatible
+Studio, control API and runtime together to bring them back. Existing landing
+pages without `siteName` still load. To rename a site, use the pencil next
+to its name in Studio, save and publish again. The site ID stays fixed.

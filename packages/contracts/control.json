@@ -822,6 +822,21 @@
         "title": "HistoryEntry",
         "type": "object"
       },
+      "Invitation": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "pattern": "^[a-zA-Z0-9_-]{43}$",
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "Invitation",
+        "type": "object"
+      },
       "Landing": {
         "additionalProperties": false,
         "properties": {
@@ -843,6 +858,20 @@
             "const": 1,
             "title": "Schemaversion",
             "type": "integer"
+          },
+          "siteName": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 1,
+                "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sitename"
           }
         },
         "required": [
@@ -1488,6 +1517,7 @@
           "siteName": {
             "maxLength": 20,
             "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
             "title": "Sitename",
             "type": "string"
           },
@@ -2165,6 +2195,44 @@
         "summary": "Task List"
       }
     },
+    "/v1/auth/invite": {
+      "post": {
+        "operationId": "accept_invite_v1_auth_invite_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Invitation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Founder"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Invite"
+      }
+    },
     "/v1/auth/logout": {
       "post": {
         "operationId": "logout_v1_auth_logout_post",
@@ -2825,7 +2893,7 @@
     },
     "/v1/sites/{siteId}/generations/{jobId}/edits": {
       "post": {
-        "description": "Edit an A draft from a request in words. The result is a new job.",
+        "description": "Edit the owner's draft from a request in words. The result is a new job.",
         "operationId": "edit_v1_sites__siteId__generations__jobId__edits_post",
         "parameters": [
           {

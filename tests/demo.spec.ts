@@ -212,7 +212,7 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await field.press("Enter");
   await expect(title).toContainText("토요 클래스");
   const pages = page.getByRole("navigation", { name: "페이지 이동" });
-  const site = pages.getByRole("button", { name: /^weekend/ });
+  const site = pages.locator("button[aria-expanded]");
   await site.click();
   await page.keyboard.press("Escape");
   await expect(site).toHaveAttribute("aria-expanded", "false");
@@ -228,10 +228,19 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await pages.getByRole("button", { name: "메인 페이지" }).click();
   await expect(title).toContainText("토요 클래스");
   await page.locator(".handle").first().click();
+  await pages.getByRole("button", { name: "사이트 이름 변경" }).click();
+  const rename = page.getByRole("dialog", { name: "사이트 이름 변경" });
+  const nameInput = rename.getByRole("textbox");
+  await nameInput.fill("   ");
+  await expect(rename.getByRole("button", { name: "저장" })).toBeDisabled();
+  await nameInput.fill("주말 공방");
+  await rename.getByRole("button", { name: "저장" }).click();
+  await expect(site).toContainText("주말 공방");
   await publish(page);
   const a = await context.newPage();
   await a.goto("http://127.0.0.1:3001/?site=founder-a");
   await expect(a.getByText("토요 클래스")).toBeVisible();
+  await expect(a).toHaveTitle("주말 공방");
   // 공개한 뒤 고치면 다시 공개할 수 있게 돌아온다.
   await title.click();
   await field.fill("일요 클래스");
@@ -345,12 +354,12 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await expect(tool("PC")).toHaveAttribute("aria-pressed", "true");
   await tool("모바일").click();
   await expect(sheet).toHaveCSS("max-width", "380px");
-  await page.getByRole("button", { name: /^weekend/ }).click();
+  await page.getByRole("navigation", { name: "페이지 이동" }).getByRole("button", { expanded: false }).click();
   await tool("상세페이지 1").click();
   await expect(tool("선택")).toBeHidden();
   await tool("PC").click();
   await expect(sheet).not.toHaveCSS("max-width", "380px");
-  await page.getByRole("button", { name: /^weekend/ }).click();
+  await page.getByRole("navigation", { name: "페이지 이동" }).getByRole("button", { expanded: false }).click();
   await tool("메인 페이지").click();
   // 요소를 누르면 채팅에 담기고, 다른 요소를 누르면 바뀐다.
   const about = page.getByRole("list", { name: "요청할 부분" });

@@ -22,6 +22,7 @@ FILES = (
     "packages/local.py",
     "packages/admin_login.py",
     "packages/login.py",
+    "packages/team_sites.py",
     "packages/oauth.py",
     "packages/release_delivery.py",
     "packages/sitespec/__init__.py",

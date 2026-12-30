@@ -18,6 +18,7 @@ import {
   reopen,
   addressOf,
   me,
+  acceptInvite,
   login,
   logout,
   statusOf,
@@ -44,7 +45,7 @@ import { Choose, Confirm } from "./confirm";
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
-import { pitchOf } from "./proposal";
+import { nameOfSite, pitchOf } from "./proposal";
 import { LATER, LIMIT, REVIEWS, useQuestions, withAnswers } from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
 import { reopenExpired, useRelease } from "./release";
@@ -417,24 +418,53 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [loginFailed, setLoginFailed] = useState(false);
   // 주소의 #login, #make, #view로 첫 화면과 로그인, 제작 화면을 나눠 브라우저 뒤로 가기가 동작하게 한다.
   useEffect(() => {
-    const route = () => show(location.hash);
-    route();
+    const route = () => {
+      if (location.hash.startsWith("#invite=")) {
+        // Opening an invitation in the same tab does not remount Studio.
+        location.reload();
+        return;
+      }
+      show(location.hash);
+    };
+    show(location.hash);
     addEventListener("hashchange", route);
     return () => removeEventListener("hashchange", route);
   }, []);
   // 처음 열 때와 로그인하고 돌아왔을 때, 새로고침할 때 관리 API에서 로그인 상태를 확인한다.
   useEffect(() => {
+    const invitation = /^#invite=([A-Za-z0-9_-]{43})$/.exec(location.hash);
+    if (invitation) {
+      sessionStorage.setItem("grigo-team-invite", invitation[1]);
+      history.replaceState(null, "", location.pathname + location.search + "#login");
+      show("#login");
+    }
     const params = new URLSearchParams(location.search);
     // 동의를 취소하고 돌아온 주소(/?denied=1)는 로그인 전 상태로 두고 주소만 정리한다.
     if (params.has("loginError")) setLoginFailed(true);
+    if (params.has("loginError") || params.has("denied"))
+      sessionStorage.removeItem("grigo-team-invite");
     if (params.has("denied") || params.has("loginError"))
       history.replaceState(null, "", location.pathname + location.hash);
     verify();
   }, []);
+  const [inviteError, setInviteError] = useState("");
   async function verify() {
     let who: Founder | null;
     try {
       who = await me();
+      const invitation = sessionStorage.getItem("grigo-team-invite");
+      if (who && invitation && !offline) {
+        if (!who.siteId) {
+          try {
+            who = await acceptInvite(invitation);
+          } catch (e) {
+            if (statusOf(e) !== 403) throw e;
+            setInviteError("이미 사용했거나 만료된 초대입니다. 새 링크를 요청해 주세요.");
+          }
+        }
+        sessionStorage.removeItem("grigo-team-invite");
+        if (who.siteId) location.replace(who.siteId === "founder-b" ? "#" : "#make");
+      }
     } catch {
       // 확인하지 못한 것은 비로그인이 아니다. 이어서 볼 작업을 남겨 두고 다시 시도하게 한다.
       setSession("failed");
@@ -445,8 +475,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 로그인이 풀린 것이면 같은 계정으로 다시 로그인했을 때 이어 가도록 탭에 남은 것을 그대로 둔다.
     if (!who) return;
     // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었으면 버린다.
-    if (sessionStorage.getItem(TAB.user) !== who.userId) forget();
+    const previousSite = sessionStorage.getItem("grigo-workspace");
+    if (
+      sessionStorage.getItem(TAB.user) !== who.userId ||
+      (previousSite !== null && previousSite !== (who.siteId || ""))
+    ) forget();
+    sessionStorage.setItem("grigo-workspace", who.siteId || "");
     sessionStorage.setItem(TAB.user, who.userId);
+    if (!who.siteId) return;
     publication.readFresh();
     const last = sessionStorage.getItem(TAB.job);
     const saved = sessionStorage.getItem(TAB.fix);
@@ -968,7 +1004,15 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       lock(false);
     }
   }
-  if (screen === "#login")
+  if (founder && !founder.siteId && session === "ready" && !offline)
+    return (
+      <main className="team-access">
+        <h1>팀 초대로 사이트를 시작하세요</h1>
+        <p role="status">{inviteError || "이 계정에 연결된 사이트가 없습니다. 팀에서 받은 초대 링크를 이 탭에서 열어 주세요."}</p>
+        <button type="button" onClick={() => signOut().catch(() => setInviteError("로그아웃에 실패했습니다."))}>로그아웃</button>
+      </main>
+    );
+  if (screen === "#login" && !founder)
     return (
       <Login
         failed={loginFailed}
@@ -1168,6 +1212,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               tab={tab}
               onTab={onTab}
               locked={busy}
+              siteName={spec ? nameOfSite(spec) : "내 사이트"}
+              onRename={(siteName) => {
+                if (!made || locked || busy || !site) return;
+                const next = { ...made, spec: { ...made.spec, siteName } };
+                editing.replace(next);
+                saving.sync(next);
+              }}
               pages={view === "a" && !!spec}
               page={page}
               onPage={setPage}

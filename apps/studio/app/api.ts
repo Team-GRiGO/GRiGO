@@ -103,6 +103,19 @@ export function login(provider: Provider) {
   }
   location.href = control() + "/v1/auth/" + provider + "/start";
 }
+export async function acceptInvite(token: string): Promise<Founder> {
+  const res = await fetch(control() + "/v1/auth/invite", {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token }),
+    signal: patience(),
+  });
+  if (!res.ok) throw new ApiError(res.status);
+  return res.json();
+}
+
 // 로그인하지 않았으면 null이다.
 export async function me(): Promise<Founder | null> {
   if (offline) {

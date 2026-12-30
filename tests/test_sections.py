@@ -143,9 +143,10 @@ def test_hand_edits(page):
     props["title"] = "새 수업"
     cards[0]["description"] = "가" * 400
     button["label"] = "신청"
+    edited["siteName"] = "학교"
     assert within_edits(page, edited)
     for obj, key, value in (
-        (edited, "siteName", "학교"),
+        (edited, "siteName", "<학교>"),
         (edited, "brandColor", "#112233"),
         (section, "type", "OtherCards"),
         (section, "variant", "wide"),
