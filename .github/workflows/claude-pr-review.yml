@@ -22,14 +22,14 @@ jobs:
        github.event.issue.pull_request &&
        github.event.sender.type != 'Bot' &&
        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
-       contains(github.event.comment.body, '@claude'))
+       startsWith(github.event.comment.body, '@claude'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      review: ${{ steps.target.outputs.review }}
+      notice: ${{ steps.target.outputs.notice }}
       head_sha: ${{ steps.target.outputs.head_sha }}
       result: ${{ steps.claude.outputs.structured_output }}
 
@@ -45,12 +45,14 @@ jobs:
           pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
           base=$(jq -er '.base.ref' <<< "$pr")
           if [ "$base" != main ] && [ "$base" != develop ]; then
+            echo 'notice=main 또는 develop으로 보내는 PR만 리뷰합니다.' >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           if [ "$GITHUB_EVENT_NAME" = issue_comment ]; then
             if ! jq -e --arg repo "$GITHUB_REPOSITORY" \
               '.state == "open" and .head.repo.full_name == $repo' <<< "$pr" > /dev/null; then
+              echo 'notice=닫힌 PR과 포크 PR은 리뷰하지 않습니다.' >> "$GITHUB_OUTPUT"
               exit 0
             fi
             head=$(jq -er '.head.sha | select(test("^[0-9a-f]{40}$"))' <<< "$pr")
@@ -86,6 +88,12 @@ jobs:
             PR NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
             PR HEAD SHA (comment-triggered review): ${{ steps.target.outputs.head_sha }}
 
+            팀원의 요청 댓글 (자동 리뷰면 비어 있음):
+            <request>
+            ${{ github.event.comment.body }}
+            </request>
+            요청 댓글에 특정 범위나 질문이 있으면 전체 리뷰 대신 그 내용에만 답하세요. 아래의 출력 규칙은 그대로 지키세요.
+
             먼저 gh pr diff <PR NUMBER> --repo <REPO> 명령으로 실제 변경 내용을 확인하세요.
             diff를 조회하지 못하면 LGTM을 표시하지 말고 조회 실패를 review에 명시하세요.
             이 PR의 변경 사항을 한국어로 간결하게 리뷰해 주세요.
@@ -99,7 +107,11 @@ jobs:
   # Only this job can write to the PR, and it never runs the model.
   post-review:
     needs: claude-review
-    if: needs.claude-review.outputs.review == 'true'
+    # A failed @claude request still gets a reply; a failed automatic review shows as a red check.
+    if: |
+      !cancelled() &&
+      (needs.claude-review.result == 'success' ||
+       (needs.claude-review.result == 'failure' && github.event_name == 'issue_comment'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -107,22 +119,50 @@ jobs:
       issues: write
 
     steps:
+      # Automatic reviews keep updating one comment; @claude requests get a new reply.
       - name: Post Claude review comment
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
-          REVIEW_HEAD_SHA: ${{ needs.claude-review.outputs.head_sha }}
+          REVIEW_RESULT: ${{ needs.claude-review.result }}
+          NOTICE: ${{ needs.claude-review.outputs.notice }}
+          HEAD_SHA: ${{ needs.claude-review.outputs.head_sha || github.event.pull_request.head.sha }}
           REVIEW_JSON: ${{ needs.claude-review.outputs.result }}
         run: |
           set -eu
-          if [ -n "$REVIEW_HEAD_SHA" ]; then
+          marker='<!-- claude-pr-review -->'
+          comments="repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+          if [ "$REVIEW_RESULT" != success ]; then
+            NOTICE="리뷰 실행에 실패했습니다. [실행 로그]($run_url)를 확인해 주세요."
+          elif [ -z "$NOTICE" ] && [ "$GITHUB_EVENT_NAME" = issue_comment ]; then
             current_head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)
-            if [ "$current_head" != "$REVIEW_HEAD_SHA" ]; then
-              echo 'PR head changed during review. Mention @claude again to review the new commit.'
-              exit 0
+            if [ "$current_head" != "$HEAD_SHA" ]; then
+              NOTICE='리뷰하는 동안 새 커밋이 올라와 결과를 게시하지 않았습니다. 최신 커밋을 리뷰하려면 @claude로 다시 요청해 주세요.'
             fi
           fi
+
           body=$(mktemp)
           trap 'rm -f "$body"' EXIT
-          printf '%s' "$REVIEW_JSON" | jq -er '.review | select(type == "string" and length > 0)' > "$body"
-          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+          if [ -n "$NOTICE" ]; then
+            printf '%s\n' "$NOTICE" > "$body"
+          else
+            review=$(printf '%s' "$REVIEW_JSON" | jq -er '.review | select(type == "string" and length > 0)')
+            footer="<sub>리뷰한 커밋: $HEAD_SHA · [실행 로그]($run_url)</sub>"
+            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+              printf '%s\n' "$marker" > "$body"
+            fi
+            printf '%s\n\n%s\n' "$review" "$footer" >> "$body"
+          fi
+
+          id=''
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            ids=$(gh api --paginate "$comments?per_page=100" --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")
+            id=${ids##*$'\n'}
+          fi
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F "body=@$body" --jq .html_url
+          else
+            gh api "$comments" -F "body=@$body" --jq .html_url
+          fi
