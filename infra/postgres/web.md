@@ -4,7 +4,7 @@
 
 * 전용 grigo_web DB, TLS verify-full, 생성 권한 없는 grigo_web_control 및 grigo_web_runtime 역할을 사용한다. web.sql은 초기 설정 전용이다. 운영 역할에 스키마 소유권을 주지 않는다. 관리와 방문자 데이터의 분리는 DB 정책으로, 개별 사이트 권한은 기존 API에서 검사한다.
 * /etc/grigo/rds.env는 root:root 0600으로 관리한다. GRIGO_STORAGE=rds, GRIGO_RDS_HOST, GRIGO_RDS_CONTROL_PASSWORD, GRIGO_RDS_RUNTIME_PASSWORD가 필요하다. /etc/grigo/seoul.pem은 서울 RDS 인증서 묶음이다. 저장소와 명령 로그에 비밀값을 남기지 않는다.
-* 전환 전 SQLite 설정으로 새 코드를 먼저 배포한다. EC2에서 스냅샷을 확보하고 작업을 마친 후 쓰기 요청을 차단한다. 기존 프로세스가 모두 종료되면 서비스의 Python으로 infra/postgres/migrate_web.py --apply를 실행한다. 기본 실행은 각 역할의 삽입·전체 대조 후 롤백한다. 역할별로 커밋하므로 실패하면 전환을 멈추고 두 역할 모두 검증할 때까지 RDS 트래픽을 열지 않는다. 재시도는 같은 값만 허용한다.
+* 전환 전 SQLite 설정으로 새 코드를 먼저 배포한다. EC2에서 스냅샷을 확보하고 작업을 마친 후 쓰기 요청을 차단한다. 기존 프로세스가 모두 종료되면 서비스의 Python으로 python -m infra.postgres.migrate_web --apply를 실행한다. 기본 실행은 각 역할의 삽입·전체 대조 후 롤백한다. 역할별로 커밋하므로 실패하면 전환을 멈추고 두 역할 모두 검증할 때까지 RDS 트래픽을 열지 않는다. 재시도는 같은 값만 허용한다.
 * 설정 파일을 활성화하고 서비스를 시작한다. 계정·방문자 로그인, 기존 작업 조회, 게시와 공개 경로를 확인한다. 새 쓰기 전에는 이전 환경 파일과 SQLite로 복구할 수 있다. 단, 같은 RDS에서 #135 코드로 복귀하는 경우 아래 계정 대조를 먼저 실행한다. 새 쓰기 후에는 변경분을 역이관하고 검산한 뒤 전환한다. SQLite 자동 폴백을 사용하지 않는다.
 * 시험 기록: EC2에서 역할별 TLS 접속, 교차 회원 쓰기 거부, 실데이터 22건 및 로그인 상태의 #135 이관 대조 후 롤백 확인. #146 포함 실데이터 이관은 별도 검증한다. 배포와 운영 전환은 GitHub main 승인 후 진행한다.
 
@@ -20,8 +20,9 @@
    ```sh
    psql -X -v ON_ERROR_STOP=1 -d grigo_web --single-transaction -f infra/postgres/web.sql &&
    psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/oauth.sql &&
-   python infra/postgres/migrate_web.py &&
-   python infra/postgres/migrate_web.py --apply
+   python -m infra.postgres.migrate_web &&
+   python -m infra.postgres.migrate_web --apply &&
+   python -m infra.postgres.migrate_web
    ```
 
 2. 최초와 부분 실패 재시도 모두 같은 원본을 사용한다. 원본에는 제공자가 없으므로 NULL만 허용한다. 이미 제공자가 채워지면 일반 재시도를 차단한다. 담당자가 역할과 오류 종류를 확인해 기존 연결의 출처를 조사한다. 제공자 덮어쓰기나 일괄 NULL 초기화를 하지 않는다. 트래픽 개시 뒤에는 초기 이관을 재실행하지 않는다.
@@ -55,3 +56,42 @@ COMMIT;
 ### 격리 회귀 시험
 
 PostgreSQL 17 임시 컨테이너에서 grigo_web_control, grigo_web_runtime LOGIN 역할을 생성하고 관리자와 두 역할에 로컬 시험 암호를 설정한다. GRIGO_OAUTH_PG_PORT와 PGPASSWORD를 그 컨테이너에만 지정해 python -m pytest -q tests/test_rds_oauth.py 실행. 매 시험은 임의 이름의 DB만 만들고 정리한다. #132 모듈이 없으면 운영자 라우터 시험은 건너뛴다. 로컬 합성 데이터로 잠금·롤백, 제공자 불일치, 기존 세션 대조·역호환, 일회용 state·만료·로그아웃 및 #132 운영자 제한을 확인했다. 운영 배포 전 실제 소셜 로그인은 별도 확인한다.
+
+
+## 2026-12-30 · #135 설정 유실 차단과 재검산
+
+전환 전 서버는 SQLite를 유지한다. 전환 후에는 파일 유실 시 오래된 SQLite로 새 요청이 갈 수 있어 두 포트 공통 systemd drop-in을 사용한다. 일반 배포로 이 파일을 설치하거나 제거하지 않는다. alpha.env에 GRIGO_STORAGE나 GRIGO_RDS_*를 넣지 않는다. 기존 선택형 설정을 사용 중인 서버는 템플릿 교체 전에 아래 drop-in부터 설치한다.
+
+1. 전환 직전 별도 터미널에서 창업자·방문자 로그인을 확인한다. 쓰기 유입을 차단하고 두 포트와 배경 작업을 정지한다. 일관된 원본 스냅샷을 보존한다. 프로젝트 루트에서 서비스 Python으로 실행하고, 인증서와 역할 환경 변수는 기존 비공개 설정에서만 불러온다. 대상과 원본이 바뀌지 않도록 한다.
+2. 이관 전 일반 실행 → --apply → 일반 실행을 순서대로 수행한다. 일반 실행은 빈 대상에서는 쓰기를 롤백하며, 부분 커밋 또는 완료 후에는 이미 보이는 공개본도 원문 전체로 비교한다. 일반 실행만으로 커밋을 입증할 수 없어 양쪽 역할의 저장 건수도 확인한다.
+3. 쓰기 차단 상태에서 다음을 실행한다. 전환 전후 승인받은 포트에 대해서만 실행한다.
+
+```sh
+set -eu
+test -s /etc/grigo/rds.env
+test -s /etc/grigo/seoul.pem
+install -D -m 0644 infra/ec2/rds-required.conf /etc/systemd/system/grigo-web@.service.d/90-rds-required.conf
+systemctl daemon-reload
+systemctl start "grigo-web@${PORT:?set active port}"
+```
+
+환경 파일이 없으면 서비스 관리자에서, 값이 비었거나 sqlite 등 다른 값이면 ExecStartPre에서 시작을 거부한다. 이전 릴리스로 포트만 돌려도 이 제한은 남는다. systemctl cat 및 서비스 로그에서 대상 설정과 상태를 확인한다. 쓰기를 열기 전부터 SQLite 설정과 혼용하지 않는다.
+
+### 명시적 SQLite 복구
+
+새 쓰기 전에는 양 포트와 자동 배포를 중단하고 기존 SQLite 무결성과 스냅샷을 확인한다. RDS 쓰기가 한 번이라도 있었다면 먼저 변경분과 최신 로그인·게시·방문 기록을 모두 역이관하고 대조한다. 대조가 불가능하면 RDS를 유지하고 복구를 중단한다. 승인 후에만 다음 명령을 실행한다.
+
+```sh
+set -eu
+systemctl stop grigo-web@8010 grigo-web@8011
+mv /etc/systemd/system/grigo-web@.service.d/90-rds-required.conf /etc/grigo/rds-required.disabled
+mv /etc/grigo/rds.env /etc/grigo/rds.env.disabled
+systemctl daemon-reload
+systemctl start "grigo-web@${PORT:?set active port}"
+```
+
+alpha.env의 원본 데이터 폴더와 실제 저장소, 로그인 및 기존 공개본을 확인한 후 유입을 복구한다. 시험 서버에서만 환경 파일 없음·값 없음·sqlite·정상 rds의 네 경우로 양 포트 기동을 시험한다.
+
+### 전환 직전 필수 시험
+
+운영과 분리된 PostgreSQL 17에서 web.sql → oauth.sql을 적용한 빈 전용 시험 DB와 두 로그인 역할을 준비한다. GRIGO_TEST_PG_PORT, GRIGO_TEST_PG_DB, GRIGO_OAUTH_PG_PORT, PGPASSWORD는 로컬 시험 환경에서만 지정한다. python -m pytest -q tests/test_rds_admin.py tests/test_rds_oauth.py tests/test_rds_cutover.py 를 실행하고 운영자 시험이 skip되면 전환을 중단한다. #120을 포함한 방문 수집 중단·역할 경계와 양 역할의 TLS 및 요청 시간은 별도로 기록한다.

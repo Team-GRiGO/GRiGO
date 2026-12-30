@@ -52,8 +52,10 @@ def migrate(source, connect, apply=False):
                 # Runtime reads published data after the control transaction commits.
                 actual = set(conn.execute("SELECT * FROM " + table).fetchall())
                 target = set(subset + visible)
-                if scope == "runtime" and not apply:
-                    target = set(subset)
+                if visible and not apply:
+                    # Control rolls back in rehearsal. Compare any already
+                    # committed public rows with all four fields in the source.
+                    target = set(subset) | (actual & set(visible))
                 if actual != target:
                     raise ValueError("Target differs: " + scope + "/" + table)
                 print(scope, table, len(subset), "matched")
@@ -62,8 +64,10 @@ def migrate(source, connect, apply=False):
 
 
 def connect(scope):
+    from packages.rds import seoul_host
+
     return psycopg.connect(
-        host=os.environ["GRIGO_RDS_HOST"], dbname="grigo_web", user="grigo_web_" + scope,
+        host=seoul_host(), dbname="grigo_web", user="grigo_web_" + scope,
         password=os.environ["GRIGO_RDS_" + scope.upper() + "_PASSWORD"],
         sslmode="verify-full", sslrootcert="/etc/grigo/seoul.pem",
         connect_timeout=5, options="-c search_path=pg_catalog,grigo -c lock_timeout=6000",

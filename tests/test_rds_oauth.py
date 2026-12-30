@@ -188,3 +188,69 @@ def test_operator_login(cluster, monkeypatch):
             assert visitor.execute("DELETE FROM logins WHERE site='admin' RETURNING id").fetchall() == []
         with connect("control") as role:
             assert role.execute("SELECT count(*) FROM logins WHERE site='admin' AND kind='attempt'").fetchone()[0] >= admin.ACCOUNT_LIMIT
+
+
+def test_rehearse_after_control_commit_and_full_import(cluster):
+    open_db, connect = cluster
+    install(open_db)
+    source = sqlite3.connect(":memory:")
+    source.executescript("""
+        CREATE TABLE records(site,kind,id,data);
+        CREATE TABLE logins(site,kind,id,provider,value,expires);
+        INSERT INTO records VALUES
+          ('founder-b','active','current','{"version":1}'),
+          ('founder-b','publication','flag','true'),
+          ('founder-b','member','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','"visitor"');
+    """)
+    migrate(source, connect)
+    with connect("control") as conn:
+        assert conn.execute("SELECT count(*) FROM records").fetchone() == (0,)
+
+    def fail_second_scope(scope):
+        if scope == "runtime":
+            raise RuntimeError("runtime interrupted")
+        return connect(scope)
+
+    with pytest.raises(RuntimeError, match="runtime interrupted"):
+        migrate(source, fail_second_scope, apply=True)
+    migrate(source, connect)
+    with connect("runtime") as conn:
+        assert conn.execute("SELECT count(*) FROM records").fetchone() == (2,)
+    migrate(source, connect, apply=True)
+    migrate(source, connect)
+    with connect("runtime") as conn:
+        assert conn.execute("SELECT count(*) FROM records").fetchone() == (3,)
+    for change in (
+        """UPDATE records SET data='false' WHERE kind='publication'""",
+        """INSERT INTO records VALUES ('founder-b','active','extra','{}')""",
+    ):
+        with open_db() as conn:
+            conn.execute(change)
+        with pytest.raises(ValueError, match="Target differs"):
+            migrate(source, connect)
+        with open_db() as conn:
+            conn.execute("DELETE FROM records WHERE id='extra'")
+            conn.execute("UPDATE records SET data='true' WHERE kind='publication'")
+    source.close()
+
+def test_role_boundaries_for_members_and_published_records(cluster):
+    open_db, connect = cluster
+    install(open_db)
+    with connect("control") as control:
+        control.execute("INSERT INTO records VALUES ('founder-b','active','current','{}')")
+        control.execute("INSERT INTO records VALUES ('studio','member','one','{}')")
+        control.execute("INSERT INTO records VALUES ('founder-a','job','one','{}')")
+    with connect("runtime") as visitor:
+        assert visitor.execute("SELECT kind FROM records").fetchall() == [("active",)]
+        assert visitor.execute("UPDATE records SET data='false' WHERE kind='active' RETURNING id").fetchall() == []
+    for scope, site, kind in (
+        ("runtime", "studio", "member"),
+        ("control", "founder-b", "member"),
+        ("runtime", "founder-a", "job"),
+        ("runtime", "founder-b", "active"),
+    ):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with connect(scope) as writer:
+                writer.execute("INSERT INTO records VALUES (%s,%s,'denied','{}')", (site, kind))
+    with connect("control") as control:
+        assert control.execute("SELECT data FROM records WHERE kind='active'").fetchone() == ("{}",)

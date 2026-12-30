@@ -1,17 +1,23 @@
 """Single-instance RDS backend. Migrations run before activating the service."""
 import os
+import re
 from contextlib import contextmanager
 
 import psycopg
+
+
+def seoul_host():
+    host = os.environ.get("GRIGO_RDS_HOST", "")
+    if not re.fullmatch(r"[a-z0-9-]+[.][a-z0-9-]+[.]ap-northeast-2[.]rds[.]amazonaws[.]com", host):
+        raise RuntimeError("Expected Seoul RDS endpoint")
+    return host
 
 
 @contextmanager
 def transaction(scope):
     if scope not in {"control", "runtime"}:
         raise RuntimeError("Unknown API role")
-    host = os.environ["GRIGO_RDS_HOST"]
-    if not host.endswith(".ap-northeast-2.rds.amazonaws.com"):
-        raise RuntimeError("Expected Seoul RDS endpoint")
+    host = seoul_host()
     with psycopg.connect(
         host=host, dbname="grigo_web", user="grigo_web_" + scope,
         password=os.environ["GRIGO_RDS_" + scope.upper() + "_PASSWORD"],
