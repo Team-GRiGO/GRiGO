@@ -7,6 +7,11 @@ on:
   issue_comment:
     types: [created]
 
+# A new push cancels the older automatic review; comment runs are never cancelled.
+concurrency:
+  group: claude-review-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   claude-review:
     if: |
@@ -18,16 +23,15 @@ jobs:
        github.event.sender.type != 'Bot' &&
        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
        contains(github.event.comment.body, '@claude'))
-    # A new push cancels the older automatic review; comment runs are never cancelled.
-    concurrency:
-      group: claude-review-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
-      pull-requests: write
-      issues: write
+      pull-requests: read
+    outputs:
+      review: ${{ steps.target.outputs.review }}
+      head_sha: ${{ steps.target.outputs.head_sha }}
+      result: ${{ steps.claude.outputs.structured_output }}
 
     steps:
       # issue_comment events do not support a branches filter.
@@ -92,13 +96,23 @@ jobs:
             리뷰 결과를 review 필드에 Markdown으로 반환해 주세요.
             파일을 수정하거나 직접 댓글을 게시하지 마세요.
 
+  # Only this job can write to the PR, and it never runs the model.
+  post-review:
+    needs: claude-review
+    if: needs.claude-review.outputs.review == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+      issues: write
+
+    steps:
       - name: Post Claude review comment
-        if: steps.target.outputs.review == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
-          REVIEW_HEAD_SHA: ${{ steps.target.outputs.head_sha }}
-          REVIEW_JSON: ${{ steps.claude.outputs.structured_output }}
+          REVIEW_HEAD_SHA: ${{ needs.claude-review.outputs.head_sha }}
+          REVIEW_JSON: ${{ needs.claude-review.outputs.result }}
         run: |
           set -eu
           if [ -n "$REVIEW_HEAD_SHA" ]; then
