@@ -45,7 +45,7 @@ def pattern(tag):
 @lru_cache(1)
 def topics():
     """{업종: (찾을 낱말, {이미지 ID: 설명})}. AI로 만든 사진은 쓰지 않기로 해서 뺀다."""
-    shared = load_json(COMPONENTS / "photos.json")
+    shared = inventory()
     photos = {a["id"]: a for a in shared["assets"]}
     out = {}
     for topic, info in shared["topics"].items():
@@ -65,3 +65,8 @@ def find(request):
         if hits := list(words.finditer(request)):
             found[topic] = (topic not in FORMS, sum(len(h[0].strip()) for h in hits), -hits[0].start()), photos
     return max(found.values(), key=lambda x: x[0])[1] if found else {}
+
+
+@lru_cache(1)
+def inventory():
+    return load_json(COMPONENTS / "photos.json")
