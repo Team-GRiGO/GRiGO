@@ -14,6 +14,7 @@ jobs:
       (github.event_name == 'issue_comment' &&
        github.event.issue.pull_request &&
        github.event.sender.type != 'Bot' &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
        contains(github.event.comment.body, '@claude'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -25,23 +26,34 @@ jobs:
 
     steps:
       # issue_comment events do not support a branches filter.
-      - name: Check PR base branch
+      - name: Resolve PR review target
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
         run: |
-          base=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .base.ref)
-          if [ "$base" = main ] || [ "$base" = develop ]; then
-            echo "review=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "review=false" >> "$GITHUB_OUTPUT"
+          set -eu
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+          base=$(jq -er '.base.ref' <<< "$pr")
+          if [ "$base" != main ] && [ "$base" != develop ]; then
+            exit 0
           fi
+
+          if [ "$GITHUB_EVENT_NAME" = issue_comment ]; then
+            if ! jq -e --arg repo "$GITHUB_REPOSITORY" \
+              '.state == "open" and .head.repo.full_name == $repo' <<< "$pr" > /dev/null; then
+              exit 0
+            fi
+            head=$(jq -er '.head.sha | select(test("^[0-9a-f]{40}$"))' <<< "$pr")
+            echo "head_sha=$head" >> "$GITHUB_OUTPUT"
+          fi
+          echo 'review=true' >> "$GITHUB_OUTPUT"
 
       - name: Checkout repository
         if: steps.target.outputs.review == 'true'
         uses: actions/checkout@v4
         with:
+          ref: ${{ steps.target.outputs.head_sha || github.sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -63,6 +75,7 @@ jobs:
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+            PR HEAD SHA (comment-triggered review): ${{ steps.target.outputs.head_sha }}
 
             먼저 gh pr diff <PR NUMBER> --repo <REPO> 명령으로 실제 변경 내용을 확인하세요.
             diff를 조회하지 못하면 LGTM을 표시하지 말고 조회 실패를 review에 명시하세요.
@@ -78,9 +91,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          REVIEW_HEAD_SHA: ${{ steps.target.outputs.head_sha }}
           REVIEW_JSON: ${{ steps.claude.outputs.structured_output }}
         run: |
           set -eu
+          if [ -n "$REVIEW_HEAD_SHA" ]; then
+            current_head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)
+            if [ "$current_head" != "$REVIEW_HEAD_SHA" ]; then
+              echo 'PR head changed during review. Mention @claude again to review the new commit.'
+              exit 0
+            fi
+          fi
           body=$(mktemp)
           trap 'rm -f "$body"' EXIT
           printf '%s' "$REVIEW_JSON" | jq -er '.review | select(type == "string" and length > 0)' > "$body"
