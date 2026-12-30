@@ -477,6 +477,7 @@ export function Chat({
   preview,
   onView,
   onProposal,
+  reading,
   questions,
   onAnswers,
   onAskReviews,
@@ -507,6 +508,8 @@ export function Chat({
   preview?: ReactNode;
   onView: () => void;
   onProposal: () => void;
+  // 만들기 전에 물을 것을 찾는 중
+  reading: boolean;
   // 물어볼 것이 있을 때만 넘긴다.
   questions?: Questions;
   onAnswers: () => void;
@@ -515,7 +518,7 @@ export function Chat({
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => {
     log.current?.scrollTo({ top: log.current.scrollHeight });
-  }, [messages, suggest, shown, !preview, !!signal, questions?.state]);
+  }, [messages, suggest, shown, !preview, !!signal, reading, questions?.state]);
   // 다시 만들면 단계 목록이 여러 개가 된다. 마지막 것만 진행 상태를 따른다.
   const current = messages.findLastIndex((m) => m.steps);
   const card = messages.findLastIndex((m) => m.card);
@@ -591,6 +594,14 @@ export function Chat({
               )}
             </div>
           ))}
+          {reading && (
+            <div className="g-ai">
+              요청을 읽고 있어요.
+              <ul className="g-steps">
+                <li className="run">물어볼 것 찾기</li>
+              </ul>
+            </div>
+          )}
           {signal && (
             <div className="g-ai">
               <span className="g-lines">
@@ -606,6 +617,7 @@ export function Chat({
               questions={questions}
               busy={busy}
               onSubmit={onAnswers}
+              onPick={(text) => onSend(text, 0)}
             />
           )}
           {suggest && (

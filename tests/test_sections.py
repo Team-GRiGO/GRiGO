@@ -10,7 +10,7 @@ from main import app
 from pydantic import ValidationError
 from runtime import app as runtime
 
-from packages.sitespec import PAGE, A, within_edits
+from packages.sitespec import PAGE, A, NotPageRequest, within_edits
 from workers.ai import provider
 
 COMPONENTS = Path(__file__).resolve().parents[1] / "workers/ai/sections/components"
@@ -297,6 +297,12 @@ def test_generate(reply, monkeypatch):
     for s in sections:
         _, found, message = message.partition(f"{s['type']}({s['variant']})")
         assert found
+    # 인사나 질문이면 페이지로 만들지 않는다(#93).
+    page = reply["answer"]
+    reply["answer"] = {"pageType": "none"}
+    with pytest.raises(NotPageRequest):
+        generate("안녕")
+    reply["answer"] = page
     for bad in (
         sections[:2] + sections[3:],
         sections[:2] + sections[2:4][::-1] + sections[4:],

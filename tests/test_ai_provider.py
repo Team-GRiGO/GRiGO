@@ -18,7 +18,7 @@ from uuid import UUID
 
 import pytest
 
-from packages.sitespec import A, Landing, NotPageRequest
+from packages.sitespec import A, InvalidOutput, Landing, NotPageRequest
 from workers.ai import edit as editing, provider
 
 KEY = "test-key"
@@ -1832,3 +1832,63 @@ def test_analyze_invalid_page(real, report):
         run_analysis(report, {**PAGE, "blocks": [{**BLOCK, "text": PRIVATE + "<"}]})
     safe_error(error)
     assert not real[0]
+
+
+def asks(count, **change):
+    one = {"label": "대상", "text": "누구에게 강의하나요?", "options": ["직장인", "대학생"]}
+    return json.dumps({"questions": [{**one, **change} for _ in range(count)]})
+
+
+def test_first_questions(real):
+    # 요청 글로 모델을 한 번 불러 최대 5개를 받고, 답을 한 줄로 붙일 수 있게 정리한다.
+    from workers.ai.questions import FIRST_RULES, ask_first
+
+    calls, replies = real
+    replies.append(asks(6, label=" 대\n상 ", options=["직장인", "직장인 ", "대학생"]))
+    items = ask_first(PROMPT)
+    assert [q["id"] for q in items] == ["q1", "q2", "q3", "q4", "q5"]
+    assert items[0] == {
+        "id": "q1",
+        "label": "대 상",
+        "text": "누구에게 강의하나요?",
+        "options": ["직장인", "대학생"],
+        "type": "text",
+    }
+    body = json.loads(calls[0][0].data)
+    assert len(calls) == 1 and body["system"][0]["text"] == FIRST_RULES
+    assert body["messages"][0]["content"] == [{"text": PROMPT}]
+    # 빠진 것이 없으면 묻지 않는다.
+    replies.append(asks(0))
+    assert ask_first(PROMPT) == []
+
+
+def test_first_questions_not_page(real):
+    from workers.ai.questions import ask_first
+
+    calls, replies = real
+    replies.append(NOT_PAGE)
+    with pytest.raises(NotPageRequest):
+        ask_first("안녕")
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("bad", [asks(1, options=[]), asks(1, text=""), asks(1, label="가" * 21), "[]"])
+def test_first_questions_invalid(real, bad):
+    # 형식이 틀리면 한 번만 다시 요청하고, 그래도 틀리면 실패로 끝난다.
+    from workers.ai.questions import ask_first
+
+    calls, replies = real
+    replies.extend([bad, bad])
+    with pytest.raises(InvalidOutput):
+        ask_first(PROMPT)
+    assert len(calls) == 2
+
+
+def test_first_questions_timeout(monkeypatch, real):
+    # 페이지를 만드는 120초보다 짧게 기다린다.
+    from workers.ai import questions
+
+    calls, replies = real
+    replies.append(asks(1))
+    questions.ask_first(PROMPT)
+    assert calls[0][1] <= questions.FIRST_SECONDS < provider.TIMEOUT
