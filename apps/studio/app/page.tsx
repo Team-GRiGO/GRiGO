@@ -83,6 +83,7 @@ import {
 } from "./talk";
 
 const same = (a: Spec, b: Spec) => contentOf(a) === contentOf(b);
+const localDemo = process.env.NEXT_PUBLIC_LOCAL_DEMO === "1";
 
 type Built = Job & { spec: Spec };
 // 탭에 남은 초안과 서버의 초안 중 무엇을 이어 쓸지. ask는 다른 창에서 공개해 둘의 내용이 다른 것이다.
@@ -142,6 +143,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
   // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
   const site = founder?.siteId?.replace(/^founder-/, "") || "";
+  const demoFounderB = localDemo && site === "b";
   // a: 내 사이트, me: 계정, b·review: 분석, check·done: 공개 확인·완료
   const [view, setView] = useState("a"),
     [device, setDevice] = useState<Device>("pc"),
@@ -447,6 +449,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었으면 버린다.
     if (sessionStorage.getItem(TAB.user) !== who.userId) forget();
     sessionStorage.setItem(TAB.user, who.userId);
+    if (localDemo && who.siteId === "founder-b") {
+      if (!location.hash || location.hash === "#") location.replace("#make");
+      loadAnalysis("b");
+      return;
+    }
     publication.readFresh();
     const last = sessionStorage.getItem(TAB.job);
     const saved = sessionStorage.getItem(TAB.fix);
@@ -1024,6 +1031,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     openView();
     if (next === "site") return go("a");
     if (next === "me") return go("me");
+    loadAnalysis(site);
+  }
+  function loadAnalysis(site: string) {
     go("b");
     const at = visit.current;
     report(site)
@@ -1089,7 +1099,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         onTab={onTab}
         locked={busy}
         release={release}
-        siteUrl={!shipping && open ? published?.url : undefined}
+        siteUrl={
+          demoFounderB
+            ? addressOf(site)
+            : !shipping && open
+              ? published?.url
+              : undefined
+        }
         checking={view === "check"}
         canPublish={!!spec && !busy && !locked}
         // 바로 공개하지 않고 공개할 화면을 먼저 보여준다.

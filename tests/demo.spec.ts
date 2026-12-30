@@ -117,9 +117,16 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   // 창업자 B는 쿠키가 따로인 브라우저(다른 프로필)에서 자기 계정으로 로그인해 대시보드를 본다.
   // A의 로그인은 그대로 남는다.
   const owner = await (await browser.newContext()).newPage();
-  await signIn(owner, "kakao");
-  await owner.goto("http://127.0.0.1:3000/#make");
-  await owner.getByRole("button", { name: "분석", exact: true }).click();
+  if (process.env.NEXT_PUBLIC_LOCAL_DEMO === "1") {
+    await owner.goto("http://127.0.0.1:3000/#login");
+    await owner.getByRole("button", { name: "카카오 로그인" }).click();
+    await expect(owner).toHaveURL(/#make$/);
+    await expect(owner.getByRole("link", { name: /사이트 보기/ })).toBeVisible();
+  } else {
+    await signIn(owner, "kakao");
+    await owner.goto("http://127.0.0.1:3000/#make");
+    await owner.getByRole("button", { name: "분석", exact: true }).click();
+  }
   // 채팅으로 보고하고, 화면에는 방문자와 페이지 반응을 보여준다. 결제는 다루지 않는다.
   await expect(owner.getByLabel("채팅").getByText(/방문자는 144명/)).toBeVisible();
   const data = owner.getByLabel("미리보기", { exact: true });
@@ -171,6 +178,13 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
     expect((await card.boundingBox())!.width).toBe(paper);
   await expect(owner.locator("body")).not.toContainText(/결제는|결제했어요|신청 코드/);
   await data.getByRole("button", { name: "개선 시안 보기" }).click();
+  const versions = data.getByRole("group", { name: "볼 화면" });
+  const preview = data.locator(".g-compare-page > div:not([data-off])");
+  await versions.getByRole("button", { name: "지금 화면" }).click();
+  await expect(preview).toContainText(demo.b.current.blocks[0].text);
+  await versions.getByRole("button", { name: "개선 시안" }).click();
+  await expect(preview).toContainText(demo.b.candidate.blocks[0].text);
+  await expect(data.getByText(/제목만 바뀌고 나머지는 그대로예요/)).toBeVisible();
   await data.getByRole("button", { name: "V2 적용" }).click();
   await expect(owner.getByRole("status")).toContainText("V2를 적용했어요");
   // 새로고침해도 실제 공개 이력에서 적용한 상태를 되살린다.
@@ -183,6 +197,17 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
     "href",
     "http://127.0.0.1:3001/?site=founder-b&owner=1",
   );
+  const [publicPage] = await Promise.all([
+    owner.waitForEvent("popup"),
+    data.getByRole("link", { name: "공개 페이지 보기" }).click(),
+  ]);
+  const publicLanding = publicPage.locator("main > .landing");
+  await expect(publicLanding).toContainText(demo.b.candidate.blocks[0].text);
+  await expect(publicPage.getByRole("navigation")).toHaveCount(0);
+  expect(await publicLanding.evaluate((landing) => landing.clientWidth)).toBe(
+    await publicPage.evaluate(() => document.documentElement.clientWidth),
+  );
+  await publicPage.close();
   await b.reload();
   await expect(b.getByText(demo.b.candidate.blocks[0].text)).toBeVisible();
   await expect(b.getByText(/kakao · 로그아웃/)).toBeVisible();
@@ -979,7 +1004,7 @@ test("방문자 화면 · 없는 사이트, 서버 오류, 점검 중을 구분�
   await page.unroute("**/sites/*");
   await page.getByRole("button", { name: "다시 시도" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByText("founder-b /")).toBeVisible();
+  await expect(page.locator("main > .landing")).toBeVisible();
   await expect(page.getByText(broken)).toHaveCount(0);
   await reply((route) => route.fulfill({ status: 404, json: {}, headers }));
   await expect(title).toHaveText(missing);
