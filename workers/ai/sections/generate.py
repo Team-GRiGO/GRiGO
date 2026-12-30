@@ -55,8 +55,8 @@ def to_page(spec):
 
 
 # ---------------------------------------------------------------- AI에게 줄 형식
-def schema(choices, images, targets):
-    """choices는 {섹션: [variant]}다. 뽑힌 섹션, 받은 사진, 이 페이지에서 갈 수 있는 곳만 남긴다."""
+def schema(choices, images, targets, current=None):
+    """choices는 {섹션: [variant]}다. 뽑힌 섹션, 받은 사진, 이 페이지에서 갈 수 있는 곳만 남긴다. current는 지금 첫 화면의 배경이다."""
     defs = copy.deepcopy(parts.catalog()["$defs"])
     every = {ref["$ref"].rsplit("/", 1)[1] for ref in defs["Section"]["anyOf"]}
     for name in every - set(choices):
@@ -82,7 +82,7 @@ def schema(choices, images, targets):
         background.pop("$ref", None)
         background.update(type="string", enum=sorted(
             asset_id for asset_id in images
-            if not compose.LOGO.search(images[asset_id]) and photos.can_be_hero_background(asset_id)
+            if asset_id == current or (not compose.LOGO.search(images[asset_id]) and compose.can_be_hero_background(asset_id))
         ))
     return small
 

@@ -4,8 +4,6 @@ import random
 import re
 from itertools import pairwise
 
-from .photos import can_be_hero_background
-
 LOGO = re.compile("로고")
 SCREEN = re.compile("(?<!첫 )화면|캡처|스크린샷")  # 공용 사진 설명의 "첫 화면용"은 캡처가 아니다
 # 운영자가 준 자료만 싣는 섹션. 그런 말이 있을 때만 자리를 만들고, 자료가 모자라면 AI가 뺀다.
@@ -104,6 +102,17 @@ def in_order(body, closing, strict):
         and at.get("OverviewBand", 2) > 1
         and at.get("QuickLinks", 0) == 0
     )
+
+
+def can_be_hero_background(asset_id):
+    """받은 컴포넌트에 승인 규칙이 있으면 공용 사진은 승인된 것만 첫 화면 배경으로 쓴다."""
+    if not asset_id.startswith("asset_stock_"):
+        return True
+    from . import parts, photos  # 비공개 컴포넌트가 없는 CI에서도 이 파일을 쓴다
+    from .components import build
+
+    policy = parts.catalog().get("x-media-policy")
+    return policy is None or not build.hero_background_errors(asset_id, policy=policy, inventory=photos.inventory())
 
 
 def heroes(photos):

@@ -46,8 +46,8 @@ RULES = """
 - 아래 문구 규칙은 새로 쓰거나 고치는 문구에만 적용하세요.""" + COPY_RULES + parts.RULES
 
 
-def change_schema(choices, images, targets, ids):
-    page = schema(choices, images, targets)
+def change_schema(choices, images, targets, ids, current=None):
+    page = schema(choices, images, targets, current)
     here, section = {"type": "string", "enum": ids}, {"$ref": "#/$defs/Section"}
     brand = {k: page["properties"][k] for k in LOOK if k not in STYLE} | {k: {"type": "string", "enum": v} for k, v in STYLE.items()}
 
@@ -261,7 +261,9 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
                 header_change(page["sections"], asked[0])
             except ValueError as error:
                 return {"spec": spec, "reason": str(error)}
-    form = change_schema(choices, images, set(choices), [s["id"] for s in page["sections"]])
+    # 승인되지 않은 배경이라도 지금 쓰는 것이면 글만 고칠 때 그대로 둘 수 있게 한다.
+    current = next((s["props"].get("backgroundImage") for s in page["sections"] if s["type"] == "HeroFull"), None)
+    form = change_schema(choices, images, set(choices), [s["id"] for s in page["sections"]], current)
     now = {k: v for k, v in page.items() if k not in ("siteId", "courseId", "baseVersion")}
     message = "\n\n".join([
         f"<섹션안내>\n{guides(choices)}\n</섹션안내>",
