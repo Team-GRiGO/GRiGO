@@ -242,9 +242,9 @@ def reply(monkeypatch):
     monkeypatch.setenv("GRIGO_AI_MODE", "openai")
     data = {}
 
-    def ask(rules, message, check, stopped, kind, tokens=4096):
+    def ask(rules, message, check, stopped, kind, tokens=4096, files=()):
         assert tokens > 4096
-        data["message"] = message
+        data.update(message=message, files=files)
         content = [{"text": json.dumps(data["answer"])}]
         raw = {"stopReason": "end_turn", "output": {"message": {"content": content}}}
         return check(json.dumps(raw).encode())
@@ -312,6 +312,12 @@ def test_generate(reply, monkeypatch):
         reply["answer"]["sections"][1]["props"][key] = value
         with pytest.raises(ValueError):
             generate(prompt)
+    # A number written only in an attached text is known, one from nowhere is not.
+    reply["answer"]["sections"] = deepcopy(sections)
+    reply["answer"]["sections"][1]["props"]["description"] = "98765원"
+    files = [("notes.txt", "수강료 98,765원"), ("photo.jpg", b"webp")]
+    assert generate(prompt, files=files)["spec"]["blocks"][1]["props"]["description"] == "98765원"
+    assert reply["files"] == files
 
 
 @components
@@ -328,9 +334,9 @@ def test_edit(reply):
     }
     header, hero, category, classes, banner, footer = blocks
 
-    def run(*changes, reason=None, source=page):
+    def run(*changes, reason=None, source=page, files=()):
         reply["answer"] = {"changes": changes, "reason": reason}
-        return edit(deepcopy(source), "수업 수정")
+        return edit(deepcopy(source), "수업 수정", files=files)
 
     section = deepcopy(banner)
     ident = section.pop("id")
@@ -364,6 +370,13 @@ def test_edit(reply):
     assert added["spec"] == dict(
         page, blocks=blocks[:4] + [dict(section, id=new), footer]
     )
+    section["props"]["title"] = "모집 98765명"
+    priced = {"op": "replace", "id": ident, "section": section}
+    with pytest.raises(ValueError):
+        run(priced)
+    files = [("notes.txt", "모집 98765명")]
+    assert run(priced, files=files)["spec"]["blocks"][4]["props"] == section["props"]
+    assert reply["files"] == files
     with pytest.raises(ValueError):
         run({"op": "remove", "id": "unknown"})
     with pytest.raises(ValueError):
@@ -372,11 +385,169 @@ def test_edit(reply):
 
 
 @components
-def test_brand_preserves_hand_edited_footer(reply, page):
+def test_edit_scope(reply, page):
+    from workers.ai.sections.edit import edit
+
+    page["blocks"] = reply["blocks"]
+    hero = deepcopy(page["blocks"][1])
+    ident = hero.pop("id")
+    hero["props"]["title"]["line1"] = "함께 배우는"
+    title = {"op": "replace", "id": ident, "section": hero}
+    style = {"op": "setBrand", "brandColor": "#123ABC", "font": "jua"}
+    reply["answer"] = {"changes": [title]}
+    result = edit(page, "제목을 바꿔줘")["spec"]
+    assert result["blocks"][1] == dict(hero, id=ident)
+    assert result["blocks"][2:] == page["blocks"][2:]
+    with pytest.raises(ValueError, match="다른 모양"):
+        edit(page, "Hero를 바꿔줘")
+    extra = deepcopy(title)
+    extra["section"]["props"]["description"] = "함께 시작해요."
+    reply["answer"] = {"changes": [extra]}
+    with pytest.raises(ValueError, match="title"):
+        edit(page, "첫 화면 제목을 바꿔줘")
+    reply["answer"] = {"changes": [style]}
+    assert edit(page, "전체적인 분위기를 바꿔줘")["spec"] == dict(page, brandColor="#123ABC", font="jua")
+    reply["answer"] = {"changes": [dict(style, tone="hapnida")]}
+    assert edit(page, "분위기를 바꿔줘")["spec"] == dict(page, brandColor="#123ABC", font="jua", tone="hapnida")
+    with pytest.raises(ValueError, match="디자인"):
+        edit(page, "디자인을 바꿔줘")
+    reason = "지원하지 않는 변경이에요."
+    reply["answer"] = {"changes": [], "reason": reason}
+    for request in ("제목을 바꿔줘", "디자인을 바꿔줘", "첫 화면 바꿔줘"):
+        assert edit(page, request) == {"spec": page, "reason": reason}
+    reply["answer"] = {"changes": [style, title]}
+    for request in ("제목을 바꿔줘", "전체적인 분위기를 바꿔줘"):
+        with pytest.raises(ValueError):
+            edit(page, request)
+    reply["answer"] = {"changes": [], "reason": "정확한 강좌명을 알려주세요."}
+    with pytest.raises(ValueError, match="강좌명"):
+        edit(page, "직장인을 위한 강의로 수정")
+
+
+@components
+@pytest.mark.parametrize("prompt", [
+    "대표 색만 바꿔줘",
+    "페이지 전체 색을 바꿔줘",
+    "메인 색상을 파란색으로 바꿔줘",
+    "메인 컬러 변경해줘",
+    "첫 화면은 그대로 두고 대표 색만 바꿔줘",
+])
+def test_brand_preserves_hand_edited_footer(reply, page, prompt):
     from workers.ai.sections.edit import edit
 
     page["blocks"] = reply["blocks"]
     page["blocks"][-1]["props"]["copyright"] = "© 공방"
     reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": "#123ABC"}]}
-    result = edit(deepcopy(page), "대표 색만 바꿔줘")
+    result = edit(deepcopy(page), prompt)
     assert result["spec"] == dict(page, brandColor="#123ABC")
+
+
+@components
+@pytest.mark.parametrize("request_, pick", [("첫 화면을 다른 걸로 바꿔줘", False), ("이거 다른 섹션으로 바꿔줘", True)])
+@pytest.mark.parametrize("kind, header", [("HeroFull", "SiteHeaderCta"), ("HeroStats", "SiteHeaderCta"), ("HeroScreen", "SiteHeaderPill")])
+def test_edit_swaps_hero(reply, page, request_, pick, kind, header, monkeypatch):
+    from workers.ai.sections.edit import edit
+    monkeypatch.setattr("workers.ai.sections.photos.find", lambda _: {
+        "asset_hero-bg": "제품 화면 캡처",
+        "asset_banner-art": "배경",
+    })
+
+    page["blocks"] = reply["blocks"]
+    old, button = page["blocks"][1], {"label": "자세히 보기", "action": "open-apply"}
+    text = {"title": {"line1": "주말에 배우는", "line2": "데이터 수업"}, "description": "직접 해 봐요.", "primaryButton": button}
+    props = {
+        "HeroFull": {**text, "backgroundImage": "asset_banner-art"},
+        "HeroScreen": {**text, "backgroundImage": "asset_banner-art", "image": "asset_hero-bg"},
+        "HeroStats": {"title": "주말 데이터 수업", "accent": "", "description": "직접 해 봐요.", "button": button, "visual": {"kind": "color"}, "stats": []},
+    }[kind]
+    variant = {"HeroFull": "background", "HeroScreen": "screen", "HeroStats": "stats"}[kind]
+    section = {"type": kind, "variant": variant, "props": props}
+    reply["answer"] = {"changes": [{"op": "replace", "id": old["id"], "section": section}]}
+    blocks = edit(deepcopy(page), request_, old["id"] if pick else None)["spec"]["blocks"]
+    assert [b["type"] for b in blocks[:2]] == [header, kind]
+    assert [b["id"] for b in blocks] == [b["id"] for b in page["blocks"]]
+    assert blocks[2:] == page["blocks"][2:]
+    guide = reply["message"].split("</섹션안내>")[0]
+    assert all(f"- {name}: " in guide for name in ("HeroFull", "HeroStats", "HeroCenter", "HeroScreen"))
+
+def center(hero):
+    return {"id": hero["id"], "type": "HeroCenter", "variant": "plain", "props": {
+        "title": "주말 데이터 수업", "description": "직접 해 봐요.",
+        "button": {"label": "자세히 보기", "action": "open-apply"},
+    }}
+
+
+@components
+def test_selected_hero_limits(reply, page, monkeypatch):
+    from workers.ai.sections.edit import edit
+    monkeypatch.setattr("workers.ai.sections.photos.find", lambda _: {
+        "asset_hero-bg": "제품 화면 캡처",
+        "asset_banner-art": "배경",
+    })
+
+    page["blocks"] = reply["blocks"]
+    old = page["blocks"][1] = center(page["blocks"][1])
+    request_ = "이거 다른 섹션으로 바꿔줘"
+    section = {"type": "HeroScreen", "props": {
+        "title": {"line1": "주말에 배우는", "line2": "데이터 수업"}, "description": "직접 해 봐요.",
+        "primaryButton": old["props"]["button"], "backgroundImage": "asset_banner-art", "image": "asset_hero-bg",
+    }}
+    reply["answer"] = {"changes": [{"op": "replace", "id": old["id"], "section": section}]}
+    for invalid in ("photo", "background-photo"):
+        section["variant"] = invalid
+        with pytest.raises(ValueError, match="첫 화면 후보"):
+            edit(deepcopy(page), request_, old["id"])
+    section["variant"] = "screen"
+    changes = reply["answer"]["changes"]
+    changes.append({"op": "setBrand", "brandColor": "#123ABC"})
+    with pytest.raises(ValueError, match="첫 화면만"):
+        edit(deepcopy(page), request_, old["id"])
+    with pytest.raises(ValueError, match="첫 화면만"):
+        edit(deepcopy(page), "첫 화면만 교체해줘")
+    with pytest.raises(ValueError, match="첫 화면만"):
+        edit(deepcopy(page), "대표 색은 그대로 두고 첫 화면만 교체해줘")
+    with pytest.raises(ValueError, match="대표 색상만"):
+        edit(deepcopy(page), "첫 화면은 그대로 두고 대표 색만 바꿔줘")
+    both = edit(deepcopy(page), "메인 색상을 바꾸고 첫 화면도 교체해줘")["spec"]
+    assert both["brandColor"] == "#123ABC" and both["blocks"][1]["type"] == "HeroScreen"
+    changes[-1] = {"op": "remove", "id": page["blocks"][2]["id"]}
+    with pytest.raises(ValueError, match="첫 화면만"):
+        edit(deepcopy(page), request_, old["id"])
+    changes.pop()
+
+    menu = [{"label": "과정", "target": "CategoryCards", "children": [
+        {"label": "교육과정", "target": "CategoryCards"},
+        {"label": "수업안내", "target": "ClassCards"},
+    ]}, {"label": "수업", "target": "ClassCards", "children": []}]
+    page["blocks"][0].update(type="SiteHeaderMenu", variant="dropdown", props={"menu": deepcopy(menu)})
+    changed = edit(deepcopy(page), request_, old["id"])["spec"]["blocks"]
+    assert changed[0]["variant"] == "dropdown"
+    assert changed[0]["props"]["menu"] == menu
+    assert "HeroFull" not in reply["message"].split("</섹션안내>")[0]
+
+
+@components
+def test_hero_requires_enough_menu_targets(reply, page):
+    from workers.ai.sections.edit import edit, usable
+
+    header, hero, category, _, _, footer = reply["blocks"]
+    header.update(type="SiteHeader", variant="menu", props={"menu": [{"label": "과정", "target": "CategoryCards"}]})
+    page["blocks"] = [header, center(hero), category, footer]
+    choices = usable({"sections": page["blocks"]}, "첫 화면 교체", {"a": "사진", "b": "사진"})
+    assert not {"HeroFull", "HeroScreen"} & choices.keys()
+    result = edit(page, "첫 화면을 배경 사진으로 바꿔줘")
+    assert result["spec"] == page and "메뉴" in result["reason"]
+
+
+@components
+def test_edit_keeps_current_hero_variant():
+    from workers.ai.sections.edit import usable
+
+    photos = {"a": "예비 사진", "b": "예비 사진"}
+    current = {"sections": [{"type": "HeroScreen", "variant": "background-photo"}]}
+    assert set(usable(current, "제목을 바꿔줘", photos)["HeroScreen"]) == {"background-photo"}
+    current["sections"][0]["variant"] = "photo"
+    assert usable(current, "첫 화면 바꿔줘", photos)["HeroScreen"] == ["photo"]
+    assert "HeroStats" not in usable(current, "후기를 넣어줘", photos)
+    assert "AboutSection" in usable(current, "아래에 섹션을 추가해줘", photos, "HeroScreen")
+    assert "AboutSection" not in usable(current, "다른 섹션으로 바꿔줘", photos, "HeroScreen")

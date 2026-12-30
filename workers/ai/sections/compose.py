@@ -56,7 +56,20 @@ SLIDING = {"TopicCards", "WorkCards", "ClassCards", "ReviewCards", "NewsCards", 
 CARDS = SLIDING | {"FeatureCards", "CategoryCards", "ServiceGrid", "ServiceTiles", "ItemCards", "ToolCards", "StepCards",
                    "PlusCards", "LinkCards", "EventCards", "PostCards"}
 DARK = {"OverviewBand", "PhotoPanels", "FocusTabs", "ContactBand"}  # 어두운 띠
-HEROES = {"HeroFull": "꽉 찬 사진|배경 사진", "HeroScreen": "캡처|스크린 ?샷|화면을? ?크게", "HeroCenter": "제목만|글자?만|미니멀|사진 ?없(이|는)"}
+BIG_PHOTO = "큰 사진|사진을? ?크게"
+HEROES = {
+    "HeroFull": f"꽉 찬 사진|배경 사진|{BIG_PHOTO}",
+    "HeroScreen": f"캡처|스크린 ?샷|화면을? ?크게|{BIG_PHOTO}",
+    "HeroCenter": "제목만|글자?만|미니멀|사진 ?없(이|는)",
+    "HeroStats": (
+        r"(?:(?:수료생|수강생|누적)[^.\n\d]{0,8}[\d,]+(?:\.\d+)?\s*만?\s*(?:명|건|회)"
+        r"|(?:만족도|재수강률|합격률)[^.\n\d]{0,8}\d+(?:\.\d+)?\s*[%점]"
+        r"|경력[^.\n\d]{0,8}\d+\s*년)"
+    ),
+}
+# 사진과 업종에 따라 우선순위만 바꾼다. 네 가지 모두 가능할 때의 비율은 4:3:2:1이다.
+PHOTO_FIRST = re.compile("카페|커피|디저트|베이커리|식당|음식점|레스토랑|브런치|맛집|병원|의원|치과|숙소|호텔|공방|포트폴리오")
+TEXT_FIRST = re.compile("수업|강의|강좌|교육|학원|클래스|부트캠프|SaaS|소프트웨어|모바일 ?앱", re.IGNORECASE)
 MAX = 9  # 상단바와 푸터를 포함한 섹션 수. 카탈로그의 한도와 같다
 
 
@@ -91,17 +104,52 @@ def in_order(body, closing, strict):
     )
 
 
+def can_be_hero_background(asset_id):
+    """받은 컴포넌트에 승인 규칙이 있으면 공용 사진은 승인된 것만 첫 화면 배경으로 쓴다."""
+    if not asset_id.startswith("asset_stock_"):
+        return True
+    from . import parts, photos  # 비공개 컴포넌트가 없는 CI에서도 이 파일을 쓴다
+    from .components import build
+
+    policy = parts.catalog().get("x-media-policy")
+    return policy is None or not build.hero_background_errors(asset_id, policy=policy, inventory=photos.inventory())
+
+
+def heroes(photos):
+    """{첫 화면: [variant]}. 받은 사진으로 만들 수 있는 것만. 기울인 화면 모양은 캡처를 받았을 때만 쓴다."""
+    photos = {key: about for key, about in photos.items() if not LOGO.search(about)}
+    out = {"HeroStats": ["stats"], "HeroCenter": ["rings", "plain"]}
+    if any(can_be_hero_background(key) for key in photos):
+        out["HeroFull"] = ["background"]
+    if len(photos) > 1 and any(SCREEN.search(about) for about in photos.values()):
+        out["HeroScreen"] = ["screen"]
+    return out
+
+
+def hero_weights(request: str, ready: dict[str, list[str]]) -> dict[str, int]:
+    if ready.get("HeroScreen") == ["screen"]:
+        return {"HeroScreen": 4, "HeroCenter": 3, "HeroFull": 2, "HeroStats": 1}
+    if PHOTO_FIRST.search(request):
+        return {"HeroFull": 4, "HeroCenter": 3, "HeroStats": 2, "HeroScreen": 1}
+    if TEXT_FIRST.search(request):
+        return {"HeroCenter": 4, "HeroStats": 3, "HeroFull": 2, "HeroScreen": 1}
+    return {}
+
+
 def draw_hero(request, photos, rng):
-    ready = ["HeroStats", "HeroCenter"] + ["HeroFull"] * (len(photos) > 0) + ["HeroScreen"] * (len(photos) > 1)
-    asked = [name for name in ready if name in HEROES and pattern(HEROES[name]).search(request)]
-    if re.search(HEROES["HeroCenter"], request):  # "사진 없이"의 "없이"는 빼 달라는 말이 아니다
+    ready = {name: variants for name, variants in heroes(photos).items() if not refused(HEROES[name], request)}
+    if not ready:
+        raise ValueError("선택할 수 있는 첫 화면이 없습니다.")
+    asked = [name for name in ready if pattern(HEROES[name]).search(request)]
+    if "HeroCenter" in ready and re.search(HEROES["HeroCenter"], request):  # "사진 없이"의 "없이"는 빼 달라는 말이 아니다
         asked = ["HeroCenter"]
-    hero = rng.choice(asked or ready)
-    screen = any(SCREEN.search(about) for about in photos.values())
-    variants = {"HeroStats": ["stats"], "HeroCenter": ["rings", "plain"], "HeroFull": ["background"],
-                "HeroScreen": ["screen"] if screen else ["photo", "background-photo"]}
+    weights = hero_weights(request, ready)
+    if asked or not weights:
+        hero = rng.choice(asked or list(ready))
+    else:
+        hero = rng.choices(list(ready), weights=[weights[name] for name in ready])[0]
     headers = {"HeroFull": ["SiteHeaderCta"], "HeroScreen": ["SiteHeaderPill"]}
-    return rng.choice(headers.get(hero, ["SiteHeader", "SiteHeaderCta"])), hero, rng.choice(variants[hero])
+    return rng.choice(headers.get(hero, ["SiteHeader", "SiteHeaderCta"])), hero, rng.choice(ready[hero])
 
 
 def draw(request, photos, rng=random):

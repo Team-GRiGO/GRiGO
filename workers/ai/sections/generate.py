@@ -55,8 +55,8 @@ def to_page(spec):
 
 
 # ---------------------------------------------------------------- AI에게 줄 형식
-def schema(choices, images, targets):
-    """choices는 {섹션: [variant]}다. 뽑힌 섹션, 받은 사진, 이 페이지에서 갈 수 있는 곳만 남긴다."""
+def schema(choices, images, targets, current=None):
+    """choices는 {섹션: [variant]}다. 뽑힌 섹션, 받은 사진, 이 페이지에서 갈 수 있는 곳만 남긴다. current는 지금 첫 화면의 배경이다."""
     defs = copy.deepcopy(parts.catalog()["$defs"])
     every = {ref["$ref"].rsplit("/", 1)[1] for ref in defs["Section"]["anyOf"]}
     for name in every - set(choices):
@@ -77,6 +77,13 @@ def schema(choices, images, targets):
         used |= new
         queue += [small["$defs"][name] for name in new]
     small["$defs"] = {name: node for name, node in small["$defs"].items() if name in used}
+    if "HeroFull" in choices and images:
+        background = small["$defs"]["HeroFull"]["properties"]["props"]["properties"]["backgroundImage"]
+        background.pop("$ref", None)
+        background.update(type="string", enum=sorted(
+            asset_id for asset_id in images
+            if asset_id == current or (not compose.LOGO.search(images[asset_id]) and compose.can_be_hero_background(asset_id))
+        ))
     return small
 
 
@@ -193,7 +200,15 @@ def outline(plan):
     return "\n".join(f"{i}. {'필수' if x['required'] else '선택'}: {x['type']}({x['variant']})" for i, x in enumerate(plan, 1))
 
 
-def finish(data, prompt, images, plan):
+def selection_guide(plan):
+    rules = parts.catalog().get("x-selection", {})
+    selected = {entry["type"]: rules[entry["type"]] for entry in plan if entry["type"] in rules}
+    if not selected:
+        return ""
+    return "\n<섹션선택기준>\n" + json.dumps(selected, ensure_ascii=False) + "\n</섹션선택기준>\n"
+
+
+def finish(data, prompt, images, plan, facts):
     """AI의 답에 서버가 정하는 값을 붙이고 검사한다."""
     page = {k: v for k, v in data.items() if k != "reason"}
     if not follows(page["sections"], plan):
@@ -201,12 +216,12 @@ def finish(data, prompt, images, plan):
     page |= SERVER | {"sections": [{**s, "id": f"el_{i:03}"} for i, s in enumerate(page["sections"], 1)]}
     page.setdefault("siteName", "우리 수업")
     page = parts.short_menu(parts.fill(page), prompt)
-    if errors := page_errors(page, prompt, images):
+    if errors := page_errors(page, facts, images):
         raise ValueError("\n".join(errors))
     return page
 
 
-def generate(prompt, stopped=lambda: False, rng=random):
+def generate(prompt, stopped=lambda: False, rng=random, files=()):
     """{"spec", "reason"}을 돌려준다. reason은 넣지 못한 것이다."""
     if not prompt.strip():
         raise ValueError("empty prompt")
@@ -223,12 +238,14 @@ def generate(prompt, stopped=lambda: False, rng=random):
     form["properties"]["reason"] = {"type": "string"}
     message = "\n\n".join([f"<구성>\n{outline(plan)}\n</구성>", photo_list(images), f"<요청>\n{prompt}\n</요청>"])
 
+    facts = "\n".join([prompt, *provider.written(files)])
+
     def check(raw):
         data = answer(raw)
-        return {"page": finish(data, prompt, images, plan), "reason": data.get("reason")}
+        return {"page": finish(data, prompt, images, plan, facts), "reason": data.get("reason")}
 
-    rules = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8") + RULES + FORM + json.dumps(form, ensure_ascii=False)
-    done = provider.ask(rules, message, check, stopped, "sections", TOKENS)
+    rules = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8") + RULES + selection_guide(plan) + FORM + json.dumps(form, ensure_ascii=False)
+    done = provider.ask(rules, message, check, stopped, "sections", TOKENS, files)
     page = done["page"]
     parts.fill_photos(page, images)
     colors.paint(page, prompt)

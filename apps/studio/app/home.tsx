@@ -1,11 +1,13 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Avatar, nameOf, HomeLink } from "./logo";
-import type { Founder } from "./api";
+import { LOGOUT_FAILED, type Founder } from "./api";
 import { Confirm } from "./confirm";
 import { DOWN, Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
+import { lines } from "./questions";
+import { RetryButton } from "./studio";
 
 const EXAMPLE = "온라인으로 옷을 파는 쇼핑몰을 만들어줘";
 const CHIPS = [
@@ -141,7 +143,9 @@ function AccountMenu({
 export function Home({
   busy,
   founder,
+  session,
   hasDraft,
+  onRetry,
   onLogin,
   onLogout,
   onMySite,
@@ -150,16 +154,21 @@ export function Home({
 }: {
   busy: boolean;
   founder: Founder | null;
+  // ready가 아닐 때 founder의 null은 비로그인이 아니라 아직 모르는 것이다.
+  session: "checking" | "failed" | "ready";
   hasDraft: boolean;
+  onRetry: () => Promise<void>;
   onLogin: () => void;
-  onLogout: () => void;
+  onLogout: () => Promise<void>;
   onMySite: () => void;
   onAccount: () => void;
   onStart: (prompt: string, attached: number) => void;
 }) {
   const [value, setValue] = useState(""),
     [focused, setFocused] = useState(false),
-    [motion, setMotion] = useState(false);
+    [motion, setMotion] = useState(false),
+    [retrying, retry] = useState(false),
+    [stuck, setStuck] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null),
     // 새로 만들기 전에 묻는 팝업과, 그동안 기다리는 요청 문장
     ask = useRef<HTMLDialogElement>(null),
@@ -171,6 +180,12 @@ export function Home({
     calm.addEventListener("change", sync);
     return () => calm.removeEventListener("change", sync);
   }, []);
+  const known = !!founder || session === "ready";
+  const trouble = stuck
+    ? LOGOUT_FAILED
+    : !known && session === "failed"
+      ? "로그인 상태를 확인하지 못했어요. 잠시 후 다시 시도해 주세요."
+      : "";
   const auto = motion && !focused && !value;
   return (
     <div className="g-home g-hero-bg">
@@ -183,9 +198,20 @@ export function Home({
               hasDraft={hasDraft}
               onMySite={onMySite}
               onAccount={onAccount}
-              onLogout={onLogout}
+              onLogout={() => {
+                setStuck(false);
+                onLogout().catch(() => setStuck(true));
+              }}
             />
-          ) : (
+          ) : session === "failed" ? (
+            <RetryButton
+              checking={retrying}
+              onClick={() => {
+                retry(true);
+                onRetry().finally(() => retry(false));
+              }}
+            />
+          ) : session === "ready" ? (
             <button
               className="g-btn g-btn--live"
               type="button"
@@ -193,7 +219,7 @@ export function Home({
             >
               로그인
             </button>
-          )}
+          ) : null}
         </div>
       </header>
       <div className="g-home-intro">
@@ -224,8 +250,10 @@ export function Home({
           onStart(text, attached);
           return true;
         }}
-        busy={busy}
-        onBlocked={founder ? undefined : onLogin}
+        // 로그인 상태를 알기 전에는 글만 쓸 수 있고 보내지 않는다.
+        busy={busy || !known}
+        onBlocked={known && !founder ? onLogin : undefined}
+        attachable={known}
         typer={auto && <Typer />}
         onFocusChange={setFocused}
         input={input}
@@ -244,6 +272,11 @@ export function Home({
           </button>
         ))}
       </PromptBox>
+      {trouble && (
+        <p className="g-home-error g-lines" role="alert">
+          {lines(trouble)}
+        </p>
+      )}
       <Confirm
         pop={ask}
         title="새로 만들까요?"

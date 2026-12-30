@@ -55,7 +55,7 @@ def checked_draw(prompt, photos, seed, allowed=()):
     elif hero == "HeroScreen":
         assert len(images) >= 2 and header == "SiteHeaderPill", msg
         assert variant in {"photo", "background-photo", "screen"}, msg
-        if variant == "screen":
+        if variant != "photo":  # 화면을 기울여 보여주는 모양이라 캡처가 있어야 한다
             assert any(word in desc for desc in images for word in ("화면", "캡처", "스크린샷")), msg
     else:
         assert header in {"SiteHeader", "SiteHeaderCta"}, msg
@@ -128,6 +128,9 @@ def test_batch_variety():
     ("단계별로 보여줘", "StepCards", True),
     ("작품을 보여줘", "WorkCards", True),
     ("사진 없이 제목만", "HeroCenter", True),
+    ("첫 화면에 사진 없이 만들어줘", "HeroCenter", True),
+    ("첫 화면은 배경 사진으로", "HeroFull", True),
+    ("수료생 1,200명, 만족도 98%인 영어 수업", "HeroStats", True),
     ("후기를 넣어줘", "ReviewCards", True),
     ("일정을 보여줘", "ScheduleList", True),
     ("후기는 빼줘", "ReviewCards", False),
@@ -151,7 +154,7 @@ def test_variety():
 
     pages = [checked_draw(SHORT, PHOTOS, seed) for seed in range(500)]
     heroes = Counter(page[1] for page in pages[:200])
-    assert heroes.keys() == HEROES and max(heroes.values()) <= 100, heroes
+    assert heroes.keys() == HEROES - {"HeroScreen"} and max(heroes.values()) <= 100, heroes
     expected = TEACHING | {"AboutSection", "AboutSplit", "FeatureCards", "OverviewBand", "TopicCards", "LinkCards", "CtaBanner", "ContactBand", "PhotoStrip"}
     assert expected <= set().union(*pages)
 
@@ -160,4 +163,43 @@ def test_stock_photo_is_not_a_screenshot():
     photos = {"a": "예비 사진: 원데이클래스, 첫 화면용", "b": "예비 사진: 원데이클래스, 카드용"}
     for seed in range(300):
         hero = compose.draw(SHORT, photos, random.Random(seed))[1]
-        assert hero["variant"] != "screen", seed
+        assert hero["type"] != "HeroScreen", seed
+
+
+@pytest.mark.parametrize("prompt", ["첫 화면에 사진을 크게 보여줘", "꽃꽂이 수업, 큰 사진으로 시작"])
+def test_big_photo_request(prompt):
+    drawn = {compose.draw(prompt, PHOTOS, random.Random(seed))[1]["type"] for seed in range(100)}
+    assert drawn == {"HeroFull"}
+
+
+@pytest.mark.parametrize("prompt, photos, preferred", [
+    ("동네 카페 예약·주문 사이트를 만들어줘", PHOTOS, "HeroFull"),
+    ("동네 병원 소개", PHOTOS, "HeroFull"),
+    ("파이썬 강좌 소개", PHOTOS, "HeroCenter"),
+    ("SaaS 소개", {"a": "제품 캡처", "b": "배경"}, "HeroScreen"),
+])
+def test_hero_priority_keeps_variety(prompt, photos, preferred):
+    rng = random.Random(127)
+    counts = Counter(compose.draw_hero(prompt, photos, rng)[1] for _ in range(1000))
+    expected = HEROES if preferred == "HeroScreen" else HEROES - {"HeroScreen"}
+    assert counts.keys() == expected
+    assert counts.most_common(1)[0][0] == preferred, counts
+    assert counts[preferred] < 500
+
+
+def test_cafe_request_overrides_priority():
+    for seed in range(50):
+        assert compose.draw_hero("카페 소개, 사진 없이", PHOTOS, random.Random(seed))[1] == "HeroCenter"
+        assert compose.draw_hero("카페 소개, 배경 사진으로", PHOTOS, random.Random(seed))[1] == "HeroFull"
+
+
+def test_hero_exclusions_and_stats():
+    photos = {"a": "사진", "b": "사진"}
+
+    def drawn(prompt):
+        return {compose.draw_hero(prompt, photos, random.Random(seed))[1] for seed in range(100)}
+
+    assert len(drawn("수강생을 위한 3주 코딩 강의")) > 1
+    assert drawn("수강생 120명 코딩 강의") == {"HeroStats"}
+    assert "HeroFull" not in drawn("카페 소개, 배경 사진은 빼줘")
+    assert not drawn("수업 소개, 첫 화면에 큰 사진은 넣지 마") & {"HeroFull", "HeroScreen"}
