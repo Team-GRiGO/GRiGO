@@ -197,6 +197,17 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
     "href",
     "http://127.0.0.1:3001/?site=founder-b&owner=1",
   );
+  const [publicPage] = await Promise.all([
+    owner.waitForEvent("popup"),
+    data.getByRole("link", { name: "공개 페이지 보기" }).click(),
+  ]);
+  const publicLanding = publicPage.locator("main > .landing");
+  await expect(publicLanding).toContainText(demo.b.candidate.blocks[0].text);
+  await expect(publicPage.getByRole("navigation")).toHaveCount(0);
+  expect(await publicLanding.evaluate((landing) => landing.clientWidth)).toBe(
+    await publicPage.evaluate(() => document.documentElement.clientWidth),
+  );
+  await publicPage.close();
   await b.reload();
   await expect(b.getByText(demo.b.candidate.blocks[0].text)).toBeVisible();
   await expect(b.getByText(/kakao · 로그아웃/)).toBeVisible();
@@ -993,7 +1004,7 @@ test("방문자 화면 · 없는 사이트, 서버 오류, 점검 중을 구분�
   await page.unroute("**/sites/*");
   await page.getByRole("button", { name: "다시 시도" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByText("founder-b /")).toBeVisible();
+  await expect(page.locator("main > .landing")).toBeVisible();
   await expect(page.getByText(broken)).toHaveCount(0);
   await reply((route) => route.fulfill({ status: 404, json: {}, headers }));
   await expect(title).toHaveText(missing);

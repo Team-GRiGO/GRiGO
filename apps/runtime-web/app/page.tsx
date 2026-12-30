@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Landing, Brand, isSections, offline, Sections, Spec } from "@grigo/renderer";
+import { Landing, isSections, offline, Sections, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
 import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
@@ -132,55 +132,45 @@ export default function Runtime() {
       </>
     );
   return (
-    <>
-      <nav>
-        <Brand />
-        <small>
-          {site?.siteId} / {site?.releaseId}
-        </small>
-      </nav>
-      <main>
-        <div className="center">
-          {site && (
-            <Landing
-              spec={site.spec}
-              label={site.releaseId}
-              onApply={() => say("신청 기능은 후속 범위입니다.")}
-            />
+    <main className="public-site">
+      {site && (
+        <Landing
+          spec={site.spec}
+          label={site.releaseId}
+          onApply={() => say("신청 기능은 후속 범위입니다.")}
+        />
+      )}
+      {site?.siteId === "founder-b" && (
+        <section className="panel">
+          <h3>수강생 로그인{realLogin ? "" : " · Mock"}</h3>
+          {member ? (
+            <button onClick={logout}>{member} · 로그아웃</button>
+          ) : (
+            <div className="tabs">
+              {(process.env.NEXT_PUBLIC_ENABLE_NAVER === "1"
+                ? ["kakao", "google", "naver"]
+                : ["kakao", "google"]
+              ).map((k) => (
+                <button
+                  key={k}
+                  onClick={() =>
+                    offline
+                      ? user(k)
+                      : location.assign(api + "/auth/" + k + "/start")
+                  }
+                >
+                  {k === "kakao" ? "카카오" : k === "google" ? "Google" : "네이버"} 로그인
+                </button>
+              ))}
+            </div>
           )}
-          {site?.siteId === "founder-b" && (
-            <section className="panel">
-              <h3>수강생 로그인{realLogin ? "" : " · Mock"}</h3>
-              {member ? (
-                <button onClick={logout}>{member} · 로그아웃</button>
-              ) : (
-                <div className="tabs">
-                  {(process.env.NEXT_PUBLIC_ENABLE_NAVER === "1"
-                    ? ["kakao", "google", "naver"]
-                    : ["kakao", "google"]
-                  ).map((k) => (
-                    <button
-                      key={k}
-                      onClick={() =>
-                        offline
-                          ? user(k)
-                          : location.assign(api + "/auth/" + k + "/start")
-                      }
-                    >
-                      {k === "kakao" ? "카카오" : k === "google" ? "Google" : "네이버"} 로그인
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-          {message && (
-            <p role="status" style={{ whiteSpace: "pre-line" }}>
-              {message}
-            </p>
-          )}
-        </div>
-      </main>
-    </>
+        </section>
+      )}
+      {message && (
+        <p role="status" style={{ whiteSpace: "pre-line" }}>
+          {message}
+        </p>
+      )}
+    </main>
   );
 }
