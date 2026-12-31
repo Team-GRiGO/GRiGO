@@ -1,4 +1,11 @@
-import { FormEvent, RefObject, useId, useRef, useState } from "react";
+import {
+  FormEvent,
+  RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import type { FormConfig } from "@grigo/renderer";
 
 const LENGTHS = { text: 100, long: 2000, phone: 20, email: 254, choice: 40 };
@@ -36,10 +43,16 @@ export function Apply({
   // 같은 내용을 다시 보내면 같은 번호를 써서 한 건만 접수한다.
   const last = useRef({ key: "", body: "" });
 
+  // 입력칸의 잠금이 풀린 화면이 그려진 뒤에 옮겨야 포커스가 간다.
+  useEffect(() => {
+    const [first] = Object.keys(wrong);
+    if (first)
+      pop.current?.querySelector<HTMLElement>(`[name="${first}"]`)?.focus();
+  }, [wrong, pop]);
+
   async function send(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (state === "sending") return;
-    const at = e.currentTarget;
     const body = JSON.stringify({
       formVersion: version,
       // 폼이 바뀌어 없어진 항목은 보내지 않는다.
@@ -88,9 +101,6 @@ export function Apply({
       if (!fields) return say(FAILED);
       setWrong(fields);
       say("표시한 항목을 확인해 주세요.");
-      at.querySelector<HTMLElement>(
-        `[name="${Object.keys(fields)[0]}"]`,
-      )?.focus();
     } catch {
       set("open");
       say(FAILED);
