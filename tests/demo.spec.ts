@@ -3929,17 +3929,25 @@ test("초안 저장 · 응답을 두 번 잃은 뒤 또 고쳐도 묻지 않고 
 
 test("초안 저장 · 내 저장 뒤에 다른 탭이 고쳤다가 같은 내용으로 되돌려도 묻는다", async ({ page }) => {
   const here = await savedDraft(page);
-  dialogs(page);
-  const slow = await lateSaves(page, "도착");
+  // 첫 저장은 서버에 늦게 닿고, 화면은 그 답을 받지 못한다.
+  let first: Request | undefined,
+    lose = () => {};
+  const lost = new Promise<void>((done) => (lose = done));
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() !== "POST" || first) return route.fallback();
+    first = route.request();
+    await lost;
+    return route.abort();
+  });
   await here.retitle("제목 하나");
-  await expect.poll(() => slow.sent.length).toBe(1);
-  await here.retitle("제목 둘");
-  await slow.deliver();
+  await expect.poll(() => !!first).toBe(true);
+  expect((await page.request.fetch(first!)).ok()).toBe(true);
   const other = await here.open();
   await expect(other.locator('[data-block="title"]')).toContainText("제목 하나");
   await retitleTab(other, "다른 탭의 제목");
   await retitleTab(other, "제목 하나");
-  await reloaded(page, "제목 둘");
+  lose();
+  await here.retitle("제목 둘");
   await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeVisible({ timeout: 10_000 });
   expect(await serverTitle(page)).toBe("제목 하나");
 });
