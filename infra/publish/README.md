@@ -29,7 +29,11 @@ if ($LASTEXITCODE -ne 0) { throw "Check stack events" }
 ```
 
 Build from this branch with installed npm workspaces. For section pages, install
-the approved component bundle before this step. Build Studio separately.
+the approved component bundle before this step. Build Studio separately
+with `NEXT_PUBLIC_DOMAIN_PUBLISH=1`, `NEXT_PUBLIC_STATIC_PUBLISH=1`,
+`NEXT_PUBLIC_FOUNDER_AUTH_MODE=oauth` and the control API origin. Enable
+this only for a control API configured with the stack and visitor build
+below. Leaving the domain flag unset keeps the existing EC2 publication flow.
 Supply the publication environment to the control API process only.
 
 ```powershell

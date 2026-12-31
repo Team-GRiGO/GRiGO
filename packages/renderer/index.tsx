@@ -178,10 +178,8 @@ function Blocks({
   return (
     <section className="landing" ref={container}>
       <div className="poster">
-        <b>
-          {spec.siteName || spec.blocks.find((block) => block.type === "heading")?.text || "홈"}
-        </b>
-        <span>{label}</span>
+        {spec.siteName && <b>{spec.siteName}</b>}
+        {label && label !== spec.siteName && <span>{label}</span>}
         <div className="orbit" />
       </div>
       {spec.blocks.map((b, i) => (

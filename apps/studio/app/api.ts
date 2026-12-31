@@ -502,10 +502,8 @@ export async function reopen(site: string, slug?: string, key?: string) {
   }
 }
 
-export const domainPublishing = !offline && (
-  process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth" ||
-  process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1"
-);
+export const domainPublishing =
+  !offline && process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1";
 export const namedAddress = (slug: string) => "https://" + slug + ".grigo.site/";
 export const validSlug = (slug: string) =>
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) && !slug.startsWith("xn--");

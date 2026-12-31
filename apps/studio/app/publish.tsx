@@ -286,8 +286,8 @@ export function PublishCheck({
           더 고치기
         </button>
       </div>
-      {busy && (
-        <p role="status">
+      {busy && domainPublishing && (
+        <p aria-live="polite">
           페이지와 필수 파일을 확인하고 있어요. 완료되면 접속 주소가 표시됩니다.
         </p>
       )}
@@ -411,7 +411,11 @@ export function TakeDown({
       busy={busy}
       onClose={() => fail("")}
     >
-      <p>방문자에게는 점검 중 화면이 보여요.</p>
+      <p>
+        {staticPublish
+          ? "공개를 내리면 방문자가 이 주소로 사이트를 열 수 없어요."
+          : "방문자에게는 점검 중 화면이 보여요."}
+      </p>
       <p className="g-dialog-box">
         <b>일주일 동안은 바로 다시 열 수 있어요.</b>
         <br />그 뒤에는 공개하기를 눌러주세요.
