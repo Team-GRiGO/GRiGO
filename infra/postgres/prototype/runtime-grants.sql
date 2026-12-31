@@ -7,3 +7,9 @@ GRANT SELECT ON grigo_delivery.environment, grigo_delivery.active, grigo_deliver
     TO grigo_delivery_worker;
 GRANT INSERT ON grigo_delivery.active, grigo_delivery.receipts TO grigo_delivery_worker;
 GRANT UPDATE (generation, release_id, spec, digest) ON grigo_delivery.active TO grigo_delivery_worker;
+-- The public API adds submissions and finds retries. It can never read the answers back.
+REVOKE ALL ON SCHEMA grigo_forms FROM PUBLIC;
+REVOKE ALL ON ALL TABLES IN SCHEMA grigo_forms FROM PUBLIC;
+GRANT USAGE ON SCHEMA grigo_forms TO grigo_runtime_api;
+GRANT INSERT ON grigo_forms.submissions TO grigo_runtime_api;
+GRANT SELECT (site, id, request_key, digest, created) ON grigo_forms.submissions TO grigo_runtime_api;
