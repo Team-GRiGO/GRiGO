@@ -1963,6 +1963,49 @@ test("공개 내리기 · 방문자에게 점검 중을 보여주고 새로고�
   await expect(visitor.getByText("내렸다가 다시 여는 제목")).toBeVisible();
 });
 
+test("공개 내리기 · 개인 작업공간도 새로고침한 뒤에 내리고 다시 연다", async ({ page }) => {
+  // 모의 로그인에는 개인 작업공간이 없다. 화면에는 개인 siteId를 주고 요청은 서버의 A로 넘긴다.
+  const mine = "founder-" + "1".repeat(32);
+  await page.route("**/v1/auth/me", async (route) => {
+    const response = await route.fetch();
+    const who = await response.json();
+    await route.fulfill({ response, json: who.userId ? { ...who, siteId: mine } : who });
+  });
+  let published = false;
+  await page.route(`**/v1/sites/${mine}/**`, (route) => {
+    const url = route.request().url();
+    // 초안과 공개 전 이력은 다른 시험처럼 비어 있는 것으로 답한다.
+    if (DRAFT.test(url) || (!published && HISTORY.test(url) && route.request().method() === "GET"))
+      return route.fallback();
+    return route.continue({
+      url: url.replace(mine, "founder-a"),
+      headers: { ...route.request().headers(), authorization: "Bearer dev-a" },
+    });
+  });
+  const { button, retitle } = await drafted(page);
+  await page.unroute(POLL);
+  await retitle("개인 작업공간 제목");
+  await publish(page);
+  published = true;
+  const top = page.getByRole("banner");
+  const closed = page.getByRole("status").filter({ hasText: "공개를 내렸어요" });
+
+  await page.reload();
+  await expect(top.getByRole("link", { name: "사이트 보기" })).toHaveAttribute("href", new RegExp(mine));
+  await top.getByRole("button", { name: "공개 내리기" }).click();
+  await page
+    .getByRole("alertdialog", { name: "공개를 내릴까요?" })
+    .getByRole("button", { name: "공개 내리기" })
+    .click();
+  await expect(closed).toBeVisible();
+
+  await page.reload();
+  await expect(closed).toBeVisible();
+  await button("다시 열기").click();
+  await expect(closed).toHaveCount(0);
+  await expect(top.getByRole("button", { name: "공개 내리기" })).toBeVisible();
+});
+
 test("공개 내리기 · 변경 응답만 유실되면 서버 상태로 내리기와 다시 열기를 확인한다", async ({ page }) => {
   const { held, button, retitle } = await drafted(page);
   held.on = false;

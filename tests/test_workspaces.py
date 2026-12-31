@@ -91,6 +91,38 @@ def test_operator_sees_and_blocks_one_workspace(monkeypatch):
     assert codes == [503, 202]
 
 
+def test_owner_takes_down_and_reopens_a_workspace():
+    owner, other = signed("one"), signed("two")
+    site = open_site(owner).json()["siteId"]
+    open_site(other)
+    root = f"/v1/sites/{site}/"
+    public = TestClient(runtime)
+
+    def post(client, path, key, **kwargs):
+        return client.post(root + path, headers={"Idempotency-Key": key}, **kwargs)
+
+    assert owner.get(root + "publication").json()["status"] == "never"
+    assert post(owner, "generations", "make", json={"prompt": A["prompt"]}).status_code == 202
+    saved = owner.get(root + "draft").json()
+    body = {k: saved[k] for k in ("jobId", "revision", "spec")}
+    assert post(owner, "releases", "publish", json=body).status_code == 202
+    assert owner.get(root + "publication").json()["status"] == "live"
+    live = public.get("/sites/" + site).json()
+
+    # Another founder can neither read nor change it.
+    assert other.get(root + "publication").status_code == 403
+    for path in ("unpublish", "reopen"):
+        assert post(other, path, "steal").status_code == 403
+    assert public.get("/sites/" + site).json() == live
+
+    assert post(owner, "unpublish", "down").status_code == 200
+    assert owner.get(root + "publication").json()["reopenUntil"]
+    closed = public.get("/sites/" + site)
+    assert (closed.status_code, closed.json()) == (503, {"errorCode": "SITE_UNPUBLISHED"})
+    assert post(owner, "reopen", "up").status_code == 200
+    assert public.get("/sites/" + site).json() == live
+
+
 def test_two_owners_publish_and_rename():
     owners = [signed("first"), signed("second")]
     sites = [open_site(client).json()["siteId"] for client in owners]
