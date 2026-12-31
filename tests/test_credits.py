@@ -1,0 +1,105 @@
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from fastapi.testclient import TestClient
+from main import app
+from packages import credits
+from packages.local import db
+
+client = TestClient(app)
+site = "founder-a"
+root = "/v1/sites/founder-a/"
+headers = {"Authorization": "Bearer dev-a"}
+
+
+@pytest.fixture(autouse=True)
+def local(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.setenv("GRIGO_AI_MODE", "mock")
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+
+
+def run(key):
+    return client.post(
+        root + "generations",
+        json={"prompt": "꽃집 소개"},
+        headers={**headers, "Idempotency-Key": key},
+    )
+
+
+def read():
+    return client.get(root + "credits", headers=headers).json()
+
+
+def test_last_credit_and_replay():
+    with db() as c:
+        credits.grant(c, site, "first", "generate", 1)
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(run, ["one", "two"]))
+    assert sorted(r.status_code for r in results) == [202, 429]
+    key = ["one", "two"][next(i for i, r in enumerate(results) if r.status_code == 202)]
+    assert run(key).status_code == 202
+    assert read()["usage"]["generate"] == 1
+    assert read()["remaining"]["generate"] == 0
+    with db() as c:
+        for _ in range(2):
+            credits.grant(c, site, "again", "generate", 1)
+    assert run("third").status_code == 202
+    assert read()["remaining"]["generate"] == 0
+
+
+def test_refund_and_free_access():
+    assert run("free").status_code == 202
+    assert read()["remaining"]["generate"] is None
+    with db() as c:
+        credits.grant(c, site, "test", "edit", 1)
+        credits.reserve(c, site, "job", "edit")
+        credits.settle(c, site, "job", False)
+        credits.settle(c, site, "job", False)
+    assert read()["remaining"]["edit"] == 1
+    choice = dict(unit="month", reason="매일 수정")
+    assert (
+        client.post(
+            root + "credits/preference", json=choice, headers=headers
+        ).status_code
+        == 200
+    )
+    assert read()["preference"] == choice
+    assert (
+        client.get(
+            root + "credits", headers={"Authorization": "Bearer dev-b"}
+        ).status_code
+        == 403
+    )
+
+
+def test_operator_estimate_includes_retries_and_missing_rates():
+    from packages.admin_login import operator, Operator
+
+    with credits.measure() as calls:
+        for i in (1, 2):
+            credits.meter(
+                dict(model="example", input=1000000, output=0, cached=100000), i, 1
+            )
+    with db() as c:
+        credits.reserve(c, site, "sample", "edit")
+        credits.settle(c, site, "sample", True, calls)
+    url = "/v1/admin/sites/founder-a/cost-estimate"
+    body = dict(
+        storage=2,
+        traffic=3,
+        server=4,
+        rates={"example": dict(fresh=100, cached=50, cache_write=0, output=0, image=5)},
+    )
+    assert client.post(url, json=body).status_code in (401, 403)
+    app.dependency_overrides[operator] = lambda: Operator(role="admin", userId="ops")
+    try:
+        result = client.post(url, json=body).json()
+        assert result["monthlyKrw"] == 9
+        assert result["actions"]["edit"]["marginKrw"] == {"500": 300, "1000": 800}
+        assert (
+            client.post(url, json={"rates": {}}).json()["actions"]["edit"]["marginKrw"]
+            is None
+        )
+    finally:
+        del app.dependency_overrides[operator]

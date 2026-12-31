@@ -22,6 +22,7 @@ import {
   login,
   logout,
   statusOf,
+  detailOf,
   GIVE_UP_MS,
   RETRY_MS,
   Founder,
@@ -765,6 +766,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) expire();
+      else if (detailOf(e)==="Trial credits exhausted") failed(text,"생성 체험 잔액을 모두 사용했어요. 계정에서 내역을 확인하세요.");
       else failed(text, status === 429 ? BUSY : MAKE_REASONS[status ?? ""]);
     } finally {
       if (turn === run.current) lock(false);
@@ -810,6 +812,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) return expire();
+      if (detailOf(e)==="Trial credits exhausted") return unfixed(next,"AI 수정 체험 잔액을 모두 사용했어요. 직접 편집은 계속할 수 있어요.");
       const other = status === 409 && (await canChoose(from));
       if (turn !== run.current) return;
       unfixed(next, other ? FIX_CHOICE : FIX_REASONS[status ?? ""]);

@@ -617,6 +617,62 @@
         "title": "Edited",
         "type": "object"
       },
+      "Estimate": {
+        "additionalProperties": false,
+        "properties": {
+          "rates": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ModelRates"
+            },
+            "title": "Rates",
+            "type": "object"
+          },
+          "server": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "traffic": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traffic"
+          }
+        },
+        "required": [
+          "rates"
+        ],
+        "title": "Estimate",
+        "type": "object"
+      },
       "ExistingPage": {
         "additionalProperties": false,
         "description": "Founder B's existing site supports an application button.",
@@ -891,6 +947,50 @@
         "title": "Live",
         "type": "object"
       },
+      "ModelRates": {
+        "additionalProperties": false,
+        "properties": {
+          "cache_write": {
+            "maximum": 10000000000.0,
+            "minimum": 0.0,
+            "title": "Cache Write",
+            "type": "number"
+          },
+          "cached": {
+            "maximum": 10000000000.0,
+            "minimum": 0.0,
+            "title": "Cached",
+            "type": "number"
+          },
+          "fresh": {
+            "maximum": 10000000000.0,
+            "minimum": 0.0,
+            "title": "Fresh",
+            "type": "number"
+          },
+          "image": {
+            "maximum": 100000000.0,
+            "minimum": 0.0,
+            "title": "Image",
+            "type": "number"
+          },
+          "output": {
+            "maximum": 10000000000.0,
+            "minimum": 0.0,
+            "title": "Output",
+            "type": "number"
+          }
+        },
+        "required": [
+          "fresh",
+          "cached",
+          "cache_write",
+          "output",
+          "image"
+        ],
+        "title": "ModelRates",
+        "type": "object"
+      },
       "Operator": {
         "additionalProperties": false,
         "properties": {
@@ -987,6 +1087,32 @@
           "status"
         ],
         "title": "Pending",
+        "type": "object"
+      },
+      "Preference": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "task",
+              "month"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "unit",
+          "reason"
+        ],
+        "title": "Preference",
         "type": "object"
       },
       "Prompt": {
@@ -2127,6 +2253,55 @@
         "summary": "Overview"
       }
     },
+    "/v1/admin/sites/{siteId}/cost-estimate": {
+      "post": {
+        "description": "Estimate the last 20 settled jobs at supplied KRW rates. Never changes balances.",
+        "operationId": "estimate_v1_admin_sites__siteId__cost_estimate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "pattern": "^founder-([ab]|[0-9a-f]{32})$",
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Estimate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Estimate"
+      }
+    },
     "/v1/admin/tasks": {
       "get": {
         "description": "AI jobs and releases, newest first.",
@@ -2537,6 +2712,100 @@
           }
         ],
         "summary": "Update Collect"
+      }
+    },
+    "/v1/sites/{siteId}/credits": {
+      "get": {
+        "operationId": "credit_summary_v1_sites__siteId__credits_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Credit Summary"
+      }
+    },
+    "/v1/sites/{siteId}/credits/preference": {
+      "post": {
+        "operationId": "preference_v1_sites__siteId__credits_preference_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preference"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preference"
       }
     },
     "/v1/sites/{siteId}/draft": {

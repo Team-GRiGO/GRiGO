@@ -13,6 +13,7 @@ from releases import RELEASE_TTL, Publication, active_version, publication_state
 
 from packages.admin_login import Operator, operator
 from packages.admin_login import router as login
+from packages import credits
 from packages.local import blocked, db, get, once, put
 from packages.sitespec import A, B, Strict
 from packages.workspaces import personal_sites
@@ -146,6 +147,34 @@ def overview(caller: Caller):
                 for site in (*SITES, *personal_sites(conn))
             ],
         )
+
+
+class ModelRates(Strict):
+    # KRW per million tokens. Image surcharge is zero for token-only pricing.
+    fresh: float = Field(ge=0, le=1e10)
+    cached: float = Field(ge=0, le=1e10)
+    cache_write: float = Field(ge=0, le=1e10)
+    output: float = Field(ge=0, le=1e10)
+    image: float = Field(ge=0, le=1e8)
+
+
+class Estimate(Strict):
+    rates: dict[str, ModelRates]
+    storage: float | None = Field(default=None, ge=0, le=1e12)
+    traffic: float | None = Field(default=None, ge=0, le=1e12)
+    server: float | None = Field(default=None, ge=0, le=1e12)
+
+
+@api.post("/sites/{siteId}/cost-estimate")
+def estimate(siteId: SiteId, body: Estimate):
+    """Estimate the last 20 settled jobs at supplied KRW rates. Never changes balances."""
+    with db() as conn:
+        if siteId not in SITES and siteId not in personal_sites(conn):
+            raise HTTPException(404)
+        history = credits.summary(conn,siteId)["history"]
+    monthly = [body.storage,body.traffic,body.server]
+    return {"monthlyKrw":sum(monthly) if None not in monthly else None,
+            "actions":credits.estimate(history,body.model_dump()["rates"])}
 
 
 @api.get("/tasks", response_model=list[Task])

@@ -3990,3 +3990,26 @@ test("먼저 묻기 · 인사만 보내면 만들지 않고 안내하고, 묻지
   await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
   expect(starts).toEqual([{ prompt: demo.a.prompt }]);
 });
+
+test("계정에서 AI 사용량을 확인하고 요금 선호를 저장한다",async({page})=>{
+ await signIn(page);
+ await page.getByRole("button",{name:/계정 메뉴$/}).click();
+ await page.getByRole("button",{name:"계정",exact:true}).click();
+ await page.getByLabel("선호하는 과금 방식").selectOption("month");
+ await page.getByLabel("선택 이유").fill("매일 수정");
+ await page.getByRole("button",{name:"의견 저장"}).click();
+ await expect(page.getByText("의견을 저장했어요.")).toBeVisible();
+});
+
+test("랜딩 요금제와 무료 체험으로 이동", async ({page}) => {
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({width, height: 800});
+    await page.goto("http://127.0.0.1:3000/");
+    await page.getByRole("link",{name:"요금제"}).click();
+    await expect(page.getByRole("heading",{name:"요금제",exact:true})).toBeInViewport();
+    await expect(page.getByText("0원",{exact:true})).toBeVisible();
+    await expect(page.locator("body")).toHaveJSProperty("scrollWidth",width);
+    await page.getByRole("button",{name:"사이트 만들기",exact:true}).click();
+    await expect(page.getByRole("textbox",{name:"어떤 홈페이지를 만들고 싶으세요?"})).toBeFocused();
+  }
+});

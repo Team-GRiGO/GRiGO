@@ -1,4 +1,5 @@
 import {JourneyPanel} from "./journey";
+import {CreditPanel} from "./credits";
 import { type CSSProperties, type ReactNode, useId, useState } from "react";
 import type { Spec } from "@grigo/renderer";
 import type { Reaction, Report } from "./api";
@@ -879,6 +880,7 @@ export function Analysis({
           {!seenChapter && advice}
         </Chapter>
       )}
+      {site && <CreditPanel site={site} compact />}
       {/* 모은 기록이 없는 수집 중에는 그만 모으기를 권하지 않는다. */}
       {onStop && !waiting && (
         <button className="g-data-stop" type="button" onClick={onStop}>

@@ -513,3 +513,14 @@ export async function reopen(site: string) {
     throw new PublicationUnknown();
   }
 }
+
+export type Action = "generate"|"edit"|"recommend";
+export type Choice = {unit:"task"|"month";reason:string};
+export type Credits = {
+  usage: Record<Action,number>;
+  remaining: Record<Action,number|null>;
+  history: {calls?:{attempt:number;model:string;input:number|null;output:number|null;images:number}[];action:Action;trial:boolean;at:number;saved:boolean}[];
+  preference: Choice|null;
+};
+export const credits = (site:string):Promise<Credits> => call(site,"credits");
+export const saveChoice = (site:string,choice:Choice):Promise<Choice> => call(site,"credits/preference",choice);

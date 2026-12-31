@@ -1093,7 +1093,7 @@
   }
 }
 
-.g-path-step {
+.g-credits, .g-path-step {
   padding: 16px;
   margin: 12px 0;
   background: #f5f7fa;
@@ -1103,6 +1103,9 @@
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
+.g-credits summary { cursor: pointer; font-weight: 600; }
+.g-credits form { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: center; }
+.g-credits input, .g-credits select { padding: 8px; border-radius: 8px; border: 1px solid #c8d1df; max-width: 100%; }
 
 .g-journey {padding-top:20px}
 .g-data .g-journey>header {flex-wrap:wrap;gap:10px}

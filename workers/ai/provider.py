@@ -199,6 +199,8 @@ def ask(
             raise
         finally:
             if "model" in used:  # set just before a request is sent
+                from packages.credits import meter
+                meter(used, attempt, sum(isinstance(part, bytes) for part in parts))
                 log.info(
                     "tokens call=%s kind=%s try=%s model=%s result=%s input=%s"
                     " cached=%s cache_write=%s output=%s latency_ms=%s",

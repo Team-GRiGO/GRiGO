@@ -1,4 +1,5 @@
 "use client";
+import {CreditPanel} from "./credits";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
 import { LOGOUT_FAILED, ownerUrl, type Founder } from "./api";
@@ -391,6 +392,7 @@ export function Account({
           {LOGOUT_FAILED}
         </p>
       )}
+      {founder.siteId && <CreditPanel site={founder.siteId.replace(/^founder-/,"")} />}
       <h2>로그인 정보</h2>
       <dl className="g-account-list">
         <div>

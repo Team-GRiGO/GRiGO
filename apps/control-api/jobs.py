@@ -6,9 +6,11 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Lock
+from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
+from packages import credits
 from packages.visit_summary import click_line, summarize
 from packages.local import blocked, db, get, put, once, owner
 from releases import current_generation, proposal_pages, spec_hash
@@ -42,6 +44,26 @@ POOL = ThreadPoolExecutor(20, "ai-job")
 # shortcut: counted in this process only. Store it when the API runs in several.
 ASKING: list[str] = []
 ASKING_LOCK = Lock()
+
+
+class Preference(Strict):
+    unit: Literal["task", "month"]
+    reason: str = Field(min_length=1, max_length=200, pattern=r"\S")
+
+
+@router.get("/credits")
+def credit_summary(siteId: str):
+    with db() as c:
+        for job in get(c, siteId, "running-jobs", "current") or []:
+            current(c, siteId, job)
+        return credits.summary(c, siteId)
+
+
+@router.post("/credits/preference")
+def preference(siteId: str, body: Preference):
+    with db() as c:
+        put(c, siteId, "credits", "preference", body.model_dump())
+        return body
 
 
 def consume_generation(c, site, counter=""):
@@ -211,6 +233,7 @@ def current(c, site, job):
         if overdue(result):
             result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
             put(c, site, "job", job, result)
+            credits.settle(c, site, job, False)
         result.pop("startedAt", None)
     return result
 
@@ -241,6 +264,11 @@ def save_draft(c, site, job, spec):
 
 
 def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), asked=False):
+    with credits.measure() as calls:
+        finish_measured(site, job, prompt, base_release, draft_base, edit, files, asked, calls)
+
+
+def finish_measured(site, job, prompt, base_release, draft_base, edit, files, asked, calls):
     def stopped():
         with db() as c:
             result = current(c, site, job)
@@ -248,6 +276,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
             if result["status"] == "running" and blocked(c, site, "ai"):
                 result = dict(jobId=job, status="failed", errorCode="CANCELLED")
                 put(c, site, "job", job, result)
+                credits.settle(c, site, job, False)
             return result["status"] != "running"
 
     asks = []
@@ -304,6 +333,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
         # Late results must not replace a job that timed out or was cancelled.
         if current(c, site, job)["status"] == "running":
             put(c, site, "job", job, {**result, "baseRelease": base_release})
+            credits.settle(c, site, job, result["status"] == "succeeded", calls)
             active = get(c, site, "active", "current")
             # After another publish this result can no longer be published or saved.
             # A draft saved while the job ran is newer, so it stays (#103).
@@ -372,6 +402,7 @@ def generate(
     def create(job):
         files = attached(c, siteId, body.fileIds or [])
         claim(c, siteId, job)
+        credits.reserve(c, siteId, job, "generate")
         consume_generation(c, siteId)
         result = dict(jobId=job, status="running")
         put(c, siteId, "job", job, dict(result, startedAt=time.time()))
@@ -423,6 +454,7 @@ def edit(
             raise HTTPException(422, "unknown selected block")
         files = attached(c, siteId, body.fileIds or [])
         claim(c, siteId, new)
+        credits.reserve(c, siteId, new, "edit")
         consume_generation(c, siteId)
         result = dict(jobId=new, status="running")
         put(c, siteId, "job", new, dict(result, startedAt=time.time()))
@@ -491,6 +523,7 @@ def cancel(siteId: str, jobId: str):
             # dropped. Abort it if real calls show that this lowers the cost.
             job = dict(jobId=jobId, status="failed", errorCode="CANCELLED")
             put(c, siteId, "job", jobId, job)
+            credits.settle(c, siteId, jobId, False)
         return view(job)
 
 
@@ -707,24 +740,31 @@ def shown(c, site: str, report_id: str, ready: dict) -> dict | None:
 
 
 def choose(site: str, report_id: str, ready: dict) -> dict:
+    job = uuid4().hex
     with db() as c:
         if found := shown(c, site, report_id, ready):
             return found
         try:
             consume_generation(c, site)
+            credits.reserve(c, site, job, "recommend")
         except HTTPException:
             return ready
     try:
-        made = propose(ready)
+        with credits.measure() as calls:
+            made = propose(ready)
     except Exception as error:
+        with db() as c:
+            credits.settle(c, site, job, False, calls)
         # The founder still gets the prepared page, and the next open tries again.
         logging.getLogger(__name__).warning("proposal failed: %s", type(error).__name__)
         return ready
     with db() as c:
         # Another tab may have applied the prepared page while the AI worked.
         if found := shown(c, site, report_id, ready):
+            credits.settle(c, site, job, False, calls)
             return found
         put(c, site, "proposal", report_id, made)
+        credits.settle(c, site, job, True, calls)
     return {**made, "baseRelease": ready["baseRelease"]}
 
 
