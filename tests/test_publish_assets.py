@@ -89,3 +89,50 @@ def test_reject_existing_dns_record(monkeypatch):
     monkeypatch.setattr(assets, "_records", lambda slug: [{"Type": "CNAME"}])
     monkeypatch.setattr(assets, "_aliases", lambda slug: [{"Type": "A"}])
     assert not assets.available("site", "claimed")
+
+
+@pytest.mark.parametrize(
+    "conflict", ["unrelated", "owner", "version", "lost", "persistent"]
+)
+def test_store_wide_etag_retries_only_unchanged_targets(monkeypatch, conflict):
+    dns = Mock()
+    monkeypatch.setattr(assets, "_aws", lambda: ({"Zone": "test"}, dns, None))
+    monkeypatch.setattr(assets, "_records", lambda slug: [{"Type": "A"}])
+    monkeypatch.setattr(assets, "_aliases", lambda slug: [{"Type": "A"}])
+    aliases = ["branch-one", "branch-two"]
+    previous = json.dumps({"owner": assets._owner("site"), "data": "v1"})
+    pointers = dict.fromkeys(aliases, previous)
+    batches = []
+
+    def store(action, **args):
+        if action == "describe-key-value-store":
+            return {"ETag": str(len(batches))}
+        if action == "get-key":
+            return {"Value": pointers[args["Key"]]}
+        assert action == "update-keys"
+        assert args["IfMatch"] == str(len(batches))
+        assert [row["Key"] for row in args["Puts"]] == aliases
+        batches.append(args["Puts"])
+        if conflict == "owner":
+            pointers[aliases[1]] = json.dumps({"owner": assets._owner("other")})
+        elif conflict == "version":
+            pointers[aliases[1]] = json.dumps(
+                {"owner": assets._owner("site"), "data": "newer"}
+            )
+        elif conflict == "lost" or (conflict == "unrelated" and len(batches) == 2):
+            pointers.update({row["Key"]: row["Value"] for row in args["Puts"]})
+            if conflict == "unrelated":
+                return
+        raise assets.PublishError("Conditional write rejected")
+
+    monkeypatch.setattr(assets, "_store", store)
+    plan = assets._plan("site", aliases, {"data": "v2"})
+    if conflict in ("unrelated", "lost"):
+        assets.switch("site", aliases, plan)
+        assert len(batches) == (2 if conflict == "unrelated" else 1)
+        assert all(json.loads(value)["data"] == "v2" for value in pointers.values())
+    else:
+        with pytest.raises(assets.PublishError):
+            assets.switch("site", aliases, plan)
+        assert len(batches) == (3 if conflict == "persistent" else 1)
+        assert pointers[aliases[0]] == previous

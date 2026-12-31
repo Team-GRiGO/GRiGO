@@ -242,6 +242,15 @@ def _owner(site_id):
     return _digest(site_id.encode())
 
 
+def _pointer(slug):
+    state = _store("get-key", Key=slug)
+    return state["Value"] if state is not None else None
+
+
+def _can_claim(site_id, pointer):
+    return pointer is None or json.loads(pointer)["owner"] == _owner(site_id)
+
+
 @_guard
 def available(site_id, slug):
     if not os.getenv("GRIGO_PUBLISH_STACK"):
@@ -249,8 +258,7 @@ def available(site_id, slug):
     current = _records(slug)
     if current and current != _aliases(slug):
         return False
-    state = _store("get-key", Key=slug)
-    return state is None or json.loads(state["Value"])["owner"] == _owner(site_id)
+    return _can_claim(site_id, _pointer(slug))
 
 
 def _plan(site_id, slugs, version):
@@ -259,10 +267,15 @@ def _plan(site_id, slugs, version):
     create = []
     puts = []
     value = _json({"owner": _owner(site_id), **version}).decode()
+    originals = {}
     for slug in slugs:
-        if not available(site_id, slug):
+        records = _records(slug)
+        if records and records != _aliases(slug):
             raise PublishError("Address already assigned")
-        if version and not _records(slug):
+        originals[slug] = _pointer(slug)
+        if not _can_claim(site_id, originals[slug]):
+            raise PublishError("Address already assigned")
+        if version and not records:
             create.extend(
                 {"Action": "CREATE", "ResourceRecordSet": r} for r in _aliases(slug)
             )
@@ -271,7 +284,7 @@ def _plan(site_id, slugs, version):
         dns.change_resource_record_sets(
             HostedZoneId=config["Zone"], ChangeBatch={"Changes": create}
         )
-    return etag, puts
+    return etag, puts, originals
 
 
 @_guard
@@ -280,20 +293,29 @@ def switch(site_id, slugs, payload):
         if slugs and os.getenv("GRIGO_PUBLISH_STACK"):
             raise PublishError("Missing staged snapshot")
         return
-    etag, puts = payload
+    etag, puts, originals = payload
     if [row["Key"] for row in puts] != list(slugs):
         raise PublishError("Address changed during upload")
     value = puts[0]["Value"]
     if json.loads(value)["owner"] != _owner(site_id):
         raise PublishError("Owner changed during upload")
-    # Last write only. Reconcile ambiguous responses without blindly replaying.
-    try:
-        _store("update-keys", IfMatch=etag, Puts=puts)
-    except (PublishError, subprocess.TimeoutExpired):
-        if not all(
-            (_store("get-key", Key=slug) or {}).get("Value") == value for slug in slugs
-        ):
-            raise
+    # The ETag belongs to the whole store. Retry an unrelated site's write
+    # only after checking every target against the original snapshot. Read
+    # ETag first so any later mutation also invalidates the conditional batch.
+    for attempt in range(3):
+        try:
+            _store("update-keys", IfMatch=etag, Puts=puts)
+            return
+        except (PublishError, subprocess.TimeoutExpired):
+            latest = _store("describe-key-value-store")["ETag"]
+            current = {slug: _pointer(slug) for slug in slugs}
+            if all(pointer == value for pointer in current.values()):
+                return  # The batch succeeded but the response was lost.
+            if current != originals:
+                raise PublishError("Address ownership or release changed during upload")
+            if latest == etag or attempt == 2:
+                raise
+            etag = latest
 
 
 def _stage(directory, specs):
