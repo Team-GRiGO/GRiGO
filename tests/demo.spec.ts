@@ -212,7 +212,7 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await field.press("Enter");
   await expect(title).toContainText("토요 클래스");
   const pages = page.getByRole("navigation", { name: "페이지 이동" });
-  const site = pages.getByRole("button", { name: /^weekend/ });
+  const site = pages.locator("button[aria-expanded]");
   await site.click();
   await page.keyboard.press("Escape");
   await expect(site).toHaveAttribute("aria-expanded", "false");
@@ -228,10 +228,19 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await pages.getByRole("button", { name: "메인 페이지" }).click();
   await expect(title).toContainText("토요 클래스");
   await page.locator(".handle").first().click();
+  await page.getByRole("button", { name: "사이트 이름 변경" }).click();
+  const rename = page.getByRole("dialog", { name: "사이트 이름 변경" });
+  const nameInput = rename.getByRole("textbox");
+  await nameInput.fill("   ");
+  await expect(rename.getByRole("button", { name: "저장" })).toBeDisabled();
+  await nameInput.fill("주말 공방");
+  await rename.getByRole("button", { name: "저장" }).click();
+  await expect(site).toContainText("주말 공방");
   await publish(page);
   const a = await context.newPage();
   await a.goto("http://127.0.0.1:3001/?site=founder-a");
   await expect(a.getByText("토요 클래스")).toBeVisible();
+  await expect(a).toHaveTitle("주말 공방");
   // 공개한 뒤 고치면 다시 공개할 수 있게 돌아온다.
   await title.click();
   await field.fill("일요 클래스");
@@ -345,12 +354,12 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await expect(tool("PC")).toHaveAttribute("aria-pressed", "true");
   await tool("모바일").click();
   await expect(sheet).toHaveCSS("max-width", "380px");
-  await page.getByRole("button", { name: /^weekend/ }).click();
+  await page.getByRole("navigation", { name: "페이지 이동" }).getByRole("button", { expanded: false }).click();
   await tool("상세페이지 1").click();
   await expect(tool("선택")).toBeHidden();
   await tool("PC").click();
   await expect(sheet).not.toHaveCSS("max-width", "380px");
-  await page.getByRole("button", { name: /^weekend/ }).click();
+  await page.getByRole("navigation", { name: "페이지 이동" }).getByRole("button", { expanded: false }).click();
   await tool("메인 페이지").click();
   // 요소를 누르면 채팅에 담기고, 다른 요소를 누르면 바뀐다.
   const about = page.getByRole("list", { name: "요청할 부분" });
@@ -887,7 +896,7 @@ test("공개 확인 · 공개하지 못한 이유를 알리고 응답이 없으�
   await expect(page.getByRole("heading", { name: "사이트를 공개했어요" })).toBeVisible();
 });
 
-test("만들기 · 2000자를 넘거나 연결된 사이트가 없으면 보내지 않고 알린다", async ({ page }) => {
+test("만들기 · 2000자를 넘으면 보내지 않고, 사이트가 없으면 작업공간을 열고 만든다", async ({ page }) => {
   await signIn(page);
   let sent = 0;
   await page.route("**/generations", (route) => {
@@ -915,11 +924,32 @@ test("만들기 · 2000자를 넘거나 연결된 사이트가 없으면 보내�
   await page.route("**/v1/auth/me", (route) =>
     route.fulfill(answer({ userId: "none", provider: "google", name: "새 계정", profileImageUrl: null, siteId: null })),
   );
+  const mine = "founder-" + "0".repeat(32);
+  let refused = true,
+    opened = 0;
+  await page.route("**/v1/auth/site", (route) => {
+    opened++;
+    return refused
+      ? route.fulfill(answer({ detail: "Unresolved founder assignment" }, 403))
+      : route.fulfill(answer({ userId: "none", provider: "google", name: "새 계정", profileImageUrl: null, siteId: mine }));
+  });
   await page.goto("http://127.0.0.1:3000/");
   await prompt.fill("꽃집 홈페이지");
   await prompt.press("Enter");
-  await expect(page.getByText("이 계정에는 아직 연결된 사이트가 없어요.")).toBeVisible();
+  // 작업공간을 열 수 없는 계정이면 보내지 않고 알린다.
+  await expect(page.getByText("이 계정의 사이트를 확인하지 못했어요.")).toBeVisible();
   expect(sent).toBe(2);
+  // 열리면 그 작업공간으로 보낸다. 로그인만 했을 때는 열지 않는다.
+  refused = false;
+  opened = 0;
+  await page.goto("http://127.0.0.1:3000/");
+  await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
+  expect(opened).toBe(0);
+  const request = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/generations"));
+  await prompt.fill("꽃집 홈페이지");
+  await prompt.press("Enter");
+  expect((await request).url()).toContain(`/v1/sites/${mine}/generations`);
+  expect(opened).toBe(1);
 });
 
 test("파일 첨부 · 보내면 아직 전달되지 않는다고 알린다", async ({ page }) => {
@@ -1231,7 +1261,7 @@ test("로그아웃 · 뒤로 가도 이전 계정의 내용이 보이지 않는�
   const chat = page.getByRole("region", { name: "채팅" });
   const view = page.getByRole("region", { name: "미리보기" });
   await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
-  await expect(view.getByText(demo.a.spec.blocks[0].text)).toBeVisible();
+  await expect(view.getByRole("heading", { name: demo.a.spec.blocks[0].text })).toBeVisible();
   // 제작 화면의 계정 페이지에서 로그아웃한다.
   await page.getByRole("button", { name: "Demo Founder" }).click();
   await page.getByRole("button", { name: "로그아웃" }).click();
@@ -1560,6 +1590,8 @@ test("채팅 수정 · 고치는 동안 잠그고 되돌리기와 공개까지 �
   expect(body).toMatchObject({ revision: 1, request: "더 짧은 제목", selected: "title" });
   expect(body.spec.blocks[0].text).toBe("직접 고친 제목");
 
+  // 고치는 동안에는 사이트 이름도 바꿀 수 없다.
+  await expect(button("사이트 이름 변경")).toBeDisabled();
   // 고르고 있던 부분에 틀이 보이고 자리는 그대로다. 편집, 공개, 단축키가 모두 막힌다.
   await expect(title.locator(".g-frame")).toHaveText("고치는 중");
   expect(await title.boundingBox()).toEqual(before);
@@ -1931,6 +1963,78 @@ test("공개 내리기 · 방문자에게 점검 중을 보여주고 새로고�
   await expect(title).toContainText("내린 뒤에 고친 제목");
   await visit();
   await expect(visitor.getByText("내렸다가 다시 여는 제목")).toBeVisible();
+});
+
+test("사이트 이름 · 바꾸면 푸터의 저작권 문구도 함께 바뀐다", async ({ page }) => {
+  const props = { copyright: "© All. All rights reserved.", notice: "All 안내" };
+  const spec = {
+    schemaVersion: 2,
+    pageType: "landing",
+    // 저작권 문구의 다른 낱말과 겹치는 이름
+    siteName: "All",
+    theme: "clean-blue",
+    brandColor: "#0059AF",
+    blocks: [{ id: "el_001", type: "SiteFooter", variant: "basic", props }],
+  };
+  const saved = { jobId: "saved", revision: 1, spec, version: 1, savedAt: new Date().toISOString() };
+  await signIn(page);
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "GET" ? route.fulfill(answer(saved)) : route.fallback(),
+  );
+  await page.route(POLL, (route) => route.fulfill(answer({ ...saved, status: "succeeded" })));
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.reload();
+  const sent = page.waitForRequest((r) => DRAFT.test(r.url()) && r.method() === "POST");
+  await page.getByRole("button", { name: "사이트 이름 변경" }).click();
+  const rename = page.getByRole("dialog", { name: "사이트 이름 변경" });
+  await rename.getByRole("textbox").fill("새 $& 공방");
+  await rename.getByRole("button", { name: "저장" }).click();
+  const next = (await sent).postDataJSON().spec;
+  expect(next.siteName).toBe("새 $& 공방");
+  expect(next.blocks[0].props).toEqual({ ...props, copyright: "© 새 $& 공방. All rights reserved." });
+});
+
+test("공개 내리기 · 개인 작업공간도 새로고침한 뒤에 내리고 다시 연다", async ({ page }) => {
+  // 모의 로그인에는 개인 작업공간이 없다. 화면에는 개인 siteId를 주고 요청은 서버의 A로 넘긴다.
+  const mine = "founder-" + "1".repeat(32);
+  await page.route("**/v1/auth/me", async (route) => {
+    const response = await route.fetch();
+    const who = await response.json();
+    await route.fulfill({ response, json: who.userId ? { ...who, siteId: mine } : who });
+  });
+  let published = false;
+  await page.route(`**/v1/sites/${mine}/**`, (route) => {
+    const url = route.request().url();
+    // 초안과 공개 전 이력은 다른 시험처럼 비어 있는 것으로 답한다.
+    if (DRAFT.test(url) || (!published && HISTORY.test(url) && route.request().method() === "GET"))
+      return route.fallback();
+    return route.continue({
+      url: url.replace(mine, "founder-a"),
+      headers: { ...route.request().headers(), authorization: "Bearer dev-a" },
+    });
+  });
+  const { button, retitle } = await drafted(page);
+  await page.unroute(POLL);
+  await retitle("개인 작업공간 제목");
+  await publish(page);
+  published = true;
+  const top = page.getByRole("banner");
+  const closed = page.getByRole("status").filter({ hasText: "공개를 내렸어요" });
+
+  await page.reload();
+  await expect(top.getByRole("link", { name: "사이트 보기" })).toHaveAttribute("href", new RegExp(mine));
+  await top.getByRole("button", { name: "공개 내리기" }).click();
+  await page
+    .getByRole("alertdialog", { name: "공개를 내릴까요?" })
+    .getByRole("button", { name: "공개 내리기" })
+    .click();
+  await expect(closed).toBeVisible();
+
+  await page.reload();
+  await expect(closed).toBeVisible();
+  await button("다시 열기").click();
+  await expect(closed).toHaveCount(0);
+  await expect(top.getByRole("button", { name: "공개 내리기" })).toBeVisible();
 });
 
 test("공개 내리기 · 변경 응답만 유실되면 서버 상태로 내리기와 다시 열기를 확인한다", async ({ page }) => {

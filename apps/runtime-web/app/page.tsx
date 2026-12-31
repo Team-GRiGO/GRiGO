@@ -29,7 +29,7 @@ export default function Runtime() {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const id = params.get("site") || "founder-b";
-    if (!["founder-a", "founder-b"].includes(id)) {
+    if (!["founder-a", "founder-b"].includes(id) && (offline || !/^founder-[0-9a-f]{32}$/.test(id))) {
       show("missing");
       return;
     }
@@ -136,7 +136,7 @@ export default function Runtime() {
       <nav>
         <Brand />
         <small>
-          {site?.siteId} / {site?.releaseId}
+          {site?.spec.siteName || site?.siteId} / {site?.releaseId}
         </small>
       </nav>
       <main>

@@ -18,6 +18,7 @@ import {
   reopen,
   addressOf,
   me,
+  openSite,
   login,
   logout,
   statusOf,
@@ -44,7 +45,7 @@ import { Choose, Confirm } from "./confirm";
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
-import { pitchOf } from "./proposal";
+import { nameOfSite, pitchOf, renameSite } from "./proposal";
 import {
   LATER,
   LIMIT,
@@ -452,8 +453,15 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 로그인이 풀린 것이면 같은 계정으로 다시 로그인했을 때 이어 가도록 탭에 남은 것을 그대로 둔다.
     if (!who) return;
     // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었으면 버린다.
-    if (sessionStorage.getItem(TAB.user) !== who.userId) forget();
+    const previousSite = sessionStorage.getItem("grigo-workspace");
+    if (
+      sessionStorage.getItem(TAB.user) !== who.userId ||
+      (previousSite && previousSite !== who.siteId)
+    ) forget();
+    sessionStorage.setItem("grigo-workspace", who.siteId || "");
     sessionStorage.setItem(TAB.user, who.userId);
+    // 아직 만든 적이 없는 계정은 불러올 초안도 없다.
+    if (!who.siteId) return;
     publication.readFresh();
     const last = sessionStorage.getItem(TAB.job);
     const saved = sessionStorage.getItem(TAB.fix);
@@ -662,7 +670,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }, [id, waiting, phase]);
   async function generate(text: string, fresh = false) {
     if (fresh) setMessages([]);
-    if (!site) return add({ who: "me", text }, { who: "ai", text: NO_SITE });
+    let target = site;
     const turn = ++run.current;
     // 만들던 중에 새로 시작하면 이전 작업은 쓰지 않는다.
     if (waiting) cancel(site, id);
@@ -688,7 +696,22 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (!answered) {
       setPhase("reading");
       add({ who: "me", text });
-      const found = await askFirst(site, text).catch(() => undefined);
+      if (!target) {
+        // 처음 만드는 계정이면 초안을 담을 비공개 작업공간부터 연다. 공개 사이트는 첫 공개 때 생긴다.
+        try {
+          const who = await openSite();
+          if (turn !== run.current) return;
+          sign(who);
+          target = who.siteId?.replace(/^founder-/, "") || "";
+        } catch (e) {
+          if (turn !== run.current) return;
+          const status = statusOf(e);
+          if (status === 401) return expire();
+          lock(false);
+          return failed(text, status === 403 ? NO_SITE : undefined);
+        }
+      }
+      const found = await askFirst(target, text).catch(() => undefined);
       if (turn !== run.current) return;
       if (found?.errorCode) {
         lock(false);
@@ -721,7 +744,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     setPhase("making");
     const body = { prompt: text, ...(answered && { asked: true as const }) };
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
-    const hash = JSON.stringify({ site, ...body });
+    const hash = JSON.stringify({ site: target, ...body });
     const key = keyFor(hash);
     sending.current = hash;
     try {
@@ -730,12 +753,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE);
       editing.reset();
-      const j = await start(site, body, key);
+      const j = await start(target, body, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.
       dropKey(hash, key);
       // 접수되기 전에 멈췄으면 작업 번호를 받은 지금 취소한다.
       if (turn !== run.current) {
-        cancel(site, j.jobId);
+        cancel(target, j.jobId);
         return;
       }
       setId(j.jobId);
@@ -1032,6 +1055,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (next === "site") return go("a");
     if (next === "me") return go("me");
     go("b");
+    // 아직 만든 적이 없는 계정은 분석도 없다. 공개 전으로 보여준다.
+    if (!site) return stats(null);
     const at = visit.current;
     report(site)
       .then(stats)
@@ -1175,6 +1200,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               tab={tab}
               onTab={onTab}
               locked={busy}
+              siteName={spec ? nameOfSite(spec) : "내 사이트"}
+              renameLocked={busy || locked}
+              onRename={(siteName) => {
+                if (!made || locked || busy || !site) return;
+                const next = { ...made, spec: renameSite(made.spec, siteName) };
+                editing.replace(next);
+                saving.sync(next);
+              }}
               pages={view === "a" && !!spec}
               page={page}
               onPage={setPage}
