@@ -7,6 +7,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from packages.sitespec import SITE_NAME
+
 from .components.build import FOOTERS, HEADERS, load_json
 
 COMPONENTS = Path(__file__).resolve().parent / "components"
@@ -63,7 +65,7 @@ PEOPLE = {"logo", "avatar", "avatars", "instructor"}  # 예비 사진을 쓰면 
 @lru_cache(1)
 def catalog():
     data = load_json(COMPONENTS / "catalog.json")
-    data["properties"]["siteName"] = {"type": "string", "minLength": 1, "maxLength": 20, "description": "사이트나 단체 이름"}
+    data["properties"]["siteName"] = {"type": "string", "minLength": 1, "maxLength": 20, "pattern": SITE_NAME, "description": "사이트나 단체 이름"}
     props = lambda name: data["$defs"][name]["properties"]["props"]["properties"]
     for name, field in (("SiteHeader", "logo"), ("SiteHeaderCta", "logo"), *((name, field) for name in FOOTERS for field in ("notice", "business"))):
         del props(name)[field]["x-owner"]

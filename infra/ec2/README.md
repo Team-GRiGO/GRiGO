@@ -63,3 +63,21 @@ continue. Stop is distinct from terminate, which currently deletes the root disk
 `POST /v1/sites/{siteId}/files` takes images up to 5 MB. nginx refuses bodies over 1 MB
 unless its `server` block sets `client_max_body_size 6m;`. The files are kept under
 `$GRIGO_DATA/files`, so back up that folder together with the SQLite file.
+
+## Founder workspaces on SQLite
+
+A signed-in founder without an A/B assignment gets one private workspace on the
+first generation (`POST /v1/auth/site`). It has no public page until the first
+release, and the address stays the same after that. Existing A/B assignments take
+priority. Each provider account has its own user ID, so Google and Kakao logins of
+one person are two workspaces.
+
+Anyone who can sign in can now start AI jobs. Set `GRIGO_DAILY_JOB_LIMIT` before
+rollout: it counts per workspace, and leaving it unset means no limit.
+
+The SQLite records store the account assignment.
+Back up the database before rollout. Reverting the app hides personal workspaces
+and may hide their public URLs. Retain the database and restore the compatible
+Studio, control API and runtime together to bring them back. Existing landing
+pages without `siteName` still load. To rename a site, use the pencil next
+to its name in Studio, save and publish again. The site ID stays fixed.

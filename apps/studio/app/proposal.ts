@@ -16,6 +16,22 @@ export const nameOfSite = (spec: Spec) =>
   spec.blocks.find((b) => b.type === "heading")?.text ??
   "내 사이트";
 
+// 사이트 이름을 바꾼 페이지. 푸터의 "© 이전 이름"도 함께 바꾼다. 이름이 짧아도 다른 낱말은 건드리지 않는다.
+export function renameSite(spec: Spec, siteName: string): Spec {
+  const old = spec.siteName;
+  return {
+    ...spec,
+    siteName,
+    blocks: spec.blocks.map((b) => {
+      const line = b.props?.copyright;
+      if (!old || typeof line !== "string") return b;
+      const copyright = line.replace("© " + old, () => "© " + siteName);
+      // 서버는 400자를 넘는 문구를 거절한다.
+      return copyright.length > 400 ? b : { ...b, props: { ...b.props, copyright } };
+    }),
+  };
+}
+
 // 시안의 공개 번호. 기준 번호가 v1, v2 모양일 때만 안다.
 export const versionsOf = (p: Proposal) => {
   const at = /^v(\d+)$/.exec(p.baseRelease ?? "")?.[1];

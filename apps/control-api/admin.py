@@ -8,16 +8,17 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from jobs import overdue
-from pydantic import Field
+from pydantic import Field, StringConstraints
 from releases import RELEASE_TTL, Publication, active_version, publication_state
 
 from packages.admin_login import Operator, operator
 from packages.admin_login import router as login
 from packages.local import blocked, db, get, once, put
 from packages.sitespec import A, B, Strict
+from packages.workspaces import personal_sites
 
 SITES = (A["siteId"], B["siteId"])
-SiteId = Literal["founder-a", "founder-b"]
+SiteId = Annotated[str, StringConstraints(pattern=r"^founder-([ab]|[0-9a-f]{32})$")]
 Target = Literal["ai", "publish"]
 
 
@@ -142,7 +143,7 @@ def overview(caller: Caller):
                     jobs=outcomes(site, "job"),
                     releases=outcomes(site, "release"),
                 )
-                for site in SITES
+                for site in (*SITES, *personal_sites(conn))
             ],
         )
 
