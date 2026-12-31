@@ -2172,6 +2172,46 @@ test("공개 확인 · 새로고침해도 공개한 상태를 이어 간다", as
   await expect(top.getByRole("link", { name: "사이트 보기" })).toBeVisible();
 });
 
+const TEAM = "founder-0123456789abcdef0123456789abcdef";
+// 모의 로그인은 창업자 A와 B의 사이트만 준다. 로그인 응답만 팀원 것으로 바꾸고, 팀원 사이트로 보낸 요청은 서버의 창업자 A 사이트가 실제로 처리하게 한다.
+async function asTeammate(page: Page) {
+  await page.route("**/v1/auth/me", (route) =>
+    route.fulfill(answer({ userId: "team", provider: "google", name: "팀원", profileImageUrl: null, siteId: TEAM })),
+  );
+  await page.route(new RegExp("/v1/sites/" + TEAM + "/"), (route) =>
+    route.fallback({
+      url: route.request().url().replace(TEAM, "founder-a"),
+      headers: { ...route.request().headers(), authorization: "Bearer dev-a" },
+    }),
+  );
+}
+
+test("공개 확인 · 팀원 사이트도 새로고침한 뒤 공개한 상태를 이어 간다", async ({ page }) => {
+  await asTeammate(page);
+  const { title, button, retitle } = await drafted(page);
+  await page.unroute(POLL);
+  await page.unroute(HISTORY);
+  await retitle("팀원이 공개한 제목");
+  await publish(page);
+  const top = page.getByRole("banner");
+  const view = top.getByRole("link", { name: "사이트 보기" });
+
+  await page.reload();
+  await expect(title).toContainText("팀원이 공개한 제목");
+  await expect(button("공개 내리기")).toBeEnabled();
+  await expect(view).toHaveAttribute("href", `http://127.0.0.1:3001/?site=${TEAM}&owner=1`);
+
+  // 내린 상태도 새로고침 뒤에 이어진다. 서버를 함께 쓰므로 마지막에는 다시 열어 둔다.
+  await top.getByRole("button", { name: "공개 내리기" }).click();
+  await page.getByRole("alertdialog", { name: "공개를 내릴까요?" }).getByRole("button", { name: "공개 내리기" }).click();
+  await expect(button("다시 열기")).toBeVisible();
+  await page.reload();
+  await expect(button("다시 열기")).toBeEnabled();
+  await expect(view).toHaveCount(0);
+  await button("다시 열기").click();
+  await expect(button("공개 내리기")).toBeEnabled();
+});
+
 test("비교 화면 · 번갈아 보고, 적용에 실패하면 남아 있고, 적용한 뒤에는 다시 적용하지 않는다", async ({
   page,
 }) => {
@@ -2285,6 +2325,10 @@ test("비교 화면 · V1 복원 후 같은 탭에서 V4를 적용한다", async
   await data.getByRole("button", { name: "개선 시안 보기" }).click();
   await expect(data.getByRole("status")).toContainText("V4를 적용했어요");
   await expect(data.getByRole("button", { name: "V4 적용" })).toHaveCount(0);
+  // 창업자 B의 적용 이력은 초안 공개가 아니다.
+  const top = page.getByRole("banner");
+  await expect(top.getByRole("button", { name: "공개하기", exact: true })).toBeVisible();
+  await expect(top.getByRole("link", { name: "사이트 보기" })).toHaveCount(0);
 });
 
 test("비교 화면 · 다른 창에서 먼저 적용했으면 오류 대신 적용한 상태를 보여준다", async ({ page }) => {
