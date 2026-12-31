@@ -979,7 +979,7 @@ test("방문자 화면 · 없는 사이트, 서버 오류, 점검 중을 구분�
   await page.unroute("**/sites/*");
   await page.getByRole("button", { name: "다시 시도" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByText("founder-b /")).toBeVisible();
+  await expect(page.locator(".landing")).toBeVisible();
   await expect(page.getByText(broken)).toHaveCount(0);
   await reply((route) => route.fulfill({ status: 404, json: {}, headers }));
   await expect(title).toHaveText(missing);
@@ -2804,7 +2804,7 @@ test("방문 기록 · 공개 API가 켜졌다고 알리지 않으면 보내지 
   page.on("request", (r) => r.url().endsWith("/events") && sent.push(r.url()));
   await page.goto("http://127.0.0.1:3001/?site=founder-b");
   await page.getByRole("button", { name: /수강 신청/ }).click();
-  await expect(page.getByText("신청 기능은 후속 범위입니다.")).toBeVisible();
+  await expect(page.getByText("지금은 온라인 신청을 받지 않고 있어요.")).toBeVisible();
   await expect(page.getByText(/방문 기록/)).toHaveCount(0);
   expect(sent).toEqual([]);
 });
@@ -2834,7 +2834,7 @@ test("방문 기록 · 묻지 않고 방문, 본 부분, 누른 버튼만 보낸
   // 여러 번 눌러도 한 번만 보낸다.
   await form.click();
   await form.click();
-  await expect(page.getByText("신청 기능은 후속 범위입니다.")).toBeVisible();
+  await expect(page.getByText("지금은 온라인 신청을 받지 않고 있어요.")).toBeVisible();
   await expect.poll(names).toContain("click:form");
   expect(new Set(names()).size).toBe(sent.length);
   expect(new Set(sent.map((e) => e.eventId)).size).toBe(sent.length);
@@ -2880,7 +2880,7 @@ test("방문 기록 · 사이트 보기로 연 창업자는 세지 않는다", a
   await page.goto("http://127.0.0.1:3001/?site=founder-b&owner=1");
   for (let i = 0; i < 2; i++) {
     await form.click();
-    await expect(page.getByText("신청 기능은 후속 범위입니다.")).toBeVisible();
+    await expect(page.getByText("지금은 온라인 신청을 받지 않고 있어요.")).toBeVisible();
     await expect(page).toHaveURL("http://127.0.0.1:3001/?site=founder-b");
     await expect(page.getByText(/방문 기록/)).toHaveCount(0);
     await page.reload();
@@ -3702,6 +3702,68 @@ test("방문자 화면 · 로그아웃에 실패하면 로그인 상태를 유�
   await out.click();
   await expect(page.getByText("카카오 로그인")).toBeVisible();
   await expect(status).toHaveCount(0);
+});
+
+test("방문자 화면 · 불러오는 동안과 불러온 뒤에 내부용 글이 보이지 않는다", async ({ page }) => {
+  let open!: () => void;
+  const held = new Promise<void>((resolve) => (open = resolve));
+  await page.route("**/sites/founder-b", async (route) => {
+    await held;
+    await route.fulfill({
+      json: { siteId: "founder-b", releaseId: "r-7f3a21", spec: demo.b.current },
+      headers: { "access-control-allow-origin": "*" },
+    });
+  });
+  await page.goto("http://127.0.0.1:3001/?site=founder-b");
+  const wait = page.getByText("사이트를 불러오고 있어요");
+  const internal = /LOCAL MOCK|FE MOCK|founder-b|r-7f3a21/;
+  const body = page.locator("body");
+  // 시간을 기다리지 않고 움직임의 시각을 옮겨 0.5초 앞뒤를 본다.
+  const at = (time: number) =>
+    wait.evaluate((e, time) => {
+      const [animation] = e.getAnimations();
+      animation.pause();
+      animation.currentTime = time;
+    }, time);
+  await at(499);
+  await expect(wait).toBeHidden();
+  await at(500);
+  await expect(wait).toBeVisible();
+  await expect(body).not.toContainText(internal, { useInnerText: true });
+  open();
+  await expect(page.getByRole("heading", { name: "주말 코딩 클래스" })).toBeVisible();
+  await expect(wait).toHaveCount(0);
+  await expect(body).not.toContainText(internal, { useInnerText: true });
+  await expect(page.locator(".poster span")).toHaveText("");
+});
+
+test("방문자 화면 · 섹션 페이지의 신청 버튼도 받지 않는다고 안내한다", async ({ page }) => {
+  // 받은 화면 코드는 비공개라 packages/renderer/sections.tsx와 주고받는 것만 흉내 낸다.
+  await page.route("**/sections/page.js", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `window.show = (spec, view, on) => {
+        document.body.innerHTML = '<button type="button">수강 신청</button>';
+        document.querySelector("button").onclick = () => on.apply();
+      };
+      frameElement.dispatchEvent(new Event("ready"));`,
+    }),
+  );
+  await page.route("**/sections/site.css", (route) => route.fulfill({ contentType: "text/css", body: "" }));
+  await page.route("**/sites/founder-b", (route) =>
+    route.fulfill({
+      json: {
+        siteId: "founder-b",
+        releaseId: "r-7f3a21",
+        spec: { schemaVersion: 2, siteName: "주말 공방", theme: "light", blocks: [] },
+      },
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  );
+  await page.goto("http://127.0.0.1:3001/?site=founder-b");
+  await page.frameLocator("iframe.section-page").getByRole("button", { name: "수강 신청" }).click();
+  await expect(page.getByRole("status")).toHaveText("지금은 온라인 신청을 받지 않고 있어요.");
+  await expect(page.locator("body")).not.toContainText(/LOCAL MOCK|FE MOCK|founder-b|r-7f3a21/, { useInnerText: true });
 });
 
 test("첫 화면 · 로그아웃에 실패하면 알린다", async ({ page }) => {
