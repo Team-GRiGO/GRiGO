@@ -142,6 +142,8 @@ export function useDraftSave({
         return tellRejected();
       }
       // 일시적인 문제. 같은 내용을 다시 보내도 안전하다. 한 번 더 실패하면 알린다.
+      // 저장됐는지 알 수 없어 서버에 있는 내용도 모른다. 되돌린 내용도 다시 보내고 그때까지 안내를 둔다.
+      saved.current = "";
       if (++fails.current >= 2) setTrouble(SAVE_FAILED);
       clearTimeout(timer.current);
       timer.current = setTimeout(() => void flush(), SAVE_RETRY_MS);
@@ -230,6 +232,7 @@ export function useDraftSave({
       sessionStorage.setItem(TAB.version, String(server.version));
       saved.current = keyOf(server.jobId, server.spec);
       resume();
+      tellRejected();
       void flush();
     },
     // 409 팝업에서 새로 불러오기를 고른 것. 서버의 초안을 돌려주면 화면이 연다.
