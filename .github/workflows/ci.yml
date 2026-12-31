@@ -6,8 +6,11 @@ on:
     branches: [main, develop]
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  checks:
+  static:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -26,15 +29,63 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
-      - run: npm run e2e
+      - name: Count browser tests
+        id: count
+        shell: bash
+        run: |
+          npx playwright test --list --reporter=json > "$RUNNER_TEMP/e2e-list.json"
+          echo "total=$(node scripts/e2e-count.mjs "$RUNNER_TEMP/e2e-list.json")" >> "$GITHUB_OUTPUT"
+    outputs:
+      total: ${{ steps.count.outputs.total }}
+  browser:
+    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: e2e
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      total: ${{ steps.shards.outputs.total }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_E2E_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          mask-aws-account-id: true
+      - name: Run three isolated CodeBuild shards
+        id: shards
         env:
-          BROWSER_CHANNEL: chrome
+          E2E_PROJECT: ${{ vars.AWS_E2E_PROJECT }}
+        run: python3 scripts/codebuild_e2e.py
+  checks:
+    if: always()
+    needs: [static, browser]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all checks and complete test count
+        env:
+          STATIC: ${{ needs.static.result }}
+          BROWSER: ${{ needs.browser.result }}
+          EXPECTED: ${{ needs.static.outputs.total }}
+          ACTUAL: ${{ needs.browser.outputs.total }}
+        run: |
+          echo "Static: $STATIC; browser: $BROWSER; tests: ${ACTUAL:-0}/${EXPECTED:-unknown}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$STATIC" != success ] || [ "$BROWSER" != success ] || [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "Review failed checks and CodeBuild links, then rerun failed jobs. External PRs need team review and a trusted branch." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
   deploy:
     needs: checks
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    concurrency: deploy
+    concurrency:
+      group: deploy
+      queue: max
     permissions:
       id-token: write
     steps:
