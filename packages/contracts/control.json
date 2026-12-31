@@ -172,10 +172,7 @@
           "siteId": {
             "anyOf": [
               {
-                "enum": [
-                  "founder-a",
-                  "founder-b"
-                ],
+                "pattern": "^founder-([ab]|[0-9a-f]{32})$",
                 "type": "string"
               },
               {
@@ -226,10 +223,7 @@
           "siteId": {
             "anyOf": [
               {
-                "enum": [
-                  "founder-a",
-                  "founder-b"
-                ],
+                "pattern": "^founder-([ab]|[0-9a-f]{32})$",
                 "type": "string"
               },
               {
@@ -820,21 +814,6 @@
           "restoredFrom"
         ],
         "title": "HistoryEntry",
-        "type": "object"
-      },
-      "Invitation": {
-        "additionalProperties": false,
-        "properties": {
-          "token": {
-            "pattern": "^[a-zA-Z0-9_-]{43}$",
-            "title": "Token",
-            "type": "string"
-          }
-        },
-        "required": [
-          "token"
-        ],
-        "title": "Invitation",
         "type": "object"
       },
       "Landing": {
@@ -2104,10 +2083,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "enum": [
-                    "founder-a",
-                    "founder-b"
-                  ],
+                  "pattern": "^founder-([ab]|[0-9a-f]{32})$",
                   "type": "string"
                 },
                 {
@@ -2195,44 +2171,6 @@
         "summary": "Task List"
       }
     },
-    "/v1/auth/invite": {
-      "post": {
-        "operationId": "accept_invite_v1_auth_invite_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Invitation"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Founder"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Accept Invite"
-      }
-    },
     "/v1/auth/logout": {
       "post": {
         "operationId": "logout_v1_auth_logout_post",
@@ -2279,6 +2217,25 @@
           }
         },
         "summary": "Me"
+      }
+    },
+    "/v1/auth/site": {
+      "post": {
+        "description": "Return the caller's private workspace, creating it on first use.\n\nNothing is public until the first release. Repeating the call is safe.",
+        "operationId": "ensure_site_v1_auth_site_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Founder"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ensure Site"
       }
     },
     "/v1/auth/{provider}/callback": {

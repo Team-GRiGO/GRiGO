@@ -64,18 +64,18 @@ continue. Stop is distinct from terminate, which currently deletes the root disk
 unless its `server` block sets `client_max_body_size 6m;`. The files are kept under
 `$GRIGO_DATA/files`, so back up that folder together with the SQLite file.
 
-## Team invitations on SQLite
+## Founder workspaces on SQLite
 
-Run `python -m packages.team_sites` from the application root with the control
-API's service account, Python environment, absolute `GRIGO_DATA` and HTTPS
-`GRIGO_STUDIO_ORIGIN`. Check these values before issuing a link. Share the
-printed link privately with one teammate. It expires in 24 hours and the first
-unassigned founder signed in via OAuth who opens it claims the site. A link
-can be forwarded, so confirm the recipient before sharing. An already signed-in
-teammate can open it in the same browser. Existing A/B assignments take priority.
-Each provider account has its own user ID.
+A signed-in founder without an A/B assignment gets one private workspace on the
+first generation (`POST /v1/auth/site`). It has no public page until the first
+release, and the address stays the same after that. Existing A/B assignments take
+priority. Each provider account has its own user ID, so Google and Kakao logins of
+one person are two workspaces.
 
-The SQLite records store the invitation digest and account assignment.
+Anyone who can sign in can now start AI jobs. Set `GRIGO_DAILY_JOB_LIMIT` before
+rollout: it counts per workspace, and leaving it unset means no limit.
+
+The SQLite records store the account assignment.
 Back up the database before rollout. Reverting the app hides personal workspaces
 and may hide their public URLs. Retain the database and restore the compatible
 Studio, control API and runtime together to bring them back. Existing landing

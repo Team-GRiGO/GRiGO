@@ -6,9 +6,10 @@ from fastapi.testclient import TestClient
 from main import app
 from runtime import app as runtime
 
+from packages.admin_login import Operator, operator
 from packages.login import Founder, digest, login_store
 from packages.sitespec import A
-from packages.team_sites import issue, redeem
+from packages.workspaces import ensure
 
 
 @pytest.fixture(autouse=True)
@@ -35,53 +36,64 @@ def signed(user, tab="tab"):
     return browser
 
 
-def accept(client, token):
-    return client.post("/v1/auth/invite", json={"token": token})
+def open_site(client):
+    return client.post("/v1/auth/site")
 
 
-def test_assignment(monkeypatch):
-    token = issue()
-    assert accept(TestClient(app), token).status_code == 401
+def test_workspace_is_created_once_per_account(monkeypatch):
+    assert open_site(TestClient(app)).status_code == 401
     one, two = signed("one"), signed("two")
+    # Signing in alone creates nothing.
     assert one.get("/v1/auth/me").json()["siteId"] is None
     assert one.get("/v1/sites/founder-a/draft").status_code == 403
-    assert accept(one, token).status_code == 200
-    site = one.get("/v1/auth/me").json()["siteId"]
+    site = open_site(one).json()["siteId"]
     assert site and site not in ("founder-a", "founder-b")
-    assert accept(two, token).status_code == 403
+    assert open_site(one).json()["siteId"] == site
     assert signed("one", "again").get("/v1/auth/me").json()["siteId"] == site
-    monkeypatch.setenv("GRIGO_FOUNDER_A_USER_ID", "one")
-    assert one.get("/v1/auth/me").json()["siteId"] == "founder-a"
+    assert open_site(two).json()["siteId"] != site
+    # An A/B assignment wins, and a conflicting one never gets a workspace.
+    monkeypatch.setenv("GRIGO_FOUNDER_A_USER_ID", "one,three")
+    assert open_site(one).json()["siteId"] == "founder-a"
+    assert open_site(signed("three")).json()["siteId"] == "founder-a"
     monkeypatch.setenv("GRIGO_FOUNDER_B_USER_ID", "one")
     assert one.get("/v1/auth/me").json()["siteId"] is None
-    unused = issue()
-    assert accept(one, unused).status_code == 403
-    assert accept(two, unused).status_code == 200
-    monkeypatch.delenv("GRIGO_FOUNDER_A_USER_ID")
-    assert accept(one, token).json()["siteId"] == "founder-b"
+    assert open_site(one).status_code == 403
 
 
-def test_parallel_tabs_and_single_use(monkeypatch):
-    from packages import team_sites
+def test_parallel_tabs_share_one_workspace():
+    with ThreadPoolExecutor(4) as pool:
+        assert len(set(pool.map(ensure, ["same"] * 8))) == 1
 
-    token = issue()
-    with ThreadPoolExecutor(2) as pool:
-        ids = list(pool.map(lambda _: redeem("same", token), range(2)))
-    assert ids[0] == ids[1]
-    other = issue()
-    browsers = [signed("a"), signed("b")]
-    with ThreadPoolExecutor(2) as pool:
-        assert sorted(
-            pool.map(lambda client: accept(client, other).status_code, browsers)
-        ) == [200, 403]
-    expired = issue()
-    monkeypatch.setattr(team_sites, "time", lambda: time() + 86401)
-    assert accept(signed("late"), expired).status_code == 403
+
+def test_operator_sees_and_blocks_one_workspace(monkeypatch):
+    owner, other = signed("one"), signed("two")
+    sites = [open_site(client).json()["siteId"] for client in (owner, other)]
+    app.dependency_overrides[operator] = lambda: Operator(userId="op", role="admin")
+    try:
+        admin = TestClient(app)
+        listed = [s["siteId"] for s in admin.get("/v1/admin/overview").json()["sites"]]
+        assert listed[:2] == ["founder-a", "founder-b"] and set(listed[2:]) == set(sites)
+        body = {"target": "ai", "blocked": True, "siteId": sites[0], "reason": "test"}
+        assert admin.post(
+            "/v1/admin/controls", json=body, headers={"Idempotency-Key": "stop"}
+        ).status_code == 200
+        assert admin.get("/v1/admin/tasks", params={"siteId": sites[0]}).json() == []
+    finally:
+        app.dependency_overrides.pop(operator)
+    codes = [
+        client.post(
+            f"/v1/sites/{site}/generations",
+            json={"prompt": A["prompt"]},
+            headers={"Idempotency-Key": "go"},
+        ).status_code
+        for client, site in zip((owner, other), sites)
+    ]
+    assert codes == [503, 202]
 
 
 def test_two_owners_publish_and_rename():
     owners = [signed("first"), signed("second")]
-    sites = [accept(client, issue()).json()["siteId"] for client in owners]
+    sites = [open_site(client).json()["siteId"] for client in owners]
     assert sites[0] != sites[1]
     public = TestClient(runtime)
 

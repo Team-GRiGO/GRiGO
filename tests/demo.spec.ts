@@ -228,7 +228,7 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await pages.getByRole("button", { name: "메인 페이지" }).click();
   await expect(title).toContainText("토요 클래스");
   await page.locator(".handle").first().click();
-  await pages.getByRole("button", { name: "사이트 이름 변경" }).click();
+  await page.getByRole("button", { name: "사이트 이름 변경" }).click();
   const rename = page.getByRole("dialog", { name: "사이트 이름 변경" });
   const nameInput = rename.getByRole("textbox");
   await nameInput.fill("   ");
@@ -896,7 +896,7 @@ test("공개 확인 · 공개하지 못한 이유를 알리고 응답이 없으�
   await expect(page.getByRole("heading", { name: "사이트를 공개했어요" })).toBeVisible();
 });
 
-test("만들기 · 2000자를 넘거나 연결된 사이트가 없으면 보내지 않고 알린다", async ({ page }) => {
+test("만들기 · 2000자를 넘으면 보내지 않고, 사이트가 없으면 작업공간을 열고 만든다", async ({ page }) => {
   await signIn(page);
   let sent = 0;
   await page.route("**/generations", (route) => {
@@ -924,11 +924,32 @@ test("만들기 · 2000자를 넘거나 연결된 사이트가 없으면 보내�
   await page.route("**/v1/auth/me", (route) =>
     route.fulfill(answer({ userId: "none", provider: "google", name: "새 계정", profileImageUrl: null, siteId: null })),
   );
+  const mine = "founder-" + "0".repeat(32);
+  let refused = true,
+    opened = 0;
+  await page.route("**/v1/auth/site", (route) => {
+    opened++;
+    return refused
+      ? route.fulfill(answer({ detail: "Unresolved founder assignment" }, 403))
+      : route.fulfill(answer({ userId: "none", provider: "google", name: "새 계정", profileImageUrl: null, siteId: mine }));
+  });
   await page.goto("http://127.0.0.1:3000/");
   await prompt.fill("꽃집 홈페이지");
   await prompt.press("Enter");
-  await expect(page.getByText("이 계정에는 아직 연결된 사이트가 없어요.")).toBeVisible();
+  // 작업공간을 열 수 없는 계정이면 보내지 않고 알린다.
+  await expect(page.getByText("이 계정의 사이트를 확인하지 못했어요.")).toBeVisible();
   expect(sent).toBe(2);
+  // 열리면 그 작업공간으로 보낸다. 로그인만 했을 때는 열지 않는다.
+  refused = false;
+  opened = 0;
+  await page.goto("http://127.0.0.1:3000/");
+  await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
+  expect(opened).toBe(0);
+  const request = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/generations"));
+  await prompt.fill("꽃집 홈페이지");
+  await prompt.press("Enter");
+  expect((await request).url()).toContain(`/v1/sites/${mine}/generations`);
+  expect(opened).toBe(1);
 });
 
 test("파일 첨부 · 보내면 아직 전달되지 않는다고 알린다", async ({ page }) => {
@@ -1240,7 +1261,7 @@ test("로그아웃 · 뒤로 가도 이전 계정의 내용이 보이지 않는�
   const chat = page.getByRole("region", { name: "채팅" });
   const view = page.getByRole("region", { name: "미리보기" });
   await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
-  await expect(view.getByText(demo.a.spec.blocks[0].text)).toBeVisible();
+  await expect(view.getByRole("heading", { name: demo.a.spec.blocks[0].text })).toBeVisible();
   // 제작 화면의 계정 페이지에서 로그아웃한다.
   await page.getByRole("button", { name: "Demo Founder" }).click();
   await page.getByRole("button", { name: "로그아웃" }).click();

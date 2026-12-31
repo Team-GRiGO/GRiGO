@@ -18,7 +18,7 @@ import {
   reopen,
   addressOf,
   me,
-  acceptInvite,
+  openSite,
   login,
   logout,
   statusOf,
@@ -418,53 +418,24 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [loginFailed, setLoginFailed] = useState(false);
   // 주소의 #login, #make, #view로 첫 화면과 로그인, 제작 화면을 나눠 브라우저 뒤로 가기가 동작하게 한다.
   useEffect(() => {
-    const route = () => {
-      if (location.hash.startsWith("#invite=")) {
-        // Opening an invitation in the same tab does not remount Studio.
-        location.reload();
-        return;
-      }
-      show(location.hash);
-    };
-    show(location.hash);
+    const route = () => show(location.hash);
+    route();
     addEventListener("hashchange", route);
     return () => removeEventListener("hashchange", route);
   }, []);
   // 처음 열 때와 로그인하고 돌아왔을 때, 새로고침할 때 관리 API에서 로그인 상태를 확인한다.
   useEffect(() => {
-    const invitation = /^#invite=([A-Za-z0-9_-]{43})$/.exec(location.hash);
-    if (invitation) {
-      sessionStorage.setItem("grigo-team-invite", invitation[1]);
-      history.replaceState(null, "", location.pathname + location.search + "#login");
-      show("#login");
-    }
     const params = new URLSearchParams(location.search);
     // 동의를 취소하고 돌아온 주소(/?denied=1)는 로그인 전 상태로 두고 주소만 정리한다.
     if (params.has("loginError")) setLoginFailed(true);
-    if (params.has("loginError") || params.has("denied"))
-      sessionStorage.removeItem("grigo-team-invite");
     if (params.has("denied") || params.has("loginError"))
       history.replaceState(null, "", location.pathname + location.hash);
     verify();
   }, []);
-  const [inviteError, setInviteError] = useState("");
   async function verify() {
     let who: Founder | null;
     try {
       who = await me();
-      const invitation = sessionStorage.getItem("grigo-team-invite");
-      if (who && invitation && !offline) {
-        if (!who.siteId) {
-          try {
-            who = await acceptInvite(invitation);
-          } catch (e) {
-            if (statusOf(e) !== 403) throw e;
-            setInviteError("이미 사용했거나 만료된 초대입니다. 새 링크를 요청해 주세요.");
-          }
-        }
-        sessionStorage.removeItem("grigo-team-invite");
-        if (who.siteId) location.replace(who.siteId === "founder-b" ? "#" : "#make");
-      }
     } catch {
       // 확인하지 못한 것은 비로그인이 아니다. 이어서 볼 작업을 남겨 두고 다시 시도하게 한다.
       setSession("failed");
@@ -478,10 +449,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const previousSite = sessionStorage.getItem("grigo-workspace");
     if (
       sessionStorage.getItem(TAB.user) !== who.userId ||
-      (previousSite !== null && previousSite !== (who.siteId || ""))
+      (previousSite && previousSite !== who.siteId)
     ) forget();
     sessionStorage.setItem("grigo-workspace", who.siteId || "");
     sessionStorage.setItem(TAB.user, who.userId);
+    // 아직 만든 적이 없는 계정은 불러올 초안도 없다.
     if (!who.siteId) return;
     publication.readFresh();
     const last = sessionStorage.getItem(TAB.job);
@@ -691,7 +663,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }, [id, waiting, phase]);
   async function generate(text: string, fresh = false) {
     if (fresh) setMessages([]);
-    if (!site) return add({ who: "me", text }, { who: "ai", text: NO_SITE });
+    let target = site;
     const turn = ++run.current;
     // 만들던 중에 새로 시작하면 이전 작업은 쓰지 않는다.
     if (waiting) cancel(site, id);
@@ -717,7 +689,22 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (!answered) {
       setPhase("reading");
       add({ who: "me", text });
-      const found = await askFirst(site, text).catch(() => undefined);
+      if (!target) {
+        // 처음 만드는 계정이면 초안을 담을 비공개 작업공간부터 연다. 공개 사이트는 첫 공개 때 생긴다.
+        try {
+          const who = await openSite();
+          if (turn !== run.current) return;
+          sign(who);
+          target = who.siteId?.replace(/^founder-/, "") || "";
+        } catch (e) {
+          if (turn !== run.current) return;
+          const status = statusOf(e);
+          if (status === 401) return expire();
+          lock(false);
+          return failed(text, status === 403 ? NO_SITE : undefined);
+        }
+      }
+      const found = await askFirst(target, text).catch(() => undefined);
       if (turn !== run.current) return;
       if (found?.errorCode) {
         lock(false);
@@ -750,7 +737,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     setPhase("making");
     const body = { prompt: text, ...(answered && { asked: true as const }) };
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
-    const hash = JSON.stringify({ site, ...body });
+    const hash = JSON.stringify({ site: target, ...body });
     const key = keyFor(hash);
     sending.current = hash;
     try {
@@ -759,12 +746,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE);
       editing.reset();
-      const j = await start(site, body, key);
+      const j = await start(target, body, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.
       dropKey(hash, key);
       // 접수되기 전에 멈췄으면 작업 번호를 받은 지금 취소한다.
       if (turn !== run.current) {
-        cancel(site, j.jobId);
+        cancel(target, j.jobId);
         return;
       }
       setId(j.jobId);
@@ -1004,15 +991,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       lock(false);
     }
   }
-  if (founder && !founder.siteId && session === "ready" && !offline)
-    return (
-      <main className="team-access">
-        <h1>팀 초대로 사이트를 시작하세요</h1>
-        <p role="status">{inviteError || "이 계정에 연결된 사이트가 없습니다. 팀에서 받은 초대 링크를 이 탭에서 열어 주세요."}</p>
-        <button type="button" onClick={() => signOut().catch(() => setInviteError("로그아웃에 실패했습니다."))}>로그아웃</button>
-      </main>
-    );
-  if (screen === "#login" && !founder)
+  if (screen === "#login")
     return (
       <Login
         failed={loginFailed}
@@ -1069,6 +1048,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (next === "site") return go("a");
     if (next === "me") return go("me");
     go("b");
+    // 아직 만든 적이 없는 계정은 분석도 없다. 공개 전으로 보여준다.
+    if (!site) return stats(null);
     const at = visit.current;
     report(site)
       .then(stats)

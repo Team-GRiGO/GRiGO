@@ -9,12 +9,11 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import Field
 
 from packages import oauth
 from packages.local import db, get, put
 from packages.sitespec import B, Strict
-from packages.team_sites import assignment, redeem
+from packages.workspaces import assignment, ensure
 
 StudentProvider = Literal["kakao", "google", "naver"]
 FounderProvider = Literal["kakao", "google", "naver"]
@@ -93,17 +92,17 @@ def founder_session(request: Request):
     return profile
 
 
-class Invitation(Strict):
-    token: str = Field(pattern=r"^[a-zA-Z0-9_-]{43}$")
+def ensure_site(request: Request, response: Response) -> Founder:
+    """Return the caller's private workspace, creating it on first use.
 
-
-def accept_invite(body: Invitation, request: Request, response: Response) -> Founder:
+    Nothing is public until the first release. Repeating the call is safe.
+    """
     response.headers["Cache-Control"] = "no-store"
     profile = founder_session(request)
-    if not profile or not oauth.real_login(True):
+    if not profile:
         raise HTTPException(401, "Founder login required")
     if not profile.siteId:
-        profile.siteId = redeem(profile.userId, body.token)
+        profile.siteId = ensure(profile.userId)
     return profile
 
 
@@ -117,7 +116,7 @@ def login_router(*, founder: bool):
     web_origin = "GRIGO_STUDIO_ORIGIN" if founder else "GRIGO_PUBLIC_ORIGIN"
 
     if founder:
-        router.post("/invite")(accept_invite)
+        router.post("/site")(ensure_site)
 
     def real_login():
         return oauth.real_login(founder)
