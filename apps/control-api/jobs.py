@@ -4,6 +4,7 @@ import logging
 import os
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from threading import Lock
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
@@ -36,7 +37,14 @@ PROPOSING: dict[str, Future] = {}
 SITE_JOBS = 2  # generations and edits one site can run at once
 # AI jobs wait on the model for seconds. In the default pool they would take the threads
 # that answer every other request, public pages included.
-POOL = ThreadPoolExecutor(20, "ai-job")
+JOBS = 20  # generations and edits all sites can run at once
+POOL = ThreadPoolExecutor(JOBS, "ai-job")
+# One entry per accepted job until its thread is free. A cancelled job still holds its
+# thread until the model answers, so stored jobs cannot tell whether POOL is full.
+WORKING: list[None] = []
+ACCEPTING = Lock()
+# Questions wait in the default pool of 40 threads, which also serves public pages.
+QUESTIONS = 10  # questions all sites can write at once
 # Sites whose questions are being written now, once per request.
 # shortcut: counted in this process only. Store it when the API runs in several.
 ASKING: list[str] = []
@@ -67,12 +75,26 @@ def consume_generation(c, site, counter=""):
     put(c, site, "daily-job-count", day, used + 1)
 
 
+@contextmanager
+def accepting(background):
+    """db() for a request that may start a job. The job counts once it is stored."""
+    with ACCEPTING:
+        with db() as c:
+            yield c
+        # Empty when the request was a replay of an accepted one.
+        if background.tasks:
+            WORKING.append(None)
+
+
 def claim(c, site, job):
     """Take one of the site's job slots in the transaction that stores the job.
 
     Only the ids are kept. Reading each job again frees the slot of one that finished,
     was cancelled or timed out, so nothing has to give a slot back.
     """
+    # A job waiting for a thread would use up its time limit before it starts.
+    if len(WORKING) >= JOBS:
+        raise HTTPException(429, "Too many running jobs on the service")
     ids = get(c, site, "running-jobs", "current") or []
     ids = [i for i in ids if (current(c, site, i) or {}).get("status") == "running"]
     if len(ids) >= SITE_JOBS:
@@ -315,7 +337,10 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
 
 async def run(*args):
     """finish() in POOL. The request awaits it, so a stopping server still waits for it."""
-    await asyncio.get_running_loop().run_in_executor(POOL, finish, *args)
+    try:
+        await asyncio.get_running_loop().run_in_executor(POOL, finish, *args)
+    finally:
+        WORKING.pop()
 
 
 @router.post(
@@ -337,7 +362,7 @@ def ask_first(siteId: str, body: Prompt):
     if os.getenv("GRIGO_AI_MODE") not in LIVE:
         return dict(questions=[])
     with ASKING_LOCK:
-        if ASKING.count(siteId) >= SITE_JOBS:
+        if len(ASKING) >= QUESTIONS or ASKING.count(siteId) >= SITE_JOBS:
             raise HTTPException(429, "Too many running questions")
         ASKING.append(siteId)
     try:
@@ -384,7 +409,7 @@ def generate(
         )
         return result
 
-    with db() as c:
+    with accepting(background) as c:
         # Preserve the idempotency digest of clients predating fileIds and asked.
         fields = body.model_dump(exclude_defaults=True)
         return once(c, siteId, "job", idempotency_key, fields, create)
@@ -435,7 +460,7 @@ def edit(
         )
         return result
 
-    with db() as c:
+    with accepting(background) as c:
         # Preserve the idempotency digest of clients predating baseRelease.
         fields = body.model_dump()
         if body.baseRelease is None:

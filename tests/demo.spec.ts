@@ -264,7 +264,7 @@ test("제작 화면 · 만들고 있는 작업이 많으면 안내하고 쓴 글
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
   await prompt.fill(demo.a.prompt);
   await prompt.press("Enter");
-  const text = "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요.";
+  const text = "지금 만들고 있는 작업이 많아요. 잠시 뒤 다시 보내주세요.";
   const message = page.getByText(text);
   await expect(message).toBeVisible();
   expect(await message.innerText()).toBe(text.replace(". ", ".\n"));
@@ -1682,7 +1682,7 @@ test("채팅 수정 · 거절, 시간 초과, 하지 못한 이유를 알린다"
   for (const [status, text] of [
     [403, "로그인한 계정이 바뀌어서 고치지 못했어요. 새로고침한 뒤 계정을 확인해주세요."],
     [422, "지금 페이지에 고칠 수 없는 내용이 있어요. 되돌리기를 누른 뒤 다시 보내주세요."],
-    [429, "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요."],
+    [429, "지금 만들고 있는 작업이 많아요. 잠시 뒤 다시 보내주세요."],
   ] as const) {
     await page.route(EDITS, (route) => route.fulfill(answer({ detail: "refused" }, status)));
     await send("새 제목");

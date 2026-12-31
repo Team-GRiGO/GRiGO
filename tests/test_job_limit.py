@@ -200,6 +200,7 @@ def test_run_limits_concurrency_to_twenty(monkeypatch):
             completed += 1
 
     monkeypatch.setattr(jobs, "finish", finish)
+    monkeypatch.setattr(jobs, "WORKING", [None] * 25)
 
     async def unblock():
         try:
@@ -212,5 +213,58 @@ def test_run_limits_concurrency_to_twenty(monkeypatch):
         tasks = asyncio.gather(*(jobs.run(i) for i in range(25)), unblock())
         await asyncio.wait_for(tasks, 3)
         assert (peak, completed) == (20, 25)
+        assert not jobs.WORKING
 
     asyncio.run(check())
+
+
+def test_full_service_rejects_before_accepting(monkeypatch):
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "2")
+    source = start("one")
+    # Finished jobs, failed ones included, give their thread back. A replay takes none.
+    assert start("one") == source and not jobs.WORKING
+    monkeypatch.setattr(jobs, "WORKING", [None] * jobs.JOBS)
+    assert post("two").status_code == 429
+    assert post("edit", source=source).status_code == 429
+    assert start("one") == source
+    with db() as c:
+        assert c.execute("SELECT COUNT(*) FROM records WHERE kind='job'").fetchone() == (1,)
+    jobs.WORKING.pop()
+    # The rejected requests used none of the daily limit.
+    start("two")
+    assert len(jobs.WORKING) == jobs.JOBS - 1
+
+
+def test_failures_give_the_thread_back(monkeypatch):
+    def broken(*args):
+        raise RuntimeError("test")
+
+    monkeypatch.setattr(jobs, "finish", broken)
+    with pytest.raises(RuntimeError):
+        post("crash")
+    monkeypatch.setattr(jobs, "once", broken)
+    with pytest.raises(RuntimeError):
+        post("not stored")
+    assert not jobs.WORKING
+
+
+def test_cancelled_job_holds_its_thread(monkeypatch):
+    started, release = Event(), Event()
+
+    def slow(*args):
+        started.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(jobs, "finish", slow)
+    with ThreadPoolExecutor(1) as pool:
+        waiting = pool.submit(post, "one")
+        try:
+            assert started.wait(5)
+            with db() as c:
+                (row,) = c.execute("SELECT data FROM records WHERE kind='job'").fetchone()
+            cancel(json.loads(row)["jobId"])
+            assert len(jobs.WORKING) == 1
+        finally:
+            release.set()
+        assert waiting.result(5).status_code == 202
+    assert not jobs.WORKING
