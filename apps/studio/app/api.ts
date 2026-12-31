@@ -355,7 +355,7 @@ async function latestHash(site: string): Promise<string | undefined> {
 }
 // 공개한 초안의 해시. 창업자 B의 이력은 개선안 적용 기록이고 초안 공개와 상관없어 조회하지 않는다.
 export const publishedHash = async (site: string) =>
-  site === "a" ? latestHash(site) : undefined;
+  site === "b" ? undefined : latestHash(site);
 // 지금 공개된 내용이 개선 시안과 같으면 이미 적용한 것이다. 확인하지 못하면 적용하지 않은 것으로 본다.
 export const isApplied = (site: string, candidate: Spec) =>
   Promise.all([latestHash(site), hashOf(candidate)]).then(
