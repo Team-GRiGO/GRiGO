@@ -2122,6 +2122,38 @@
         "summary": "Health"
       }
     },
+    "/v1/admin/cognito/callback": {
+      "get": {
+        "operationId": "cognito_callback_v1_admin_cognito_callback_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Cognito Callback"
+      }
+    },
+    "/v1/admin/cognito/start": {
+      "get": {
+        "operationId": "cognito_start_v1_admin_cognito_start_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Cognito Start"
+      }
+    },
     "/v1/admin/controls": {
       "get": {
         "description": "Who stopped or resumed what, newest first.",

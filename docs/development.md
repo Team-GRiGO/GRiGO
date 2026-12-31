@@ -154,6 +154,14 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 
 페이지 내용, 요청 문장, 회원 정보는 응답에 없다. 토큰과 비용은 아직 저장하지 않아 제공하지 않는다.
 
+### Operator Cognito login
+
+Use a dedicated Cognito user pool with managed login branding version 2 and support for ACR level 4 and password/TOTP AMR claims, administrator-created users, and required authenticator-app MFA. Disable public registration, other MFA methods, self-service recovery and external identity providers. Create a public app client with the authorization-code grant and the openid scope. Register the exact HTTPS control API callback at /v1/admin/cognito/callback. Studio and the control API need HTTPS origins on the same site for the operations session cookie.
+
+Set GRIGO_ADMIN_AUTH_MODE to cognito and configure the pool ID, client ID and approved subject using the settings in .env.example. Give the control API role permission to describe the designated pool, app client and domain and read the pool MFA configuration. Keep callback query strings out of access logs.
+
+For account removal or MFA recovery, revoke the approved subject or increment GRIGO_ADMIN_SESSION_GENERATION across the control API before re-enabling access. This invalidates all application sessions. Confirm the affected operator cannot access a protected endpoint with a previously issued cookie. Use the designated administrator for account issuance and recovery.
+
 ### 창업자 네이버 로그인 (기본 꺼짐)
 
 Control API에 `GRIGO_ENABLE_NAVER=1`, Studio에 `NEXT_PUBLIC_ENABLE_NAVER=1`을 설정하고 재시작한다. Mock은 `/v1/auth/naver/start`로 A, `?mock_site=founder-b`로 B를 시험한다. 제공자 설정은 실행 프로세스에 적용되므로 방문 고객 로그인을 켜지 않으려면 Runtime과 공유하는 루트 환경에 플래그를 넣지 않는다.

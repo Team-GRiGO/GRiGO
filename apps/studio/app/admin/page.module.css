@@ -1,0 +1,71 @@
+.page {
+  min-height: 100dvh;
+  max-width: 72rem;
+  margin: auto;
+  padding: clamp(1rem, 4vw, 3rem);
+  color: #182332;
+}
+
+.header,
+.actions,
+.tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.header {
+  justify-content: space-between;
+  margin-bottom: 1.5rem;
+}
+
+.header h1 {
+  margin: 0;
+  font-size: 1.75rem;
+}
+
+.page button {
+  min-height: 44px;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid #b5c3d1;
+  border-radius: 0.5rem;
+  background: #fff;
+  color: inherit;
+  cursor: pointer;
+}
+
+.page button[aria-current] {
+  border-color: #24466a;
+  background: #24466a;
+  color: white;
+}
+
+.page button:focus-visible {
+  outline: 3px solid #275da5;
+  outline-offset: 3px;
+}
+
+.panel {
+  margin-top: 1rem;
+  padding: clamp(1rem, 3vw, 2rem);
+  border: 1px solid #d8e1eb;
+  border-radius: 0.75rem;
+  background: #fff;
+}
+
+.panel h2 {
+  margin-top: 0;
+}
+.tasks {
+  list-style: none;
+  padding: 0;
+}
+
+.tasks li {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.85rem 0;
+  border-bottom: 1px solid #d8e1eb;
+  overflow-wrap: anywhere;
+}
