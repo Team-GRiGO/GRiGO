@@ -61,7 +61,16 @@ import {
   ViewBar,
 } from "./studio";
 import { useDraftSave } from "./save";
-import { forget, keepDraft, keepSent, keptDraft, sentDrafts, TAB } from "./tab";
+import {
+  forget,
+  keepAsk,
+  keepDraft,
+  keepSent,
+  keptAsk,
+  keptDraft,
+  sentDrafts,
+  TAB,
+} from "./tab";
 import {
   BUSY,
   finish,
@@ -72,6 +81,7 @@ import {
   FIX_REASONS,
   fixOpening,
   MAKE_REASONS,
+  MAKE_STOPPED,
   NO_SITE,
   objectOf,
   opening,
@@ -267,6 +277,22 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     },
     onLater: () => add({ who: "ai", text: LATER }),
     onTooLong: () => add({ who: "ai", text: TOO_LONG }),
+    onDone: (first, list, answers) => {
+      const text = withAnswers(first, list, answers);
+      add(
+        ...list.flatMap((q, i): Message[] =>
+          answers[i]
+            ? [
+                { who: "ai", text: q.text },
+                { who: "me", text: answers[i] },
+              ]
+            : [],
+        ),
+        ...opening(""),
+      );
+      asked.current = told.current = text;
+      void build(site, text, true);
+    },
   });
   // 분석 화면을 보는 중. 나머지 화면의 채팅은 내 사이트를 고친다.
   const analysis = view === "b" || view === "review";
@@ -341,6 +367,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     text: string,
     reason = "사이트를 만들지 못했어요. 내용을 확인하고 다시 보내주세요.",
   ) {
+    sessionStorage.removeItem(TAB.ask);
     setPhase("failed");
     // 다시 보낼 수 있게 요청 문장을 입력창에 돌려놓는다. 다시 보내면 처음부터 새로 만들므로
     // 기다리며 써 둔 글이 있으면 그 앞에 붙여 원래 요청이 빠지지 않게 한다.
@@ -453,6 +480,32 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     ) forget();
     sessionStorage.setItem("grigo-workspace", who.siteId || "");
     sessionStorage.setItem(TAB.user, who.userId);
+    const ask = keptAsk();
+    if (ask) {
+      // 만들기 전에 묻던 중이었으면 그동안 보이던 이전 초안과 함께 되살린다.
+      publication.readFresh();
+      const kept = keptDraft();
+      if (kept) setMade(kept);
+      asked.current = ask.text;
+      if (ask.asked) told.current = ask.text;
+      setMessages([{ who: "me", text: ask.text }]);
+      if (who.siteId && ask.list) {
+        setDraft(ask.input || "");
+        setPhase("asking");
+        return questions.ask(ask.text, ask.list, ask);
+      }
+      if (who.siteId && ask.key) {
+        // 접수됐는지 모르는 요청은 같은 키로 다시 보내 하나만 만든다.
+        add(...opening(""));
+        const target = who.siteId.replace(/^founder-/, "");
+        return build(target, ask.text, !!ask.asked, ask.key);
+      }
+      // 물을 것을 다시 찾으면 하루 횟수를 또 쓴다. 멈춘 것처럼 요청을 입력창에 돌려놓는다.
+      failed(ask.text, MAKE_STOPPED);
+      // 이전 초안이 없으면 다시 보낼 때까지 남겨, 또 새로고침해도 돌려놓는다.
+      if (!kept) keepAsk(ask);
+      return;
+    }
     // 아직 만든 적이 없는 계정은 불러올 초안도 없다.
     if (!who.siteId) return;
     publication.readFresh();
@@ -572,6 +625,18 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     sessionStorage.setItem(TAB.job, made.jobId);
     sessionStorage.setItem(TAB.prompt, prompt);
   }, [made, phase]);
+  // 답하는 중에 새로고침해도 이어 가도록 요청과 질문, 지금까지의 답을 남긴다.
+  useEffect(() => {
+    const now = questions.state;
+    if (phase !== "asking" || !now?.before) return;
+    keepAsk({
+      text: now.before.first,
+      list: now.list,
+      at: now.at,
+      answers: now.answers,
+      input: draft,
+    });
+  }, [phase, questions.state, draft]);
   useEffect(() => {
     if (!id || !waiting || lost) return;
     // 사용자가 다시 시도한 첫 확인은 실패하면 기다리지 않고 바로 알린다.
@@ -684,68 +749,69 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     editing.clear();
     questions.close();
     setStep(0);
-    let answered =
-      phase === "failed" && !!told.current && text.includes(told.current);
-    if (!answered) {
-      setPhase("reading");
-      add({ who: "me", text });
-      if (!target) {
-        // 처음 만드는 계정이면 초안을 담을 비공개 작업공간부터 연다. 공개 사이트는 첫 공개 때 생긴다.
-        try {
-          const who = await openSite();
-          if (turn !== run.current) return;
-          sign(who);
-          target = who.siteId?.replace(/^founder-/, "") || "";
-        } catch (e) {
-          if (turn !== run.current) return;
-          const status = statusOf(e);
-          if (status === 401) return expire();
-          lock(false);
-          return failed(text, status === 403 ? NO_SITE : undefined);
-        }
-      }
-      const found = await askFirst(target, text).catch(() => undefined);
-      if (turn !== run.current) return;
-      if (found?.errorCode) {
-        lock(false);
-        return failed(text, MAKE_REASONS[found.errorCode]);
-      }
-      if (found?.questions.length) {
-        setPhase("asking");
-        lock(false);
-        const answers = await questions.ask(text, found.questions);
+    if (phase === "failed" && told.current && text.includes(told.current)) {
+      add(...opening(text));
+      return build(target, text, true);
+    }
+    setPhase("reading");
+    keepAsk({ text });
+    add({ who: "me", text });
+    if (!target) {
+      // 처음 만드는 계정이면 초안을 담을 비공개 작업공간부터 연다. 공개 사이트는 첫 공개 때 생긴다.
+      try {
+        const who = await openSite();
         if (turn !== run.current) return;
-        lock(true);
-        add(
-          ...found.questions.flatMap((q, i): Message[] =>
-            answers[i]
-              ? [
-                  { who: "ai", text: q.text },
-                  { who: "me", text: answers[i] },
-                ]
-              : [],
-          ),
-        );
-        text = withAnswers(text, found.questions, answers);
-        asked.current = text;
+        sign(who);
+        target = who.siteId?.replace(/^founder-/, "") || "";
+      } catch (e) {
+        if (turn !== run.current) return;
+        const status = statusOf(e);
+        if (status === 401) return expire();
+        lock(false);
+        return failed(text, status === 403 ? NO_SITE : undefined);
       }
-      // 묻지 못했으면 표시하지 않는다. 그러면 지금처럼 만든 뒤에 묻는다.
-      answered = !!found;
-      told.current = answered ? text : "";
-      add(...opening(""));
-    } else add(...opening(text));
+    }
+    const found = await askFirst(target, text).catch(() => undefined);
+    if (turn !== run.current) return;
+    if (found?.errorCode) {
+      lock(false);
+      return failed(text, MAKE_REASONS[found.errorCode]);
+    }
+    if (found?.questions.length) {
+      setPhase("asking");
+      lock(false);
+      return questions.ask(text, found.questions);
+    }
+    // 묻지 못했으면 표시하지 않는다. 그러면 지금처럼 만든 뒤에 묻는다.
+    told.current = found ? text : "";
+    add(...opening(""));
+    return build(target, text, !!found);
+  }
+  // 만들기를 접수한다. sent는 새로고침하기 전에 보낸 요청의 키다. 같은 키로 보내면 같은 작업을 이어 받는다.
+  async function build(
+    target: string,
+    text: string,
+    answered: boolean,
+    sent?: string,
+  ) {
+    const turn = run.current;
+    lock(true);
     setPhase("making");
+    keepAsk({ text, asked: answered, key: sent });
     const body = { prompt: text, ...(answered && { asked: true as const }) };
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = JSON.stringify({ site: target, ...body });
+    if (sent) writes.current.set(hash, sent);
     const key = keyFor(hash);
     sending.current = hash;
     try {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
-      const elsewhere = !choice && (await saving.flush());
+      // 이미 보낸 요청이면 남은 저장은 그 전에 끝났다.
+      const elsewhere = !sent && !choice && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE);
       editing.reset();
+      keepAsk({ text, asked: answered, key });
       const j = await start(target, body, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.
       dropKey(hash, key);
@@ -759,6 +825,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       sessionStorage.setItem(TAB.job, j.jobId);
       sessionStorage.setItem(TAB.prompt, text);
       sessionStorage.setItem(TAB.fresh, "1");
+      sessionStorage.removeItem(TAB.ask);
     } catch (e) {
       const status = statusOf(e);
       if (status && status < 500) dropKey(hash, key);
@@ -832,10 +899,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     else {
       // 접수 전이면 이 탭에 남은 작업은 이전 초안의 것이다.
       if (waiting) sessionStorage.removeItem(TAB.job);
-      failed(
-        asked.current,
-        "만들기를 멈췄어요. 내용을 고쳐서 다시 보내주세요.",
-      );
+      failed(asked.current, MAKE_STOPPED);
     }
     chat.current?.focus();
   }
