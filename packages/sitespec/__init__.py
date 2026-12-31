@@ -1,6 +1,7 @@
 from typing import Any, Literal, Annotated
 from pydantic import BaseModel, ConfigDict, StringConstraints, Field, TypeAdapter, model_validator
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,7 +33,17 @@ class Block(Strict):
     targetId: ID | None = None
 
 
+SITE_NAME = r"^[^<>\x00-\x1f\x7f]+$"
+SiteName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20, pattern=SITE_NAME)]
+
+
+def site_name(text: str) -> str:
+    """The start of free text as a valid SiteName."""
+    return re.sub(r"[<>\x00-\x1f\x7f]+", " ", text).strip()[:20].strip() or "내 사이트"
+
+
 class Landing(Strict):
+    siteName: SiteName | None = None
     schemaVersion: Literal[1]
     pageType: Literal["landing"]
     blocks: list[Block] = Field(min_length=1, max_length=20)
@@ -66,7 +77,7 @@ class Sections(Strict):
 
     schemaVersion: Literal[2]
     pageType: Literal["landing"]
-    siteName: str = Field(min_length=1, max_length=20)
+    siteName: SiteName
     theme: Literal["clean-blue", "warm-paper", "bold-mono"]
     tone: Literal["haeyo", "hapnida"] | None = None
     font: Literal["jua", "paperlogy", "wanted-sans", "maru-buri", "pretendard"] | None = None
@@ -114,7 +125,7 @@ def section_edits(original: dict, spec: dict) -> bool:
     end = [b["id"] for b in old if b["type"].startswith("SiteFooter")]
     ids = [b["id"] for b in new]
     known = {b["id"]: b for b in old}
-    look = lambda page: {k: v for k, v in page.items() if k != "blocks"}
+    look = lambda page: {k: v for k, v in page.items() if k not in {"blocks", "siteName"}}
     return (
         look(original) == look(spec)
         and ids[: len(top)] == top
@@ -132,6 +143,11 @@ def section_edits(original: dict, spec: dict) -> bool:
 
 def within_edits(original: dict, spec: dict) -> bool:
     """Whether spec only moves, removes or rewords blocks of original."""
+    if "siteName" in spec:
+        name = spec["siteName"]
+        if (not isinstance(name, str) or not name.strip() or len(name) > 20
+                or any(char in "<>" or ord(char) < 32 or ord(char) == 127 for char in name)):
+            return False
     if original["schemaVersion"] != spec["schemaVersion"]:
         return False
     if spec["schemaVersion"] == 2:
