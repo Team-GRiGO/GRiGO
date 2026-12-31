@@ -72,7 +72,15 @@ release, and the address stays the same after that. Existing A/B assignments tak
 priority. Each provider account has its own user ID, so Google and Kakao logins of
 one person are two workspaces.
 
-Anyone who can sign in can now start AI jobs. Set `GRIGO_DAILY_JOB_LIMIT` before
+For now only the team can use Studio on this server. Add each person's internal userId
+to `GRIGO_TEAM_USER_IDS` (comma-separated), then restart. Google and Kakao logins of one
+person have different IDs. To find yours, sign in and open `/v1/auth/me`. The A/B founders
+are always allowed. Add the IDs before rollout: without them, everyone else gets a 403 and
+their saved work stays hidden, not deleted. Removing an ID works from the next restart,
+without a new login. Public pages and visitor logins are not affected.
+
+To open Studio to everyone, remove the `GRIGO_TEAM_USER_IDS` line from `gateway.py`.
+Then anyone who can sign in can start AI jobs. Set `GRIGO_DAILY_JOB_LIMIT` before
 rollout: it counts per workspace, and leaving it unset means no limit.
 
 The SQLite records store the account assignment.

@@ -21,6 +21,9 @@ def test_https_launch(tmp_path, monkeypatch):
                 "GRIGO_CONTROL_ORIGIN", "GRIGO_RUNTIME_ORIGIN", "GRIGO_PUBLIC_ORIGIN",
                 "GRIGO_STUDIO_ORIGIN"):
         monkeypatch.delenv(key, raising=False)
+    # Set first, so that the value the gateway writes is undone after the test.
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "")
+    monkeypatch.delenv("GRIGO_TEAM_USER_IDS")
     fixture = {}
     for provider in ("KAKAO", "GOOGLE"):
         for suffix in ("CLIENT_ID", "CLIENT_SECRET"):
@@ -68,6 +71,8 @@ def test_https_launch(tmp_path, monkeypatch):
                 assert callback.headers["location"].startswith(origin + "/")
                 assert "loginError" not in callback.headers["location"]
                 assert c.get(prefix + "/me").json()["provider"] == provider
+                if prefix == "/v1/auth":  # nobody is approved until the setting names them
+                    assert c.post("/v1/auth/site", headers={"Origin": origin}).status_code == 403
                 assert c.post(prefix + "/logout", headers={"Origin": origin}).status_code == 200
                 assert c.get(prefix + "/me").json() == {}
         assert c.get("/v1/sites/founder-a/report", headers={"Authorization": "Bearer dev-a"}).status_code in (401, 403)
