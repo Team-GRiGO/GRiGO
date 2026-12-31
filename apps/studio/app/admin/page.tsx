@@ -68,8 +68,9 @@ export default function AdminPage() {
 
   useEffect(() => {
     const url = new URL(window.location.href);
-    setLoginResult(url.searchParams.get("login"));
-    if (url.searchParams.has("login")) {
+    const result = url.searchParams.get("login");
+    if (result !== null) {
+      setLoginResult(result);
       url.searchParams.delete("login");
       window.history.replaceState(window.history.state, "", url);
     }
