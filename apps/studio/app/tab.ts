@@ -12,7 +12,7 @@ export const TAB = {
   version: "grigo-version",
   // 서버에 없는 편집이 있는 초안의 작업 번호. 새로고침해 되살렸을 때 닫으면 묻는 데 쓴다.
   unsaved: "grigo-unsaved",
-  // 저장을 보냈지만 결과를 받지 못한 마지막 내용. 늦게 닿은 내 저장을 다른 창의 것과 가려낸다.
+  // 저장을 보냈지만 결과를 확정하지 못한 것들의 번호와 내용의 짧은 값. 늦게 닿은 내 저장을 다른 창의 것과 가려낸다.
   saving: "grigo-saving",
   // 고치던 요청과 고치기 전 초안
   fix: "grigo-edit",
