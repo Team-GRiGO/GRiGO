@@ -3638,6 +3638,44 @@ test("초안 저장 · 저장한 뒤 새로고침하면 서버를 확인하기 �
   expect(asked).toEqual([]);
 });
 
+// 새로고침한 뒤 초안이 아직 열리지 않은 때. 로그인이나 작업의 확인에 답하지 않는다.
+for (const [when, held] of [
+  ["작업을 확인하기 전", POLL],
+  ["로그인을 확인하기 전", "**/v1/auth/me"],
+] as const) {
+  for (const fails of [true, false]) {
+    test(`초안 저장 · 새로고침 뒤 ${when}에 닫으면 ${fails ? "저장하지 못한 편집이 있어 묻는다" : "저장을 마쳤으면 묻지 않는다"}`, async ({ page }) => {
+      const { retitle, saved } = await savedDraft(page);
+      if (fails)
+        await page.route(DRAFT, (route) =>
+          route.request().method() === "POST" ? route.fulfill(answer({ detail: "down" }, 503)) : route.fallback(),
+        );
+      const done = fails
+        ? page.waitForResponse((r) => DRAFT.test(r.url()) && r.status() === 503)
+        : saved("새로고침 전 제목");
+      await retitle("새로고침 전 제목");
+      const response = await done;
+      if (!fails) {
+        const { version } = await response.json();
+        await expect
+          .poll(() => page.evaluate(() => sessionStorage.getItem("grigo-version")))
+          .toBe(String(version));
+      }
+      await page.route(held, () => new Promise<void>(() => {}));
+      const asked = dialogs(page);
+      await page.reload();
+      // 브라우저는 누른 적이 있는 페이지에서만 확인 창을 띄운다.
+      await page.locator("body").click({ position: { x: 5, y: 300 } });
+      const before = asked.length;
+      const closed = page.waitForEvent("close");
+      await page.close({ runBeforeUnload: true });
+      // dialogs가 확인 창을 받아들여 닫힌다.
+      await closed;
+      expect(asked.slice(before)).toEqual(fails ? ["beforeunload"] : []);
+    });
+  }
+}
+
 // 저장을 보냈지만 답을 받기 전에 새로고침하고, 서버는 새 화면이 초안을 확인한 뒤에 그 저장을 받는다.
 async function lateSave(page: Page) {
   const here = await savedDraft(page);
