@@ -40,6 +40,8 @@ export function PublishCheck({
   onTakeDown: () => void;
 }) {
   const [checked, check] = useState(false);
+  // 다른 창의 내용을 불러와 공개할 화면이 바뀌면 다시 확인하게 한다.
+  useEffect(() => check(false), [spec]);
   // 안내는 버튼 아래에 생겨 좁은 화면에서는 가려진다. 가려졌을 때만 보이는 곳까지 내린다.
   const said = useRef<HTMLParagraphElement>(null);
   useEffect(() => {

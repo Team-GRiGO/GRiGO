@@ -883,7 +883,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const key = keyFor(hash);
     try {
       // 남은 저장을 끝낸 뒤 지금처럼 초안을 직접 보낸다. 저장에 실패해도 공개한다.
-      if (own) await saving.flush();
+      // 다른 탭이 먼저 저장했으면 공개하지 않고 묻는다. 고른 뒤 다시 눌러 공개한다.
+      if (own && (await saving.flush())) return;
       if (own && made) keepSent(made);
       const result = await publish(site, body, key);
       if (result.status === "failed") {
