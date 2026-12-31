@@ -21,6 +21,9 @@ export const SAVE_FAILED =
 // 서버에 없는 작업이라 더 저장할 수 없을 때(404)
 export const SAVE_STOPPED =
   "이 초안은 더 저장할 수 없어요.\n고친 내용은 이 창에 남아 있어요.";
+// 서버가 형식 오류로 거절했을 때(422)
+export const SAVE_REJECTED =
+  "방금 고친 내용은 저장하지 못했어요.\n되돌리거나 다시 고치면 저장할 수 있어요.";
 // 이 사이트를 쓸 수 없을 때(403). 채팅 수정과 공개의 403 안내와 맞춘다.
 export const SAVE_ACCOUNT =
   "로그인한 계정이 바뀌어서 저장하지 못했어요.\n새로고침한 뒤 계정을 확인해주세요.";
@@ -89,6 +92,12 @@ export function useDraftSave({
     setTrouble("");
     setConflict(undefined);
   }
+  // 지금 화면이 서버가 거절한 내용일 때만 알린다. 되돌리거나 다시 고쳐 저장하면 지운다.
+  function tellRejected() {
+    const d = latest.current;
+    const now = !!d && keyOf(d.jobId, d.spec) === rejected.current;
+    setTrouble(now ? SAVE_REJECTED : "");
+  }
   async function send(d: Draft) {
     try {
       keep(
@@ -101,7 +110,7 @@ export function useDraftSave({
         }),
       );
       fails.current = 0;
-      setTrouble("");
+      tellRejected();
     } catch (e) {
       const status = statusOf(e);
       if (status === 401) {
@@ -130,7 +139,7 @@ export function useDraftSave({
       // 원본에 없는 블록이나 형식 오류. 편집 내용은 그대로 두고, 다시 고치면 그 내용으로 저장한다.
       if (status === 422) {
         rejected.current = keyOf(d.jobId, d.spec);
-        return;
+        return tellRejected();
       }
       // 일시적인 문제. 같은 내용을 다시 보내도 안전하다. 한 번 더 실패하면 알린다.
       if (++fails.current >= 2) setTrouble(SAVE_FAILED);
@@ -169,7 +178,8 @@ export function useDraftSave({
   useEffect(() => {
     if (!on || !draft || paused || halted.current) return;
     const key = keyOf(draft.jobId, draft.spec);
-    if (key === saved.current || key === rejected.current) return;
+    if (key === saved.current || key === rejected.current)
+      return tellRejected();
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
   }, [on, draft, paused]);

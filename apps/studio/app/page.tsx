@@ -45,7 +45,14 @@ import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
 import { pitchOf } from "./proposal";
-import { LATER, LIMIT, REVIEWS, useQuestions, withAnswers } from "./questions";
+import {
+  LATER,
+  LIMIT,
+  REVIEWS,
+  lines,
+  useQuestions,
+  withAnswers,
+} from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
 import { reopenExpired, useRelease } from "./release";
 import {
@@ -1294,8 +1301,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             {(notice || saving.trouble) &&
               view !== "check" &&
               view !== "review" && (
-                <div className="notice" role="status">
-                  {notice || saving.trouble}
+                <div className="notice g-lines" role="status">
+                  {lines(notice || saving.trouble)}
                 </div>
               )}
           </main>
