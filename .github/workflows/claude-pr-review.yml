@@ -128,9 +128,34 @@ jobs:
           NOTICE: ${{ needs.claude-review.outputs.notice }}
           HEAD_SHA: ${{ needs.claude-review.outputs.head_sha || github.event.pull_request.head.sha }}
           REVIEW_JSON: ${{ needs.claude-review.outputs.result }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           set -eu
           marker='<!-- claude-pr-review -->'
+
+          # Changed path -> owners. The first matching line wins, so keep specific paths on top.
+          owners_for() {
+            case "$1" in
+              apps/control-api/main.py) echo 'gmhan99-collab JSZeroDev' ;;
+              apps/control-api/releases.py | apps/control-api/support_chat.py) echo 'JSZeroDev' ;;
+              apps/control-api/*) echo 'gmhan99-collab' ;;
+              apps/runtime-api/*) echo 'JSZeroDev' ;;
+              apps/studio/* | apps/runtime-web/* | packages/renderer/*) echo 'ozdot' ;;
+              packages/contracts/*) echo 'gmhan99-collab JSZeroDev' ;;
+              workers/ai/* | packages/sitespec/*) echo 'how-to-song' ;;
+              infra/* | workers/release/* | .github/*) echo 'Snoopykid' ;;
+            esac
+          }
+          role_of() {
+            case "$1" in
+              ozdot) echo 'FE' ;;
+              gmhan99-collab) echo 'BE1' ;;
+              JSZeroDev) echo 'BE2' ;;
+              how-to-song) echo 'AI' ;;
+              Snoopykid) echo 'Infra' ;;
+            esac
+          }
+
           comments="repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments"
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
@@ -152,6 +177,20 @@ jobs:
             footer="<sub>리뷰한 커밋: $HEAD_SHA · [실행 로그]($run_url)</sub>"
             if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
               printf '%s\n' "$marker" > "$body"
+              # A failed lookup only drops the mention line, never the review.
+              if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)'); then
+                owners=$(while IFS= read -r file; do owners_for "$file"; done <<< "$files" | tr ' ' '\n' | sort -u)
+                mentions=''
+                for owner in $owners; do
+                  [ "$owner" != "$PR_AUTHOR" ] || continue
+                  mentions="${mentions:+$mentions · }@$owner ($(role_of "$owner"))"
+                done
+                if [ -n "$mentions" ]; then
+                  review="$review"$'\n\n'"영향 담당자: $mentions"
+                fi
+              else
+                echo '::warning::변경 파일을 조회하지 못해 담당자 언급을 생략했습니다.'
+              fi
             fi
             printf '%s\n\n%s\n' "$review" "$footer" >> "$body"
           fi
