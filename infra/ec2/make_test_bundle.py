@@ -27,6 +27,7 @@ FILES = (
     "packages/release_delivery.py",
     "packages/sitespec/__init__.py",
     "packages/visits.py",
+    "packages/visit_summary.py",
     "workers/ai/provider.py",
     "workers/ai/edit.py",
     "workers/ai/questions.py",

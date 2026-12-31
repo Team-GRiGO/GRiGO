@@ -1040,14 +1040,58 @@
             "type": "string"
           },
           "candidate": {
-            "$ref": "#/components/schemas/ExistingPage"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExistingPage"
+              },
+              {
+                "discriminator": {
+                  "mapping": {
+                    "1": "#/components/schemas/Landing",
+                    "2": "#/components/schemas/Sections"
+                  },
+                  "propertyName": "schemaVersion"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Landing"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Sections"
+                  }
+                ]
+              }
+            ],
+            "title": "Candidate"
           },
           "candidateHash": {
             "title": "Candidatehash",
             "type": "string"
           },
           "current": {
-            "$ref": "#/components/schemas/ExistingPage"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExistingPage"
+              },
+              {
+                "discriminator": {
+                  "mapping": {
+                    "1": "#/components/schemas/Landing",
+                    "2": "#/components/schemas/Sections"
+                  },
+                  "propertyName": "schemaVersion"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Landing"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Sections"
+                  }
+                ]
+              }
+            ],
+            "title": "Current"
           },
           "prepared": {
             "title": "Prepared",
@@ -1283,6 +1327,18 @@
               }
             ],
             "title": "Incidents"
+          },
+          "journey": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Journey"
           },
           "payments": {
             "anyOf": [
@@ -2922,6 +2978,81 @@
         "summary": "Edit"
       }
     },
+    "/v1/sites/{siteId}/journey": {
+      "get": {
+        "operationId": "period_v1_sites__siteId__journey_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base",
+            "required": true,
+            "schema": {
+              "title": "Base",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1",
+                "7",
+                "30"
+              ],
+              "title": "Days",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "yesterday",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Yesterday",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Period"
+      }
+    },
     "/v1/sites/{siteId}/publication": {
       "get": {
         "operationId": "publication_v1_sites__siteId__publication_get",
@@ -3330,6 +3461,22 @@
             "schema": {
               "title": "Reportid",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base"
             }
           }
         ],

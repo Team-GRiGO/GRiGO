@@ -1,12 +1,13 @@
 """Visitor events of published pages, and the daily numbers of people made from them."""
 
 import os
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
-from pydantic import StringConstraints, model_validator
+from pydantic import Field, StringConstraints, model_validator
 
 from packages.local import db, get, put
 from packages.sitespec import B, ID, Strict
@@ -29,14 +30,22 @@ Token = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9-]{1,64}$")]
 
 
 class Event(Strict):
+    consent: bool = Field(strict=True)
+    visitId: Token | None = None
+    sequence: int = Field(default=0, ge=0, le=100000)
+    device: Literal["mobile", "desktop", "unknown"] = "unknown"
+    source: Literal["direct", "external", "internal", "unknown", "google", "naver", "instagram", "kakao", "youtube", "facebook"] = "unknown"
+    audience: Literal["new", "returning", "unknown"] = "unknown"
     eventId: Token
     visitorId: Token
     releaseId: str
-    type: Literal["visit", "seen", "click"]
+    type: Literal["visit", "seen", "click", "active", "outbound"]
     blockId: ID | None = None
 
     @model_validator(mode="after")
     def validate_block(self):
+        if not self.consent:
+            raise ValueError("analytics consent required")
         if (self.type == "visit") != (self.blockId is None):
             raise ValueError("blockId is for seen and click only")
         return self
@@ -58,6 +67,11 @@ def visit_store(scope="control"):
             )"""
         )
         conn.execute("CREATE INDEX IF NOT EXISTS visits_day ON visits (site, day)")
+        conn.execute("""CREATE TABLE IF NOT EXISTS visit_paths (
+            site TEXT, event_id TEXT, visit_id TEXT, seq INTEGER, device TEXT, source TEXT,
+            PRIMARY KEY(site,event_id))""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS visit_audience (
+            site TEXT, event_id TEXT, audience TEXT, PRIMARY KEY(site,event_id))""")
         yield conn
 
 
@@ -123,6 +137,8 @@ def record(conn, site, event):
         raise HTTPException(422, "unknown block")
     if event.type == "click" and not has_button(blocks[event.blockId]):
         raise HTTPException(422, "not a button")
+    if event.type == "outbound" and not external(blocks[event.blockId]):
+        raise HTTPException(422, "no external link")
     # Sending a stored event again succeeds, even past the daily limit.
     if conn.execute(
         "SELECT 1 FROM visits WHERE site=? AND event_id=?", (site, event.eventId)
@@ -137,6 +153,193 @@ def record(conn, site, event):
     conn.execute(
         "INSERT INTO visits VALUES (?,?,?,?,?,?,?)",
         (site, event.eventId, day, event.releaseId, event.visitorId, event.type, event.blockId),
+    )
+
+
+    if event.visitId and event.type=="visit" and event.audience!="unknown":
+        conn.execute("INSERT INTO visit_audience VALUES (?,?,?)",(site,event.eventId,event.audience))
+    if event.visitId:
+        conn.execute("INSERT INTO visit_paths VALUES (?,?,?,?,?,?)",
+                     (site,event.eventId,event.visitId,event.sequence,event.device,event.source))
+
+
+def external(value):
+    if isinstance(value, list):
+        return any(map(external, value))
+    if isinstance(value, dict):
+        return any(
+            (
+                key in ("url", "href", "target", "action")
+                and isinstance(item, str)
+                and item.startswith(("https://", "http://"))
+            )
+            or external(item)
+            for key, item in value.items()
+        )
+    return False
+
+
+def paths_for(conn, site, day, release, start=None, audience=None):
+    rows = conn.execute(
+        """
+        SELECT visitor_id, visit_id, type, block_id, seq, device, source, day, a.audience
+        FROM visits v JOIN visit_paths p ON p.site=v.site AND p.event_id=v.event_id
+        LEFT JOIN visit_audience a ON a.site=v.site AND a.event_id=v.event_id
+        WHERE v.site=? AND day BETWEEN ? AND ? AND release_id=? ORDER BY seq
+    """,
+        (site, start or day, day, release),
+    ).fetchall()
+    paths = {}
+    groups = {}
+    for visitor, visit, kind, block, seq, device, source, date, category in rows:
+        paths.setdefault((date, visitor, visit), {}).setdefault((kind, block), seq)
+        if kind == "visit" and (date, visitor, visit) not in groups:
+            groups[date, visitor, visit] = (device, source)
+            if audience is not None:
+                audience[category or "unknown"]+=1
+    return paths, groups
+
+
+def at_limit(conn, site, start, end):
+    # The daily quota spans every release, including ones replaced during the day.
+    return conn.execute(
+        "SELECT day FROM visits WHERE site=? AND day BETWEEN ? AND ? "
+        "GROUP BY day HAVING COUNT(*) >= ? LIMIT 1",
+        (site, start, end, DAILY_EVENTS),
+    ).fetchone() is not None
+
+
+def comparison(conn, site, day, page, paths, groups):
+    baseline = get(conn, site, "reach-baseline", page["releaseId"])
+    if not baseline:
+        return None
+    previous = (datetime.fromisoformat(day).date() - timedelta(days=7)).isoformat()
+    if at_limit(conn, site, previous, previous):
+        return None
+    before, prior = paths_for(conn, site, previous, baseline["release"])
+    key = ("seen", baseline["block"])
+    matched = []
+    for group in sorted(set(prior.values()) & set(groups.values())):
+        if "unknown" in group:
+            continue
+        old = [before[k] for k in prior if prior[k] == group]
+        new = [paths[k] for k in groups if groups[k] == group]
+        if (
+            min(len(old), len(new)) >= 30
+            and len(before) == len(prior)
+            and len(paths) == len(groups)
+        ):
+            matched.append(
+                dict(
+                    device=group[0],
+                    source=group[1],
+                    before=len(old),
+                    after=len(new),
+                    seenBefore=sum(key in p for p in old),
+                    seenAfter=sum(key in p for p in new),
+                )
+            )
+    return dict(day=previous, groups=matched, block=baseline["block"])
+
+
+def move_target(spec):
+    if spec["schemaVersion"]==1:
+        return 1
+    return sum(b["type"].startswith(("SiteHeader","Hero","SlideHero")) for b in spec["blocks"])
+
+
+def journey(conn, site, day, page, days=1):
+    audience = Counter()
+    start=(datetime.fromisoformat(day).date()-timedelta(days=days-1)).isoformat()
+    paths, groups = paths_for(conn, site, day, page["releaseId"],start,audience)
+    if not paths:
+        return None
+    limited = at_limit(conn, site, start, day)
+    visits = [p for p in paths.values() if ("visit", None) in p]
+    steps = []
+    for block in page["spec"]["blocks"]:
+        key = block["id"]
+        seen = [p for p in visits if ("seen", key) in p]
+        actions = []
+        if has_button(block):
+            actions.append("click")
+        if external(block):
+            actions.append("outbound")
+        for action in actions or ["read"]:
+            clicked = [p for p in seen if p.get((action, key), -1) > p["seen", key]]
+            missing = sum((action, key) in p for p in visits) - len(clicked)
+            active = sum(("active", key) in p for p in seen)
+            if limited:
+                advice = "일부 방문 기록이 빠졌을 수 있어 개선 제안을 쉬어 갈게요."
+            elif action == "read":
+                advice = "열람 구간은 클릭 수로 평가하지 않아요."
+            elif missing or len(paths) != len(visits):
+                advice = "일부 기록이 빠져 아직 개선 방향을 정하기 어려워요."
+            elif len(visits) < 30:
+                advice = "아직 방문이 적어요. 30회 이상 모이면 다시 살펴보세요."
+            elif len(visits) - len(seen) > len(seen) - len(clicked):
+                advice = (
+                    "이 부분이 화면에 나타나지 않은 방문이 더 많아요. 중요한 내용을 위쪽에서도 안내해 보세요."
+                )
+            elif len(seen) > len(clicked):
+                advice = "이 부분에서 클릭하지 않은 방문이 있어요. 누르면 무엇을 할 수 있는지 알려 주세요."
+            else:
+                advice = "현재 기록에서 뚜렷한 이탈 구간이 없어요."
+            steps.append(
+                dict(
+                    id=key,
+                    name=name_of(block),
+                    action=action,
+                    seen=len(seen),
+                    clicked=len(clicked),
+                    active=active,
+                    missing=missing,
+                    advice=advice,
+                )
+            )
+    move = None
+    if (
+        not limited and days == 1 and page["spec"].get("pageType") == "landing"
+        # A section impression does not establish visibility of a nested button.
+        and page["spec"]["schemaVersion"] == 1
+        and len(paths) == len(visits)
+        and len(visits) >= 30
+    ):
+        blocks=page["spec"]["blocks"]
+        positions={b["id"]:i for i,b in enumerate(blocks) if not b["type"].startswith("SiteFooter")}
+        for step in steps:
+            if (
+                positions.get(step["id"],-1) > move_target(page["spec"])
+                and step["action"] == "click"
+                and not step["missing"]
+                and step["seen"] * 2 < len(visits)
+                and steps[0]["seen"] > step["seen"]
+            ):
+                move = step["id"]
+                break
+    # Each client sends the first observation of each action once per page open.
+    routes = Counter()
+    for path in visits:
+        route = tuple((kind, block) for kind,block in path if kind in ("seen","click","outbound"))
+        if route:
+            routes[route]+=1
+    return dict(
+        limited=limited,
+        sectionBased=page["spec"]["schemaVersion"] != 1,
+        audience=dict(audience),
+        routes=[{"count":count,"events":[{"type":kind,"id":block} for kind,block in route]}
+                for route,count in routes.most_common(5)],
+        visits=len(visits),
+        start=start,end=day,
+        devices=dict(Counter(device for device,_ in groups.values())),
+        sources=dict(Counter(source for _,source in groups.values())),
+        engaged=sum(any(kind=="active" for kind,_ in p) for p in visits),
+        exposed=sum(any(("seen",step["id"]) in p for step in steps if step["action"]!="read") for p in visits),
+        clicked=sum(any(kind in ("click","outbound") and seq>p.get(("seen",block),float("inf"))
+                        for (kind,block),seq in p.items()) for p in visits),
+        steps=steps,
+        move=move,
+        comparison=comparison(conn, site, day, page, paths, groups) if days==1 and not limited else None,
     )
 
 
@@ -189,6 +392,7 @@ def visit_report(conn, site):
     before, known = reaction(conn, site, days[-2], page)
     return {
         "synthetic": False,
+        "journey": journey(conn,site,days[-1],page),
         "reportId": f"visits-{site}",
         "asOf": days[-1],
         "timezone": "Asia/Seoul",

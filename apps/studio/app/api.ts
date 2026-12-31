@@ -14,6 +14,14 @@ export type Report = Pick<
 > & {
   // 측정한 값이 아니라 만든 데이터인지
   synthetic?: boolean;
+  baseRelease?:string;
+  journey?: {
+    summary?: {lines:string[]; mode:"ai"|"basic"|"sample"};
+    routes?: {events:{type:"seen"|"click"|"outbound";id:string}[];count:number}[];
+    limited?: boolean;
+    sectionBased?: boolean;
+    audience?: Record<string,number>;
+    start:string;end:string;devices:Record<string,number>;sources:Record<string,number>;exposed:number;clicked:number;engaged:number;comparison?:{block:string;day:string;groups:{device:string;source:string;before:number;after:number;seenBefore:number;seenAfter:number}[]}|null;move?:string|null;visits:number;steps:{id:string;name:string;action:"click"|"read"|"outbound";seen:number;active:number;clicked:number;missing:number;advice:string}[]};
   // 아래는 서버가 시연용 보고에는 주지 않는 값. before는 전날의 반응이다.
   siteName?: string;
   before?: Reaction;
@@ -311,17 +319,22 @@ export const cancel = (site: string, id: string): Promise<void> =>
         () => {},
         () => {},
       );
+export type Journey = NonNullable<Report["journey"]>;
+export function periodJourney(site:string,base:string,period:number):Promise<Journey|null>{
+ const query=new URLSearchParams({base,days:String(period||1),yesterday:String(period===0)});
+ return call(site,"journey?"+query,undefined,undefined,patience());
+}
 export const report = (site: string): Promise<Report> =>
   offline
     ? Promise.resolve(b)
     : call(site, "report", undefined, undefined, patience());
-export const proposal = (site: string, id: string): Promise<Proposal> =>
+export const proposal = (site: string, id: string, base?:string): Promise<Proposal> =>
   offline
     ? Promise.resolve({ ...b, candidateHash: "local" })
     : // 처음 열 때는 서버가 AI의 답을 25초까지 기다린다.
       call(
         site,
-        "reports/" + id + "/proposal",
+        "reports/" + id + "/proposal" + (base?"?base="+encodeURIComponent(base):""),
         undefined,
         undefined,
         AbortSignal.timeout(35_000),

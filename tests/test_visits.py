@@ -35,7 +35,7 @@ def live(release="r1", spec=PAGE, site="founder-a"):
 
 
 def send(event, visitor="v1", kind="visit", block=None, release="r1", site="founder-a", **extra):
-    body = dict(eventId=event, visitorId=visitor, releaseId=release, type=kind, **extra)
+    body = dict(consent=True, eventId=event, visitorId=visitor, releaseId=release, type=kind, **extra)
     if block:
         body["blockId"] = block
     return public.post(f"/sites/{site}/events", json=body).status_code
@@ -262,3 +262,148 @@ def test_split_databases_do_not_collect(monkeypatch):
     monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "1")
     assert send("e1") == 501
     assert switch(False).status_code == 501
+
+
+def test_sessions_require_consent_and_order():
+    live()
+    body = dict(eventId="n", visitorId="v", releaseId="r1", type="visit", consent=False)
+    assert public.post("/sites/founder-a/events", json=body).status_code == 422
+    for i in range(3):
+        send(f"v{i}", visitId=f"s{i}")
+    for i in range(2):
+        send(f"s{i}", kind="seen", block="details", visitId=f"s{i}", sequence=1)
+    for _ in range(2):
+        send("click", kind="click", block="details", visitId="s0", sequence=2)
+    path = report().json()["journey"]
+    step = path["steps"][1]
+    assert (path["visits"], step["seen"], step["clicked"]) == (3, 2, 1)
+    assert "30회" in step["advice"]
+    send("missing", kind="click", block="details", visitId="s2", sequence=1)
+    assert report().json()["journey"]["steps"][1]["missing"] == 1
+    live("r2")
+    assert "journey" not in report().json()
+
+
+def test_reach_offer_requires_owner_approval_and_fresh_release(monkeypatch):
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    title, button, course = PAGE["blocks"]
+    live(spec={**PAGE, "blocks": [title, course, button]})
+    for i in range(30):
+        send(f"v{i}", visitId=f"s{i}", device="mobile", source="external")
+        send(f"s{i}", kind="seen", block="title", visitId=f"s{i}", sequence=1)
+    headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "first"}
+    root = "/v1/sites/founder-a/"
+    offer = control.get(
+        root + "reports/visits-founder-a/proposal?base=r1", headers=headers
+    )
+    assert offer.status_code == 200, offer.text
+    assert report().json()["baseRelease"] == "r1"
+    with monkeypatch.context() as quota:
+        quota.setattr(visits, "DAILY_EVENTS", 60)
+        path = report().json()["journey"]
+        assert path["limited"] and not path.get("move")
+        assert "집계" in path["summary"]["lines"][1]
+        assert control.get(root + "reports/visits-founder-a/proposal?base=r1", headers=headers).status_code == 409
+    assert offer.json()["candidate"]["blocks"][1] == button
+    approval = {
+        key: offer.json()[key] for key in ("candidateHash", "proposalId", "baseRelease")
+    }
+    assert (
+        control.post(root + "releases", json=approval, headers=headers).status_code
+        == 202
+    )
+    assert report().json()["baseRelease"] != "r1"
+    version = report().json()["baseRelease"]
+    at(monkeypatch, "2027-01-05T10:00:00+09:00")
+    for i in range(30):
+        send(
+            f"new{i}",
+            visitId=f"n{i}",
+            device="mobile",
+            source="external",
+            release=version,
+        )
+        send(
+            f"seen{i}",
+            kind="seen",
+            block="details",
+            visitId=f"n{i}",
+            sequence=1,
+            release=version,
+        )
+    matched = report().json()["journey"]["comparison"]["groups"]
+    assert (
+        len(matched) == 1
+        and matched[0]["seenBefore"] == 0
+        and matched[0]["seenAfter"] == 30
+    )
+    headers["Idempotency-Key"] = "second"
+    assert (
+        control.post(root + "releases", json=approval, headers=headers).status_code
+        == 409
+    )
+
+
+def test_visit_order_audience_and_summary(monkeypatch):
+    live()
+    send("v", visitId="s", source="instagram", audience="returning")
+    send("click", kind="click", block="details", visitId="s", sequence=3)
+    send("seen", kind="seen", block="details", visitId="s", sequence=2)
+    send("first", kind="seen", block="title", visitId="s", sequence=1)
+    send("legacy", visitId="old")
+    path = report().json()["journey"]
+    assert path["sources"]["instagram"] == 1
+    assert path["audience"] == {"returning": 1, "unknown": 1}
+    assert path["routes"] == [dict(count=1, events=[
+        dict(type="seen", id="title"), dict(type="seen", id="details"), dict(type="click", id="details")
+    ])]
+    assert len(path["summary"]["lines"]) == 3
+    assert "100.0%" in path["summary"]["lines"][1]
+    assert send("bad", visitId="bad", source="https://example.org/private") == 422
+
+    import json
+    from workers.ai import provider
+    calls = []
+
+    def fake(rules, message, check, *args, **kwargs):
+        calls.append(message)
+        assert "instagram" not in message
+        text = json.dumps({"lines": [g[0] for g in json.loads(message)]})
+        return check(json.dumps({"stopReason":"end_turn","output":{"message":{"content":[{"text":text}]}}}).encode())
+
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    monkeypatch.setenv("GRIGO_AI_SUMMARY", "1")
+    monkeypatch.setattr(provider, "ask", fake)
+    for _ in range(2):
+        assert report().json()["journey"]["summary"]["mode"] == "ai"
+    assert len(calls) == 1
+    send("more", visitId="more")
+    assert report().json()["journey"]["summary"]["mode"] == "basic"
+    assert len(calls) == 1
+
+
+def test_invalid_model_summary_falls_back(monkeypatch):
+    from workers.ai import provider
+    live()
+    send("v", visitId="s")
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    monkeypatch.setenv("GRIGO_AI_SUMMARY", "1")
+    monkeypatch.setattr(provider, "ask", lambda r, m, check, *a, **kw: check(b'{"lines":["999"]}'))
+    brief = report().json()["journey"]["summary"]
+    assert brief["mode"] == "basic"
+    assert "계산할 수 없어요" in brief["lines"][1]
+
+
+def test_section_impression_is_not_an_individual_button_view():
+    live(spec=SECTIONS)
+    with visits.visit_store() as c:
+        for n in range(30):
+            for seq, block in enumerate([None, "menu"]):
+                visits.record(c, "founder-a", visits.Event(
+                    eventId=f"e{n}-{seq}", visitId=f"v{n}", visitorId="v", consent=True,
+                    sequence=seq, releaseId="r1", blockId=block, type="seen" if block else "visit",
+                ))
+    path = report().json()["journey"]
+    assert path["sectionBased"] is True
+    assert not path.get("move")
+    assert "구간" in path["summary"]["lines"][1]

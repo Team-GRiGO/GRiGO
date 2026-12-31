@@ -1,3 +1,4 @@
+import {JourneyPanel} from "./journey";
 import { type CSSProperties, type ReactNode, useId, useState } from "react";
 import type { Spec } from "@grigo/renderer";
 import type { Reaction, Report } from "./api";
@@ -68,7 +69,7 @@ export const stageOf = (r: Report): Stage => {
 const ENOUGH = 10;
 // 실제로 모은 기록에는 아직 시안을 주는 API가 없어 권하지 않는다.
 export const canAdvise = (r: Report) =>
-  r.synthetic !== false &&
+  !!r.journey?.move || r.synthetic !== false &&
   stageOf(r) === "ready" &&
   r.dailyVisitors.reduce((sum, count) => sum + count, 0) >= ENOUGH;
 
@@ -166,8 +167,12 @@ export function briefing(stage: Stage, r?: Report) {
     { month, date } = dayOf(r.asOf),
     { cta, reach } = reactionOf(r).today,
     stop = stopOf(reach);
+  if (r.synthetic === false && r.baseRelease && !r.journey && today > 0)
+    return `오늘 사이트 전체 방문자는 ${num(today)}명이에요. 지금 공개된 화면에는 아직 오늘의 방문 기록이 없어 클릭률을 계산할 수 없어요.`;
+  if (r.journey?.move)
+    return "오늘 방문 " + r.journey.visits + "회 중 절반 이상이 버튼을 보지 못했어요. 버튼 위치를 바꾼 시안을 비교해 보세요.";
   const seen = [
-    stop && `${stop.name}까지 보고 ${stop.count}명이 멈췄어요.`,
+    r.synthetic !== false && stop && `${stop.name}까지 보고 ${stop.count}명이 멈췄어요.`,
     cta && `버튼은 ${cta.clicked}명이 눌렀어요.`,
   ];
   return (
@@ -724,6 +729,7 @@ function Advice({
 
 // 몇 명이 왔나요, 어디까지 봤나요, 버튼은 몇 명이 눌렀나요 세 장으로 읽는 분석 화면
 export function Analysis({
+  site,
   report,
   url,
   proposing,
@@ -738,6 +744,7 @@ export function Analysis({
   onProposal: () => void;
   // 공개한 사이트에서만 넘긴다.
   onStop?: () => void;
+  site?:string;
 }) {
   const [today, prev] = lastTwo(report);
   const { year, month, date } = dayOf(report.asOf);
@@ -751,12 +758,13 @@ export function Analysis({
   const now = day ? reaction.before! : reaction.today;
   // 전날과 비교하는 것은 오늘을 볼 때만이다.
   const was = !day && stage === "ready" ? reaction.before : undefined;
+  const liveReport = report.synthetic === false && !!report.baseRelease;
   const waiting = stage === "waiting",
     // 줄어든 구간이 있는 날이 하루도 없으면(짧은 페이지, 방문자 0명) 구간을 보여주지 않는다.
     seenChapter =
       waiting || !!(stopOf(reach) || stopOf(reaction.before?.reach)),
     buttonChapter = !!cta;
-  const pick = !waiting && (seenChapter || buttonChapter) && (
+  const pick = report.synthetic!==false && !waiting && (seenChapter || buttonChapter) && (
     <Pick
       asOf={report.asOf}
       day={day}
@@ -778,6 +786,8 @@ export function Analysis({
       <h1>
         {waiting
           ? "방문 기록을 모으고 있어요"
+          : liveReport
+            ? `오늘 사이트에 ${num(today)}명이 방문했어요`
           : cta
             ? `오늘 ${num(today)}명이 왔고, ${num(cta.clicked)}명이 버튼을 눌렀어요`
             : stopOf(reach)
@@ -792,9 +802,18 @@ export function Analysis({
         </time>
         {!waiting && <HowCounted />}
       </p>
-      {/* 방문자가 없을 때 할 일은 링크를 알리는 것 하나라 맨 위에 둔다. */}
+      {report.journey?.summary && (
+        <section className="g-brief">
+          <h2>{report.journey.summary.mode === "basic" ? "오늘의 세 줄 요약" :
+            report.journey.summary.mode === "sample" ? "오늘의 요약 · 모든 수치는 시연용 예시" : "오늘의 AI 요약"}</h2>
+          {report.journey.summary.lines.map((line,i) => <p key={i}>{line.replace("추천 대상 버튼", () => {
+            const target = report.journey?.steps.find(s => s.id === report.journey?.move);
+            return target ? "‘" + target.name + "’ 버튼" : "버튼";
+          })}</p>)}
+        </section>
+      )}
       {waiting && advice}
-      <Chapter title="몇 명이 왔나요?">
+      <Chapter title={liveReport ? "최근 7일 동안 몇 명이 왔나요?" : "몇 명이 왔나요?"}>
         <section className="g-stat g-visits">
           <h2>
             {waiting
@@ -810,6 +829,9 @@ export function Analysis({
                 ? "전날 방문자가 없어 비교할 수 없어요."
                 : "최근 7일 동안 하루에 몇 명이 방문했는지 보여드려요."}
           </p>
+          {liveReport && !waiting && (
+            <p className="g-count-note">이전 화면과 현재 화면을 모두 포함해요. 같은 브라우저로 하루에 여러 번 와도 한 명으로 세요.</p>
+          )}
           {waiting ? (
             <Dates report={report} />
           ) : (
@@ -818,7 +840,12 @@ export function Analysis({
         </section>
         {!seenChapter && !buttonChapter && advice}
       </Chapter>
-      {seenChapter && (
+      {site && report.synthetic === false && report.baseRelease && (
+        <JourneyPanel key={report.baseRelease + report.asOf} site={site}
+          base={report.baseRelease} today={report.journey} proposing={proposing}
+          onProposal={onProposal} />
+      )}
+      {report.synthetic!==false && seenChapter && (
         <Chapter title="어디까지 봤나요?" right={pick}>
           {waiting ? (
             <Waiting
@@ -840,7 +867,7 @@ export function Analysis({
           {!waiting && advice}
         </Chapter>
       )}
-      {buttonChapter && (
+      {report.synthetic!==false && buttonChapter && (
         <Chapter title="버튼은 몇 명이 눌렀나요?" right={!seenChapter && pick}>
           {waiting ? (
             <Waiting labels={["버튼을 누른 사람"]} list="버튼 반응" />

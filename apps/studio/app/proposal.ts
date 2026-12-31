@@ -74,6 +74,7 @@ export function changesOf(current: Spec, candidate: Spec): Change[] {
     kept.has(button.id) &&
     side(was, moved[0].id) !== side(now, moved[0].id);
   const place = (list: Block[], id: string) => {
+    if (current.schemaVersion === 2) return String(at(list,id)+1)+"번째 구간";
     if (crossed) return `‘${button.text}’ 버튼 ${side(list, id)}`;
     const above = list
       .slice(0, at(list, id))

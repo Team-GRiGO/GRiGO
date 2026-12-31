@@ -213,7 +213,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     run = useRef(0),
     // 만들기 전 질문을 마친 요청. 만들지 못해 그대로 다시 보낼 때 또 묻지 않는다.
     told = useRef("");
-  const briefed = useRef<Stage>(undefined),
+  const briefed = useRef<string>(undefined),
     proposed = useRef(""); // 채팅에 마지막으로 설명한 시안
   const opened = useRef(false),
     focusChat = useRef(false);
@@ -248,12 +248,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const kind = picked && (picked.props ? "섹션" : (KINDS[picked.type] ?? "글"));
   // 분석을 열면 채팅으로 보고한다. 기록이 모인 정도가 바뀔 때만 다시 말한다.
   useEffect(() => {
-    if (view !== "b" || !stage || briefed.current === stage) return;
-    briefed.current = stage;
+    const summaryKey = [stage, r?.baseRelease, r?.asOf, r?.journey?.move].join("/");
+    if (view !== "b" || !stage || briefed.current === summaryKey) return;
+    briefed.current = summaryKey;
     add({
       who: "ai",
       text: briefing(stage, r),
-      briefing: !!r && stage === "ready" && canAdvise(r),
+      briefing: !!r && (stage === "ready" || stage === "first") && canAdvise(r),
     });
   }, [view, stage, r]);
   // 만든 뒤 AI가 묻는 것. 요소를 골라 둔 동안에는 입력창이 그 요소를 고치는 데 쓰인다.
@@ -937,6 +938,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       }
       if ("proposalId" in body && result.status === "live") {
         setApplied({ id: String(body.proposalId), url: result.publicUrl });
+        if (String(body.proposalId).startsWith("reach-")) {
+          report(site).then(stats).catch(()=>say("게시했어요. 최신 기록은 대시보드를 다시 열어 확인해 주세요."));
+        }
         return;
       }
       say("공개 요청 " + result.requestId + " · " + result.status);
@@ -1058,7 +1062,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           ? stats(null)
           : error(
               e,
-              "분석을 불러오지 못했어요.\n잠시 후 ‘분석’을 다시 눌러 주세요.",
+              "분석을 불러오지 못했어요.\n잠시 후 ‘대시보드’를 다시 눌러 주세요.",
               at,
             ),
       );
@@ -1068,7 +1072,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const at = visit.current;
     lock(true);
     say("");
-    proposal(site, r.reportId)
+    proposal(site, r.reportId, r.journey?.move ? r.baseRelease : undefined)
       .then(async (value) => {
         // 새로고침하면 적용한 기록이 사라지므로 공개 이력에서 되살린다.
         if (await isApplied(site, value.candidate))
@@ -1285,6 +1289,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 <NotCollecting onStart={() => record(true)} />
               ) : r ? (
                 <Analysis
+                  site={site}
                   report={r}
                   url={open ? published?.url : undefined}
                   proposing={busy}

@@ -459,6 +459,15 @@ def publish(
             if not within_edits(job["spec"], spec):
                 raise HTTPException(422, "unexpected edit")
             version = "a-" + request_id
+        elif siteId != B["siteId"] and body.proposalId.startswith("reach-"):
+            offer = get(c,siteId,"reach-offer",base) if base else None
+            if (not offer or body.baseRelease!=base or offer["proposalId"]!=body.proposalId
+                    or body.candidateHash!=spec_hash(offer["candidate"])
+                    or get(c,siteId,"publication","reopenUntil") is not None):
+                raise HTTPException(409,"stale or unapproved proposal")
+            spec = offer["candidate"]
+            version = "a-" + request_id
+            put(c,siteId,"reach-baseline",version,{"release":base,"block":offer["block"]})
         else:
             if siteId != B["siteId"]:
                 raise HTTPException(403)

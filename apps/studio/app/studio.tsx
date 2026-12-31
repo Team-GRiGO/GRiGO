@@ -60,7 +60,7 @@ function Tabs({ tab, onTab, locked }: TabProps) {
       {(
         [
           ["site", "사이트"],
-          ["data", "분석"],
+          ["data", "대시보드"],
         ] as const
       ).map(([key, label]) => (
         <button

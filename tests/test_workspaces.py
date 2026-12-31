@@ -225,6 +225,7 @@ def test_two_owners_publish_and_rename():
         root = f"/v1/sites/{site}/"
         assert public.get("/sites/" + site).json()["collect"] == (i == 1)
         event = dict(
+            consent=True,
             eventId="same-visit",
             visitorId="same-browser",
             type="visit",
@@ -249,3 +250,35 @@ def test_two_owners_publish_and_rename():
         assert completed["publicUrl"].endswith("?site=" + site)
         assert public.get("/sites/" + site).json()["spec"] == body["spec"]
         assert len(client.get(root + "releases").json()) == 2
+
+
+def test_personal_workspace_funnel_and_approval(monkeypatch):
+    from packages.local import db,put
+    from packages.visits import Event,record,visit_store
+
+    owner, other = signed("one"), signed("two")
+    site = open_site(owner).json()["siteId"]
+    open_site(other)
+    root = f"/v1/sites/{site}/"
+    title, button, card = A["spec"]["blocks"]
+    spec = {**A["spec"], "blocks":[title,card,button]}
+    with db() as c:
+        put(c,site,"active","current",dict(siteId=site,releaseId="r1",spec=spec))
+    with visit_store() as c:
+        for n in range(30):
+            for seq,block in enumerate([None,"title"]):
+                record(c,site,Event(eventId=f"e{n}-{seq}",visitId=f"v{n}",visitorId="same",
+                    releaseId="r1",consent=True,sequence=seq,blockId=block,device="mobile",
+                    source="external",type="visit" if not seq else "seen"))
+    for path in ["credits","journey?base=r1&days=7",f"reports/visits-{site}/proposal?base=r1"]:
+        assert other.get(root+path).status_code==403
+    for days in (7,30):
+        data=owner.get(root+f"journey?base=r1&days={days}").json()
+        assert data["devices"]=={"mobile":30} and data["sources"]=={"external":30}
+        assert data["move"] is None
+    assert owner.get(root+"journey?base=r1&days=1&yesterday=true").json() is None
+    offer=owner.get(root+f"reports/visits-{site}/proposal?base=r1").json()
+    approval={k:offer[k] for k in ("proposalId","candidateHash","baseRelease")}
+    assert owner.post(root+"releases",headers={"Idempotency-Key":"approve"},json=approval).status_code==202
+    assert owner.get(root+"journey?base=r1&days=7").status_code==409
+    assert TestClient(runtime).get("/sites/"+site).json()["spec"]["blocks"][1]==button

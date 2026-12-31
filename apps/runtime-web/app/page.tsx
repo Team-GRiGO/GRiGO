@@ -22,7 +22,23 @@ export default function Runtime() {
   // 섹션 페이지가 다 그려진 iframe의 문서
   const [drawn, ready] = useState<Document>();
   const sections = !!site && isSections(site.spec);
-  useCollect(api, site, sections ? drawn : site && document);
+  const [consent, decide] = useState<boolean>();
+  useEffect(() => {
+    if (!site?.collect) return;
+    try {
+      const choice = localStorage.getItem("grigo-visit-"+site.siteId)==="owner" ? "no" : sessionStorage.getItem("analytics-"+site.siteId);
+      decide(choice===null ? undefined : choice==="yes");
+    } catch { decide(false); }
+  }, [site]);
+  function answer(yes:boolean) {
+    try {sessionStorage.setItem("analytics-"+site!.siteId,yes?"yes":"no");} catch {return decide(false);}
+    decide(yes);
+  }
+  const notice = site?.collect && !new URL(location.href).searchParams.has("preview") && consent===undefined && <aside style={{position:"fixed",bottom:12,left:12,right:12,zIndex:10000,background:"white",color:"#172438",padding:16,borderRadius:12,boxShadow:"0 2px 18px #0002"}}>
+    사이트 개선을 위해 이 탭에서 방문, 화면 노출·체류, 클릭, 기기와 유입 유형을 기록해도 될까요? 재방문 확인을 위해 이 브라우저에 마지막 방문 시각을 저장하고 최근 30일만 비교해요.
+    <button onClick={()=>answer(false)}>거절</button> <button onClick={()=>answer(true)}>동의</button>
+  </aside>;
+  useCollect(api, consent ? site : undefined, sections ? drawn : site && document);
   useEffect(() => {
     if (site?.spec.siteName) document.title = site.spec.siteName;
   }, [site]);
@@ -118,6 +134,7 @@ export default function Runtime() {
   if (site && sections)
     return (
       <>
+        {notice}
         <Sections
           spec={site.spec}
           full
@@ -133,6 +150,7 @@ export default function Runtime() {
     );
   return (
     <>
+      {notice}
       <nav>
         <Brand />
         <small>

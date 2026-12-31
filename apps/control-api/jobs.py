@@ -9,6 +9,7 @@ from threading import Lock
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
+from packages.visit_summary import click_line, summarize
 from packages.local import blocked, db, get, put, once, owner
 from releases import current_generation, proposal_pages, spec_hash
 from packages.sitespec import (
@@ -24,7 +25,7 @@ from packages.sitespec import (
     Strict,
     within_edits,
 )
-from packages.visits import collecting, set_collecting, split, visit_report, visit_store
+from packages.visits import KST, journey, live_page, move_target, collecting, set_collecting, split, visit_report, visit_store
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 FileIds = Annotated[list[str], Field(min_length=1, max_length=5)]
@@ -147,6 +148,7 @@ class Reaction(Strict):
 
 
 class Report(Reaction):
+    journey: dict | None = None
     synthetic: bool
     reportId: str
     asOf: str
@@ -170,8 +172,8 @@ class Proposal(Strict):
     candidateHash: str
     proposalId: str
     baseRelease: str
-    current: ExistingPage
-    candidate: ExistingPage
+    current: ExistingPage | Page
+    candidate: ExistingPage | Page
     # Only when the AI wrote it: what to do, the counted fact and a guess at the cause.
     title: str | None = None
     reason: str | None = None
@@ -570,6 +572,21 @@ def update_collect(siteId: str, body: Collect):
         return body
 
 
+@router.get("/journey")
+def period(siteId: str, base: str, days: Literal["1","7","30"], yesterday: bool=False):
+    if yesterday and days!="1":
+        raise HTTPException(422,"invalid period")
+    with visit_store() as c:
+        page=live_page(c,siteId)
+        if not page or page["releaseId"]!=base:
+            raise HTTPException(409,"refresh report")
+        day=datetime.now(KST).date()-timedelta(days=int(yesterday))
+        result=journey(c,siteId,day.isoformat(),page,int(days))
+        if result and yesterday:
+            result.update(move=None,comparison=None)
+        return result
+
+
 @router.get("/report", response_model=Report, response_model_exclude_none=True)
 def report(siteId: str):
     if siteId != B["siteId"]:
@@ -577,6 +594,8 @@ def report(siteId: str):
             result = visit_report(c, siteId)
         if not result:
             raise HTTPException(404, "no public page")
+        if result.get("journey", {}) and result["journey"]["visits"]:
+            result["journey"]["summary"] = summarize(siteId, result)
         return result
     with db() as c:
         base = comparison_base(c)
@@ -602,7 +621,35 @@ def report(siteId: str):
     response_model=Proposal,
     response_model_exclude_none=True,
 )
-def proposal(siteId: str, reportId: str):
+def proposal(siteId: str, reportId: str, base: str | None = None):
+    if siteId != B["siteId"] and reportId == f"visits-{siteId}":
+        with visit_store() as c:
+            report = visit_report(c, siteId)
+            path = (report or {}).get("journey")
+            if not path or not path["move"] or report["baseRelease"] != base:
+                raise HTTPException(409, "refresh report")
+            current_page = get(c, siteId, "active", "current")["spec"]
+            blocks = list(current_page["blocks"])
+            index = next(i for i, b in enumerate(blocks) if b["id"] == path["move"])
+            blocks.insert(move_target(current_page), blocks.pop(index))
+            candidate = {**current_page, "blocks": blocks}
+            if not within_edits(current_page,candidate):
+                raise HTTPException(409,"invalid move")
+            digest = spec_hash(candidate)
+            target = next(s for s in path["steps"] if s["id"] == path["move"] and s["action"] == "click")
+            offer = dict(
+                prepared=True,
+                proposalId="reach-" + digest[:16],
+                candidateHash=digest,
+                current=current_page,
+                candidate=candidate,
+                baseRelease=base,
+                title="버튼을 첫 내용 바로 아래로 옮겨 보세요",
+                reason=f"{report['asOf']} 방문 {path['visits']}회 중 " + click_line("버튼", target["seen"], target["clicked"]),
+                about="버튼을 위로 옮기면 더 많은 방문자가 볼 수 있어요.",
+            )
+            put(c, siteId, "reach-offer", base, {**offer,"block":path["move"]})
+            return offer
     if (siteId, reportId) != (B["siteId"], B["reportId"]):
         raise HTTPException(404)
     from workers.ai.provider import LIVE
