@@ -3734,6 +3734,288 @@ test("초안 저장 · 늦게 닿은 내 저장 뒤에 다른 탭이 저장했�
   await expect(fresh.locator('[data-block="title"]')).toContainText("다른 탭의 제목");
 });
 
+// 서버에 저장된 초안의 제목
+const serverTitle = async (page: Page): Promise<string> => {
+  const url = "http://127.0.0.1:8000/v1/sites/founder-a/draft";
+  const response = await page.request.get(url, { headers: { Authorization: "Bearer dev-a" } });
+  return (await response.json()).spec.blocks[0].text;
+};
+// 화면이 저장의 답을 받았으면 저장하지 못한 편집의 표시가 없다. 같은 내용이면 번호가 오르지 않아 이것을 본다.
+const settled = (page: Page) =>
+  expect.poll(() => page.evaluate(() => sessionStorage.getItem("grigo-unsaved"))).toBeNull();
+async function savedTitle(here: Awaited<ReturnType<typeof savedDraft>>, page: Page, text: string) {
+  const done = here.saved(text);
+  await here.retitle(text);
+  await done;
+  await settled(page);
+}
+async function retitleTab(tab: Page, text: string) {
+  const done = tab.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+  await tab.locator('[data-block="title"]').dblclick();
+  await tab.getByLabel("제목", { exact: true }).fill(text);
+  await tab.keyboard.press("Enter");
+  await done;
+}
+// 새로고침하고 새 화면이 서버의 초안을 확인할 때까지 기다린다.
+async function reloaded(page: Page, title: string) {
+  const checked = page.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "GET");
+  await page.reload();
+  await checked;
+  await expect(page.locator('[data-block="title"]')).toContainText(title);
+}
+// 저장이 서버에 늦게 닿거나("도착"), 서버에는 닿았는데 답만 늦는("응답") 상황을 만든다.
+// deliver()를 부른 뒤의 저장은 그대로 보낸다. 도착이 늦은 것은 deliver()가 보낸 순서대로 서버에 전한다.
+// drop이면 늦게 도착할 요청을 붙잡지 않고 바로 끊어, 화면이 다음 편집을 이어 보내게 한다.
+async function lateSaves(page: Page, late: "도착" | "응답", drop = false) {
+  const sent: Request[] = [];
+  let delivering: Promise<void> | undefined;
+  await page.route(DRAFT, async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.fallback();
+    if (delivering) {
+      await delivering;
+      // 그사이 새로고침한 화면의 요청은 이어 보낼 수 없다.
+      return route.fallback().catch(() => {});
+    }
+    if (late === "응답") await route.fetch();
+    sent.push(request);
+    if (drop && late === "도착") return route.abort();
+  });
+  return {
+    sent,
+    deliver: () =>
+      (delivering ??= (async () => {
+        if (late === "응답") return;
+        // 먼저 보낸 것은 서버가 받는다. 같은 번호로 뒤에 보낸 다른 내용은 거절된다.
+        for (const [i, request] of sent.entries()) {
+          const response = await page.request.fetch(request);
+          if (i === 0) expect(response.ok()).toBe(true);
+        }
+      })()),
+  };
+}
+const CONFLICT = "다른 창에서 고친 내용이 있어요";
+
+for (const [late, titles] of [
+  ["도착", ["제목 하나", "제목 둘", "제목 셋"]],
+  ["응답", ["제목 하나", "제목 둘", "제목 셋"]],
+  ["도착", ["제목 하나", "제목 둘", "제목 셋", "제목 넷"]],
+] as const) {
+  test(`초안 저장 · 저장의 ${late}이 늦은 채 ${titles.length - 1}번 새로고침해도 묻지 않고 마지막 내용을 저장한다`, async ({ page }) => {
+    const here = await savedDraft(page);
+    const posts: number[] = [];
+    page.on("request", (r) => {
+      if (DRAFT.test(r.url()) && r.method() === "POST") posts.push(r.postDataJSON().version);
+    });
+    dialogs(page);
+    const slow = await lateSaves(page, late, true);
+    for (const text of titles.slice(0, -1)) {
+      await here.retitle(text);
+      await expect.poll(() => slow.sent.some((r) => r.postData()!.includes(text))).toBe(true);
+      await reloaded(page, text);
+    }
+    const last = titles[titles.length - 1];
+    const done = here.saved(last);
+    // 고치면 기다리던 재시도는 지워진다. 그 뒤에 늦은 저장이 닿게 한다.
+    await here.retitle(last);
+    await slow.deliver();
+    const { version } = await (await done).json();
+    await page.waitForTimeout(1500);
+    await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeHidden();
+    expect(await serverTitle(page)).toBe(last);
+    // 번호를 받은 뒤에는 한 번만 보낸다.
+    expect(posts.filter((v) => v >= version - 1)).toHaveLength(1);
+  });
+}
+
+for (const late of ["도착", "응답"] as const) {
+  test(`초안 저장 · 저장의 ${late}이 늦는 중에 또 고치고 새로고침해도 묻지 않고 저장한다`, async ({ page }) => {
+    const here = await savedDraft(page);
+    dialogs(page);
+    const slow = await lateSaves(page, late);
+    await here.retitle("제목 하나");
+    await expect.poll(() => slow.sent.length).toBe(1);
+    await here.retitle("제목 둘");
+    await reloaded(page, "제목 둘");
+    await slow.deliver();
+    await expect.poll(() => serverTitle(page), { timeout: 10_000 }).toBe("제목 둘");
+    await page.waitForTimeout(1500);
+    await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeHidden();
+  });
+
+  test(`초안 저장 · 저장의 ${late}이 늦는 중에 되돌리고 닫으면 묻고 되돌린 내용을 저장한다`, async ({ page }) => {
+    const here = await savedDraft(page);
+    await savedTitle(here, page, "원래 제목");
+    let release = () => {},
+      reached = false;
+    const held = new Promise<void>((done) => (release = done));
+    await page.route(DRAFT, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const response = late === "응답" ? await route.fetch() : undefined;
+      reached = true;
+      await held;
+      return response ? route.fulfill({ response }) : route.continue();
+    });
+    await here.retitle("되돌릴 제목");
+    await expect.poll(() => reached).toBe(true);
+    await page.getByRole("button", { name: "되돌리기" }).click();
+    await expect(here.title).toContainText("원래 제목");
+    await (await closeAsked(page)).dismiss();
+    const done = here.saved("원래 제목");
+    release();
+    await done;
+    await settled(page);
+    const asked = dialogs(page);
+    const closed = page.waitForEvent("close");
+    await page.close({ runBeforeUnload: true });
+    await closed;
+    expect(asked).toEqual([]);
+    const other = await here.open();
+    await expect(other.locator('[data-block="title"]')).toContainText("원래 제목");
+  });
+
+  for (const slowDraft of [0, 1500]) {
+    test(`초안 저장 · 저장의 ${late}이 늦는 중에 되돌리고 새로고침하면 되돌린 내용이 남는다${slowDraft ? " (초안 조회도 늦음)" : ""}`, async ({ page }) => {
+      const here = await savedDraft(page);
+      const asked = dialogs(page);
+      await savedTitle(here, page, "원래 제목");
+      const slow = await lateSaves(page, late);
+      await here.retitle("되돌릴 제목");
+      await expect.poll(() => slow.sent.length).toBe(1);
+      await page.getByRole("button", { name: "되돌리기" }).click();
+      await expect(here.title).toContainText("원래 제목");
+      // 새 화면이 초안을 확인한 뒤, 확인 저장을 보내기 전에 늦은 저장이 닿는다. 받아 둔 답을 그 뒤에 준다.
+      let checked = false;
+      await page.route(DRAFT, async (route) => {
+        if (route.request().method() !== "GET" || checked) return route.fallback();
+        checked = true;
+        const response = await route.fetch();
+        await new Promise((done) => setTimeout(done, slowDraft));
+        await slow.deliver();
+        await route.fulfill({ response });
+      });
+      await reloaded(page, "원래 제목");
+      await expect.poll(() => serverTitle(page), { timeout: 10_000 }).toBe("원래 제목");
+      await settled(page);
+      // 브라우저는 누른 적이 있는 페이지에서만 확인 창을 띄운다.
+      await here.ask.click();
+      const before = asked.length;
+      const closed = page.waitForEvent("close");
+      await page.close({ runBeforeUnload: true });
+      await closed;
+      expect(asked.slice(before)).toEqual([]);
+    });
+  }
+}
+
+test("초안 저장 · 응답을 두 번 잃은 뒤 또 고쳐도 묻지 않고 저장한다", async ({ page }) => {
+  const here = await savedDraft(page);
+  let lost = 0;
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() !== "POST" || lost >= 2) return route.fallback();
+    await route.fetch();
+    lost++;
+    return route.abort();
+  });
+  await here.retitle("제목 하나");
+  await expect.poll(() => lost).toBe(1);
+  await here.retitle("제목 둘");
+  await expect.poll(() => lost).toBe(2);
+  await here.retitle("제목 셋");
+  await expect.poll(() => serverTitle(page), { timeout: 10_000 }).toBe("제목 셋");
+  await settled(page);
+  await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeHidden();
+});
+
+test("초안 저장 · 내 저장 뒤에 다른 탭이 고쳤다가 같은 내용으로 되돌려도 묻는다", async ({ page }) => {
+  const here = await savedDraft(page);
+  dialogs(page);
+  const slow = await lateSaves(page, "도착");
+  await here.retitle("제목 하나");
+  await expect.poll(() => slow.sent.length).toBe(1);
+  await here.retitle("제목 둘");
+  await slow.deliver();
+  const other = await here.open();
+  await expect(other.locator('[data-block="title"]')).toContainText("제목 하나");
+  await retitleTab(other, "다른 탭의 제목");
+  await retitleTab(other, "제목 하나");
+  await reloaded(page, "제목 둘");
+  await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeVisible({ timeout: 10_000 });
+  expect(await serverTitle(page)).toBe("제목 하나");
+});
+
+test("초안 저장 · 복제한 탭이 저장한 뒤 원래 탭에서 고치면 묻는다", async ({ page }) => {
+  const here = await savedDraft(page);
+  await savedTitle(here, page, "원래 제목");
+  const values = await page.evaluate(() => ({ ...sessionStorage }));
+  const copy = await page.context().newPage();
+  await copy.route(HISTORY, (route) =>
+    route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
+  );
+  // 탭 복제처럼 이 탭에 남은 값을 그대로 가지고 연다. 새 탭이 비어 있을 때 한 번만 넣는다.
+  await copy.addInitScript((kept) => {
+    if (window !== window.top || location.port !== "3000" || sessionStorage.length) return;
+    for (const [key, value] of Object.entries(kept)) sessionStorage.setItem(key, value);
+  }, values);
+  const checked = copy.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "GET");
+  await copy.goto("http://127.0.0.1:3000/#make");
+  await checked;
+  await expect(copy.locator('[data-block="title"]')).toContainText("원래 제목");
+  await retitleTab(copy, "복제한 탭의 제목");
+  await here.retitle("원래 탭의 제목");
+  await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeVisible({ timeout: 10_000 });
+  expect(await serverTitle(page)).toBe("복제한 탭의 제목");
+});
+
+test("초안 저장 · 거절된 편집을 되돌리면 다시 보내지 않고 묻지 않는다", async ({ page }) => {
+  const here = await savedDraft(page);
+  await savedTitle(here, page, "원래 제목");
+  let posts = 0;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posts++;
+    return route.fulfill(answer({ detail: "unexpected edit" }, 422));
+  });
+  const rejected = page.waitForResponse((r) => DRAFT.test(r.url()) && r.status() === 422);
+  await here.retitle("거절할 제목");
+  await rejected;
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await expect(here.title).toContainText("원래 제목");
+  await page.waitForTimeout(1500);
+  expect(posts).toBe(1);
+  const asked = dialogs(page);
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  expect(asked).toEqual([]);
+});
+
+test("초안 저장 · 저장에 실패한 편집을 되돌리면 되돌린 내용을 보내고 그 뒤에는 묻지 않는다", async ({ page }) => {
+  const here = await savedDraft(page);
+  await savedTitle(here, page, "원래 제목");
+  let failed = false;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() !== "POST" || failed) return route.fallback();
+    failed = true;
+    return route.fulfill(answer({ detail: "down" }, 503));
+  });
+  const down = page.waitForResponse((r) => DRAFT.test(r.url()) && r.status() === 503);
+  await here.retitle("실패할 제목");
+  await down;
+  const done = here.saved("원래 제목");
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await done;
+  await settled(page);
+  const asked = dialogs(page);
+  await reloaded(page, "원래 제목");
+  // 브라우저는 누른 적이 있는 페이지에서만 확인 창을 띄운다.
+  await here.ask.click();
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  expect(asked).toEqual([]);
+});
+
 test("초안 저장 · 두 탭에서 고쳐도 말없이 덮어쓰지 않는다", async ({ page }) => {
   const { retitle, saved, saves, open, title } = await savedDraft(page);
   let done = saved();
