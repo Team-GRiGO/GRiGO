@@ -22,6 +22,12 @@ def demo_sites(user):
     ]
 
 
+def approved(user):
+    """Temporary: with GRIGO_TEAM_USER_IDS set, even to nothing, only the team may use the management API."""
+    team = getenv("GRIGO_TEAM_USER_IDS")
+    return team is None or user in {i.strip() for i in team.split(",") if i.strip()} or bool(demo_sites(user))
+
+
 def assignment(conn, user):
     matches = demo_sites(user)
     if matches:

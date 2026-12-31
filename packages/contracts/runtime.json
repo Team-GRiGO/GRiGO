@@ -1,6 +1,26 @@
 {
   "components": {
     "schemas": {
+      "Accepted": {
+        "additionalProperties": false,
+        "properties": {
+          "receivedAt": {
+            "format": "date-time",
+            "title": "Receivedat",
+            "type": "string"
+          },
+          "submissionId": {
+            "title": "Submissionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submissionId",
+          "receivedAt"
+        ],
+        "title": "Accepted",
+        "type": "object"
+      },
       "Block": {
         "additionalProperties": false,
         "properties": {
@@ -119,6 +139,117 @@
         "title": "ExistingPage",
         "type": "object"
       },
+      "FormConfig": {
+        "additionalProperties": false,
+        "description": "What visitors fill in to ask, get advice, request a quote or join. packages/forms.py takes the answers.",
+        "properties": {
+          "doneMessage": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Donemessage",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FormField"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Fields",
+            "type": "array"
+          },
+          "purpose": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Purpose",
+            "type": "string"
+          },
+          "submitLabel": {
+            "maxLength": 20,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Submitlabel",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 40,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "purpose",
+          "submitLabel",
+          "doneMessage",
+          "fields"
+        ],
+        "title": "FormConfig",
+        "type": "object"
+      },
+      "FormField": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "long",
+              "phone",
+              "email",
+              "choice"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "label",
+          "required"
+        ],
+        "title": "FormField",
+        "type": "object"
+      },
       "Guest": {
         "additionalProperties": false,
         "properties": {},
@@ -149,6 +280,16 @@
             "minItems": 1,
             "title": "Blocks",
             "type": "array"
+          },
+          "form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pageType": {
             "const": "landing",
@@ -238,6 +379,17 @@
               }
             ],
             "title": "Collect"
+          },
+          "formVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formversion"
           },
           "releaseId": {
             "title": "Releaseid",
@@ -373,6 +525,16 @@
             ],
             "title": "Font"
           },
+          "form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pageType": {
             "const": "landing",
             "title": "Pagetype",
@@ -439,6 +601,33 @@
           "blocks"
         ],
         "title": "Sections",
+        "type": "object"
+      },
+      "Submission": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Answers",
+            "type": "object"
+          },
+          "consent": {
+            "title": "Consent",
+            "type": "boolean"
+          },
+          "formVersion": {
+            "title": "Formversion",
+            "type": "string"
+          }
+        },
+        "required": [
+          "formVersion",
+          "answers",
+          "consent"
+        ],
+        "title": "Submission",
         "type": "object"
       },
       "ValidationError": {
@@ -784,6 +973,75 @@
           }
         },
         "summary": "Events"
+      }
+    },
+    "/sites/{siteId}/submissions": {
+      "post": {
+        "description": "Store one application. Sending the same key and answers again returns the first result.",
+        "operationId": "submit_sites__siteId__submissions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Submission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The founder closed the form"
+          },
+          "404": {
+            "description": "No public page with a form"
+          },
+          "409": {
+            "description": "The form changed, or the key was used for other answers"
+          },
+          "422": {
+            "description": "Invalid request, or detail.fields with a message for each wrong answer"
+          },
+          "429": {
+            "description": "Too many submissions from this visitor or on this site today"
+          },
+          "501": {
+            "description": "Forms unavailable in split DB test mode"
+          }
+        },
+        "summary": "Submit"
       }
     }
   }

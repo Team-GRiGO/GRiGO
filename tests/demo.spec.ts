@@ -264,7 +264,7 @@ test("제작 화면 · 만들고 있는 작업이 많으면 안내하고 쓴 글
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
   await prompt.fill(demo.a.prompt);
   await prompt.press("Enter");
-  const text = "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요.";
+  const text = "지금 만들고 있는 작업이 많아요. 잠시 뒤 다시 보내주세요.";
   const message = page.getByText(text);
   await expect(message).toBeVisible();
   expect(await message.innerText()).toBe(text.replace(". ", ".\n"));
@@ -1682,7 +1682,7 @@ test("채팅 수정 · 거절, 시간 초과, 하지 못한 이유를 알린다"
   for (const [status, text] of [
     [403, "로그인한 계정이 바뀌어서 고치지 못했어요. 새로고침한 뒤 계정을 확인해주세요."],
     [422, "지금 페이지에 고칠 수 없는 내용이 있어요. 되돌리기를 누른 뒤 다시 보내주세요."],
-    [429, "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요."],
+    [429, "지금 만들고 있는 작업이 많아요. 잠시 뒤 다시 보내주세요."],
   ] as const) {
     await page.route(EDITS, (route) => route.fulfill(answer({ detail: "refused" }, status)));
     await send("새 제목");
@@ -4027,4 +4027,126 @@ test("먼저 묻기 · 인사만 보내면 만들지 않고 안내하고, 묻지
   await chat.getByLabel("바꾸고 싶은 점").press("Enter");
   await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
   expect(starts).toEqual([{ prompt: demo.a.prompt }]);
+});
+
+test("신청 폼 · 틀린 항목과 바뀐 폼을 알리고, 다시 보내도 같은 번호를 쓴다", async ({ page }) => {
+  const form = {
+    title: "견적 요청",
+    purpose: "견적 안내",
+    submitLabel: "요청하기",
+    doneMessage: "곧 연락드려요.",
+    fields: [
+      { id: "phone", type: "phone", label: "연락처", required: true },
+      { id: "kind", type: "choice", label: "공사 종류", required: false, options: ["도배", "타일"] },
+    ],
+  };
+  let version = "one";
+  await page.route("**/sites/founder-a", (route) =>
+    route.fulfill({
+      headers: { "access-control-allow-origin": "http://127.0.0.1:3001" },
+      json: {
+        siteId: "founder-a",
+        releaseId: "r-" + version,
+        formVersion: version,
+        spec: {
+          schemaVersion: 1,
+          pageType: "landing",
+          siteName: "동네 공사",
+          form:
+            version === "one"
+              ? form
+              : {
+                  ...form,
+                  purpose: "방문 일정 안내",
+                  fields: [
+                    form.fields[0],
+                    { ...form.fields[1], options: ["도배", "미장"] },
+                    { id: "size", type: "text", label: "평수", required: true },
+                  ],
+                },
+          blocks: [
+            { id: "title", type: "heading", text: "집을 고쳐 드려요" },
+            { id: "go", type: "button", text: "견적 받기", targetId: "open-apply" },
+          ],
+        },
+      },
+    }),
+  );
+  const sent: { key: string; body: { formVersion: string; answers: Record<string, string>; consent: boolean } }[] = [];
+  const answers: ({ status: number; json: unknown } | "offline")[] = [
+    { status: 422, json: { detail: { fields: { phone: "전화번호를 확인해 주세요." } } } },
+    "offline",
+    { status: 429, json: { detail: "Too many submissions" } },
+    { status: 409, json: { detail: "form changed" } },
+    { status: 201, json: { submissionId: "s1", receivedAt: "2027-01-01T00:00:00Z" } },
+  ];
+  let release = () => {};
+  await page.route("**/sites/founder-a/submissions", async (route) => {
+    const headers = {
+      "access-control-allow-origin": "http://127.0.0.1:3001",
+      "access-control-allow-headers": "content-type, idempotency-key",
+    };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 200, headers });
+    sent.push({ key: route.request().headers()["idempotency-key"], body: route.request().postDataJSON() });
+    const next = answers.shift()!;
+    if (next === "offline") return route.abort();
+    if (next.status === 409) version = "two";
+    if (next.status === 201) await new Promise<void>((done) => (release = done));
+    return route.fulfill({ ...next, headers });
+  });
+  await page.goto("http://127.0.0.1:3001/?site=founder-a");
+  await page.getByRole("button", { name: /견적 받기/ }).click();
+  const pop = page.getByRole("dialog", { name: "견적 요청" });
+  const phone = pop.getByLabel("연락처"),
+    submit = pop.getByRole("button", { name: "요청하기" });
+
+  // 필수 항목과 동의가 없으면 보내지 않는다.
+  await submit.click();
+  expect(sent).toHaveLength(0);
+  await phone.fill("12");
+  await pop.getByLabel("공사 종류 (선택)").selectOption("타일");
+  await pop.getByRole("checkbox").check();
+  await submit.click();
+  await expect(phone).toHaveAttribute("aria-invalid", "true");
+  await expect(phone).toBeFocused();
+  await expect(pop.getByText("전화번호를 확인해 주세요.")).toBeVisible();
+
+  // 닫았다 열어도 내용이 남고, 끊긴 뒤 같은 내용을 보내면 같은 번호를 쓴다.
+  await phone.fill("010-0000-0000");
+  await pop.getByRole("button", { name: "닫기" }).click();
+  await page.getByRole("button", { name: /견적 받기/ }).click();
+  await expect(phone).toHaveValue("010-0000-0000");
+  await submit.click();
+  await expect(pop.getByRole("alert")).toContainText("신청을 보내지 못했어요");
+  await submit.click();
+  await expect(pop.getByRole("alert")).toContainText("신청이 많아");
+  expect(sent[2].key).toBe(sent[1].key);
+  expect(sent[1].key).not.toBe(sent[0].key);
+
+  // 폼이 바뀌면 새 폼을 받고 내용은 남긴다.
+  await submit.click();
+  await expect(pop.getByRole("alert")).toContainText("신청 항목이 바뀌었어요");
+  await expect(phone).toHaveValue("010-0000-0000");
+  await expect(pop.getByLabel(/공사 종류/)).toHaveValue("");
+  await pop.getByLabel("평수").fill("24평");
+  // 목적과 항목이 바뀌었으므로 다시 동의해야 보낸다.
+  await expect(pop.getByText("방문 일정 안내")).toBeVisible();
+  await expect(pop.getByRole("checkbox")).not.toBeChecked();
+  await submit.click();
+  expect(sent).toHaveLength(4);
+  await pop.getByRole("checkbox").check();
+  // 보내는 동안에는 고칠 수 없다.
+  await submit.click();
+  await expect(phone).toBeDisabled();
+  await expect.poll(() => sent.length).toBe(5);
+  release();
+  await expect(pop.getByText("곧 연락드려요.")).toBeVisible();
+  expect(sent[4].body).toEqual({
+    formVersion: "two",
+    answers: { phone: "010-0000-0000", kind: "", size: "24평" },
+    consent: true,
+  });
+  await pop.getByRole("button", { name: "확인" }).click();
+  await page.getByRole("button", { name: /견적 받기/ }).click();
+  await expect(phone).toHaveValue("");
 });

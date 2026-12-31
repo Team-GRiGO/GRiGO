@@ -16,6 +16,7 @@ export default defineConfig({
   testDir: "tests",
   testMatch: "**/*.spec.ts",
   workers: 1,
+  fullyParallel: true,
   timeout: 60000,
   use: { channel: process.env.BROWSER_CHANNEL || undefined, headless: true },
   webServer: [

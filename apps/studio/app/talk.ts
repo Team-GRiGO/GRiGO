@@ -48,9 +48,9 @@ export const fixOpening = ({
     },
   ];
 };
-// 한 사이트에서 동시에 만들 수 있는 수를 넘었을 때(429). 새로 만들 때와 고칠 때 같이 쓴다.
+// 한 사이트나 서비스 전체에서 동시에 만들 수 있는 수를 넘었을 때(429). 새로 만들 때와 고칠 때 같이 쓴다.
 export const BUSY =
-  "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요.";
+  "지금 만들고 있는 작업이 많아요. 잠시 뒤 다시 보내주세요.";
 // 받침에 맞춘 목적격 조사
 export const objectOf = (word: string) => {
   const c = word.charCodeAt(word.length - 1) - 0xac00;

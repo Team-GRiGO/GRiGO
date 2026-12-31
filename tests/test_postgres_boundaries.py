@@ -289,6 +289,17 @@ def test_delivery_role_permissions(isolated_databases):
         assert public.execute("SELECT release_id FROM grigo_delivery.active").fetchone()[0] == "v1"
         with pytest.raises(psycopg.errors.InsufficientPrivilege), public.transaction():
             public.execute("UPDATE grigo_delivery.active SET release_id='tampered'")
+        add = "INSERT INTO grigo_forms.submissions VALUES (%s,'s1','k1',%s,'2027-01-01','v1','{}','{}',NULL,'received')"
+        public.execute("SELECT set_config('grigo.tenant_id', 'site-a', false)")
+        public.execute(add, ("site-a", "0" * 64))
+        assert public.execute("SELECT id FROM grigo_forms.submissions WHERE request_key='k1'").fetchone() == ("s1",)
+        for denied, values in (("SELECT answers FROM grigo_forms.submissions", ()),
+                               ("DELETE FROM grigo_forms.submissions", ()),
+                               (add, ("site-b", "0" * 64))):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), public.transaction():
+                public.execute(denied, values)
+        public.execute("SELECT set_config('grigo.tenant_id', 'site-b', false)")
+        assert public.execute("SELECT count(id) FROM grigo_forms.submissions").fetchone()[0] == 0
 
 
 def test_split_app_publishes_only_after_worker_delivery(isolated_databases, monkeypatch):
