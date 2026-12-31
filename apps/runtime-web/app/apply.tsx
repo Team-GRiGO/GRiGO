@@ -28,6 +28,11 @@ export function Apply({
     [wrong, setWrong] = useState<Record<string, string>>({}),
     [message, say] = useState(""),
     [state, set] = useState<"open" | "sending" | "done">("open");
+  // 폼이 바뀌어 없어진 보기는 고르지 않은 것으로 본다.
+  const valueOf = (f: FormConfig["fields"][number]) => {
+    const value = answers[f.id] ?? "";
+    return f.type === "choice" && !f.options!.includes(value) ? "" : value;
+  };
   // 같은 내용을 다시 보내면 같은 번호를 써서 한 건만 접수한다.
   const last = useRef({ key: "", body: "" });
 
@@ -38,9 +43,7 @@ export function Apply({
     const body = JSON.stringify({
       formVersion: version,
       // 폼이 바뀌어 없어진 항목은 보내지 않는다.
-      answers: Object.fromEntries(
-        form.fields.map((f) => [f.id, answers[f.id] ?? ""]),
-      ),
+      answers: Object.fromEntries(form.fields.map((f) => [f.id, valueOf(f)])),
       consent,
     });
     if (last.current.body !== body)
@@ -63,13 +66,18 @@ export function Apply({
         agree(false);
         return set("done");
       }
-      set("open");
-      if (res.status === 409)
+      if (res.status === 409) {
+        // 목적과 항목이 달라질 수 있으므로 동의를 다시 받는다.
+        agree(false);
+        const renewed = await renew();
+        set("open");
         return say(
-          (await renew())
-            ? "신청 항목이 바뀌었어요. 확인하고 다시 보내 주세요."
+          renewed
+            ? "신청 항목이 바뀌었어요. 확인하고 다시 동의해 주세요."
             : "지금은 신청을 받지 않아요.",
         );
+      }
+      set("open");
       if (res.status === 403 || res.status === 404)
         return say("지금은 신청을 받지 않아요.");
       if (res.status === 429)
@@ -129,7 +137,7 @@ export function Apply({
                 id: at,
                 name: f.id,
                 required: f.required,
-                value: answers[f.id] ?? "",
+                value: valueOf(f),
                 "aria-invalid": !!wrong[f.id],
                 "aria-describedby": wrong[f.id] ? at + "-wrong" : undefined,
                 onChange: (e: { target: { value: string } }) => {

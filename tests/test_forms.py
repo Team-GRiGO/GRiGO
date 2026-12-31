@@ -145,6 +145,18 @@ def test_limits_per_visitor_and_per_day(monkeypatch):
     assert send("c0", **{"X-Forwarded-For": "3.3.3.3, 10.0.0.1"}).status_code == 429
 
 
+def test_changing_ipv6_addresses_in_one_network_is_one_visitor(monkeypatch):
+    live()
+    monkeypatch.setenv("GRIGO_FORWARDED_HOPS", "1")
+    codes = [send(f"k{n}", **{"X-Forwarded-For": f"2001:db8:1:2::{n}"}).status_code for n in range(forms.PER_SENDER + 1)]
+    assert codes == [201] * forms.PER_SENDER + [429]
+    assert send("other", **{"X-Forwarded-For": "2001:db8:1:3::1"}).status_code == 201
+    # The same IPv4 visitor in both notations, and a neighbour.
+    codes = [send(f"v{n}", **{"X-Forwarded-For": ("::ffff:" if n % 2 else "") + "1.1.1.1"}).status_code for n in range(forms.PER_SENDER + 1)]
+    assert codes[-2:] == [201, 429]
+    assert send("next", **{"X-Forwarded-For": "1.1.1.2"}).status_code == 201
+
+
 def test_list_pages_do_not_skip_or_repeat(monkeypatch):
     live()
     monkeypatch.setattr(forms, "PAGE_SIZE", 2)

@@ -3993,7 +3993,15 @@ test("신청 폼 · 틀린 항목과 바뀐 폼을 알리고, 다시 보내도 �
           form:
             version === "one"
               ? form
-              : { ...form, fields: [form.fields[0], { id: "size", type: "text", label: "평수", required: true }] },
+              : {
+                  ...form,
+                  purpose: "방문 일정 안내",
+                  fields: [
+                    form.fields[0],
+                    { ...form.fields[1], options: ["도배", "미장"] },
+                    { id: "size", type: "text", label: "평수", required: true },
+                  ],
+                },
           blocks: [
             { id: "title", type: "heading", text: "집을 고쳐 드려요" },
             { id: "go", type: "button", text: "견적 받기", targetId: "open-apply" },
@@ -4057,8 +4065,14 @@ test("신청 폼 · 틀린 항목과 바뀐 폼을 알리고, 다시 보내도 �
   await submit.click();
   await expect(pop.getByRole("alert")).toContainText("신청 항목이 바뀌었어요");
   await expect(phone).toHaveValue("010-0000-0000");
-  await expect(pop.getByLabel(/공사 종류/)).toHaveCount(0);
+  await expect(pop.getByLabel(/공사 종류/)).toHaveValue("");
   await pop.getByLabel("평수").fill("24평");
+  // 목적과 항목이 바뀌었으므로 다시 동의해야 보낸다.
+  await expect(pop.getByText("방문 일정 안내")).toBeVisible();
+  await expect(pop.getByRole("checkbox")).not.toBeChecked();
+  await submit.click();
+  expect(sent).toHaveLength(4);
+  await pop.getByRole("checkbox").check();
   // 보내는 동안에는 고칠 수 없다.
   await submit.click();
   await expect(phone).toBeDisabled();
@@ -4067,7 +4081,7 @@ test("신청 폼 · 틀린 항목과 바뀐 폼을 알리고, 다시 보내도 �
   await expect(pop.getByText("곧 연락드려요.")).toBeVisible();
   expect(sent[4].body).toEqual({
     formVersion: "two",
-    answers: { phone: "010-0000-0000", size: "24평" },
+    answers: { phone: "010-0000-0000", kind: "", size: "24평" },
     consent: true,
   });
   await pop.getByRole("button", { name: "확인" }).click();

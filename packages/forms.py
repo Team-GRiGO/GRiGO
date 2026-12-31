@@ -5,6 +5,7 @@ restored with the page. Answers stay here: never send them to logs, visits or AI
 """
 
 import hashlib
+import ipaddress
 import json
 import re
 import time
@@ -81,8 +82,17 @@ def sender_of(request):
     added = hops()
     chain = ",".join(request.headers.getlist("x-forwarded-for")).split(",")
     if added and len(chain) >= added:
-        return chain[-added].strip()
-    return request.client.host if request.client else ""
+        host = chain[-added].strip()
+    else:
+        host = request.client.host if request.client else ""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if address.version == 4 or address.ipv4_mapped:
+        return str(getattr(address, "ipv4_mapped", None) or address)
+    # One visitor can use every address of a /64.
+    return str(ipaddress.ip_network((int(address), 64), strict=False))
 
 
 def limit(site, sender):
