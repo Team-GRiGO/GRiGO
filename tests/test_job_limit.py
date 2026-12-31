@@ -1,8 +1,9 @@
 import asyncio
 import json
 import time
-from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier, Event, Lock
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from threading import Barrier, Event
+from types import SimpleNamespace
 
 import anyio
 import httpx
@@ -31,7 +32,10 @@ def isolated(tmp_path, monkeypatch):
 
 @pytest.fixture
 def paused(monkeypatch):
+    """Accepted jobs never run."""
     monkeypatch.setattr(BackgroundTasks, "add_task", lambda *args, **kwargs: None)
+    monkeypatch.setattr(jobs, "POOL", SimpleNamespace(submit=lambda *args: Future()))
+    monkeypatch.setattr(jobs, "WORKING", set())
 
 
 def post(key, prompt=A["prompt"], source=None):
@@ -181,41 +185,28 @@ def test_generation_does_not_block_status(monkeypatch):
     asyncio.run(check())
 
 
-def test_run_limits_concurrency_to_twenty(monkeypatch):
-    lock, full, overflow, release = Lock(), Event(), Event(), Event()
-    active = peak = completed = 0
+def test_every_accepted_job_starts_at_once(monkeypatch):
+    full, release = Barrier(jobs.JOBS + 1), Event()
 
     def finish(job):
-        nonlocal active, peak, completed
-        with lock:
-            active += 1
-            peak = max(peak, active)
-            if active == 20:
-                full.set()
-            if active > 20:
-                overflow.set()
-        assert release.wait(2)
-        with lock:
-            active -= 1
-            completed += 1
+        full.wait(5)
+        assert release.wait(5)
 
     monkeypatch.setattr(jobs, "finish", finish)
-    monkeypatch.setattr(jobs, "WORKING", [None] * 25)
-
-    async def unblock():
-        try:
-            assert await asyncio.to_thread(full.wait, 1.5)
-            assert not await asyncio.to_thread(overflow.wait, 0.25)
-        finally:
-            release.set()
-
-    async def check():
-        tasks = asyncio.gather(*(jobs.run(i) for i in range(25)), unblock())
-        await asyncio.wait_for(tasks, 3)
-        assert (peak, completed) == (20, 25)
-        assert not jobs.WORKING
-
-    asyncio.run(check())
+    try:
+        for i in range(jobs.JOBS):
+            with jobs.accepting(BackgroundTasks()) as (c, start_job):
+                jobs.claim(c, f"founder-{i}", str(i))
+                start_job(i)
+        full.wait(5)
+        with pytest.raises(HTTPException) as error, db() as c:
+            jobs.claim(c, "founder-late", "late")
+        assert error.value.status_code == 429
+    finally:
+        running = set(jobs.WORKING)
+        release.set()
+    assert all(job.exception() is None for job in wait(running, 5).done)
+    assert len(running) == jobs.JOBS and not jobs.WORKING
 
 
 def test_full_service_rejects_before_accepting(monkeypatch):
@@ -223,7 +214,7 @@ def test_full_service_rejects_before_accepting(monkeypatch):
     source = start("one")
     # Finished jobs, failed ones included, give their thread back. A replay takes none.
     assert start("one") == source and not jobs.WORKING
-    monkeypatch.setattr(jobs, "WORKING", [None] * jobs.JOBS)
+    monkeypatch.setattr(jobs, "WORKING", {Future() for _ in range(jobs.JOBS)})
     assert post("two").status_code == 429
     assert post("edit", source=source).status_code == 429
     assert start("one") == source
@@ -248,7 +239,8 @@ def test_failures_give_the_thread_back(monkeypatch):
     assert not jobs.WORKING
 
 
-def test_cancelled_job_holds_its_thread(monkeypatch):
+@pytest.mark.parametrize("ending", ["cancel API", "request dropped", "answer not sent"])
+def test_job_holds_its_thread_until_done(monkeypatch, ending):
     started, release = Event(), Event()
 
     def slow(*args):
@@ -256,15 +248,41 @@ def test_cancelled_job_holds_its_thread(monkeypatch):
         assert release.wait(5)
 
     monkeypatch.setattr(jobs, "finish", slow)
-    with ThreadPoolExecutor(1) as pool:
-        waiting = pool.submit(post, "one")
-        try:
-            assert started.wait(5)
-            with db() as c:
-                (row,) = c.execute("SELECT data FROM records WHERE kind='job'").fetchone()
-            cancel(json.loads(row)["jobId"])
+
+    async def broken(scope, receive, send):
+        async def lost(message):
+            raise OSError("test")
+
+        await app(scope, receive, lost if ending == "answer not sent" else send)
+
+    async def check():
+        transport = httpx.ASGITransport(app=broken)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", headers=auth
+        ) as client:
+            request = client.post(
+                path, json=dict(prompt=A["prompt"]), headers={"Idempotency-Key": "one"}
+            )
+            task = asyncio.create_task(request)
+            assert await asyncio.to_thread(started.wait, 5)
+            if ending == "cancel API":
+                with db() as c:
+                    (row,) = c.execute("SELECT data FROM records WHERE kind='job'").fetchone()
+                await asyncio.to_thread(cancel, json.loads(row)["jobId"])
+            elif ending == "request dropped":
+                task.cancel()
+                await asyncio.wait([task], timeout=5)
+            else:
+                with pytest.raises(OSError):
+                    await task
             assert len(jobs.WORKING) == 1
-        finally:
+            running = set(jobs.WORKING)
             release.set()
-        assert waiting.result(5).status_code == 202
-    assert not jobs.WORKING
+            assert await asyncio.to_thread(lambda: not wait(running, 5).not_done)
+            await asyncio.wait([task], timeout=5)
+        assert not jobs.WORKING
+
+    try:
+        asyncio.run(check())
+    finally:
+        release.set()

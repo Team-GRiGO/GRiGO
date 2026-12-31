@@ -39,9 +39,9 @@ SITE_JOBS = 2  # generations and edits one site can run at once
 # that answer every other request, public pages included.
 JOBS = 20  # generations and edits all sites can run at once
 POOL = ThreadPoolExecutor(JOBS, "ai-job")
-# One entry per accepted job until its thread is free. A cancelled job still holds its
-# thread until the model answers, so stored jobs cannot tell whether POOL is full.
-WORKING: list[None] = []
+# Jobs holding a thread. A cancelled job holds its thread until the model answers, so
+# stored jobs cannot tell whether POOL is full.
+WORKING: set[Future] = set()
 ACCEPTING = Lock()
 # Questions wait in the default pool of 40 threads, which also serves public pages.
 QUESTIONS = 10  # questions all sites can write at once
@@ -77,13 +77,19 @@ def consume_generation(c, site, counter=""):
 
 @contextmanager
 def accepting(background):
-    """db() for a request that may start a job. The job counts once it is stored."""
+    """db() and start(*args), which runs finish(*args) in POOL once the job is stored.
+
+    The job does not depend on the request, which may fail or be dropped while answering.
+    """
+    waiting = []
     with ACCEPTING:
         with db() as c:
-            yield c
-        # Empty when the request was a replay of an accepted one.
-        if background.tasks:
-            WORKING.append(None)
+            yield c, lambda *args: waiting.append(args)
+        for args in waiting:
+            job = POOL.submit(finish, *args)
+            WORKING.add(job)
+            job.add_done_callback(WORKING.discard)
+            background.add_task(wait, job)
 
 
 def claim(c, site, job):
@@ -335,12 +341,9 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 save_draft(c, site, job, result["spec"])
 
 
-async def run(*args):
-    """finish() in POOL. The request awaits it, so a stopping server still waits for it."""
-    try:
-        await asyncio.get_running_loop().run_in_executor(POOL, finish, *args)
-    finally:
-        WORKING.pop()
+async def wait(job):
+    """The request awaits its job, so a stopping server still waits for it."""
+    await asyncio.shield(asyncio.wrap_future(job))
 
 
 @router.post(
@@ -404,12 +407,10 @@ def generate(
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
         draft_base = draft_version(c, siteId)
-        background.add_task(
-            run, siteId, job, body.prompt, base_release, draft_base, None, files, body.asked
-        )
+        start(siteId, job, body.prompt, base_release, draft_base, None, files, body.asked)
         return result
 
-    with accepting(background) as c:
+    with accepting(background) as (c, start):
         # Preserve the idempotency digest of clients predating fileIds and asked.
         fields = body.model_dump(exclude_defaults=True)
         return once(c, siteId, "job", idempotency_key, fields, create)
@@ -455,12 +456,10 @@ def edit(
         put(c, siteId, "job-meta", new, dict(type="edit", createdAt=time.time()))
         change = dict(spec=page, request=body.request, selected=body.selected)
         draft_base = draft_version(c, siteId)
-        background.add_task(
-            run, siteId, new, prompt, base_release, draft_base, change, files
-        )
+        start(siteId, new, prompt, base_release, draft_base, change, files)
         return result
 
-    with accepting(background) as c:
+    with accepting(background) as (c, start):
         # Preserve the idempotency digest of clients predating baseRelease.
         fields = body.model_dump()
         if body.baseRelease is None:
