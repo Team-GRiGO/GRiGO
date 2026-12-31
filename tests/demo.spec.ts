@@ -1041,20 +1041,28 @@ test("섹션 페이지 · 공개 화면의 소셜 링크는 새 탭에서 열고
   );
   await page.goto("http://127.0.0.1:3001/?site=founder-b");
   const frame = page.frameLocator("iframe.section-page");
-  const social = frame.getByRole("link", { name: "인스타그램" });
-  const [tab] = await Promise.all([context.waitForEvent("page"), social.click()]);
-  await expect(tab).toHaveURL(SOCIAL);
-  expect(await tab.evaluate(() => window.opener)).toBeNull();
-  await expect(social).toHaveAttribute("rel", /noopener/);
-  await expect(page).toHaveURL("http://127.0.0.1:3001/?site=founder-b");
-  await expect(frame.getByRole("heading", { name: "수업 목록" })).toHaveCount(1);
-  await page.bringToFront();
-
-  // 페이지 안 이동은 새 탭을 열지 않는다.
+  // 페이지 안 이동은 새 탭을 열지 않는다. 소셜 링크를 누르면 푸터까지 내려가므로 먼저 본다.
   await expect(frame.locator("#courses")).not.toBeInViewport();
   await frame.getByRole("link", { name: "수업 보기" }).click();
   await expect(frame.locator("#courses")).toBeInViewport();
-  expect(context.pages()).toHaveLength(2);
+  expect(context.pages()).toHaveLength(1);
+
+  const social = frame.getByRole("link", { name: "인스타그램" });
+  await expect(social).toHaveAttribute("rel", /noopener/);
+  for (const open of [
+    () => social.click(),
+    () => social.press("Enter"),
+    () => social.click({ button: "middle" }),
+    () => social.click({ modifiers: ["ControlOrMeta"] }),
+  ]) {
+    const [tab] = await Promise.all([context.waitForEvent("page"), open()]);
+    await expect(tab).toHaveURL(SOCIAL);
+    expect(await tab.evaluate(() => window.opener)).toBeNull();
+    await tab.close();
+    await page.bringToFront();
+  }
+  await expect(page).toHaveURL("http://127.0.0.1:3001/?site=founder-b");
+  await expect(frame.getByRole("heading", { name: "수업 목록" })).toHaveCount(1);
 
   // 전화 링크는 기본 동작을 그대로 둔다. 전화 앱은 열지 않게 기록한 뒤에 막는다.
   const tel = frame.getByRole("link", { name: "02-1234-5678" });
@@ -1102,6 +1110,8 @@ test("섹션 페이지 · 편집 화면과 미리보기에서는 외부 링크�
   });
   await social.click();
   await social.click({ button: "middle" });
+  await social.press("Enter");
+  await social.click({ modifiers: ["ControlOrMeta"] });
 
   // 고치는 동안에는 미리보기 상태다.
   await page.getByLabel("바꾸고 싶은 점").fill("소개를 짧게");
@@ -1110,10 +1120,20 @@ test("섹션 페이지 · 편집 화면과 미리보기에서는 외부 링크�
   await expect(frame.locator("body")).not.toHaveClass(/edit/);
   await social.click({ button: "middle" });
   await social.click();
+  await social.press("Enter");
+  await social.click({ modifiers: ["ControlOrMeta"] });
+  await frame.getByRole("link", { name: "02-1234-5678" }).click();
   expect(await page.evaluate(() => (window as any).clicks)).toEqual([
+    // 편집 화면
     "click true",
     "auxclick true",
+    "click true",
+    "click true",
+    // 미리보기
     "auxclick true",
+    "click true",
+    "click true",
+    "click true",
     "click true",
   ]);
   expect(context.pages()).toHaveLength(1);
