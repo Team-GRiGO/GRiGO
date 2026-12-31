@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { contentOf, offline, Spec } from "@grigo/renderer";
 import {
   DRAFT_CHANGED,
@@ -34,6 +35,15 @@ export const SAVE_STALE =
 const keyOf = (jobId: string, spec: Spec) => jobId + contentOf(spec);
 const keptVersion = () => Number(sessionStorage.getItem(TAB.version) || 0);
 
+// 쓰던 글은 바깥을 눌렀을 때처럼 마친다. 섹션 페이지는 iframe 안에서 고친다.
+function finishWriting() {
+  const at = document.activeElement;
+  const el =
+    at instanceof HTMLIFrameElement ? at.contentDocument?.activeElement : at;
+  if (el?.matches(".edit-text textarea, [contenteditable]"))
+    flushSync(() => (el as HTMLElement).blur());
+}
+
 // 다른 탭이 먼저 저장해 이 탭의 저장이 거절된 상태. server는 그때 서버에 있던 초안이다.
 export type Conflict = { server?: SavedDraft };
 
@@ -66,7 +76,9 @@ export function useDraftSave({
     timer = useRef<ReturnType<typeof setTimeout>>(undefined),
     fails = useRef(0),
     // 자동 저장을 멈춘 이유. 새 초안을 열면 다시 저장한다.
-    halted = useRef<"" | "conflict" | "stopped">("");
+    halted = useRef<"" | "conflict" | "stopped">(""),
+    // 화면에 막 연 내용. 서버의 초안과 맞춰 보기 전에는 저장할 것이 있는지 모르므로 묻지 않는다.
+    opened = useRef<string>(undefined);
   const [trouble, setTrouble] = useState(""),
     [conflict, setConflict] = useState<Conflict>();
   latest.current = draft;
@@ -78,6 +90,7 @@ export function useDraftSave({
     version.current = d.version;
     sessionStorage.setItem(TAB.version, String(d.version));
     saved.current = keyOf(d.jobId, d.spec);
+    opened.current = "";
   }
   function halt(why: "conflict" | "stopped") {
     halted.current = why;
@@ -174,6 +187,37 @@ export function useDraftSave({
     timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
   }, [on, draft, paused]);
   useEffect(() => () => clearTimeout(timer.current), []);
+  // 새로고침해 되살린 초안처럼 sync 없이 열린 첫 내용
+  useEffect(() => {
+    if (draft) opened.current ??= keyOf(draft.jobId, draft.spec);
+  }, [draft]);
+  // 서버에 없는 편집이 이 창에 있는지. 저장을 멈췄거나 거절된 내용도 탭을 닫으면 사라진다.
+  function unsaved() {
+    const d = latest.current;
+    const key = d && keyOf(d.jobId, d.spec);
+    return !!key && key !== saved.current && key !== opened.current;
+  }
+  // 탭을 닫거나 새로고침하면 브라우저가 묻게 하고, 기다리던 저장은 바로 보낸다.
+  // 휴대폰은 닫을 때 묻지 못하는 브라우저가 있어 화면이 가려질 때도 바로 저장한다.
+  // AI가 만드는 중에 저장하면 번호가 올라 결과가 초안으로 남지 않으므로 보내지 않는다.
+  useEffect(() => {
+    if (!on) return;
+    function ask(e: BeforeUnloadEvent) {
+      finishWriting();
+      if (!unsaved()) return;
+      e.preventDefault();
+      if (!paused) void flush();
+    }
+    function hide() {
+      if (document.hidden && !paused && unsaved()) void flush();
+    }
+    addEventListener("beforeunload", ask);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      removeEventListener("beforeunload", ask);
+      document.removeEventListener("visibilitychange", hide);
+    };
+  });
   return {
     trouble,
     conflict,
@@ -185,6 +229,7 @@ export function useDraftSave({
     sync(next: Draft, shown: Draft[] = []) {
       if (!on) return;
       resume();
+      opened.current = keyOf(next.jobId, next.spec);
       syncing.current = loadDraft(site)
         .then((d) => {
           const key = keyOf(d.jobId, d.spec);
@@ -192,6 +237,10 @@ export function useDraftSave({
             keep(d);
         })
         .catch(() => {})
+        // 서버와 다르거나 확인하지 못했으면 저장할 것이 있는 것으로 본다.
+        .then(() => {
+          opened.current = "";
+        })
         .finally(() => (syncing.current = undefined));
     },
     // 탭에 이어 쓸 것이 없을 때 서버의 초안을 연다. 없으면(404) null이다.
