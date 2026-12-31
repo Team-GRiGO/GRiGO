@@ -3592,10 +3592,12 @@ test("초안 저장 · 저장 응답만 끊긴 뒤 되돌리면 되돌린 내용
   );
   await button("되돌리기").click();
   await expect(title).toContainText("저장한 제목");
-  await again;
+  const request = await again;
   // 되돌린 내용의 저장이 끝나기 전에는 서버에 무엇이 있는지 몰라 안내를 남긴다.
   await expect(notice).toBeVisible();
   release();
+  // 붙잡았던 저장이 끝난 뒤에 시험을 마친다.
+  await request.response();
 });
 
 test("초안 저장 · 저장에 실패한 뒤 되돌리면 되돌린 내용을 저장하고 안내를 지운다", async ({ page }) => {
