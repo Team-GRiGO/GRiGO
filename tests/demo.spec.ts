@@ -3374,6 +3374,49 @@ test("초안 저장 · 두 탭에서 고쳐도 말없이 덮어쓰지 않는다"
   await expect(fresh.locator('[data-block="title"]')).toContainText("다른 탭에서 또 고친 제목");
 });
 
+test("초안 저장 · 서버가 거절한 내용은 알리고 되돌리거나 다시 고쳐 저장하면 지운다", async ({ page }) => {
+  const { retitle, title, saved, saves, button } = await savedDraft(page);
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "POST" && route.request().postData()?.includes("거절될 제목")
+      ? route.fulfill(answer({ detail: "unexpected edit" }, 422))
+      : route.fallback(),
+  );
+  let done = saved("저장한 제목");
+  await retitle("저장한 제목");
+  await done;
+  const notice = page.locator(".notice");
+  const rejected = ["방금 고친 내용은 저장하지 못했어요.", "되돌리거나 다시 고치면 저장할 수 있어요."];
+  const shown = async () => (await notice.innerText()).split("\n");
+  await retitle("거절될 제목");
+  await expect(notice).toBeVisible();
+  expect(await shown()).toEqual(rejected);
+  await expect(title).toContainText("거절될 제목");
+  // 저장된 내용으로 되돌리면 지우고, 거절된 내용으로 다시 오면 보내지 않고 알린다.
+  await button("되돌리기").click();
+  await expect(notice).toHaveCount(0);
+  await button("다시 하기").click();
+  await expect(notice).toBeVisible();
+  expect(await shown()).toEqual(rejected);
+  await page.waitForTimeout(1500);
+  expect(saves.filter((s) => s.status === 422)).toHaveLength(1);
+  done = saved("다시 고친 제목");
+  await retitle("다시 고친 제목");
+  await done;
+  await expect(notice).toHaveCount(0);
+  // 같은 자리의 다른 안내도 문장마다 줄을 나눈다.
+  await page.locator('[data-block="course"]').click();
+  await button("지우기").click();
+  await expect(notice).toBeVisible();
+  expect(await shown()).toEqual(["이 부분으로 이동하는 버튼이 있어요.", "버튼을 먼저 지워주세요."]);
+  // 거절된 채로도 공개할 수 있다.
+  await retitle("또 거절될 제목");
+  await expect(notice).toBeVisible();
+  await expect.poll(shown).toEqual(rejected);
+  await publish(page);
+  await page.goto("http://127.0.0.1:3001/?site=founder-a");
+  await expect(page.getByText("또 거절될 제목")).toBeVisible();
+});
+
 test("초안 저장 · 저장에 실패해도 편집 내용이 남고 공개할 수 있다", async ({ page }) => {
   const { retitle, title, saves } = await savedDraft(page);
   await page.route(DRAFT, (route) =>
