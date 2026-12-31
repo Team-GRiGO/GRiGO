@@ -78,14 +78,14 @@ test.describe("고객지원 챗봇 위젯", () => {
   });
 });
 
-test("제작 화면에서 숨기고 홈에서 다시 표시한다", async ({ page }) => {
+test("로그인·제작 화면에서 숨기고 홈에서 다시 표시한다", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(studio, { waitUntil: "domcontentloaded" });
   const launcher = page.getByTestId("support-chat-launcher");
   await expect(launcher).toBeVisible();
   await page.getByRole("button", { name: "로그인", exact: true }).click();
   await expect(page).toHaveURL(/#login$/);
-  await expect(launcher).toBeVisible();
+  await expect(launcher).toHaveCount(0);
   await page.getByRole("button", { name: "Google로 로그인" }).click();
   await expect(page.getByAltText("내 프로필")).toBeVisible();
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
