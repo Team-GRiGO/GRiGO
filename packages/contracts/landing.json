@@ -67,6 +67,21 @@
       "const": 1,
       "title": "Schemaversion",
       "type": "integer"
+    },
+    "siteName": {
+      "anyOf": [
+        {
+          "maxLength": 20,
+          "minLength": 1,
+          "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sitename"
     }
   },
   "required": [

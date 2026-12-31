@@ -14,8 +14,8 @@ export type Spec = {
   blocks: Block[];
   schemaVersion: number;
   pageType?: string;
-  // 섹션 페이지에만 있다.
   siteName?: string;
+  // 섹션 페이지에만 있다.
   theme?: string;
   tone?: string;
   font?: string;
@@ -172,9 +172,7 @@ function Blocks({
     <section className="landing" ref={container}>
       <div className="poster">
         <b>
-          WEEKEND
-          <br />
-          CLASS
+          {spec.siteName || <>WEEKEND<br />CLASS</>}
         </b>
         <span>{label}</span>
         <div className="orbit" />
