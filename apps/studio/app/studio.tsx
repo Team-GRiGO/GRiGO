@@ -183,19 +183,24 @@ export function StudioNav({
 }
 
 // 확인에 실패했을 때 다시 해 보는 버튼. 누르면 확인하는 중으로 바뀐다.
+// plain은 배경 없는 모양이다. 누르는 넓이는 같다.
 export function RetryButton({
   checking,
   large,
+  plain,
   onClick,
 }: {
   checking: boolean;
   large?: boolean;
+  plain?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       className={
-        "g-btn g-btn--primary g-retry " + (large ? "g-btn--lg" : "g-btn--md")
+        "g-btn g-btn--primary g-retry " +
+        (large ? "g-btn--lg" : "g-btn--md") +
+        (plain ? " g-retry--plain" : "")
       }
       type="button"
       disabled={checking}
@@ -220,11 +225,16 @@ export function RetryButton({
   );
 }
 
+export const FINDING = "만들던 사이트가 있는지 확인하고 있어요";
+
 // 제작 화면을 열기 전에 로그인 상태를 확인하는 화면. 확인하지 못하면 다시 시도하게 한다.
+// draft는 로그인을 확인한 뒤 서버에 만들던 초안이 있는지 확인하는 것이다.
 export function SessionCheck({
+  draft,
   failed,
   onRetry,
 }: {
+  draft?: boolean;
   failed: boolean;
   onRetry: () => Promise<void>;
 }) {
@@ -237,10 +247,15 @@ export function SessionCheck({
       <main className="g-empty g-session">
         {failed ? (
           <div role="alert">
-            <h2>로그인 상태를 확인하지 못했어요</h2>
+            <h2>
+              {draft
+                ? "만들던 사이트를 불러오지 못했어요"
+                : "로그인 상태를 확인하지 못했어요"}
+            </h2>
             <p>잠시 후 다시 시도해 주세요.</p>
             <RetryButton
               large
+              plain={draft}
               checking={busy}
               onClick={() => {
                 lock(true);
@@ -250,7 +265,7 @@ export function SessionCheck({
           </div>
         ) : (
           <p className="g-wait" role="status">
-            로그인 상태를 확인하고 있어요
+            {draft ? FINDING : "로그인 상태를 확인하고 있어요"}
           </p>
         )}
       </main>
