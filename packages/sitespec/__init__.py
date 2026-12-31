@@ -1,6 +1,7 @@
 from typing import Any, Literal, Annotated
 from pydantic import BaseModel, ConfigDict, StringConstraints, Field, TypeAdapter, model_validator
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,10 +33,69 @@ class Block(Strict):
     targetId: ID | None = None
 
 
+SITE_NAME = r"^[^<>\x00-\x1f\x7f]+$"
+SiteName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20, pattern=SITE_NAME)]
+
+
+def site_name(text: str) -> str:
+    """The start of free text as a valid SiteName."""
+    return re.sub(r"[<>\x00-\x1f\x7f]+", " ", text).strip()[:20].strip() or "내 사이트"
+
+
+def plain(limit):
+    return Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=limit, pattern=SITE_NAME)]
+
+
+# Questions no form may ask, whoever wrote it.
+SECRETS = re.compile(r"주민(등록)?번호|외국인등록번호|여권번호|면허(증)?번호|비밀번호|패스워드|password|카드번호|cvc|cvv", re.IGNORECASE)
+# The target of a button that opens the form.
+APPLY = "open-apply"
+
+
+class FormField(Strict):
+    id: ID
+    type: Literal["text", "long", "phone", "email", "choice"]
+    label: plain(40)
+    required: bool
+    options: list[plain(40)] | None = Field(default=None, min_length=2, max_length=10)
+
+    @model_validator(mode="after")
+    def validate_field(self):
+        if (self.type == "choice") != (self.options is not None):
+            raise ValueError("options are for choice only")
+        if self.options and len(set(self.options)) != len(self.options):
+            raise ValueError("duplicate option")
+        if SECRETS.search(re.sub(r"\s", "", self.label)):
+            raise ValueError("this question is not allowed")
+        return self
+
+
+class FormConfig(Strict):
+    """What visitors fill in to ask, get advice, request a quote or join. packages/forms.py takes the answers."""
+
+    title: plain(40)
+    # Shown to visitors as the reason their answers are collected.
+    purpose: plain(100)
+    submitLabel: plain(20)
+    doneMessage: plain(200)
+    fields: list[FormField] = Field(min_length=1, max_length=10)
+
+    @model_validator(mode="after")
+    def validate_form(self):
+        ids = {f.id for f in self.fields}
+        if len(ids) != len(self.fields) or "consent" in ids:
+            raise ValueError("duplicate field")
+        if not any(f.type in ("phone", "email") and f.required for f in self.fields):
+            raise ValueError("a required phone or email is needed to reply")
+        return self
+
+
 class Landing(Strict):
+    siteName: SiteName | None = None
     schemaVersion: Literal[1]
     pageType: Literal["landing"]
     blocks: list[Block] = Field(min_length=1, max_length=20)
+    form: FormConfig | None = None
 
     @model_validator(mode="after")
     def validate_blocks(self):
@@ -45,7 +105,7 @@ class Landing(Strict):
         for b in self.blocks:
             if "<" in b.text or ">" in b.text:
                 raise ValueError("plain text only")
-            if b.type == "button" and b.targetId not in targets:
+            if b.type == "button" and b.targetId not in targets | ({APPLY} if self.form else set()):
                 raise ValueError("missing internal target")
             if b.type != "button" and b.targetId is not None:
                 raise ValueError("only buttons link")
@@ -66,7 +126,7 @@ class Sections(Strict):
 
     schemaVersion: Literal[2]
     pageType: Literal["landing"]
-    siteName: str = Field(min_length=1, max_length=20)
+    siteName: SiteName
     theme: Literal["clean-blue", "warm-paper", "bold-mono"]
     tone: Literal["haeyo", "hapnida"] | None = None
     font: Literal["jua", "paperlogy", "wanted-sans", "maru-buri", "pretendard"] | None = None
@@ -74,6 +134,7 @@ class Sections(Strict):
     fill: Literal["gradient", "solid"] | None = None
     space: Literal["narrow", "normal", "wide"] | None = None
     blocks: list[Section] = Field(min_length=1, max_length=9)
+    form: FormConfig | None = None
 
     @model_validator(mode="after")
     def validate_sections(self):
@@ -114,7 +175,7 @@ def section_edits(original: dict, spec: dict) -> bool:
     end = [b["id"] for b in old if b["type"].startswith("SiteFooter")]
     ids = [b["id"] for b in new]
     known = {b["id"]: b for b in old}
-    look = lambda page: {k: v for k, v in page.items() if k != "blocks"}
+    look = lambda page: {k: v for k, v in page.items() if k not in {"blocks", "siteName", "form"}}
     return (
         look(original) == look(spec)
         and ids[: len(top)] == top
@@ -132,6 +193,11 @@ def section_edits(original: dict, spec: dict) -> bool:
 
 def within_edits(original: dict, spec: dict) -> bool:
     """Whether spec only moves, removes or rewords blocks of original."""
+    if "siteName" in spec:
+        name = spec["siteName"]
+        if (not isinstance(name, str) or not name.strip() or len(name) > 20
+                or any(char in "<>" or ord(char) < 32 or ord(char) == 127 for char in name)):
+            return False
     if original["schemaVersion"] != spec["schemaVersion"]:
         return False
     if spec["schemaVersion"] == 2:

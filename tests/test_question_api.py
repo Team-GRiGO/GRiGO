@@ -1,5 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
+import jobs
 from main import app
 from packages.sitespec import A, InvalidOutput, NotPageRequest
 
@@ -151,3 +152,14 @@ def test_first_questions_owner(model):
     headers = {"Authorization": "Bearer dev-b", "Idempotency-Key": "ask"}
     reply = control.post(SITE + "questions", headers=headers, json={"prompt": "꽃집"})
     assert reply.status_code == 403 and not calls
+
+
+def test_first_questions_leave_threads_for_public_pages(monkeypatch, model):
+    calls, _ = model
+    # 다른 사이트들의 질문만으로 서비스 전체 자리가 찼다.
+    others = [f"founder-{i}" for i in range(jobs.QUESTIONS)]
+    monkeypatch.setattr(jobs, "ASKING", others)
+    assert post("questions", "ask", {"prompt": "꽃집"}).status_code == 429 and not calls
+    others.pop()
+    assert post("questions", "ask", {"prompt": "꽃집"}).status_code == 200
+    assert len(others) == jobs.QUESTIONS - 1

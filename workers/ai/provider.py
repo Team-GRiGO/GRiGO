@@ -22,6 +22,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 from pydantic import ValidationError
 from packages.sitespec import (
+    APPLY,
     A,
     Block,
     GenerationTimeout,
@@ -553,6 +554,8 @@ def validate(data: object) -> Landing:
             raise
     blocks = [Block.model_validate(b) for b in data["blocks"]]
     types = {b.id: b.type for b in blocks}
+    if data.get("form"):
+        types[APPLY] = "form"  # opens the page's form
     errors = []
     for block in blocks:
         target = block.targetId

@@ -412,3 +412,18 @@
 @media(max-width:860px){
   .g-bar{grid-template-columns:70px minmax(0,1fr) 50px 122px;gap:8px;font-size:13px}.g-bar small{font-size:12px}
 }
+
+/* Studio: the editable name is independent of the stable public URL. */
+.g-pages .g-pages-box { min-width: 0; }
+.g-pages .g-pages-btn b { max-width: min(22vw, 240px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-pages .site-pencil { display: inline-grid; place-items: center; flex-shrink: 0; width: 34px; height: 34px; border-radius: 50%; }
+.g-pages .site-pencil:hover { background: var(--g-fill); }
+.site-rename { margin: auto; box-sizing: border-box; width: min(400px, 92vw); padding: 26px; border-radius: 20px; border: 1px solid #dce0e8; background: white; color: #182231; box-shadow: 0 12px 44px #19334818; }
+.site-rename::backdrop { background: #0b172345; }
+.site-rename label { font-size: 18px; font-weight: 700; }
+.site-rename input { display: block; width: 100%; box-sizing: border-box; padding: 12px; border-radius: 10px; border: 1px solid #adb5c0; margin-top: 14px; font-size: 16px; }
+.site-rename p { color: #566171; font-size: 14px; margin: 14px 0 23px; line-height: 1.6; }
+.site-rename footer { display: flex; justify-content: flex-end; gap: 8px; }
+.site-rename button { padding: 10px 18px; font: inherit; font-size: 14px; cursor: pointer; border: 0; border-radius: 25px; background: #eff1f4; }
+.site-rename button[type=submit] { background: #c2ef00; font-weight: 700; }
+.site-rename button:disabled { opacity: 0.45; }

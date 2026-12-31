@@ -1,0 +1,44 @@
+name: AWS E2E smoke
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: aws-e2e-smoke
+  cancel-in-progress: false
+jobs:
+  validate-ref:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a trusted deployment branch
+        run: test "$GITHUB_REF" = refs/heads/main || test "$GITHUB_REF" = refs/heads/develop
+  aws-smoke:
+    needs: validate-ref
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: e2e-aws
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Require isolated AWS configuration
+        env:
+          E2E_ROLE: ${{ vars.AWS_E2E_ROLE_ARN }}
+          E2E_PROJECT: ${{ vars.AWS_E2E_PROJECT }}
+        run: |
+          if [ -z "$E2E_ROLE" ] || [ -z "$E2E_PROJECT" ]; then
+            echo "Set AWS_E2E_ROLE_ARN and AWS_E2E_PROJECT in e2e-aws." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_E2E_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          mask-aws-account-id: true
+      - name: Run isolated AWS smoke
+        env:
+          E2E_PROJECT: ${{ vars.AWS_E2E_PROJECT }}
+        run: exec python3 scripts/codebuild_e2e.py

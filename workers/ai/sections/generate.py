@@ -7,7 +7,7 @@ import random
 import re
 from unicodedata import normalize
 
-from packages.sitespec import NotPageRequest
+from packages.sitespec import NotPageRequest, site_name
 from workers.ai import provider
 
 from . import colors, compose, parts, photos
@@ -231,7 +231,7 @@ def generate(prompt, stopped=lambda: False, rng=random, files=()):
         raise RuntimeError("simulated provider failure")
     if os.getenv("GRIGO_AI_MODE") not in provider.LIVE:  # 모의 모드는 정해진 예시 페이지를 보여준다
         page = json.loads((parts.COMPONENTS / "examples/site-weekend-data.json").read_text(encoding="utf8"))
-        page |= {"siteName": prompt.strip()[:20], "brandColor": "#0059AF"}
+        page |= {"siteName": site_name(prompt), "brandColor": "#0059AF"}
         del page["sections"][-1]["props"]["copyright"]
         return {"spec": to_spec(parts.fill(page)), "reason": None}
     images = photos.find(prompt)
