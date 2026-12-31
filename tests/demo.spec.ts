@@ -4295,6 +4295,130 @@ test("먼저 묻기 · 연결이 안 되면 요청을 돌려놓는다", async ({
   expect(await askKept(page)).toBeNull();
 });
 
+// 서버에만 이전 초안이 있는 상태. 실제 서버에 초안을 저장한 뒤 탭을 비우고, 조회가 실패하는 동안 새로 만든다.
+async function onServer(page: Page) {
+  const here = await savedDraft(page);
+  const done = here.saved("이전 초안");
+  await here.retitle("이전 초안");
+  await done;
+  const check = { down: true };
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "GET" && check.down
+      ? route.fulfill(answer({}, 500))
+      : route.fallback(),
+  );
+  await page.evaluate(() => {
+    sessionStorage.clear();
+    location.hash = "";
+  });
+  await page.reload();
+  await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
+  const starts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/generations")) starts.push(r.url());
+  });
+  // 초안이 탭에 없어 묻지 않고 새로 만들기 시작한다.
+  async function start() {
+    const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+    await prompt.fill(POTTERY);
+    await prompt.press("Enter");
+  }
+  const button = (name: string) => here.chat.getByRole("button", { name, exact: true });
+  return { ...here, check, starts, start, button };
+}
+
+test("먼저 묻기 · 서버에만 이전 초안이 있으면 질문을 찾는 중 새로고침해도 연다", async ({ page }) => {
+  const { check, starts, start, ask, title } = await onServer(page);
+  let asks = 0;
+  // 답하지 않는다.
+  await page.route(ASK_FIRST, () => {
+    asks++;
+  });
+  await start();
+  await expect.poll(() => asks).toBe(1);
+  check.down = false;
+  await page.reload();
+  await expect(ask).toHaveValue(POTTERY);
+  await expect(title).toContainText("이전 초안");
+  await page.unroute(ASK_FIRST);
+  await page.route(ASK_FIRST, (route) => route.fulfill(answer({ questions: QUESTIONS })));
+  await ask.press("Enter");
+  await expect(page.getByRole("alertdialog", { name: "새로 만들까요?" })).toBeVisible();
+  expect(starts).toEqual([]);
+});
+
+test("먼저 묻기 · 서버에만 이전 초안이 있으면 답하다 새로고침해도 연다", async ({ page }) => {
+  const { chat, check, start, ask, title, button } = await onServer(page);
+  await page.route(ASK_FIRST, (route) => route.fulfill(answer({ questions: QUESTIONS })));
+  await start();
+  await button("파이썬 교육").click();
+  await expect(chat.getByText("2/2")).toBeVisible();
+  check.down = false;
+  await page.reload();
+  await expect(chat.getByText("2/2")).toBeVisible();
+  await expect(chat.locator(".g-me", { hasText: "파이썬 교육" })).toBeVisible();
+  await expect(title).toContainText("이전 초안");
+  await chat.getByRole("button", { name: /대상 답하기/ }).click();
+  await expect(ask).toHaveValue(POTTERY);
+  await expect(title).toContainText("이전 초안");
+});
+
+test("먼저 묻기 · 새로고침 뒤 초안 조회가 실패해도 요청을 먼저 돌려놓고 되면 연다", async ({ page }) => {
+  const { check, start, ask, title } = await onServer(page);
+  let asks = 0;
+  await page.route(ASK_FIRST, () => {
+    asks++;
+  });
+  await start();
+  await expect.poll(() => asks).toBe(1);
+  await page.reload();
+  await expect(ask).toHaveValue(POTTERY);
+  await expect(title).toHaveCount(0);
+  check.down = false;
+  await expect(title).toContainText("이전 초안");
+});
+
+test("먼저 묻기 · 새로 만든 뒤에 온 이전 초안 조회는 버린다", async ({ page }) => {
+  const { chat, check, start, title, retitle, saved, button } = await onServer(page);
+  await page.route(ASK_FIRST, (route) => route.fulfill(answer({ questions: QUESTIONS })));
+  await start();
+  await expect(chat.getByText("1/2")).toBeVisible();
+  check.down = false;
+  // 새로고침 뒤 첫 조회는 이전 초안을 받아 둔 채 붙잡는다.
+  let release = () => {},
+    held = false;
+  const gate = new Promise<void>((done) => (release = done));
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() !== "GET" || held) return route.fallback();
+    held = true;
+    const response = await route.fetch();
+    await gate;
+    await route.fulfill({ response });
+  });
+  await page.reload();
+  await expect.poll(() => held).toBe(true);
+  // 만든 결과와 version을 맞추는 조회
+  const synced = page.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "GET");
+  await button("파이썬 교육").click();
+  await button("직장인").click();
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  const { version } = await (await synced).json();
+  // 모의 생성은 요청 문장을 제목으로 쓴다.
+  await expect(title).toContainText(POTTERY);
+  const late = page.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "GET");
+  release();
+  await (await late).finished();
+  await page.waitForTimeout(1000);
+  await expect(title).toContainText(POTTERY);
+  await expect(title).not.toContainText("이전 초안");
+  const done = saved("새로 고친 제목");
+  const sent = page.waitForRequest((r) => DRAFT.test(r.url()) && r.method() === "POST");
+  await retitle("새로 고친 제목");
+  expect((await sent).postDataJSON().version).toBe(version);
+  await done;
+  await expect(page.getByRole("button", { name: "이 창 내용 쓰기" })).toHaveCount(0);
+});
+
 test("신청 폼 · 틀린 항목과 바뀐 폼을 알리고, 다시 보내도 같은 번호를 쓴다", async ({ page }) => {
   const form = {
     title: "견적 요청",

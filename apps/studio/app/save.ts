@@ -197,15 +197,17 @@ export function useDraftSave({
     // 탭에 이어 쓸 것이 없을 때 서버의 초안을 연다. 없으면(404) null이다.
     // 확인하지 못한 것(5xx, 연결 끊김)은 없는 것이 아니라 오류를 그대로 던진다.
     // 로그인을 막 확인한 때라 화면의 사이트가 아직 비어 있을 수 있어 사이트를 받는다.
-    async load(of: string): Promise<SavedDraft | null> {
+    // valid가 false가 된 뒤에 온 응답은 쓰지 않는다. 늦게 온 옛 초안이 version을 되돌리지 않게 한다.
+    async load(of: string, valid = () => true): Promise<SavedDraft | null> {
       if (offline || !of) return null;
       try {
         const d = await loadDraft(of);
+        if (!valid()) return null;
         keep(d);
         return d;
       } catch (e) {
         const status = statusOf(e);
-        if (status === 401) onExpired();
+        if (status === 401 && valid()) onExpired();
         if (status && status < 500) return null;
         throw e;
       }

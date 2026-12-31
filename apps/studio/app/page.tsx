@@ -226,7 +226,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const asked = useRef(""),
     run = useRef(0),
     // 만들기 전 질문을 마친 요청. 만들지 못해 그대로 다시 보낼 때 또 묻지 않는다.
-    told = useRef("");
+    told = useRef(""),
+    // 새로 만들기 시작한 순번. 되살리며 뒤에서 조회한 초안은 순번이 달라지면 버린다.
+    // run은 멈춰도 바뀌고 되살린 질문에서 이어 만들 때는 그대로라 쓰지 않는다.
+    renewed = useRef(0);
   const briefed = useRef<Stage>(undefined),
     proposed = useRef(""); // 채팅에 마지막으로 설명한 시안
   const opened = useRef(false),
@@ -490,6 +493,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       publication.readFresh();
       const kept = keptDraft();
       if (kept) setMade(kept);
+      // 서버에만 있는 이전 초안은 되살리기를 늦추지 않게 뒤에서 조회한다.
+      // 같은 키로 다시 보낼 때는 조회하지 않는다. 실패하면 다음에 새로고침할 때 연다.
+      else if (who.siteId && !ask.key)
+        void bringDraft(who.userId, who.siteId.replace(/^founder-/, ""));
       asked.current = ask.text;
       if (ask.asked) told.current = ask.text;
       setMessages([{ who: "me", text: ask.text }]);
@@ -541,18 +548,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     } else {
       // 이 탭에 이어 쓸 것이 없으면 서버에 저장한 초안을 연다. 없으면 지금처럼 첫 화면이다.
       // 확인하지 못하면 잠시 뒤 다시 확인한다. 없는 것으로 보고 첫 화면을 열면 새로 만들 때 서버의 초안을 덮어쓴다.
-      const turn = run.current,
-        since = Date.now();
-      let saved: SavedDraft | null = null;
-      for (;;) {
-        try {
-          saved = await saving.load(who.siteId?.replace(/^founder-/, "") || "");
-          break;
-        } catch {
-          if (Date.now() - since >= GIVE_UP_MS || turn !== run.current) return;
-          await new Promise((done) => setTimeout(done, RETRY_MS));
-        }
-      }
+      const turn = run.current;
+      const saved = await serverDraft(
+        who.siteId.replace(/^founder-/, ""),
+        () => turn !== run.current,
+      );
       // 기다리는 사이 새로 만들기 시작했으면 열지 않는다.
       if (!saved || turn !== run.current) return;
       // 탭에 남아 있던 초안처럼 연다. 그사이 다른 작업이 공개됐으면 두 내용 중에서 고르게 한다.
@@ -561,6 +561,32 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       wait(true);
       setPhase("making");
     }
+  }
+  // 서버의 초안을 조회한다. 확인하지 못하면 잠시 뒤 다시 확인하고, 그사이 stale이 되거나 오래 걸리면 그만둔다.
+  async function serverDraft(
+    of: string,
+    stale: () => boolean,
+    valid?: () => boolean,
+  ) {
+    const since = Date.now();
+    for (;;) {
+      try {
+        return await saving.load(of, valid);
+      } catch {
+        if (Date.now() - since >= GIVE_UP_MS || stale()) return null;
+        await new Promise((done) => setTimeout(done, RETRY_MS));
+      }
+    }
+  }
+  // 되살린 화면은 그대로 두고 서버의 초안만 더한다. 새로 만들기 시작했거나 계정이 바뀌었으면 버린다.
+  async function bringDraft(userId: string, of: string) {
+    const at = renewed.current;
+    const valid = () =>
+      at === renewed.current && sessionStorage.getItem(TAB.user) === userId;
+    const saved = await serverDraft(of, () => !valid(), valid);
+    if (!saved) return;
+    keepDraft({ ...draftOf(saved), prompt: "" });
+    setMade(draftOf(saved));
   }
   // 다른 탭이 저장한 초안을 불러온다. 되돌리기 기록은 이 초안에서 다시 시작한다.
   function openSaved(d: SavedDraft) {
@@ -734,6 +760,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (fresh) setMessages([]);
     let target = site;
     const turn = ++run.current;
+    renewed.current++;
     // 만들던 중에 새로 시작하면 이전 작업은 쓰지 않는다.
     if (waiting) cancel(site, id);
     asked.current = text;
@@ -803,6 +830,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     sent?: string,
   ) {
     const turn = run.current;
+    renewed.current++;
     lock(true);
     setPhase("making");
     keepAsk({ text, asked: answered, key: sent });
