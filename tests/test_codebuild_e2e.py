@@ -1,4 +1,6 @@
 import json
+import signal
+import subprocess
 
 import pytest
 
@@ -16,7 +18,7 @@ def test_report_must_pass_every_case():
         e2e.report_total(report)
 
 
-@pytest.mark.parametrize("status", ["SUCCEEDED", "FAILED", "STOPPED"])
+@pytest.mark.parametrize("status", ["SUCCEEDED", "FAILED", "STOPPED", "CANCELLED"])
 def test_build_results_and_cancellation(monkeypatch, tmp_path, status):
     monkeypatch.setenv("E2E_PROJECT", "e2e")
     monkeypatch.setenv("GITHUB_SHA", "test-sha")
@@ -27,6 +29,9 @@ def test_build_results_and_cancellation(monkeypatch, tmp_path, status):
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
     builds = []
     stopped = []
+    reads = {"batch-get-builds": 0, "batch-get-reports": 0}
+    monkeypatch.setattr(e2e, "cancelled", False)
+    monkeypatch.setattr(e2e.time, "sleep", lambda _: None)
 
     def aws(command, *args):
         if command == "start-build":
@@ -41,8 +46,17 @@ def test_build_results_and_cancellation(monkeypatch, tmp_path, status):
             builds.append(build)
             return {"build": build}
         if command == "batch-get-builds":
+            if status == "CANCELLED":
+                signal.raise_signal(signal.SIGINT)
+                return {"builds": []}
+            reads[command] += 1
+            if reads[command] == 1:
+                raise subprocess.CalledProcessError(1, command)
             return {"builds": builds}
         if command == "batch-get-reports":
+            reads[command] += 1
+            if reads[command] == 1:
+                raise subprocess.TimeoutExpired(command, 4)
             return {
                 "reports": [
                     {
@@ -62,9 +76,33 @@ def test_build_results_and_cancellation(monkeypatch, tmp_path, status):
         e2e.main()
         assert (tmp_path / "output").read_text().strip() == "total=6"
         assert not stopped
+        assert reads == {"batch-get-builds": 2, "batch-get-reports": 4}
+    elif status == "CANCELLED":
+        previous = signal.signal(signal.SIGINT, e2e.cancel)
+        try:
+            with pytest.raises(InterruptedError):
+                e2e.main()
+        finally:
+            signal.signal(signal.SIGINT, previous)
+        assert set(stopped) == {"build-0", "build-1", "build-2"}
+        assert not (tmp_path / "output").exists()
     else:
         with pytest.raises(RuntimeError):
             e2e.main()
         assert set(stopped) == {"build-1", "build-2"}
         assert not (tmp_path / "output").exists()
     assert len(builds) == 3
+
+
+def test_read_retries_are_bounded(monkeypatch):
+    calls = []
+
+    def fail(*args):
+        calls.append(args)
+        raise subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(e2e, "aws", fail)
+    monkeypatch.setattr(e2e.time, "sleep", lambda _: None)
+    with pytest.raises(subprocess.CalledProcessError):
+        e2e.read_aws("batch-get-builds", deadline=e2e.time.monotonic() + 10)
+    assert len(calls) == e2e.READ_ATTEMPTS

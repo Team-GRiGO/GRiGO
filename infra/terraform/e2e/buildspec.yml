@@ -17,7 +17,8 @@ phases:
       - npm ci
       - npm run setup
       - npm run build
-      - npx playwright install --with-deps chrome
+      - if ! command -v google-chrome >/dev/null 2>&1; then npx playwright install --with-deps --force chrome; fi
+      - google-chrome --version
   build:
     commands:
       - echo "Commit=$GRIGO_E2E_SHA run=$GRIGO_E2E_RUN shard=$GRIGO_E2E_SHARD build=$CODEBUILD_BUILD_ID"

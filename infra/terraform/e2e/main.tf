@@ -102,7 +102,10 @@ resource "aws_iam_role" "github" {
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = { StringEquals = {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = "repo:Team-GRiGO@373029988/GRiGO@1509701826:environment:e2e"
+        "token.actions.githubusercontent.com:sub" = [
+          "repo:Team-GRiGO@373029988/GRiGO@1509701826:environment:e2e-pr",
+          "repo:Team-GRiGO@373029988/GRiGO@1509701826:environment:e2e-push"
+        ]
       } }
     }]
   })

@@ -9,6 +9,7 @@ import subprocess
 import time
 
 SHARDS = 3
+READ_ATTEMPTS = 3
 cancelled = False
 
 
@@ -35,6 +36,7 @@ def aws(*args):
         capture_output=True,
         text=True,
         start_new_session=True,
+        timeout=4,
         env={**os.environ, "AWS_MAX_ATTEMPTS": "1"},
     )
     if result.returncode:
@@ -47,11 +49,32 @@ def stop(build_id):
     try:
         aws("stop-build", "--id", build_id)
         print(f"Requested cancellation of {build_id}", flush=True)
-    except (subprocess.CalledProcessError, ValueError):
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError):
         print(
             f"Could not stop {build_id}; check AWS (build has a bounded timeout).",
             flush=True,
         )
+
+
+def require_active(deadline):
+    if cancelled or time.monotonic() >= deadline:
+        raise InterruptedError("CI cancelled or timed out")
+
+
+def read_aws(*args, deadline):
+    for attempt in range(READ_ATTEMPTS):
+        require_active(deadline)
+        try:
+            return aws(*args)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if attempt == READ_ATTEMPTS - 1:
+                raise
+            print(
+                f"{args[0]} failed; retrying ({attempt + 1}/{READ_ATTEMPTS})",
+                flush=True,
+            )
+            require_active(deadline)
+            time.sleep(1)
 
 
 def summary(line):
@@ -108,7 +131,7 @@ def main():
             )
             try:
                 build = aws(*args)["build"]
-            except subprocess.CalledProcessError:
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 # Resolve an ambiguous start with the same token, including during cancellation.
                 build = aws(*args)["build"]
             ids[build["id"]] = values
@@ -119,9 +142,9 @@ def main():
 
         total = 0
         while len(finished) < SHARDS:
-            if cancelled or time.monotonic() >= deadline:
-                raise InterruptedError("CI cancelled or timed out")
-            builds = aws("batch-get-builds", "--ids", *ids)["builds"]
+            builds = read_aws("batch-get-builds", "--ids", *ids, deadline=deadline)[
+                "builds"
+            ]
             for build in builds:
                 build_id = build["id"]
                 if build_id in finished or not build["buildComplete"]:
@@ -141,8 +164,11 @@ def main():
                     raise RuntimeError(
                         f"Shard {shard} failed or has incorrect execution metadata. Rerun the CI job after inspecting the build."
                     )
-                reports = aws(
-                    "batch-get-reports", "--report-arns", *build["reportArns"]
+                reports = read_aws(
+                    "batch-get-reports",
+                    "--report-arns",
+                    *build["reportArns"],
+                    deadline=deadline,
                 )["reports"]
                 if len(reports) != 1 or reports[0]["executionId"] != build["arn"]:
                     raise RuntimeError(f"Shard {shard} has no matching browser report")
