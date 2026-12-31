@@ -3331,6 +3331,115 @@ test("초안 저장 · 탭을 닫은 사이에 끝난 생성 결과를 다시 �
   await expect(other.locator('[data-block="title"]')).toContainText(demo.a.spec.blocks[0].text);
 });
 
+// 사용자가 탭을 닫는 것처럼 닫고, 브라우저의 확인 창을 돌려준다.
+async function closeAsked(tab: Page) {
+  const dialog = tab.waitForEvent("dialog");
+  await tab.close({ runBeforeUnload: true });
+  const asked = await dialog;
+  expect(asked.type()).toBe("beforeunload");
+  return asked;
+}
+// 탭에서 뜬 확인 창을 모은다. 창이 떠도 시험이 멈추지 않게 받아들인다.
+function dialogs(tab: Page) {
+  const asked: string[] = [];
+  tab.on("dialog", (d) => {
+    asked.push(d.type());
+    return d.accept();
+  });
+  return asked;
+}
+
+test("초안 저장 · 고친 직후 닫으면 묻고 바로 저장한다", async ({ page }) => {
+  const { retitle, saved, open, title } = await savedDraft(page);
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  const done = saved("닫기 직전에 고친 제목");
+  await retitle("닫기 직전에 고친 제목");
+  await (await closeAsked(page)).dismiss();
+  await expect(title).toContainText("닫기 직전에 고친 제목");
+  release();
+  // 저장이 끝난 것을 탭이 안 뒤에는 묻지 않는다.
+  const { version } = await (await done).json();
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("grigo-version")))
+    .toBe(String(version));
+  const asked = dialogs(page);
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  expect(asked).toEqual([]);
+  const other = await open();
+  await expect(other.locator('[data-block="title"]')).toContainText("닫기 직전에 고친 제목");
+});
+
+test("초안 저장 · 닫으면서 다른 탭의 저장을 덮어쓰지 않는다", async ({ page }) => {
+  const { retitle, saved, open } = await savedDraft(page);
+  const done = saved();
+  await retitle("이 탭의 제목");
+  await done;
+  const other = await open();
+  const otherTitle = other.locator('[data-block="title"]');
+  await otherTitle.dblclick();
+  await other.getByLabel("제목", { exact: true }).fill("다른 탭의 제목");
+  await other.keyboard.press("Enter");
+  await other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+
+  await retitle("닫으면서 보내는 제목");
+  const asked = await closeAsked(page);
+  const closed = page.waitForEvent("close");
+  await asked.accept();
+  await closed;
+  // 닫으면서 보낸 저장이 서버에 닿을 시간을 준다.
+  await other.waitForTimeout(1000);
+  const fresh = await open();
+  await expect(fresh.locator('[data-block="title"]')).toContainText("다른 탭의 제목");
+});
+
+test("초안 저장 · 저장이 계속 실패하면 닫을 때 묻는다", async ({ page }) => {
+  const { retitle, title } = await savedDraft(page);
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "POST" ? route.fulfill(answer({ detail: "down" }, 503)) : route.fallback(),
+  );
+  await retitle("저장하지 못한 제목");
+  await expect(page.getByRole("status").filter({ hasText: "저장하지 못했어요." })).toBeVisible({ timeout: 10_000 });
+  await (await closeAsked(page)).dismiss();
+  await expect(title).toContainText("저장하지 못한 제목");
+});
+
+test("초안 저장 · AI가 고치는 중에 새로고침하면 묻지 않는다", async ({ page }) => {
+  const { retitle, saved, send, ask } = await savedDraft(page);
+  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "held", status: "running" })));
+  const done = saved();
+  await retitle("고치기 전 제목");
+  await done;
+  const sent = page.waitForResponse((r) => EDITS.test(r.url()) && r.request().method() === "POST");
+  await send("더 짧은 제목");
+  await sent;
+  const asked = dialogs(page);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "고치기 멈추기" })).toBeVisible();
+  // 브라우저는 누른 적이 있는 페이지에서만 확인 창을 띄운다.
+  await ask.click();
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  expect(asked).toEqual([]);
+});
+
+test("초안 저장 · 글을 쓰던 중에 닫아도 묻는다", async ({ page }) => {
+  const { saved, title } = await savedDraft(page);
+  const done = saved("쓰던 제목");
+  await title.dblclick();
+  await page.getByLabel("제목", { exact: true }).fill("쓰던 제목");
+  await (await closeAsked(page)).dismiss();
+  await expect(title).toContainText("쓰던 제목");
+  await done;
+});
+
 test("초안 저장 · 두 탭에서 고쳐도 말없이 덮어쓰지 않는다", async ({ page }) => {
   const { retitle, saved, saves, open, title } = await savedDraft(page);
   let done = saved();
