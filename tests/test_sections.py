@@ -454,6 +454,7 @@ def test_brand_preserves_hand_edited_footer(reply, page, prompt):
     page["blocks"] = reply["blocks"]
     page["blocks"][-1]["props"]["copyright"] = "© 공방"
     reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": "#123ABC"}]}
+    page["form"] = {"title": "신청"}  # the model never sees it, and it stays
     result = edit(deepcopy(page), prompt)
     assert result["spec"] == dict(page, brandColor="#123ABC")
 

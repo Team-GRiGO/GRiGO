@@ -17,3 +17,23 @@ CREATE TABLE grigo_delivery.receipts (
     request_id text PRIMARY KEY,
     digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$')
 );
+-- packages/forms.py. Rows of other sites stay hidden even from a direct query.
+CREATE SCHEMA grigo_forms;
+CREATE TABLE grigo_forms.submissions (
+    site text NOT NULL,
+    id text NOT NULL,
+    request_key text NOT NULL,
+    digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+    created text NOT NULL,
+    release_id text NOT NULL,
+    form text NOT NULL,
+    answers text NOT NULL,
+    member_id text,
+    status text NOT NULL,
+    PRIMARY KEY (site, id),
+    UNIQUE (site, request_key)
+);
+ALTER TABLE grigo_forms.submissions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY site_scope ON grigo_forms.submissions
+    USING (site = NULLIF(current_setting('grigo.tenant_id', true), ''))
+    WITH CHECK (site = NULLIF(current_setting('grigo.tenant_id', true), ''));
