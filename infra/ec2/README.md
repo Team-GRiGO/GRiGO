@@ -81,3 +81,17 @@ and may hide their public URLs. Retain the database and restore the compatible
 Studio, control API and runtime together to bring them back. Existing landing
 pages without `siteName` still load. To rename a site, use the pencil next
 to its name in Studio, save and publish again. The site ID stays fixed.
+
+## Visitor applications (forms)
+
+Forms stay closed with real login until both `GRIGO_FORMS=1` and `GRIGO_FORWARDED_HOPS`
+are set. Decide the privacy notice, the retention period and the isolated server first.
+
+`GRIGO_FORWARDED_HOPS` is the position of the visitor in `X-Forwarded-For`, counted from
+the right. Check it on the server: with a wrong value many visitors share one limit of
+five applications in ten minutes. The value has not been verified on the EC2 host.
+Anything other than 1 to 9 keeps forms closed. Restarting the runtime resets this
+limit; the limit of 300 a day per site stays.
+
+Answers are in the `submissions` table of the same SQLite file. Reverting the app keeps
+the table, but pages that carry a `form` do not load in the older version.
