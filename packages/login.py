@@ -13,7 +13,7 @@ from fastapi.responses import RedirectResponse
 from packages import oauth
 from packages.local import db, get, put
 from packages.sitespec import B, Strict
-from packages.workspaces import assignment, ensure
+from packages.workspaces import approved, assignment, ensure
 
 StudentProvider = Literal["kakao", "google", "naver"]
 FounderProvider = Literal["kakao", "google", "naver"]
@@ -101,6 +101,8 @@ def ensure_site(request: Request, response: Response) -> Founder:
     profile = founder_session(request)
     if not profile:
         raise HTTPException(401, "Founder login required")
+    if oauth.real_login(True) and not approved(profile.userId):
+        raise HTTPException(403, "Approved team members only")
     if not profile.siteId:
         profile.siteId = ensure(profile.userId)
     return profile

@@ -27,6 +27,8 @@ def configure():
     os.environ["GRIGO_AI_MODE"] = "openai"
     # GRIGO_SECTIONS=0 in alpha.env goes back to pages of plain text blocks.
     os.environ.setdefault("GRIGO_SECTIONS", "1")
+    # Temporary: team only. Without the setting nobody but the A/B founders gets in.
+    os.environ.setdefault("GRIGO_TEAM_USER_IDS", "")
     if not os.getenv("GRIGO_OPENAI_SECRET_ARN"):
         raise RuntimeError("OpenAI secret reference required")
 
