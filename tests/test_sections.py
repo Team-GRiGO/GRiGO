@@ -10,7 +10,7 @@ from main import app
 from pydantic import ValidationError
 from runtime import app as runtime
 
-from packages.sitespec import PAGE, A, NotPageRequest, within_edits
+from packages.sitespec import PAGE, A, NotPageRequest, site_name, within_edits
 from workers.ai import provider
 
 COMPONENTS = Path(__file__).resolve().parents[1] / "workers/ai/sections/components"
@@ -77,6 +77,15 @@ def test_section_style(page, fill, space):
     assert not within_edits(styled, dict(styled, theme="warm-paper"))
     assert not within_edits(styled, dict(styled, fill="solid" if fill == "gradient" else "gradient"))
     assert not within_edits(styled, dict(styled, space="wide" if space == "normal" else "normal"))
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [("동네 빵집\n대표 메뉴 세 가지", "동네 빵집 대표 메뉴 세 가지"), ("<b>꽃집</b>", "b 꽃집 /b"), ("<>\n", "내 사이트"), ("가" * 19 + "\n나", "가" * 19)],
+)
+def test_site_name_from_free_text(page, text, name):
+    assert site_name(text) == name
+    assert PAGE.validate_python({**page, "siteName": site_name(text)})
 
 
 @components

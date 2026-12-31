@@ -264,6 +264,7 @@ export const PAGES = ["메인 페이지", "상세페이지 1", "상세페이지 
 // 미리보기 위의 바. 860px 이하에서는 상단 바에 자리가 없어 사이트·분석 탭도 여기에 둔다.
 export function ViewBar({
   siteName,
+  renameLocked,
   onRename,
   pages,
   page,
@@ -271,6 +272,8 @@ export function ViewBar({
   ...tabs
 }: TabProps & {
   siteName: string;
+  // 만들거나 고치는 중에는 탭은 옮길 수 있어도 이름은 바꿀 수 없다.
+  renameLocked: boolean;
   onRename: (name: string) => void;
   pages: boolean;
   page: number;
@@ -282,7 +285,7 @@ export function ViewBar({
         <Tabs {...tabs} />
       </div>
       {pages && <PagePicker siteName={siteName} page={page} onPage={onPage} />}
-      {pages && <RenameSite key={siteName} name={siteName} onRename={onRename} locked={tabs.locked} />}
+      {pages && <RenameSite key={siteName} name={siteName} onRename={onRename} locked={renameLocked} />}
     </div>
   );
 }

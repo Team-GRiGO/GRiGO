@@ -285,8 +285,6 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 notes = [text for name, text in files if name.lower().endswith((".txt", ".md"))]
                 asks = questions("\n".join([prompt, *notes]))
         spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
-        if edit and edit["spec"].get("siteName"):
-            spec["siteName"] = edit["spec"]["siteName"]
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         if reason:
             result["reason"] = reason

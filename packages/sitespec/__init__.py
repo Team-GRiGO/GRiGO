@@ -1,6 +1,7 @@
 from typing import Any, Literal, Annotated
 from pydantic import BaseModel, ConfigDict, StringConstraints, Field, TypeAdapter, model_validator
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,7 +33,13 @@ class Block(Strict):
     targetId: ID | None = None
 
 
-SiteName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20, pattern=r"^[^<>\x00-\x1f\x7f]+$")]
+SITE_NAME = r"^[^<>\x00-\x1f\x7f]+$"
+SiteName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20, pattern=SITE_NAME)]
+
+
+def site_name(text: str) -> str:
+    """The start of free text as a valid SiteName."""
+    return re.sub(r"[<>\x00-\x1f\x7f]+", " ", text).strip()[:20].strip() or "내 사이트"
 
 
 class Landing(Strict):

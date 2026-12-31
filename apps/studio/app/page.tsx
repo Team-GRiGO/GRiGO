@@ -45,7 +45,7 @@ import { Choose, Confirm } from "./confirm";
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
-import { nameOfSite, pitchOf } from "./proposal";
+import { nameOfSite, pitchOf, renameSite } from "./proposal";
 import { LATER, LIMIT, REVIEWS, useQuestions, withAnswers } from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
 import { reopenExpired, useRelease } from "./release";
@@ -1194,9 +1194,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               onTab={onTab}
               locked={busy}
               siteName={spec ? nameOfSite(spec) : "내 사이트"}
+              renameLocked={busy || locked}
               onRename={(siteName) => {
                 if (!made || locked || busy || !site) return;
-                const next = { ...made, spec: { ...made.spec, siteName } };
+                const next = { ...made, spec: renameSite(made.spec, siteName) };
                 editing.replace(next);
                 saving.sync(next);
               }}

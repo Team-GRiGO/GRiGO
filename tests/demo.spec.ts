@@ -1590,6 +1590,8 @@ test("채팅 수정 · 고치는 동안 잠그고 되돌리기와 공개까지 �
   expect(body).toMatchObject({ revision: 1, request: "더 짧은 제목", selected: "title" });
   expect(body.spec.blocks[0].text).toBe("직접 고친 제목");
 
+  // 고치는 동안에는 사이트 이름도 바꿀 수 없다.
+  await expect(button("사이트 이름 변경")).toBeDisabled();
   // 고르고 있던 부분에 틀이 보이고 자리는 그대로다. 편집, 공개, 단축키가 모두 막힌다.
   await expect(title.locator(".g-frame")).toHaveText("고치는 중");
   expect(await title.boundingBox()).toEqual(before);
@@ -1961,6 +1963,35 @@ test("공개 내리기 · 방문자에게 점검 중을 보여주고 새로고�
   await expect(title).toContainText("내린 뒤에 고친 제목");
   await visit();
   await expect(visitor.getByText("내렸다가 다시 여는 제목")).toBeVisible();
+});
+
+test("사이트 이름 · 바꾸면 푸터의 저작권 문구도 함께 바뀐다", async ({ page }) => {
+  const props = { copyright: "© All. All rights reserved.", notice: "All 안내" };
+  const spec = {
+    schemaVersion: 2,
+    pageType: "landing",
+    // 저작권 문구의 다른 낱말과 겹치는 이름
+    siteName: "All",
+    theme: "clean-blue",
+    brandColor: "#0059AF",
+    blocks: [{ id: "el_001", type: "SiteFooter", variant: "basic", props }],
+  };
+  const saved = { jobId: "saved", revision: 1, spec, version: 1, savedAt: new Date().toISOString() };
+  await signIn(page);
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "GET" ? route.fulfill(answer(saved)) : route.fallback(),
+  );
+  await page.route(POLL, (route) => route.fulfill(answer({ ...saved, status: "succeeded" })));
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.reload();
+  const sent = page.waitForRequest((r) => DRAFT.test(r.url()) && r.method() === "POST");
+  await page.getByRole("button", { name: "사이트 이름 변경" }).click();
+  const rename = page.getByRole("dialog", { name: "사이트 이름 변경" });
+  await rename.getByRole("textbox").fill("새 $& 공방");
+  await rename.getByRole("button", { name: "저장" }).click();
+  const next = (await sent).postDataJSON().spec;
+  expect(next.siteName).toBe("새 $& 공방");
+  expect(next.blocks[0].props).toEqual({ ...props, copyright: "© 새 $& 공방. All rights reserved." });
 });
 
 test("공개 내리기 · 개인 작업공간도 새로고침한 뒤에 내리고 다시 연다", async ({ page }) => {
