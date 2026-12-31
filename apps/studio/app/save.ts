@@ -103,6 +103,8 @@ export function useDraftSave({
     setConflict(undefined);
   }
   async function send(d: Draft) {
+    // 저장을 시도한 내용은 서버에 없는 것이다. 실패하면 닫을 때 묻는다.
+    opened.current = "";
     try {
       keep(
         await saveDraft(site, {
