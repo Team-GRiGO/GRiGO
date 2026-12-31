@@ -4037,6 +4037,8 @@ test("먼저 묻기 · 질문을 찾는 중 새로고침하면 요청을 돌려�
     await expect(input).toHaveValue(demo.a.prompt);
     await expect(chat.getByText(/만들기를 멈췄어요/)).toBeVisible();
   }
+  // 끊긴 요청이 뒤늦게 생성으로 이어지지 않는다.
+  await page.waitForTimeout(1000);
   expect(asks).toBe(1);
   expect(starts).toEqual([]);
   await page.unroute(ASK_FIRST);
@@ -4209,4 +4211,86 @@ test("먼저 묻기 · 깨진 값은 버리고, 질문만 깨졌으면 요청을
   await keep(JSON.stringify({ text: "카페", list: [] }));
   await page.goto("http://127.0.0.1:3000/#make");
   await expect(page.getByLabel("바꾸고 싶은 점")).toHaveValue("카페");
+});
+
+// 작업공간이 없는 새 계정으로 첫 화면을 연다. 작업공간 열기는 site가 답한다.
+async function newAccount(page: Page, site: (route: Route) => unknown) {
+  await signIn(page);
+  await page.route("**/v1/auth/me", (route) =>
+    route.fulfill(answer({ userId: "none", provider: "google", name: "새 계정", profileImageUrl: null, siteId: null })),
+  );
+  await page.route("**/v1/auth/site", site);
+  await page.reload();
+  await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
+}
+
+test("먼저 묻기 · 새 계정의 작업공간을 여는 중 새로고침하면 요청을 돌려놓는다", async ({ page }) => {
+  let opened = 0;
+  const starts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/generations")) starts.push(r.url());
+  });
+  // 답하지 않는다.
+  await newAccount(page, () => {
+    opened++;
+  });
+  const chat = await make(page);
+  await expect.poll(() => opened).toBe(1);
+  await page.reload();
+  await expect(chat.getByLabel("바꾸고 싶은 점")).toHaveValue(demo.a.prompt);
+  await expect(chat.getByText(/만들기를 멈췄어요/)).toBeVisible();
+  await page.waitForTimeout(1000);
+  expect(opened).toBe(1);
+  expect(starts).toEqual([]);
+});
+
+test("먼저 묻기 · 남은 저장을 기다리는 중 새로고침하면 합친 요청을 돌려놓는다", async ({ page }) => {
+  const { chat, held, ask, title, retitle, button } = await drafted(page);
+  held.on = false;
+  const starts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/generations")) starts.push(r.url());
+  });
+  // 첫 저장은 실패해 다시 저장을 기다린다. 만들기 직전의 저장에는 답하지 않는다.
+  let saves = 0;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    if (++saves === 1) return route.fulfill(answer({}, 500));
+  });
+  await retitle("저장 전 제목");
+  await expect.poll(() => saves).toBe(1);
+  await page.route(ASK_FIRST, (route) => route.fulfill(answer({ questions: QUESTIONS })));
+  await renewFromHome(page, POTTERY);
+  await button("파이썬 교육").click();
+  await button("바로 만들기").click();
+  await expect.poll(() => saves).toBe(2);
+  await page.reload();
+  await expect(ask).toHaveValue(POTTERY + "\n\n- 강의: 파이썬 교육");
+  await expect(title).toContainText("저장 전 제목");
+  await page.waitForTimeout(1000);
+  expect(starts).toEqual([]);
+});
+
+test("먼저 묻기 · 연결이 안 되면 요청을 돌려놓는다", async ({ page }) => {
+  let starts = 0;
+  await signIn(page);
+  await page.route(ASK_FIRST, (route) => route.abort());
+  await page.route("**/generations", (route) => {
+    starts++;
+    return route.abort();
+  });
+  const chat = await make(page);
+  const input = chat.getByLabel("바꾸고 싶은 점");
+  // 묻지 못하면 바로 만들고, 만들지 못하면 요청을 돌려놓는다.
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  await expect(input).toHaveValue(demo.a.prompt);
+  expect(starts).toBe(1);
+  expect(await askKept(page)).toBeNull();
+  // 새 계정의 작업공간을 열지 못해도 같다.
+  await newAccount(page, (route) => route.abort());
+  await make(page);
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  await expect(input).toHaveValue(demo.a.prompt);
+  expect(starts).toBe(1);
+  expect(await askKept(page)).toBeNull();
 });

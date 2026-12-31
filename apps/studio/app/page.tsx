@@ -138,6 +138,10 @@ function newTopic(text: string) {
   return target;
 }
 
+// 새로고침하면 브라우저가 기다리던 요청을 끊고, 사라지는 화면에서도 그 뒤의 코드를 실행한다.
+// 사라지는 화면에서는 타이머가 돌지 않으므로, 응답 없이 끝난 요청 뒤에는 이것을 거쳐야 이어 간다.
+const stillHere = () => new Promise<void>((done) => setTimeout(done, 0));
+
 // 로그아웃하면 key를 바꿔 화면을 새로 만든다. 이전 계정의 초안, 대화, 보고서가 메모리에 남지 않는다.
 export default function Page() {
   const [turn, next] = useState(0);
@@ -764,14 +768,18 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         sign(who);
         target = who.siteId?.replace(/^founder-/, "") || "";
       } catch (e) {
-        if (turn !== run.current) return;
         const status = statusOf(e);
+        if (!status) await stillHere();
+        if (turn !== run.current) return;
         if (status === 401) return expire();
         lock(false);
         return failed(text, status === 403 ? NO_SITE : undefined);
       }
     }
-    const found = await askFirst(target, text).catch(() => undefined);
+    const found = await askFirst(target, text).catch(async (e) => {
+      if (!statusOf(e)) await stillHere();
+      return undefined;
+    });
     if (turn !== run.current) return;
     if (found?.errorCode) {
       lock(false);
@@ -808,6 +816,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
       // 이미 보낸 요청이면 남은 저장은 그 전에 끝났다.
       const elsewhere = !sent && !choice && (await saving.flush());
+      // 저장은 실패를 안에서 처리해 끊겼는지 알 수 없다. 늘 거쳐 간다.
+      await stillHere();
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE);
       editing.reset();
@@ -829,6 +839,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     } catch (e) {
       const status = statusOf(e);
       if (status && status < 500) dropKey(hash, key);
+      if (!status) await stillHere();
       if (turn !== run.current) return;
       if (status === 401) expire();
       else failed(text, status === 429 ? BUSY : MAKE_REASONS[status ?? ""]);
