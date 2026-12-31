@@ -34,6 +34,11 @@ export const SAVE_STALE =
 // revision은 공개할 때 바뀌어 비교하지 않는다.
 const keyOf = (jobId: string, spec: Spec) => jobId + contentOf(spec);
 const keptVersion = () => Number(sessionStorage.getItem(TAB.version) || 0);
+// 새로고침 전에 저장하지 못한 편집이 있는 초안인지
+const leftUnsaved = (jobId: string) =>
+  sessionStorage.getItem(TAB.unsaved) === jobId;
+const markUnsaved = (jobId: string) =>
+  sessionStorage.setItem(TAB.unsaved, jobId);
 
 // 쓰던 글은 바깥을 눌렀을 때처럼 마친다. 섹션 페이지는 iframe 안에서 고친다.
 function finishWriting() {
@@ -91,6 +96,7 @@ export function useDraftSave({
     sessionStorage.setItem(TAB.version, String(d.version));
     saved.current = keyOf(d.jobId, d.spec);
     opened.current = "";
+    sessionStorage.removeItem(TAB.unsaved);
   }
   function halt(why: "conflict" | "stopped") {
     halted.current = why;
@@ -105,6 +111,7 @@ export function useDraftSave({
   async function send(d: Draft) {
     // 저장을 시도한 내용은 서버에 없는 것이다. 실패하면 닫을 때 묻는다.
     opened.current = "";
+    markUnsaved(d.jobId);
     try {
       keep(
         await saveDraft(site, {
@@ -184,6 +191,9 @@ export function useDraftSave({
   useEffect(() => {
     if (!on || !draft || paused || halted.current) return;
     const key = keyOf(draft.jobId, draft.spec);
+    // 저장한 내용으로 되돌렸으면 남은 편집이 없다. 보내는 중이면 서버의 내용이 곧 바뀐다.
+    if (key === saved.current && !sending.current)
+      sessionStorage.removeItem(TAB.unsaved);
     if (key === saved.current || key === rejected.current) return;
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
@@ -191,7 +201,10 @@ export function useDraftSave({
   useEffect(() => () => clearTimeout(timer.current), []);
   // 새로고침해 되살린 초안처럼 sync 없이 열린 첫 내용
   useEffect(() => {
-    if (draft) opened.current ??= keyOf(draft.jobId, draft.spec);
+    if (draft)
+      opened.current ??= leftUnsaved(draft.jobId)
+        ? ""
+        : keyOf(draft.jobId, draft.spec);
   }, [draft]);
   // 서버에 없는 편집이 이 창에 있는지. 저장을 멈췄거나 거절된 내용도 탭을 닫으면 사라진다.
   function unsaved() {
@@ -207,6 +220,8 @@ export function useDraftSave({
     function ask(e: BeforeUnloadEvent) {
       finishWriting();
       if (!unsaved()) return;
+      // 저장을 보내기 전에 화면이 사라질 수 있다.
+      markUnsaved(latest.current!.jobId);
       e.preventDefault();
       if (!paused) void flush();
     }
@@ -231,7 +246,10 @@ export function useDraftSave({
     sync(next: Draft, shown: Draft[] = []) {
       if (!on) return;
       resume();
-      opened.current = keyOf(next.jobId, next.spec);
+      // 새로 연 작업이면 앞 초안의 표시는 지운다. 새로고침해 되살린 것이면 처음부터 저장 안 된 것으로 본다.
+      const left = leftUnsaved(next.jobId);
+      if (!left) sessionStorage.removeItem(TAB.unsaved);
+      opened.current = left ? "" : keyOf(next.jobId, next.spec);
       syncing.current = loadDraft(site)
         .then((d) => {
           const key = keyOf(d.jobId, d.spec);

@@ -10,6 +10,8 @@ export const TAB = {
   draft: "grigo-draft",
   // 서버에 저장한 초안의 번호. 이 탭이 마지막으로 받은 값이다. 되돌리기 기록과 따로 둔다.
   version: "grigo-version",
+  // 서버에 없는 편집이 있는 초안의 작업 번호. 새로고침해 되살렸을 때 닫으면 묻는 데 쓴다.
+  unsaved: "grigo-unsaved",
   // 고치던 요청과 고치기 전 초안
   fix: "grigo-edit",
   // 지금 초안이 새로 만든 뒤 아직 공개하지 않은 페이지라는 표시. AI가 고치면 작업 번호가 바뀌어 번호로는 알 수 없다.
