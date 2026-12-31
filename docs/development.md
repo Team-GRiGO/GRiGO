@@ -75,7 +75,7 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 
 | 요청 | 입력과 확인 |
 |---|---|
-| POST questions | 페이지를 만들기 전에 물을 것. 본문은 generate 예제와 같다 → 200 questions(최대 5개, 예상 대답은 options). 물을 것이 없거나 모의 모드면 빈 목록, 페이지 요청이 아니면 errorCode가 NOT_PAGE_REQUEST. 모델을 부르며(최대 30초) 실패하면 502, 사이트별 동시 2건이나 하루 한도를 넘으면 429. 하루 한도는 GRIGO_DAILY_JOB_LIMIT과 같은 수로 따로 센다. 실패하면 묻지 않고 generations를 보내면 된다 |
+| POST questions | 페이지를 만들기 전에 물을 것. 본문은 generate 예제와 같다 → 200 questions(최대 5개, 예상 대답은 options). 물을 것이 없거나 모의 모드면 빈 목록, 페이지 요청이 아니면 errorCode가 NOT_PAGE_REQUEST. 모델을 부르며(최대 30초) 실패하면 502, 사이트별 동시 2건, 서비스 전체 동시 10건이나 하루 한도를 넘으면 429. 하루 한도는 GRIGO_DAILY_JOB_LIMIT과 같은 수로 따로 센다. 실패하면 묻지 않고 generations를 보내면 된다 |
 | POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실제 AI 모드에서 요청에 빠진 정보가 있으면 succeeded에 questions(최대 3개) 포함. 만들기 전에 물어봐서 asked: true를 보냈으면 넣지 않는다. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(모델 호출 120초 초과 또는 접수 후 기본 130초 초과. 서버 중단으로 남은 작업도 130초가 지난 뒤 조회하면 해당) |
 | POST generations/{jobId}/edits → GET generations/{새 jobId} | A의 완성된 jobId와 edit 예제 → 202 running과 새 jobId → succeeded의 spec과 revision 1. 처리하지 못한 내용이 있으면 reason 포함. spec은 화면의 현재 페이지 전체, selected는 고른 블록 id(선택). 오래된 revision이나 완성되지 않은 작업은 409, 원본에 없는 블록은 422. 실패해도 원본 작업은 그대로이며 errorCode와 mock:fail은 생성과 같다 |
 | POST generations/{jobId}/cancel | 실행 중인 생성이나 수정을 멈춘다. 본문과 Idempotency-Key는 없다. 200으로 작업의 최종 상태를 반환하며 취소되면 failed와 CANCELLED, 이미 끝난 작업은 그 결과 그대로다. 다시 보내도 같다. 없는 작업은 404. 취소한 뒤 도착한 결과는 버린다. 이미 시작한 모델 호출은 끊지 않고, 취소와 거의 동시에 시작되는 호출은 막지 못할 수 있어 그 비용은 든다. 다시 만들 때는 새 Idempotency-Key를 쓴다 |
@@ -84,12 +84,15 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET report → GET reports/report-b-01/proposal | B의 고정 집계와 개선 시안. 실제 AI 모드에서 시안을 처음 조회하면 AI가 한 번 만들어 저장하고(최대 25초, 일일 작업 한도에 포함) prepared false와 title·reason·about을 함께 반환한다. 이미 적용한 시안은 모의 모드로 바꿔도 공개본과 일치하는 저장본을 우선한다. 저장된 시안이 없으면 모의 모드, AI 실패, 한도 초과에 사전 제작한 시안(prepared true)을 반환한다. 수치에서 이탈 원인을 단정하지 않는다 |
 | GET report (A) | 실제로 모은 방문 기록의 집계(synthetic=false). 공개 중이 아니면 404. 모두 하루의 사람 수이고 날짜는 한국 시간이다. cta와 reach는 지금 공개본의 기록만 세고, 어제 같은 공개본의 기록이 있을 때만 before를 준다. 시안(proposal)은 아직 B에만 있다 |
 | GET collect, POST collect | 방문 기록을 모을지. 처음에는 true. collect 예제를 보내면 다시 공개하지 않아도 바로 적용되고 이미 모은 기록은 남는다. 같은 값을 다시 보내도 같아 Idempotency-Key가 없다 |
+| GET forms, POST forms | 신청을 받을지. 처음에는 false. 본문은 {"open": true}이고 다시 공개하지 않아도 바로 적용된다. 실제 로그인을 쓰는 서버는 GRIGO_FORMS=1과 GRIGO_FORWARDED_HOPS가 모두 없으면 켤 때 503이다. Idempotency-Key가 없다 |
+| GET submissions | 받은 신청을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 항목 이름은 신청할 때의 폼 그대로다. 폼을 바꾸거나 페이지를 되돌려도 남는다 |
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 이력이 없는 구버전 B도 기존 공개본이 fixtures/legacy-b.json의 v2와 일치하면 해당 예시의 신청 코드 안내 시안을 사용한다. V1 내용을 V3로 복원하면 시안을 다시 조회해 새 baseRelease(v3)와 새 Idempotency-Key로 V4를 적용한다. 이전 V1 기준 요청은 새 키로 보내면 409다. 202 pending 후 live 또는 failed까지 조회 |
 | GET /sites/{siteId} | 8001 공개 API에서 B의 최신 releaseId와 내용을 확인한다. 복원도 새 번호를 발급한다. A는 첫 게시 전 404. collect가 true일 때만 공개 페이지가 방문 기록을 보낸다 |
 | POST /sites/{siteId}/events | 8001에서 event 예제 → 204. 로그인과 Idempotency-Key는 없고 같은 eventId는 한 번만 저장한다. 방문 기록을 끔 403, 공개본 없음 404, 예전 releaseId 409, 없는 blockId나 형식 오류 422, 사이트별 하루 5만 건 초과 429 |
+| POST /sites/{siteId}/submissions | 8001에서 {formVersion, answers: {항목 id: 값}, consent: true}와 Idempotency-Key → 201 submissionId. formVersion은 GET /sites/{siteId}가 신청을 받을 때만 준다. 같은 키와 내용은 처음 결과를 돌려준다. 끔 403, 폼 없음 404, 폼이 바뀌었거나 같은 키로 다른 내용 409, 틀린 답 422(detail.fields에 항목별 안내), 한 사람이 10분에 5건이나 사이트가 하루 300건을 넘으면 429 |
 | GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |
 
-생성과 수정은 합쳐서 한 사이트가 동시에 2건까지 한다. 넘으면 429이며, 앞 작업이 끝나거나 취소되면 다시 보낼 수 있다.
+생성과 수정은 합쳐서 한 사이트가 동시에 2건, 서비스 전체가 동시에 20건까지 한다. 넘으면 접수하지 않고 429이며 하루 횟수도 쓰지 않는다. 취소한 작업은 AI 응답이 올 때까지 전체 20건에 든다. 앞 작업이 끝나거나 취소되면 다시 보낼 수 있다.
 
 BE2 단독 실행 후 다른 PowerShell에서 아래 예제로 B를 전환할 수 있다.
 
@@ -119,6 +122,7 @@ npm.cmd run dev:be2 실행 후 같은 브라우저에서 http://127.0.0.1:8000/v
 1. 각 사용자가 별도 브라우저 프로필에서 인증한 뒤 GET /v1/auth/me의 내부 userId를 확인한다. 제공자와 제공자 회원 ID로 사용자를 구분한다.
 2. 서버 관리자는 사이트별로 확인한 내부 userId를 비공개 환경변수에 지정한다. 단일 값 또는 쉼표로 구분한 여러 값을 허용한다. 예를 들어 A의 구글·카카오 계정은 `GRIGO_FOUNDER_A_USER_ID=googleAId,kakaoAId`, B는 `GRIGO_FOUNDER_B_USER_ID=googleBId,kakaoBId`로 설정한다. 실제 /me 값으로 바꾼 뒤 기존 계정 DB를 유지하고 관리 API를 재시작한다.
 3. GET /v1/auth/me의 siteId가 founder-a 또는 founder-b인지 확인한다. 등록하지 않은 계정은 null이고, 첫 생성 때 Studio가 POST /v1/auth/site를 불러 비공개 작업공간을 하나 만든다. 다시 불러도 같은 siteId를 반환하며 첫 공개 전에는 공개 페이지가 없다. 양쪽에 등록된 ID는 null이고 POST /v1/auth/site도 403이다. 관리 API는 세션 누락 시 401, 소유권 불일치 시 403을 반환한다.
+4. (임시) `GRIGO_TEAM_USER_IDS`에 내부 userId를 쉼표로 넣으면 그 계정과 위의 A·B 계정만 관리 API를 쓸 수 있다. 다른 계정도 로그인과 /me 확인은 되지만 나머지는 403이다. 설정하지 않으면 로그인한 모두가 쓸 수 있고, 빈 값이면 A·B만 쓸 수 있다. EC2 서버는 설정하지 않아도 빈 값으로 본다. 방문자 로그인, 공개 페이지, 운영팀 API와 고정 답변만 하는 고객지원 채팅에는 적용하지 않는다.
 
 모의 로그인에서는 기본적으로 Google은 A, 카카오는 B로 로그인한다. 두 창업자를 동시에 시험할 때는 쿠키가 분리된 브라우저 프로필 두 개(또는 일반 창과 시크릿 창)를 쓴다. 같은 프로필의 새 창은 마지막 로그인 세션을 공유한다.
 

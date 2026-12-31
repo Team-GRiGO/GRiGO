@@ -1258,6 +1258,21 @@ def test_edit_target_feedback(real, draft, target, reason):
     assert all(key in hint for key in ("title", "course", "note", "lilyPanel"))
 
 
+def test_edit_target_feedback_keeps_the_form_button(real, draft):
+    # 신청 폼을 여는 버튼은 정상이므로 고치라고 하지 않는다.
+    calls, replies = real
+    phone = {"id": "phone", "type": "phone", "label": "연락처", "required": True}
+    form = {"title": "신청", "purpose": "안내", "submitLabel": "보내기", "doneMessage": "받았어요", "fields": [phone]}
+    apply = {"id": "applyGo", "type": "button", "text": "신청", "targetId": "open-apply"}
+    page = {**draft, "form": form, "blocks": [*draft["blocks"], apply]}
+    replies.extend([reply(add({**LINK, "targetId": "lostGarden"})), reply(TEXT)])
+    spec = editing.edit(page, PROMPT)["spec"]
+    assert spec["blocks"][-1] == apply and spec["form"] == form
+    hint = retry_hint(calls)
+    assert "irisLink" in hint and "applyGo" not in hint
+    assert "open-apply" in hint
+
+
 @pytest.mark.parametrize(
     "bad,reason",
     [
