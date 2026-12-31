@@ -990,7 +990,8 @@ test("방문자 화면 · 없는 사이트, 서버 오류, 점검 중을 구분�
 
 // CI에는 받은 화면 코드(public/sections)가 없다. 클릭 처리는 저장소의 section-page.js를 그대로 쓰고,
 // 나머지는 섹션의 props.html을 이어 붙이는 가짜로 답한다. 바깥 사이트에는 접속하지 않는다.
-const SOCIAL = "https://social.example/grigo";
+// 새 탭의 첫 요청은 가로채기를 놓칠 수 있어, 시험 서버의 실제 주소를 바깥 링크로 쓴다. 공개 페이지(3001)와 출처가 다르다.
+const SOCIAL = "http://127.0.0.1:8001/health";
 const socialSpec = {
   schemaVersion: 2,
   siteName: "소셜 공방",
@@ -1025,10 +1026,6 @@ async function fakeSections(page: Page) {
     if (!(name in files)) return route.fulfill({ status: 404 });
     return route.fulfill({ body: files[name], contentType: name.endsWith(".css") ? "text/css" : "text/javascript" });
   });
-  // page.route는 새 탭의 첫 요청을 잡지 못한다.
-  await page.context().route("https://social.example/**", (route) =>
-    route.fulfill({ contentType: "text/html", body: "<title>social</title>" }),
-  );
 }
 
 test("섹션 페이지 · 공개 화면의 소셜 링크는 새 탭에서 열고 페이지는 남긴다", async ({ page, context }) => {
@@ -1095,7 +1092,7 @@ test("섹션 페이지 · 편집 화면과 미리보기에서는 외부 링크�
   await page.route(EDITS, (route) => route.fulfill(answer({ jobId: "held", status: "running", revision: 1 }, 202)));
   await page.route(CANCEL, (route) => route.fulfill(answer({})));
   let visits = 0;
-  context.on("request", (r) => r.url().startsWith("https://social.example/") && visits++);
+  context.on("request", (r) => r.url().startsWith(SOCIAL) && visits++);
   await signIn(page);
   await page.goto("http://127.0.0.1:3000/#make");
   const frame = page.frameLocator("iframe.section-page");
