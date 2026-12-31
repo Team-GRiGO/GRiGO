@@ -1198,8 +1198,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               onRename={(siteName) => {
                 if (!made || locked || busy || !site) return;
                 const next = { ...made, spec: renameSite(made.spec, siteName) };
+                // 직접 고친 것이라 다른 편집처럼 자동 저장한다.
                 editing.replace(next);
-                saving.sync(next);
               }}
               pages={view === "a" && !!spec}
               page={page}
