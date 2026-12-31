@@ -142,8 +142,10 @@ jobs:
               apps/runtime-api/*) echo 'JSZeroDev' ;;
               apps/studio/* | apps/runtime-web/* | packages/renderer/*) echo 'ozdot' ;;
               packages/contracts/*) echo 'gmhan99-collab JSZeroDev' ;;
+              packages/login.py | packages/oauth.py | packages/local.py) echo 'JSZeroDev' ;;
+              packages/admin_login.py | packages/visits.py) echo 'gmhan99-collab' ;;
               workers/ai/* | packages/sitespec/*) echo 'how-to-song' ;;
-              infra/* | workers/release/* | .github/*) echo 'Snoopykid' ;;
+              infra/* | workers/release/* | packages/release_delivery.py | .github/*) echo 'Snoopykid' ;;
             esac
           }
           role_of() {
