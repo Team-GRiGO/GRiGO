@@ -15,13 +15,16 @@ def test_inventory_hides_unknown_kinds_and_record_values(tmp_path, monkeypatch, 
         ])
         conn.execute("CREATE TABLE logins(value text)")
         conn.execute("INSERT INTO logins VALUES ('secret-session')")
+        conn.execute("CREATE TABLE submissions(answers text)")
+        conn.execute("INSERT INTO submissions VALUES ('secret-answer')")
     monkeypatch.setattr("sys.argv", ["inventory_sqlite.py", str(path)])
     assert main() == 0
     output = capsys.readouterr().out
     assert "job: 1" in output
     assert "unknown record kinds: 1" in output
     assert "login/state rows: 1" in output
-    assert all(secret not in output for secret in ("secret-id", "secret-prompt", "secret-session", "private-unknown-kind"))
+    assert "submission rows: 1" in output
+    assert all(secret not in output for secret in ("secret-id", "secret-prompt", "secret-session", "secret-answer", "private-unknown-kind"))
 
 
 def test_missing_file_does_not_create_database(tmp_path):

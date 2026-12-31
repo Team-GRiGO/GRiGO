@@ -6,8 +6,11 @@ on:
     branches: [main, develop]
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  checks:
+  static:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -26,15 +29,85 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
-      - run: npm run e2e
+      - name: Count browser tests
+        id: count
+        run: |
+          npx playwright test --list --reporter=json > "$RUNNER_TEMP/e2e-list.json"
+          echo "total=$(node scripts/e2e-count.mjs "$RUNNER_TEMP/e2e-list.json")" >> "$GITHUB_OUTPUT"
+    outputs:
+      total: ${{ steps.count.outputs.total }}
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: npm ci
+      - run: npm run setup
+      - run: npm run build
+      - name: Run browser shard
         env:
           BROWSER_CHANNEL: chrome
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-result.json
+          SHARD: ${{ matrix.shard }}
+        run: |
+          npm run e2e -- --shard="$SHARD/3" --reporter=line,json
+          node scripts/e2e-count.mjs "$PLAYWRIGHT_JSON_OUTPUT_FILE" --passed > "$RUNNER_TEMP/shard-$SHARD.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e2e-count-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-${{ matrix.shard }}.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+  checks:
+    if: always()
+    needs: [static, browser]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        if: needs.static.result == 'success' && needs.browser.result == 'success'
+        with:
+          pattern: e2e-count-*
+          path: ${{ runner.temp }}/e2e-counts
+          merge-multiple: true
+      - name: Require all checks and complete test count
+        env:
+          STATIC: ${{ needs.static.result }}
+          BROWSER: ${{ needs.browser.result }}
+          EXPECTED: ${{ needs.static.outputs.total }}
+        run: |
+          if [ "$STATIC" != success ] || [ "$BROWSER" != success ] || [ -z "$EXPECTED" ]; then
+            echo "Static: $STATIC; browser: $BROWSER. Inspect failed jobs and rerun." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          total=0
+          for shard in 1 2 3; do
+            count=$(cat "$RUNNER_TEMP/e2e-counts/shard-$shard.txt")
+            [[ "$count" =~ ^[1-9][0-9]*$ ]]
+            echo "Shard $shard: $count passed" >> "$GITHUB_STEP_SUMMARY"
+            total=$((total + count))
+          done
+          echo "Tests: $total/$EXPECTED" >> "$GITHUB_STEP_SUMMARY"
+          test "$total" = "$EXPECTED"
   deploy:
     needs: checks
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.checks.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    concurrency: deploy
+    concurrency:
+      group: deploy
+      queue: max
     permissions:
       id-token: write
     steps:
