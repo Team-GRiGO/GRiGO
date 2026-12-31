@@ -7,4 +7,10 @@ function count(suite) {
 }
 const total = count(report);
 if (!total) throw new Error("No browser tests discovered");
+if (process.argv[3] === "--passed") {
+  const { expected, unexpected, flaky, skipped } = report.stats;
+  if (expected !== total || unexpected || flaky || skipped) {
+    throw new Error("Not every discovered browser test passed");
+  }
+}
 console.log(total);

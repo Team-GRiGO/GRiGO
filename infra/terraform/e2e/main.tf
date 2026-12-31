@@ -12,6 +12,15 @@ variable "account_id" {
   type = string
 }
 
+variable "target_origin" {
+  description = "HTTPS origin of the isolated AWS test deployment with a release.txt commit marker."
+  type        = string
+  validation {
+    condition     = can(regex("^https://[^/?#@]+/?$", var.target_origin)) && !contains(["https://grigo.site", "https://www.grigo.site"], trimsuffix(lower(var.target_origin), "/"))
+    error_message = "Use the isolated AWS HTTPS origin, never the production GRiGO origin."
+  }
+}
+
 provider "aws" {
   region              = "ap-northeast-2"
   allowed_account_ids = [var.account_id]
@@ -70,15 +79,19 @@ resource "aws_iam_role_policy" "build" {
 resource "aws_codebuild_project" "e2e" {
   name           = local.name
   service_role   = aws_iam_role.build.arn
-  build_timeout  = 15
+  build_timeout  = 10
   queued_timeout = 5
   artifacts {
     type = "NO_ARTIFACTS"
   }
   environment {
-    compute_type = "BUILD_GENERAL1_MEDIUM"
+    compute_type = "BUILD_GENERAL1_SMALL"
     image        = "aws/codebuild/standard:7.0"
     type         = "LINUX_CONTAINER"
+    environment_variable {
+      name  = "GRIGO_E2E_TARGET_ORIGIN"
+      value = var.target_origin
+    }
   }
   source {
     type      = "NO_SOURCE"
@@ -102,10 +115,7 @@ resource "aws_iam_role" "github" {
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = { StringEquals = {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = [
-          "repo:Team-GRiGO@373029988/GRiGO@1509701826:environment:e2e-pr",
-          "repo:Team-GRiGO@373029988/GRiGO@1509701826:environment:e2e-push"
-        ]
+        "token.actions.githubusercontent.com:sub" = "repo:Team-GRiGO@373029988/GRiGO@1509701826:environment:e2e-aws"
       } }
     }]
   })

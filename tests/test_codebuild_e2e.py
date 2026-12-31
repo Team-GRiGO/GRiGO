@@ -74,9 +74,11 @@ def test_build_results_and_cancellation(monkeypatch, tmp_path, status):
     monkeypatch.setattr(e2e, "aws", aws)
     if status == "SUCCEEDED":
         e2e.main()
-        assert (tmp_path / "output").read_text().strip() == "total=6"
+        assert "Total passed: **2**" in (tmp_path / "summary").read_text(
+            encoding="utf-8"
+        )
         assert not stopped
-        assert reads == {"batch-get-builds": 2, "batch-get-reports": 4}
+        assert reads == {"batch-get-builds": 2, "batch-get-reports": 2}
     elif status == "CANCELLED":
         previous = signal.signal(signal.SIGINT, e2e.cancel)
         try:
@@ -84,14 +86,14 @@ def test_build_results_and_cancellation(monkeypatch, tmp_path, status):
                 e2e.main()
         finally:
             signal.signal(signal.SIGINT, previous)
-        assert set(stopped) == {"build-0", "build-1", "build-2"}
-        assert not (tmp_path / "output").exists()
+        assert stopped == ["build-0"]
+        assert "Total passed:" not in (tmp_path / "summary").read_text(encoding="utf-8")
     else:
         with pytest.raises(RuntimeError):
             e2e.main()
-        assert set(stopped) == {"build-1", "build-2"}
-        assert not (tmp_path / "output").exists()
-    assert len(builds) == 3
+        assert not stopped
+        assert "Total passed:" not in (tmp_path / "summary").read_text(encoding="utf-8")
+    assert len(builds) == 1
 
 
 def test_read_retries_are_bounded(monkeypatch):

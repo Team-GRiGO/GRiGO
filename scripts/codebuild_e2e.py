@@ -1,6 +1,5 @@
-"""Start three independent AWS browser builds and require every report to pass."""
+"""Run the approved AWS-only browser smoke and verify its build report."""
 
-import concurrent.futures
 import hashlib
 import json
 import os
@@ -8,7 +7,6 @@ import signal
 import subprocess
 import time
 
-SHARDS = 3
 READ_ATTEMPTS = 3
 cancelled = False
 
@@ -98,95 +96,82 @@ def report_total(report):
 def main():
     project = os.environ["E2E_PROJECT"]
     if not project:
-        raise RuntimeError("Set AWS_E2E_PROJECT in the GitHub e2e environment")
+        raise RuntimeError("Set AWS_E2E_PROJECT in the GitHub e2e-aws environment")
     sha = os.environ["GITHUB_SHA"]
     run = os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
-    ids = {}
-    finished = set()
+    values = {"GRIGO_E2E_SHA": sha, "GRIGO_E2E_RUN": run}
+    overrides = [
+        {"name": key, "value": value, "type": "PLAINTEXT"}
+        for key, value in values.items()
+    ]
+    token = hashlib.sha256(f"{project}:{run}".encode()).hexdigest()
+    args = (
+        "start-build",
+        "--project-name",
+        project,
+        "--idempotency-token",
+        token,
+        "--environment-variables-override",
+        json.dumps(overrides),
+    )
+    build_id = None
+    finished = False
     started = time.monotonic()
-    deadline = started + 20 * 60
-    summary(f"### AWS E2E · `{sha}` · run `{run}`")
+    deadline = started + 16 * 60
+    summary(f"### AWS smoke · `{sha}` · run `{run}`")
     try:
-        for shard in range(1, SHARDS + 1):
-            if cancelled:
-                raise InterruptedError("CI cancelled")
-            values = {
-                "GRIGO_E2E_SHA": sha,
-                "GRIGO_E2E_RUN": run,
-                "GRIGO_E2E_SHARD": f"{shard}/{SHARDS}",
-            }
-            overrides = [
-                {"name": key, "value": value, "type": "PLAINTEXT"}
-                for key, value in values.items()
-            ]
-            token = hashlib.sha256(f"{project}:{run}:{shard}".encode()).hexdigest()
-            args = (
-                "start-build",
-                "--project-name",
-                project,
-                "--idempotency-token",
-                token,
-                "--environment-variables-override",
-                json.dumps(overrides),
-            )
-            try:
-                build = aws(*args)["build"]
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                # Resolve an ambiguous start with the same token, including during cancellation.
-                build = aws(*args)["build"]
-            ids[build["id"]] = values
-            region = os.environ["AWS_REGION"]
-            summary(
-                f"- Shard {shard}: [{build['id']}](https://{region}.console.aws.amazon.com/codesuite/codebuild/projects/{project}/build/{build['id']}/?region={region})"
-            )
-
-        total = 0
-        while len(finished) < SHARDS:
-            builds = read_aws("batch-get-builds", "--ids", *ids, deadline=deadline)[
-                "builds"
-            ]
-            for build in builds:
-                build_id = build["id"]
-                if build_id in finished or not build["buildComplete"]:
-                    continue
-                finished.add(build_id)
-                actual = {
-                    item["name"]: item["value"]
-                    for item in build["environment"]["environmentVariables"]
-                }
-                expected = ids[build_id]
-                shard = expected["GRIGO_E2E_SHARD"]
-                status = build["buildStatus"]
-                summary(f"- Shard {shard}: **{status}**")
-                if status != "SUCCEEDED" or any(
-                    actual.get(key) != value for key, value in expected.items()
-                ):
-                    raise RuntimeError(
-                        f"Shard {shard} failed or has incorrect execution metadata. Rerun the CI job after inspecting the build."
-                    )
-                reports = read_aws(
-                    "batch-get-reports",
-                    "--report-arns",
-                    *build["reportArns"],
-                    deadline=deadline,
-                )["reports"]
-                if len(reports) != 1 or reports[0]["executionId"] != build["arn"]:
-                    raise RuntimeError(f"Shard {shard} has no matching browser report")
-                count = report_total(reports[0])
-                total += count
-                summary(f"  - {count} tests passed")
-            if len(finished) < SHARDS:
-                time.sleep(3)
-        if cancelled:
-            raise InterruptedError("CI cancelled")
+        require_active(deadline)
+        try:
+            build = aws(*args)["build"]
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            # Resolve an ambiguous start using the same token, including on cancellation.
+            build = aws(*args)["build"]
+        build_id = build["id"]
+        region = os.environ["AWS_REGION"]
         summary(
-            f"Total passed: **{total}** · AWS execution: {time.monotonic() - started:.0f}s. The checks job compares this with the complete test list."
+            f"- [CodeBuild {build_id}](https://{region}.console.aws.amazon.com/codesuite/codebuild/projects/{project}/build/{build_id}/?region={region})"
         )
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            output.write(f"total={total}\n")
+        while not finished:
+            result = read_aws("batch-get-builds", "--ids", build_id, deadline=deadline)
+            builds = result["builds"]
+            if not builds:
+                time.sleep(3)
+                continue
+            build = builds[0]
+            if build["id"] != build_id:
+                raise RuntimeError("Unexpected CodeBuild execution ID")
+            finished = build["buildComplete"]
+            if not finished:
+                time.sleep(3)
+        require_active(deadline)
+        actual = {
+            item["name"]: item["value"]
+            for item in build["environment"]["environmentVariables"]
+        }
+        status = build["buildStatus"]
+        summary(f"- AWS smoke: **{status}**")
+        if status != "SUCCEEDED" or any(
+            actual.get(key) != value for key, value in values.items()
+        ):
+            raise RuntimeError(
+                "AWS smoke failed or execution metadata differs. Check the CodeBuild log and rerun after resolving the cause."
+            )
+        reports = read_aws(
+            "batch-get-reports",
+            "--report-arns",
+            *build["reportArns"],
+            deadline=deadline,
+        )["reports"]
+        if len(reports) != 1 or reports[0]["executionId"] != build["arn"]:
+            raise RuntimeError("No matching AWS smoke report")
+        count = report_total(reports[0])
+        require_active(deadline)
+        summary(
+            f"Total passed: **{count}** · AWS execution: {time.monotonic() - started:.0f}s"
+        )
     finally:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=SHARDS) as executor:
-            list(executor.map(stop, set(ids) - finished))
+        if build_id and not finished:
+            stop(build_id)
 
 
 if __name__ == "__main__":

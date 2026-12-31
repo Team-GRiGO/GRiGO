@@ -29,89 +29,80 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
-      # Keep the existing browser gate until AWS infrastructure is provisioned and enabled.
-      - name: Browser regression (before AWS cutover)
-        id: legacy
-        if: vars.AWS_E2E_ENABLED != 'true'
-        run: npm run e2e
-        env:
-          BROWSER_CHANNEL: chrome
       - name: Count browser tests
         id: count
-        shell: bash
         run: |
           npx playwright test --list --reporter=json > "$RUNNER_TEMP/e2e-list.json"
           echo "total=$(node scripts/e2e-count.mjs "$RUNNER_TEMP/e2e-list.json")" >> "$GITHUB_OUTPUT"
     outputs:
       total: ${{ steps.count.outputs.total }}
-      legacy: ${{ steps.legacy.outcome }}
   browser:
-    if: vars.AWS_E2E_ENABLED == 'true' && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'))
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    environment: ${{ github.event_name == 'push' && 'e2e-push' || 'e2e-pr' }}
-    permissions:
-      contents: read
-      id-token: write
-    outputs:
-      total: ${{ steps.shards.outputs.total }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Require AWS E2E configuration
-        env:
-          E2E_ROLE: ${{ vars.AWS_E2E_ROLE_ARN }}
-          E2E_PROJECT: ${{ vars.AWS_E2E_PROJECT }}
-        run: |
-          if [ -z "$E2E_ROLE" ] || [ -z "$E2E_PROJECT" ]; then
-            echo "AWS E2E is enabled but the environment variables are missing." >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-      - uses: aws-actions/configure-aws-credentials@v6
+      - uses: actions/setup-node@v7
         with:
-          role-to-assume: ${{ vars.AWS_E2E_ROLE_ARN }}
-          aws-region: ap-northeast-2
-          mask-aws-account-id: true
-      - name: Run three isolated CodeBuild shards
-        id: shards
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: npm ci
+      - run: npm run setup
+      - run: npm run build
+      - name: Run browser shard
         env:
-          E2E_PROJECT: ${{ vars.AWS_E2E_PROJECT }}
-        run: exec python3 scripts/codebuild_e2e.py
+          BROWSER_CHANNEL: chrome
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e-result.json
+          SHARD: ${{ matrix.shard }}
+        run: |
+          npm run e2e -- --shard="$SHARD/3" --reporter=line,json
+          node scripts/e2e-count.mjs "$PLAYWRIGHT_JSON_OUTPUT_FILE" --passed > "$RUNNER_TEMP/shard-$SHARD.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e2e-count-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-${{ matrix.shard }}.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
   checks:
     if: always()
     needs: [static, browser]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/download-artifact@v8
+        if: needs.static.result == 'success' && needs.browser.result == 'success'
+        with:
+          pattern: e2e-count-*
+          path: ${{ runner.temp }}/e2e-counts
+          merge-multiple: true
       - name: Require all checks and complete test count
         env:
           STATIC: ${{ needs.static.result }}
           BROWSER: ${{ needs.browser.result }}
           EXPECTED: ${{ needs.static.outputs.total }}
-          ACTUAL: ${{ needs.browser.outputs.total }}
-          AWS_ENABLED: ${{ vars.AWS_E2E_ENABLED == 'true' }}
-          LEGACY: ${{ needs.static.outputs.legacy }}
         run: |
-          if [ "$STATIC" != success ] || [ -z "$EXPECTED" ]; then
-            echo "Static checks failed or test count is missing." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$STATIC" != success ] || [ "$BROWSER" != success ] || [ -z "$EXPECTED" ]; then
+            echo "Static: $STATIC; browser: $BROWSER. Inspect failed jobs and rerun." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          if [ "$AWS_ENABLED" = false ]; then
-            if [ "$LEGACY" = success ] && [ "$BROWSER" = skipped ]; then
-              echo "GitHub-hosted E2E passed; AWS cutover pending ($EXPECTED discovered tests)." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            echo "GitHub-hosted E2E did not complete. Rerun after checking the cutover setting." >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          echo "AWS browser: $BROWSER; tests: ${ACTUAL:-0}/$EXPECTED" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$BROWSER" != success ] || [ "$EXPECTED" != "$ACTUAL" ]; then
-            echo "Review failed checks and CodeBuild links, then rerun failed jobs. External PRs need team review and a trusted branch." >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+          total=0
+          for shard in 1 2 3; do
+            count=$(cat "$RUNNER_TEMP/e2e-counts/shard-$shard.txt")
+            [[ "$count" =~ ^[1-9][0-9]*$ ]]
+            echo "Shard $shard: $count passed" >> "$GITHUB_STEP_SUMMARY"
+            total=$((total + count))
+          done
+          echo "Tests: $total/$EXPECTED" >> "$GITHUB_STEP_SUMMARY"
+          test "$total" = "$EXPECTED"
   deploy:
     needs: checks
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.checks.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     concurrency:
