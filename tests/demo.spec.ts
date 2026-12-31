@@ -3966,3 +3966,111 @@ test("먼저 묻기 · 인사만 보내면 만들지 않고 안내하고, 묻지
   await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
   expect(starts).toEqual([{ prompt: demo.a.prompt }]);
 });
+
+test("신청 폼 · 틀린 항목과 바뀐 폼을 알리고, 다시 보내도 같은 번호를 쓴다", async ({ page }) => {
+  const form = {
+    title: "견적 요청",
+    purpose: "견적 안내",
+    submitLabel: "요청하기",
+    doneMessage: "곧 연락드려요.",
+    fields: [
+      { id: "phone", type: "phone", label: "연락처", required: true },
+      { id: "kind", type: "choice", label: "공사 종류", required: false, options: ["도배", "타일"] },
+    ],
+  };
+  let version = "one";
+  await page.route("**/sites/founder-a", (route) =>
+    route.fulfill({
+      headers: { "access-control-allow-origin": "http://127.0.0.1:3001" },
+      json: {
+        siteId: "founder-a",
+        releaseId: "r-" + version,
+        formVersion: version,
+        spec: {
+          schemaVersion: 1,
+          pageType: "landing",
+          siteName: "동네 공사",
+          form:
+            version === "one"
+              ? form
+              : { ...form, fields: [form.fields[0], { id: "size", type: "text", label: "평수", required: true }] },
+          blocks: [
+            { id: "title", type: "heading", text: "집을 고쳐 드려요" },
+            { id: "go", type: "button", text: "견적 받기", targetId: "open-apply" },
+          ],
+        },
+      },
+    }),
+  );
+  const sent: { key: string; body: { formVersion: string; answers: Record<string, string>; consent: boolean } }[] = [];
+  const answers: ({ status: number; json: unknown } | "offline")[] = [
+    { status: 422, json: { detail: { fields: { phone: "전화번호를 확인해 주세요." } } } },
+    "offline",
+    { status: 429, json: { detail: "Too many submissions" } },
+    { status: 409, json: { detail: "form changed" } },
+    { status: 201, json: { submissionId: "s1", receivedAt: "2027-01-01T00:00:00Z" } },
+  ];
+  let release = () => {};
+  await page.route("**/sites/founder-a/submissions", async (route) => {
+    const headers = {
+      "access-control-allow-origin": "http://127.0.0.1:3001",
+      "access-control-allow-headers": "content-type, idempotency-key",
+    };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 200, headers });
+    sent.push({ key: route.request().headers()["idempotency-key"], body: route.request().postDataJSON() });
+    const next = answers.shift()!;
+    if (next === "offline") return route.abort();
+    if (next.status === 409) version = "two";
+    if (next.status === 201) await new Promise<void>((done) => (release = done));
+    return route.fulfill({ ...next, headers });
+  });
+  await page.goto("http://127.0.0.1:3001/?site=founder-a");
+  await page.getByRole("button", { name: /견적 받기/ }).click();
+  const pop = page.getByRole("dialog", { name: "견적 요청" });
+  const phone = pop.getByLabel("연락처"),
+    submit = pop.getByRole("button", { name: "요청하기" });
+
+  // 필수 항목과 동의가 없으면 보내지 않는다.
+  await submit.click();
+  expect(sent).toHaveLength(0);
+  await phone.fill("12");
+  await pop.getByLabel("공사 종류 (선택)").selectOption("타일");
+  await pop.getByRole("checkbox").check();
+  await submit.click();
+  await expect(phone).toHaveAttribute("aria-invalid", "true");
+  await expect(phone).toBeFocused();
+  await expect(pop.getByText("전화번호를 확인해 주세요.")).toBeVisible();
+
+  // 닫았다 열어도 내용이 남고, 끊긴 뒤 같은 내용을 보내면 같은 번호를 쓴다.
+  await phone.fill("010-0000-0000");
+  await pop.getByRole("button", { name: "닫기" }).click();
+  await page.getByRole("button", { name: /견적 받기/ }).click();
+  await expect(phone).toHaveValue("010-0000-0000");
+  await submit.click();
+  await expect(pop.getByRole("alert")).toContainText("신청을 보내지 못했어요");
+  await submit.click();
+  await expect(pop.getByRole("alert")).toContainText("신청이 많아");
+  expect(sent[2].key).toBe(sent[1].key);
+  expect(sent[1].key).not.toBe(sent[0].key);
+
+  // 폼이 바뀌면 새 폼을 받고 내용은 남긴다.
+  await submit.click();
+  await expect(pop.getByRole("alert")).toContainText("신청 항목이 바뀌었어요");
+  await expect(phone).toHaveValue("010-0000-0000");
+  await expect(pop.getByLabel(/공사 종류/)).toHaveCount(0);
+  await pop.getByLabel("평수").fill("24평");
+  // 보내는 동안에는 고칠 수 없다.
+  await submit.click();
+  await expect(phone).toBeDisabled();
+  await expect.poll(() => sent.length).toBe(5);
+  release();
+  await expect(pop.getByText("곧 연락드려요.")).toBeVisible();
+  expect(sent[4].body).toEqual({
+    formVersion: "two",
+    answers: { phone: "010-0000-0000", size: "24평" },
+    consent: true,
+  });
+  await pop.getByRole("button", { name: "확인" }).click();
+  await page.getByRole("button", { name: /견적 받기/ }).click();
+  await expect(phone).toHaveValue("");
+});

@@ -82,6 +82,10 @@ def test_https_launch(tmp_path, monkeypatch):
         assert c.post("/sites/founder-b/events", json=event, headers={"Origin": origin}).status_code == 204
         assert c.post("/sites/founder-b/events", json=event, headers={"Origin": "https://bad.example"}).status_code == 403
         assert c.get("/v1/sites/founder-a/collect").status_code == 401
+        assert c.get("/v1/sites/founder-a/submissions").status_code == 401
+        apply = dict(formVersion="x", answers={}, consent=True)
+        sent = c.post("/sites/founder-b/submissions", json=apply, headers={"Origin": origin, "Idempotency-Key": "k"})
+        assert (sent.status_code, sent.json()["detail"]) == (404, "no public form")
         assert "GRIGO_DAILY_JOB_LIMIT" not in gateway.os.environ
         from jobs import consume_generation
         from packages.local import db

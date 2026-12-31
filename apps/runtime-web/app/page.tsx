@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Landing, Brand, isSections, offline, Sections, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
+import { Apply } from "./apply";
 import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
 import { Broken, Missing } from "./status";
@@ -14,7 +15,10 @@ export default function Runtime() {
     siteId: string;
     // 창업자가 방문 기록을 켰는지. 공개 API가 알려주기 전에는 세지 않는다.
     collect?: boolean;
+    // 지금 신청을 받을 때만 온다.
+    formVersion?: string;
   }>();
+  const form = useRef<HTMLDialogElement>(null);
   const [member, user] = useState(""),
     [message, say] = useState(""),
     // 사이트 대신 보여줄 화면
@@ -112,6 +116,27 @@ export default function Runtime() {
       say("로그아웃하지 못했어요.\n잠시 후 다시 눌러 주세요.");
     }
   }
+  function apply() {
+    if (site?.formVersion) form.current?.showModal();
+    else say(site?.spec.form ? "지금은 신청을 받지 않아요." : "신청 기능은 후속 범위입니다.");
+  }
+  // 신청하는 사이에 폼이 바뀌었을 때 새 폼을 받는다. 더는 받지 않으면 보던 폼을 그대로 둔다.
+  async function renew() {
+    const next = await fetch(api + "/sites/" + site!.siteId, { cache: "no-store" });
+    const found = next.ok ? await next.json() : {};
+    if (found.formVersion) set(found);
+    return !!found.formVersion;
+  }
+  const dialog = site?.formVersion && site.spec.form && (
+    <Apply
+      pop={form}
+      url={api + "/sites/" + site.siteId + "/submissions"}
+      form={site.spec.form}
+      version={site.formVersion}
+      color={site.spec.brandColor}
+      renew={renew}
+    />
+  );
   if (instead === "closed") return <Closed />;
   if (instead === "missing") return <Missing />;
   if (instead === "broken") return <Broken />;
@@ -121,9 +146,10 @@ export default function Runtime() {
         <Sections
           spec={site.spec}
           full
-          onApply={() => say("신청 기능은 후속 범위입니다.")}
+          onApply={apply}
           onReady={ready}
         />
+        {dialog}
         {message && (
           <p className="section-say" role="status">
             {message}
@@ -145,9 +171,10 @@ export default function Runtime() {
             <Landing
               spec={site.spec}
               label={site.releaseId}
-              onApply={() => say("신청 기능은 후속 범위입니다.")}
+              onApply={apply}
             />
           )}
+          {dialog}
           {site?.siteId === "founder-b" && (
             <section className="panel">
               <h3>수강생 로그인{realLogin ? "" : " · Mock"}</h3>
