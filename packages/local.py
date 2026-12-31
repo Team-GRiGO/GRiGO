@@ -41,10 +41,10 @@ def owner(
         raise HTTPException(401, "Founder login required")
     if not auth and founder.siteId:
         if founder.siteId == siteId:
-            return
+            return founder
         with db() as conn:
             if get(conn, founder.userId, "owned-site", siteId):
-                return
+                return founder
     raise HTTPException(403, "Site access denied")
 
 

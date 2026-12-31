@@ -347,3 +347,79 @@ def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
     assert owner.get(root + "publication").json()["status"] == "unpublished"
     assert post("reopen", "on", {"slug": "atelier"}).status_code == 200
     assert owner.get(root + "domains").json()["primary"] == "atelier"
+
+
+def test_owner_shares_daily_and_running_limits(monkeypatch):
+    import jobs
+
+    user, other = signed("user"), signed("other")
+    first = open_site(user).json()["siteId"]
+    second = user.post("/v1/sites", json={"name": "Second"}).json()["siteId"]
+    third = user.post("/v1/sites", json={"name": "Third"}).json()["siteId"]
+    independent = open_site(other).json()["siteId"]
+    monkeypatch.setattr(jobs, "run", lambda *args: None)
+
+    def generate(site, key):
+        client = other if site == independent else user
+        return client.post(
+            f"/v1/sites/{site}/generations",
+            headers={"Idempotency-Key": key},
+            json={"prompt": A["prompt"]},
+        )
+
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "1")
+    assert generate(first, "one").status_code == 202
+    assert generate(first, "one").status_code == 202
+    assert generate(second, "two").status_code == 429
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "10")
+    assert generate(second, "two").status_code == 202
+    assert generate(third, "three").status_code == 429
+    assert generate(independent, "other").status_code == 202
+
+
+def test_reopen_stages_without_lock_and_rechecks_state(monkeypatch):
+    import packages
+    from types import SimpleNamespace
+    from packages.local import db, put
+
+    client = signed("owner")
+    site = open_site(client).json()["siteId"]
+    root = f"/v1/sites/{site}/"
+    switched = []
+    staged = []
+    deadline = time() + 120
+
+    def stage(*args):
+        # This would time out if reopen still held the global writer lock.
+        with db() as conn:
+            if not staged:
+                put(conn, site, "publication", "reopenUntil", deadline + 1)
+        staged.append(args)
+        return "ready"
+
+    monkeypatch.setattr(
+        packages,
+        "publish_assets",
+        SimpleNamespace(
+            stage=stage,
+            switch=lambda *args: switched.append(args),
+            PublishError=RuntimeError,
+        ),
+        raising=False,
+    )
+    with db() as conn:
+        put(conn, site, "active", "current", {"releaseId": "r1", "spec": A["spec"]})
+        put(conn, site, "publication", "reopenUntil", deadline)
+
+    def reopen():
+        return client.post(
+            root + "reopen",
+            headers={"Idempotency-Key": "same"},
+            json={"slug": "example"},
+        )
+
+    assert reopen().status_code == 409
+    assert not switched
+    assert reopen().status_code == 200
+    assert reopen().status_code == 200
+    assert len(staged) == 2 and len(switched) == 1

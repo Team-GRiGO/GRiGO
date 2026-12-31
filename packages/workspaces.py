@@ -53,15 +53,19 @@ def create_workspace(conn, user, default, name):
     return {"siteId": site, "name": name}
 
 
-def site_list(conn, user, default):
+def owned_ids(conn, user, default):
     ids = [default] if default else []
     rows = conn.execute(
         "SELECT id FROM records WHERE site=? AND kind='owned-site' ORDER BY id",
         (user,),
     )
     ids.extend(row[0] for row in rows)
+    return ids
+
+
+def site_list(conn, user, default):
     sites = []
-    for site in ids:
+    for site in owned_ids(conn, user, default):
         draft = get(conn, site, "draft", "current") or {}
         name = draft.get("spec", {}).get("siteName") or get(
             conn, site, "workspace", "name"

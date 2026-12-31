@@ -280,11 +280,22 @@ def change_visibility(site, key, action, slug=None):
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
         raise HTTPException(501, "Visibility changes are unavailable in split DB test mode")
 
+    payload = {"action": action}
+    if slug is not None:
+        payload["slug"] = slug
+
+    def check_reopen(conn, state):
+        if state.reopenUntil is None or time.time() >= state.reopenUntil.timestamp():
+            raise HTTPException(409, "publish required")
+        if pending_request(conn, site):
+            raise HTTPException(409, "release in progress")
+        return domains.requested(conn, site, slug)
+
     def change(_):
-        pending = pending_request(conn, site)
         state = publication_state(conn, site)
         if action == "unpublish":
             # The same write lock guards finish_publish and its pending check.
+            pending = pending_request(conn, site)
             if pending:
                 fail(conn, site, pending, "PUBLISH_CANCELLED")
             if state.status == "live":
@@ -297,37 +308,52 @@ def change_visibility(site, key, action, slug=None):
                     except publish_assets.PublishError as exc:
                         raise HTTPException(503, "UNPUBLISH_FAILED") from exc
                 put(conn, site, "publication", "reopenUntil", time.time() + 7 * 86400)
-        elif state.status != "live":
-            if (
-                state.reopenUntil is None
-                or time.time() >= state.reopenUntil.timestamp()
-            ):
-                raise HTTPException(409, "publish required")
-            if pending:
-                raise HTTPException(409, "release in progress")
-            slugs = domains.requested(conn, site, slug)
-            if slugs:
-                from packages import publish_assets
-
-                active = get(conn, site, "active", "current")
-                domains.bind(conn, site, slugs)
-                try:
-                    publish_assets.prepare(
-                        site, active["releaseId"], active["spec"],
-                        domains.published_pages(conn, site), slugs,
-                    )
-                except publish_assets.PublishError as exc:
-                    raise HTTPException(503, "REOPEN_FAILED") from exc
+        elif state.status == "live":
+            if slug and domains.addresses(conn, site)[:1] != [slug]:
+                raise HTTPException(409, "Site is already live")
+        else:
+            check_reopen(conn, state)
             put(conn, site, "publication", "reopenUntil", None)
-        elif slug and domains.addresses(conn, site)[:1] != [slug]:
-            raise HTTPException(409, "Site is already live")
         return publication_state(conn, site).model_dump(mode="json")
 
     with db() as conn:
-        payload = {"action": action}
-        if slug:
-            payload["slug"] = slug
-        return once(conn, site, "publication", key, payload, change)
+        # Return completed retries before doing any network I/O.
+        if action == "unpublish" or get(conn, site, "publication-key", key):
+            return once(conn, site, "publication", key, payload, change)
+        closed = publication_state(conn, site)
+        if closed.status == "live":
+            return once(conn, site, "publication", key, payload, change)
+        slugs = check_reopen(conn, closed)
+        if not slugs:
+            return once(conn, site, "publication", key, payload, change)
+        generation = current_generation(conn, site)
+        active = get(conn, site, "active", "current")
+        pages = domains.published_pages(conn, site)
+
+    from packages import publish_assets
+
+    try:
+        staged = publish_assets.stage(site, active["releaseId"], active["spec"], pages, slugs)
+    except publish_assets.PublishError as exc:
+        raise HTTPException(503, "REOPEN_FAILED") from exc
+
+    def resume(_):
+        state = publication_state(conn, site)
+        if state != closed or current_generation(conn, site) != generation:
+            raise HTTPException(409, "Publication changed during reopen")
+        if check_reopen(conn, state) != slugs:
+            raise HTTPException(409, "Addresses changed during reopen")
+        domains.bind(conn, site, slugs)
+        put(conn, site, "publication", "reopenUntil", None)
+        try:
+            publish_assets.switch(site, slugs, staged)
+        except publish_assets.PublishError as exc:
+            raise HTTPException(503, "REOPEN_FAILED") from exc
+        return publication_state(conn, site).model_dump(mode="json")
+
+    # A competing request may have consumed the same key while we staged.
+    with db() as conn:
+        return once(conn, site, "publication", key, payload, resume)
 
 
 VISIBILITY_ERRORS = {501: {"description": "Visibility changes unavailable in split DB test mode"}}
