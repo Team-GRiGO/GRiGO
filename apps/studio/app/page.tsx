@@ -235,6 +235,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 편집을 마치고 1초 뒤 서버에 초안을 저장한다. 탭을 닫거나 다른 기기에서 열어도 이어 쓴다.
   const saving = useDraftSave({
     site,
+    checking: session !== "ready",
     draft: made,
     paused: working || waiting,
     onExpired: expire,

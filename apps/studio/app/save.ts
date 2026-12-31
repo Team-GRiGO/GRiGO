@@ -10,7 +10,7 @@ import {
   statusOf,
 } from "./api";
 import type { Draft } from "./editor";
-import { TAB } from "./tab";
+import { keptDraft, TAB } from "./tab";
 
 // 편집을 마치고 이만큼 지나면 서버에 저장한다.
 export const SAVE_DELAY_MS = 1000;
@@ -56,12 +56,15 @@ export type Conflict = { server?: SavedDraft };
 // version은 되돌리기 기록에 넣지 않는다. 되돌려도 늘 마지막으로 받은 값을 보내야 다른 탭의 저장을 알아챈다.
 export function useDraftSave({
   site,
+  checking,
   draft,
   paused,
   onExpired,
   canChoose,
 }: {
   site: string;
+  // 로그인 상태를 아직 확인하지 못해 site를 모른다.
+  checking: boolean;
   draft?: Draft;
   // 생성이나 AI 수정 중에는 저장하지 않는다.
   paused: boolean;
@@ -219,19 +222,25 @@ export function useDraftSave({
   // 서버에 없는 편집이 이 창에 있는지. 저장을 멈췄거나 거절된 내용도 탭을 닫으면 사라진다.
   function unsaved() {
     const d = latest.current;
-    const key = d && keyOf(d.jobId, d.spec);
-    return !!key && key !== saved.current && key !== opened.current;
+    // 새로고침한 뒤 초안이 열리기 전에는 저장하지 못한 편집이 탭에만 있다.
+    if (!d) {
+      const kept = keptDraft();
+      return !!kept && leftUnsaved(kept.jobId);
+    }
+    const key = keyOf(d.jobId, d.spec);
+    return key !== saved.current && key !== opened.current;
   }
   // 탭을 닫거나 새로고침하면 브라우저가 묻게 하고, 기다리던 저장은 바로 보낸다.
   // 휴대폰은 닫을 때 묻지 못하는 브라우저가 있어 화면이 가려질 때도 바로 저장한다.
   // AI가 만드는 중에 저장하면 번호가 올라 결과가 초안으로 남지 않으므로 보내지 않는다.
   useEffect(() => {
-    if (!on) return;
+    // 로그인을 확인하는 동안에도 탭에 남은 편집은 닫으면 사라진다.
+    if (!on && (offline || !checking)) return;
     function ask(e: BeforeUnloadEvent) {
       finishWriting();
       if (!unsaved()) return;
       // 저장을 보내기 전에 화면이 사라질 수 있다.
-      markUnsaved(latest.current!.jobId);
+      if (latest.current) markUnsaved(latest.current.jobId);
       e.preventDefault();
       if (!paused) void flush();
     }
