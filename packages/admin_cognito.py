@@ -7,7 +7,8 @@ import logging
 from hashlib import sha256
 from os import getenv
 from secrets import token_urlsafe
-from time import time
+from threading import Lock
+from time import monotonic, time
 from urllib.parse import urlencode
 
 import boto3
@@ -24,9 +25,13 @@ FLOW_COOKIE = "grigo_admin_flow"
 FLOW_PATH = "/v1/admin/cognito"
 FLOW_TTL = 600
 IDLE_TTL = 1800
+POLICY_TTL = 60
+POLICY_FAILURE_TTL = 5
 TOTP_LEVEL = "urn:cognito:loa:4"
 SESSION_KIND = "cognito-session"
 LOG = logging.getLogger(__name__)
+_policy_lock = Lock()
+_policy_cache = None
 
 
 def enabled():
@@ -45,6 +50,25 @@ def config():
 
 
 def checked_domain(pool, client_id, callback):
+    global _policy_cache
+    key = (pool, client_id, callback)
+    with _policy_lock:
+        if _policy_cache is not None:
+            cached_key, expires, domain = _policy_cache
+            if key == cached_key and monotonic() < expires:
+                if domain is None:
+                    raise HTTPException(503, "Operator login unavailable")
+                return domain
+        try:
+            domain = check_policy(*key)
+        except HTTPException:
+            _policy_cache = (key, monotonic() + POLICY_FAILURE_TTL, None)
+            raise
+        _policy_cache = (key, monotonic() + POLICY_TTL, domain)
+        return domain
+
+
+def check_policy(pool, client_id, callback):
     region = pool.split("_", 1)[0]
     try:
         cognito = boto3.client(
@@ -109,9 +133,9 @@ def start():
 
 
 def finish(request: Request, cookie, cookie_path):
-    pool, client, subject = config()
+    if not enabled():
+        raise HTTPException(404, "Operator login unavailable")
     studio = origin("GRIGO_STUDIO_ORIGIN")
-    callback = origin("GRIGO_CONTROL_ORIGIN") + FLOW_PATH + "/callback"
     state = request.query_params.get("state", "")
     browser = request.cookies.get(FLOW_COOKIE, "")
     code = request.query_params.get("code", "")
@@ -132,8 +156,10 @@ def finish(request: Request, cookie, cookie_path):
     if not row or not code or len(code) > 4096:
         LOG.warning("ADMIN_COGNITO result=failed request_id=%s", request_id)
         return response
-    domain = checked_domain(pool, client, callback)
     try:
+        pool, client, subject = config()
+        callback = origin("GRIGO_CONTROL_ORIGIN") + FLOW_PATH + "/callback"
+        domain = checked_domain(pool, client, callback)
         token_response = httpx.post(domain + "/oauth2/token", data={
             "grant_type": "authorization_code",
             "client_id": client,
@@ -155,7 +181,6 @@ def finish(request: Request, cookie, cookie_path):
             claims.get("iss") != f"https://cognito-idp.{region}.amazonaws.com/{pool}"
             or claims.get("aud") != client
             or claims.get("token_use") != "id"
-            or claims.get("sub") != subject
             or claims.get("acr") != TOTP_LEVEL
             or not isinstance(methods, list)
             or not all(method in methods for method in ("pwd", "otp", "mfa"))
@@ -168,10 +193,10 @@ def finish(request: Request, cookie, cookie_path):
         }, timeout=5)
         profile.raise_for_status()
         verified = profile.json().get("sub")
-    except (httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError, IndexError, binascii.Error):
+    except (HTTPException, httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError, IndexError, binascii.Error):
         LOG.warning("ADMIN_COGNITO result=failed request_id=%s", request_id)
         return response
-    if verified != subject:
+    if claims.get("sub") != subject or verified != subject:
         LOG.warning("ADMIN_COGNITO result=denied request_id=%s", request_id)
         response.headers["Location"] = studio + "/admin?login=denied"
         return response

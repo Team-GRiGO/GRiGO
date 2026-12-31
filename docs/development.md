@@ -133,7 +133,7 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 
 ### 운영팀 API
 
-창업자 로그인과 별개인 ID/PW로 로그인한다. 가입 화면은 없고 서버 관리자가 계정을 만든다.
+배포 환경에서는 `/admin`에서 지정 운영자가 Cognito와 인증 앱 TOTP로 로그인한다. 기존 ID/PW 로그인과 `viewer`는 창업자 인증도 모의 모드인 로컬 테스트에서만 사용할 수 있다.
 
 1. `.venv` Python으로 `python -m packages.admin_login <ID> admin`을 실행하고 비밀번호(12자 이상)를 입력한다. 조회만 할 계정은 `admin` 대신 `viewer`를 쓴다.
 2. 출력된 한 줄을 관리 API의 `GRIGO_ADMIN_ACCOUNTS`에 넣고 재시작한다. 여러 계정은 쉼표로 잇는다. 비밀번호는 저장되지 않고 해시만 남는다. 이 값도 Git에 올리지 않는다.
@@ -142,7 +142,9 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 
 | 요청 | 역할 | 내용 |
 | --- | --- | --- |
-| `POST /v1/admin/login` | 누구나 | `{id, password}`. 성공하면 쿠키와 `{userId, role}`, 틀리면 401, 잠기면 429 |
+| `GET /v1/admin/cognito/start` | 누구나 | Cognito 관리형 로그인으로 이동 |
+| `GET /v1/admin/cognito/callback` | 누구나 | 인증 결과를 확인한 뒤 `/admin`으로 복귀. 지정 운영자에게만 세션 쿠키 발급 |
+| `POST /v1/admin/login` | 로컬 모의 환경 | `{id, password}`. 성공하면 쿠키와 `{userId, role}`, 틀리면 401, 잠기면 429 |
 | `POST /v1/admin/logout` | 누구나 | 로그아웃 |
 | `GET /v1/admin/me` | 둘 다 | `{userId, role}` |
 | `GET /v1/admin/overview` | 둘 다 | 내 역할, 전체 차단 상태, 사이트별 공개 상태·버전·차단 상태·작업 결과별 누적 건수 |
@@ -158,7 +160,7 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 
 Use a dedicated Cognito user pool with managed login branding version 2 and support for ACR level 4 and password/TOTP AMR claims, administrator-created users, and required authenticator-app MFA. Disable public registration, other MFA methods, self-service recovery and external identity providers. Create a public app client with the authorization-code grant and the openid scope. Register the exact HTTPS control API callback at /v1/admin/cognito/callback. Studio and the control API need HTTPS origins on the same site for the operations session cookie.
 
-Set GRIGO_ADMIN_AUTH_MODE to cognito and configure the pool ID, client ID and approved subject using the settings in .env.example. Give the control API role permission to describe the designated pool, app client and domain and read the pool MFA configuration. Keep callback query strings out of access logs.
+배포 전에 `GRIGO_ADMIN_AUTH_MODE=cognito`와 `.env.example`의 풀 ID, 앱 클라이언트 ID, 지정 운영자 `sub`를 설정한다. Control API 역할에 지정 풀·앱 클라이언트·도메인 조회와 풀 MFA 설정 읽기 권한을 부여한다. 콜백 쿼리 문자열은 접근 로그에서 제외한다. 배포 게이트웨이는 창업자 인증을 OAuth로 실행하므로 Cognito 설정을 빠뜨리면 기존 ID/PW로도 운영자 API에 접근할 수 없다. 트래픽을 전환하기 전에 `/admin`에서 로그인하고 `/v1/admin/me`와 긴급 중지 상태 조회가 정상인지 확인한다.
 
 For account removal or MFA recovery, revoke the approved subject or increment GRIGO_ADMIN_SESSION_GENERATION across the control API before re-enabling access. This invalidates all application sessions. Confirm the affected operator cannot access a protected endpoint with a previously issued cookie. Use the designated administrator for account issuance and recovery.
 

@@ -110,6 +110,10 @@ def create_app():
                                     status_code=307)
         return FileResponse((runtime_web if site is not None else studio) / "index.html")
 
+    @app.api_route("/admin", methods=["GET", "HEAD"], include_in_schema=False)
+    def admin_page():
+        return FileResponse(studio / "admin.html")
+
     app.mount("/class", StaticFiles(directory=runtime_web, html=True))
     app.mount("/", StaticFiles(directory=studio, html=True))
     return app
