@@ -3410,6 +3410,30 @@ test("초안 저장 · 저장이 계속 실패하면 닫을 때 묻는다", asyn
   await expect(title).toContainText("저장하지 못한 제목");
 });
 
+test("초안 저장 · 새로고침한 뒤에도 저장이 다시 실패하면 닫을 때 묻는다", async ({ page }) => {
+  const { retitle, send, ask, title } = await savedDraft(page);
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "POST" ? route.fulfill(answer({ detail: "down" }, 503)) : route.fallback(),
+  );
+  let status = "running";
+  await page.route(POLL, (route) =>
+    route.fulfill(answer({ jobId: "held", status, errorCode: "GENERATION_FAILED" })),
+  );
+  await retitle("저장하지 못한 제목");
+  const sent = page.waitForResponse((r) => EDITS.test(r.url()) && r.request().method() === "POST");
+  await send("더 짧은 제목");
+  await sent;
+  // 고치는 중에 새로고침하면 고치기 전 초안을 되살린다. 수정이 실패하면 그 초안을 그대로 다시 저장한다.
+  await page.reload();
+  await expect(page.getByRole("button", { name: "고치기 멈추기" })).toBeVisible();
+  status = "failed";
+  await expect(page.getByRole("status").filter({ hasText: "저장하지 못했어요." })).toBeVisible({ timeout: 10_000 });
+  // 브라우저는 누른 적이 있는 페이지에서만 확인 창을 띄운다.
+  await ask.click();
+  await (await closeAsked(page)).dismiss();
+  await expect(title).toContainText("저장하지 못한 제목");
+});
+
 test("초안 저장 · AI가 고치는 중에 새로고침하면 묻지 않는다", async ({ page }) => {
   const { retitle, saved, send, ask } = await savedDraft(page);
   await page.route(POLL, (route) => route.fulfill(answer({ jobId: "held", status: "running" })));
