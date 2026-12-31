@@ -249,3 +249,101 @@ def test_two_owners_publish_and_rename():
         assert completed["publicUrl"].endswith("?site=" + site)
         assert public.get("/sites/" + site).json()["spec"] == body["spec"]
         assert len(client.get(root + "releases").json()) == 2
+
+
+def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
+    from types import SimpleNamespace
+
+    import packages
+    from packages import domains
+    from packages.local import db
+
+    deployments = []
+
+    def prepare(site, release, spec, pages, slugs):
+        if "broken" in slugs:
+            raise RuntimeError("missing required asset")
+        deployments.append((site, release, pages, slugs))
+
+    monkeypatch.setattr(
+        packages,
+        "publish_assets",
+        SimpleNamespace(
+            available=lambda site, slug: True,
+            prepare=prepare,
+            stage=lambda site, release, spec, pages, slugs: (release, spec, pages),
+            switch=lambda site, slugs, data: prepare(site, *data, slugs),
+            withdraw=lambda site, slugs: None,
+            PublishError=RuntimeError,
+        ),
+        raising=False,
+    )
+    owner, other = signed("first"), signed("other")
+    original = open_site(owner).json()["siteId"]
+    create = {"json": {"name": "작업실"}, "headers": {"Idempotency-Key": "workspace"}}
+    second = owner.post("/v1/sites", **create).json()
+    assert owner.post("/v1/sites", **create).json() == second
+    site = second["siteId"]
+    assert site != original
+    assert {s["siteId"] for s in owner.get("/v1/sites").json()} == {original, site}
+    root = f"/v1/sites/{site}/"
+    assert other.get(root + "domains").status_code == 403
+    assert other.post(root + "pages", json={"pages": []}).status_code == 403
+    assert owner.get(root + "domains/api").json()["reason"] == "reserved"
+    assert owner.get(root + "domains/name.grigo.site").json()["reason"] == "invalid"
+
+    def post(path, key, data):
+        return owner.post(root + path, headers={"Idempotency-Key": key}, json=data)
+
+    assert post("generations", "create", {"prompt": A["prompt"]}).status_code == 202
+    draft = owner.get(root + "draft").json()
+    fields = {k: draft[k] for k in ("spec", "revision", "jobId")}
+    page = {"path": "about", "title": "소개", "spec": draft["spec"]}
+    assert post("pages", "duplicate", {"pages": [page, page]}).status_code == 422
+    assert post("pages", "save", {"pages": [page]}).json()["changed"]
+    payload = dict(fields, slug="test-atelier")
+    first = post("releases", "same", payload).json()
+    assert post("releases", "same", payload).json() == first
+    assert len(deployments) == 1
+    assert owner.get(root + "pages").json()["changed"] is False
+    other_root = f"/v1/sites/{original}/"
+    assert owner.get(other_root + "domains/test-atelier").json()["reason"] == "taken"
+    assert (
+        owner.post(
+            other_root + "releases", headers={"Idempotency-Key": "other"}, json=payload
+        ).status_code
+        == 409
+    )
+    assert (
+        owner.get(root + "releases/" + first["requestId"]).json()["publicUrl"]
+        == "https://test-atelier.grigo.site/"
+    )
+
+    fields["revision"] += 1
+    failed = post("releases", "bad", dict(fields, slug="broken", pages=[])).json()
+    assert (
+        owner.get(root + "releases/" + failed["requestId"]).json()["status"] == "failed"
+    )
+    with db() as conn:
+        assert domains.resolve(conn, "broken") is None
+        assert domains.published_pages(conn, site) == [page]
+    assert len(owner.get(root + "releases").json()) == 1
+    assert (
+        post("releases", "live", dict(fields, slug="new-atelier", pages=[])).status_code
+        == 202
+    )
+    history = owner.get(root + "releases").json()
+    assert len(history) == 2
+    assert history[0]["specHash"] == history[1]["mainSpecHash"]
+    restore = {
+        "expectedGeneration": 2,
+        "targetGeneration": 1,
+        "targetHash": history[1]["specHash"],
+    }
+    assert post("releases", "restore", restore).status_code == 202
+    assert deployments[-1][2:] == ([page], ["new-atelier", "test-atelier"])
+    assert post("unpublish", "off", {}).status_code == 200
+    assert post("reopen", "fail", {"slug": "broken"}).status_code == 503
+    assert owner.get(root + "publication").json()["status"] == "unpublished"
+    assert post("reopen", "on", {"slug": "atelier"}).status_code == 200
+    assert owner.get(root + "domains").json()["primary"] == "atelier"

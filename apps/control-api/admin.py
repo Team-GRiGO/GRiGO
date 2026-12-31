@@ -102,7 +102,8 @@ def tasks(conn):
                 outcome = "GENERATION_TIMEOUT"
         else:
             snapshot = get(conn, site, "release-input", key)
-            created, type_ = snapshot["deadline"] - RELEASE_TTL, "publish"
+            created = snapshot.get("createdAt", snapshot["deadline"] - RELEASE_TTL)
+            type_ = "publish"
             job_id = snapshot["source"].get("jobId")
             if outcome == "pending" and time.time() >= snapshot["deadline"]:
                 outcome = "PUBLISH_TIMEOUT"

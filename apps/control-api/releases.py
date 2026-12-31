@@ -8,12 +8,14 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
-from pydantic import Field
+from pydantic import Field, model_validator
+from sites import AdditionalPage, Pages, checked_pages, current_pages, router as sites
 
+from packages import domains
 from packages.local import blocked, db, get, once, owner, put
 from packages.sitespec import ROOT, A, B, Page, Strict, within_edits
 
-router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
+site_releases = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 RELEASE_TTL = 30
 
 
@@ -35,7 +37,19 @@ class Live(Strict):
     publicUrl: str
 
 
-class Edited(Strict):
+class AddressRequest(Strict):
+    slug: str | None = None
+
+
+class Edited(AddressRequest):
+    pages: list[AdditionalPage] | None = None
+
+    @model_validator(mode="after")
+    def validate_paths(self):
+        if self.pages is not None:
+            Pages(pages=self.pages)
+        return self
+
     baseRelease: str | None = Field(default=None, min_length=1)
     jobId: str
     revision: int = Field(ge=1)
@@ -58,6 +72,7 @@ class HistoryEntry(Strict):
     generation: int
     releaseId: str
     specHash: str
+    mainSpecHash: str | None = None
     requestId: str | None
     restoredFrom: int | None
     jobId: str | None = None
@@ -88,6 +103,11 @@ def spec_hash(spec):
     return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
 
 
+def release_hash(spec, pages):
+    # Preserve hashes of historical single-page versions.
+    return spec_hash({"spec": spec, "pages": pages}) if pages else spec_hash(spec)
+
+
 def active_version(conn, site):
     active = get(conn, site, "active", "current")
     if active:
@@ -104,11 +124,13 @@ def archive(
     request_id=None,
     restored_from=None,
     job_id=None,
+    pages=None,
 ):
     entry = HistoryEntry(
         generation=generation,
         releaseId=version,
-        specHash=spec_hash(spec),
+        specHash=release_hash(spec, pages),
+        **({"mainSpecHash": spec_hash(spec)} if pages else {}),
         requestId=request_id,
         restoredFrom=restored_from,
         jobId=job_id,
@@ -116,7 +138,7 @@ def archive(
     # INSERT only: never replace an earlier generation, even on a retry.
     conn.execute(
         "INSERT INTO records(site,kind,id,data) VALUES (?, 'release-history', ?, ?)",
-        (site, str(generation), json.dumps({**entry.model_dump(), "spec": spec})),
+        (site, str(generation), json.dumps({**entry.model_dump(exclude_unset=True), "spec": spec, "pages": pages or []})),
     )
     put(conn, site, "release-generation", "current", generation)
 
@@ -181,7 +203,7 @@ def proposal_base(conn, generation: int, baseline: dict) -> str | None:
     return None
 
 
-@router.get("/releases", response_model=list[HistoryEntry])
+@site_releases.get("/releases", response_model=list[HistoryEntry], response_model_exclude_unset=True)
 def history(siteId: str):
     with db() as conn:
         current_generation(conn, siteId)
@@ -191,7 +213,7 @@ def history(siteId: str):
             (siteId,),
         )
         return [
-            {k: v for k, v in json.loads(row[0]).items() if k != "spec"} for row in rows
+            {k: v for k, v in json.loads(row[0]).items() if k not in {"spec", "pages"}} for row in rows
         ]
 
 
@@ -243,13 +265,13 @@ def publication_state(conn, site):
     )
 
 
-@router.get("/publication", response_model=Publication)
+@site_releases.get("/publication", response_model=Publication)
 def publication(siteId: str):
     with db() as conn:
         return publication_state(conn, siteId)
 
 
-def change_visibility(site, key, action):
+def change_visibility(site, key, action, slug=None):
     if site == B["siteId"]:
         raise HTTPException(403, "visibility changes unavailable for founder-b")
 
@@ -266,6 +288,14 @@ def change_visibility(site, key, action):
             if pending:
                 fail(conn, site, pending, "PUBLISH_CANCELLED")
             if state.status == "live":
+                slugs = domains.addresses(conn, site)
+                if slugs:
+                    from packages import publish_assets
+
+                    try:
+                        publish_assets.withdraw(site, slugs)
+                    except publish_assets.PublishError as exc:
+                        raise HTTPException(503, "UNPUBLISH_FAILED") from exc
                 put(conn, site, "publication", "reopenUntil", time.time() + 7 * 86400)
         elif state.status != "live":
             if (
@@ -275,34 +305,53 @@ def change_visibility(site, key, action):
                 raise HTTPException(409, "publish required")
             if pending:
                 raise HTTPException(409, "release in progress")
+            slugs = domains.requested(conn, site, slug)
+            if slugs:
+                from packages import publish_assets
+
+                active = get(conn, site, "active", "current")
+                domains.bind(conn, site, slugs)
+                try:
+                    publish_assets.prepare(
+                        site, active["releaseId"], active["spec"],
+                        domains.published_pages(conn, site), slugs,
+                    )
+                except publish_assets.PublishError as exc:
+                    raise HTTPException(503, "REOPEN_FAILED") from exc
             put(conn, site, "publication", "reopenUntil", None)
+        elif slug and domains.addresses(conn, site)[:1] != [slug]:
+            raise HTTPException(409, "Site is already live")
         return publication_state(conn, site).model_dump(mode="json")
 
     with db() as conn:
-        return once(conn, site, "publication", key, {"action": action}, change)
+        payload = {"action": action}
+        if slug:
+            payload["slug"] = slug
+        return once(conn, site, "publication", key, payload, change)
 
 
 VISIBILITY_ERRORS = {501: {"description": "Visibility changes unavailable in split DB test mode"}}
 
 
-@router.post("/unpublish", response_model=Publication, responses=VISIBILITY_ERRORS)
+@site_releases.post("/unpublish", response_model=Publication, responses=VISIBILITY_ERRORS)
 def unpublish(siteId: str, idempotency_key: str = Header(min_length=1)):
     return change_visibility(siteId, idempotency_key, "unpublish")
 
 
-@router.post(
+@site_releases.post(
     "/reopen",
     response_model=Publication,
     responses={409: {"description": "Publish required or pending"}, **VISIBILITY_ERRORS},
 )
-def reopen(siteId: str, idempotency_key: str = Header(min_length=1)):
-    return change_visibility(siteId, idempotency_key, "reopen")
+def reopen(siteId: str, idempotency_key: str = Header(min_length=1), body: AddressRequest | None = None):
+    return change_visibility(siteId, idempotency_key, "reopen", body.slug if body else None)
 
 
-def activate(conn, site, request_id, snapshot, *, delivered=False):
+def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     spec = snapshot["spec"]
     version = snapshot["releaseId"]
-    if spec_hash(spec) != snapshot["specHash"]:
+    pages = snapshot.get("pages", [])
+    if release_hash(spec, pages) != snapshot["specHash"]:
         fail(conn, site, request_id, "HASH_MISMATCH")
         return
     generation = current_generation(conn, site)
@@ -323,6 +372,18 @@ def activate(conn, site, request_id, snapshot, *, delivered=False):
                              release_id=version, spec=spec)
         enqueue(conn.conn, event)
         return
+    # The address is checked again under the same writer lock as activation.
+    # A competing publication can claim it between acceptance and activation.
+    slug = snapshot["source"].get("slug")
+    if slug and domains.unavailable(conn, site, slug):
+        fail(conn, site, request_id, "DOMAIN_TAKEN")
+        return
+    slugs = domains.requested(conn, site, slug)
+    domains.bind(conn, site, slugs)
+    put(conn, site, "published-pages", "current", pages)
+    # Do not roll back a newer tab's edits when publishing an explicit page set.
+    if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)):
+        put(conn, site, "page-drafts", "current", pages)
     archive(
         conn,
         site,
@@ -332,6 +393,7 @@ def activate(conn, site, request_id, snapshot, *, delivered=False):
         request_id,
         snapshot["source"].get("targetGeneration"),
         snapshot["source"].get("jobId"),
+        pages,
     )
     put(
         conn,
@@ -372,9 +434,14 @@ def activate(conn, site, request_id, snapshot, *, delivered=False):
             "requestId": request_id,
             "status": "live",
             "releaseId": version,
-            "publicUrl": public_url(site),
+            "publicUrl": domains.url(slugs[0]) if slugs else public_url(site),
         },
     )
+    if slugs:
+        # Raising rolls back the release, alias assignment and revision together.
+        from packages import publish_assets
+
+        publish_assets.switch(site, slugs, staged)
 
 
 def finish_publish(site, request_id):
@@ -387,7 +454,31 @@ def finish_publish(site, request_id):
                 fail(conn, site, request_id, "PUBLISH_CANCELLED")
                 return
             snapshot = get(conn, site, "release-input", request_id)
-            activate(conn, site, request_id, snapshot)
+            slugs = domains.requested(conn, site, snapshot["source"].get("slug"))
+            if not slugs:
+                activate(conn, site, request_id, snapshot)
+                return
+
+        # Upload and validate the immutable generation outside SQLite's writer
+        # lock. Readers continue to see the previous release while staging.
+        from packages import publish_assets
+
+        pages = snapshot.get("pages", [])
+        if release_hash(snapshot["spec"], pages) != snapshot["specHash"]:
+            with db() as conn:
+                if pending_request(conn, site) == request_id:
+                    fail(conn, site, request_id, "HASH_MISMATCH")
+            return
+        staged = publish_assets.stage(
+            site, snapshot["releaseId"], snapshot["spec"], pages, slugs,
+        )
+        with db() as conn:
+            if pending_request(conn, site) != request_id:
+                return
+            if blocked(conn, site, "publish"):
+                fail(conn, site, request_id, "PUBLISH_CANCELLED")
+                return
+            activate(conn, site, request_id, snapshot, staged)
     except Exception as exc:  # noqa: BLE001 - background task boundary, record unexpected failures too
         logging.getLogger(__name__).error(
             "PUBLISH_FAILED request_id=%s error_type=%s", request_id, type(exc).__name__
@@ -398,7 +489,7 @@ def finish_publish(site, request_id):
                 fail(conn, site, request_id, "PUBLISH_FAILED")
 
 
-@router.post("/releases", status_code=202, response_model=Pending)
+@site_releases.post("/releases", status_code=202, response_model=Pending)
 def publish(
     siteId: str,
     body: Edited | Approved | Restore,
@@ -413,6 +504,7 @@ def publish(
             raise HTTPException(409, "release in progress")
         base = active_version(c, siteId)
         generation = current_generation(c, siteId)
+        extra_pages = []
         if isinstance(body, Restore):
             if (
                 body.expectedGeneration != generation
@@ -424,16 +516,22 @@ def publish(
                 raise HTTPException(404, "unknown generation")
             if (
                 target["specHash"] != body.targetHash
-                or spec_hash(target["spec"]) != body.targetHash
+                or release_hash(target["spec"], target.get("pages")) != body.targetHash
             ):
                 raise HTTPException(409, "restore hash mismatch")
             spec = target["spec"]
+            extra_pages = target.get("pages", [])
             version = (
                 f"v{generation + 1}" if siteId == B["siteId"] else "a-" + request_id
             )
         elif isinstance(body, Edited):
             if siteId == B["siteId"]:
                 raise HTTPException(403)
+            domains.requested(c, siteId, body.slug)
+            extra_pages = (
+                current_pages(c, siteId) if body.pages is None
+                else checked_pages(c, siteId, body.pages)
+            )
             job = get(c, siteId, "job", body.jobId)
             if (
                 not job
@@ -477,15 +575,23 @@ def publish(
             ):
                 raise HTTPException(409, "stale or unapproved proposal")
             version = f"v{generation + 1}"
+        if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and (
+            extra_pages or getattr(body, "slug", None) or domains.addresses(c, siteId)
+        ):
+            raise HTTPException(501, "Split DB test delivery only supports single pages")
         snapshot = {
             "spec": spec,
-            "specHash": spec_hash(spec),
+            "pages": extra_pages,
+            "specHash": release_hash(spec, extra_pages),
             "baseRelease": base,
             "baseGeneration": generation,
             "releaseId": version,
-            "deadline": time.time() + RELEASE_TTL,
-            "source": body.model_dump(exclude={"spec"}),
+            "createdAt": time.time(),
+            "deadline": time.time() + (180 if os.getenv("GRIGO_PUBLISH_STACK") else RELEASE_TTL),
+            "source": body.model_dump(exclude={"spec", "pages"}),
         }
+        if isinstance(body, Edited) and body.pages is not None:
+            snapshot["draftPagesHash"] = spec_hash(current_pages(c, siteId))
         result = {"requestId": request_id, "status": "pending"}
         put(c, siteId, "release-input", request_id, snapshot)
         put(c, siteId, "release", request_id, result)
@@ -495,12 +601,14 @@ def publish(
 
     with db() as c:
         fields = body.model_dump()
-        if isinstance(body, Edited) and body.baseRelease is None:
-            fields.pop("baseRelease")
+        if isinstance(body, Edited):
+            for field in ("baseRelease", "slug", "pages"):
+                if fields[field] is None:
+                    fields.pop(field)
         return once(c, siteId, "release", idempotency_key, fields, create)
 
 
-@router.get("/releases/{requestId}", response_model=Pending | Live | Failed)
+@site_releases.get("/releases/{requestId}", response_model=Pending | Live | Failed)
 def status(siteId: str, requestId: str):
     with db() as c:
         pending_request(c, siteId)
@@ -511,8 +619,15 @@ def status(siteId: str, requestId: str):
                 snapshot = get(c, siteId, "release-input", requestId)
                 activate(c, siteId, requestId, snapshot, delivered=True)
                 result = get(c, siteId, "release", requestId)
+        slugs = domains.addresses(c, siteId)
     if not result:
         raise HTTPException(404)
     if result["status"] == "live":
-        result["publicUrl"] = public_url(siteId)
+        result["publicUrl"] = domains.url(slugs[0]) if slugs else public_url(siteId)
     return result
+
+
+# Both API entrypoints (standalone and EC2) mount the same combined router.
+router = APIRouter()
+router.include_router(sites)
+router.include_router(site_releases)

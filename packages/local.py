@@ -39,8 +39,13 @@ def owner(
     founder = founder_session(request)
     if not founder:
         raise HTTPException(401, "Founder login required")
-    if auth or not founder.siteId or founder.siteId != siteId:
-        raise HTTPException(403, "Site access denied")
+    if not auth and founder.siteId:
+        if founder.siteId == siteId:
+            return
+        with db() as conn:
+            if get(conn, founder.userId, "owned-site", siteId):
+                return
+    raise HTTPException(403, "Site access denied")
 
 
 def app_for(name):
@@ -78,7 +83,9 @@ def db(scope="control"):
         raise RuntimeError("Invalid GRIGO_STORAGE")
     path = ROOT / os.getenv("GRIGO_DATA", ".local-data")
     path.mkdir(exist_ok=True, parents=True)
-    conn = sqlite3.connect(path / "mock.sqlite", timeout=5)
+    # A conditional CDN switch holds the activation lock until acknowledged.
+    timeout = 30 if os.getenv("GRIGO_PUBLISH_STACK") else 5
+    conn = sqlite3.connect(path / "mock.sqlite", timeout=timeout)
     try:
         with conn:
             conn.execute(
