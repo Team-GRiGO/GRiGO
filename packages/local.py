@@ -39,7 +39,7 @@ def owner(
     founder = founder_session(request)
     if not founder:
         raise HTTPException(401, "Founder login required")
-    if auth or founder.siteId != siteId:
+    if auth or not founder.siteId or founder.siteId != siteId:
         raise HTTPException(403, "Site access denied")
 
 

@@ -77,6 +77,17 @@ def test_edit_is_a_new_job(draft):
     assert read(draft["jobId"])["spec"] == A["spec"]
 
 
+def test_edit_can_rename_the_site(draft, monkeypatch):
+    spec = {**draft["spec"], "siteName": "옛 이름"}
+    fake(monkeypatch, {"spec": {**spec, "siteName": "새 이름"}, "reason": None})
+    made = read(edit(draft, spec=spec).json()["jobId"])
+    assert made["spec"]["siteName"] == "새 이름"
+    # An edit that leaves the name alone keeps it.
+    fake(monkeypatch)
+    kept = read(edit(draft, key="keep", spec=spec).json()["jobId"])
+    assert kept["spec"]["siteName"] == "옛 이름"
+
+
 def test_added_block_can_be_published_and_edited_again(draft, monkeypatch):
     added = {"id": "b-1", "type": "text", "text": "추가"}
     page = {**draft["spec"], "blocks": [*draft["spec"]["blocks"], added]}

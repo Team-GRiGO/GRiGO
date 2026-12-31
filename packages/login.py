@@ -13,6 +13,7 @@ from fastapi.responses import RedirectResponse
 from packages import oauth
 from packages.local import db, get, put
 from packages.sitespec import B, Strict
+from packages.workspaces import assignment, ensure
 
 StudentProvider = Literal["kakao", "google", "naver"]
 FounderProvider = Literal["kakao", "google", "naver"]
@@ -86,17 +87,22 @@ def founder_session(request: Request):
         if profile.siteId is None:
             profile.siteId = mock_founder_site(profile.provider)
         return profile
-    owners = {
-        "founder-a": getenv("GRIGO_FOUNDER_A_USER_ID", ""),
-        "founder-b": getenv("GRIGO_FOUNDER_B_USER_ID", ""),
-    }
-    # Resolve on every request so revocation also applies to existing sessions.
-    matches = [
-        site
-        for site, users in owners.items()
-        if profile.userId in {user.strip() for user in users.split(",") if user.strip()}
-    ]
-    profile.siteId = matches[0] if len(matches) == 1 else None
+    with db() as conn:
+        profile.siteId = assignment(conn, profile.userId)
+    return profile
+
+
+def ensure_site(request: Request, response: Response) -> Founder:
+    """Return the caller's private workspace, creating it on first use.
+
+    Nothing is public until the first release. Repeating the call is safe.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    profile = founder_session(request)
+    if not profile:
+        raise HTTPException(401, "Founder login required")
+    if not profile.siteId:
+        profile.siteId = ensure(profile.userId)
     return profile
 
 
@@ -108,6 +114,9 @@ def login_router(*, founder: bool):
     login_cookie = "grigo_founder_login" if founder else "grigo_login"
     session_cookie = "grigo_founder" if founder else "grigo_student"
     web_origin = "GRIGO_STUDIO_ORIGIN" if founder else "GRIGO_PUBLIC_ORIGIN"
+
+    if founder:
+        router.post("/site")(ensure_site)
 
     def real_login():
         return oauth.real_login(founder)
