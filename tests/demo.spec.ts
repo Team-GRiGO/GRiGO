@@ -3521,6 +3521,104 @@ test("초안 저장 · 서버가 거절한 내용은 알리고 되돌리거나 �
   await expect(page.getByText("또 거절될 제목")).toBeVisible();
 });
 
+test("초안 저장 · 충돌을 묻는 동안 거절된 내용으로 되돌아가 이 창 내용을 골라도 알린다", async ({ page }) => {
+  const { retitle, title, saved, saves, open } = await savedDraft(page);
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "POST" && route.request().postData()?.includes("거절될 제목")
+      ? route.fulfill(answer({ detail: "unexpected edit" }, 422))
+      : route.fallback(),
+  );
+  let done = saved("저장한 제목");
+  await retitle("저장한 제목");
+  await done;
+  const notice = page.locator(".notice");
+  await retitle("거절될 제목");
+  await expect(notice).toBeVisible();
+  const other = await open();
+  const otherTitle = other.locator('[data-block="title"]');
+  await otherTitle.dblclick();
+  await other.getByLabel("제목", { exact: true }).fill("다른 탭의 제목");
+  done = other.waitForResponse(
+    (r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok(),
+  );
+  await other.keyboard.press("Enter");
+  await done;
+
+  await page.bringToFront();
+  await retitle("이 창의 새 제목");
+  const pop = page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" });
+  await expect(pop).toBeVisible();
+  // 팝업이 뜬 채로도 단축키로 되돌릴 수 있다.
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(title).toContainText("거절될 제목");
+  await pop.getByRole("button", { name: "이 창 내용 쓰기" }).click();
+  // 팝업이 뜬 동안에도 앞선 안내가 남아 있어, 팝업이 닫힌 뒤에 확인한다.
+  await expect(pop).toBeHidden();
+  await expect(notice).toBeVisible();
+  expect((await notice.innerText()).split("\n")).toEqual([
+    "방금 고친 내용은 저장하지 못했어요.",
+    "되돌리거나 다시 고치면 저장할 수 있어요.",
+  ]);
+  await page.waitForTimeout(1500);
+  expect(saves.filter((s) => s.status === 422)).toHaveLength(1);
+});
+
+test("초안 저장 · 저장 응답만 끊긴 뒤 되돌리면 되돌린 내용을 다시 저장한다", async ({ page }) => {
+  const { retitle, title, saved, button } = await savedDraft(page);
+  let done = saved("저장한 제목");
+  await retitle("저장한 제목");
+  await done;
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let lost = 0;
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    // 서버에는 저장하고 응답만 끊는다.
+    if (route.request().postData()?.includes("응답이 끊긴 제목")) {
+      await route.fetch();
+      lost++;
+      return route.abort();
+    }
+    await held;
+    await route.continue();
+  });
+  await retitle("응답이 끊긴 제목");
+  const notice = page.getByRole("status").filter({ hasText: "잠시 뒤 다시 저장해요." });
+  await expect(notice).toBeVisible({ timeout: 10_000 });
+  expect(lost).toBeGreaterThanOrEqual(2);
+  const again = page.waitForRequest(
+    (r) =>
+      DRAFT.test(r.url()) && r.method() === "POST" && (r.postData() ?? "").includes("저장한 제목"),
+  );
+  await button("되돌리기").click();
+  await expect(title).toContainText("저장한 제목");
+  await again;
+  // 되돌린 내용의 저장이 끝나기 전에는 서버에 무엇이 있는지 몰라 안내를 남긴다.
+  await expect(notice).toBeVisible();
+  release();
+});
+
+test("초안 저장 · 저장에 실패한 뒤 되돌리면 되돌린 내용을 저장하고 안내를 지운다", async ({ page }) => {
+  const { retitle, title, saved, saves, button } = await savedDraft(page);
+  let done = saved("저장한 제목");
+  await retitle("저장한 제목");
+  await done;
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "POST" && route.request().postData()?.includes("실패할 제목")
+      ? route.fulfill(answer({ detail: "down" }, 503))
+      : route.fallback(),
+  );
+  await retitle("실패할 제목");
+  const notice = page.getByRole("status").filter({ hasText: "잠시 뒤 다시 저장해요." });
+  await expect(notice).toBeVisible({ timeout: 10_000 });
+  expect(saves.filter((s) => s.status === 503).length).toBeGreaterThanOrEqual(2);
+  done = saved("저장한 제목");
+  await button("되돌리기").click();
+  await expect(title).toContainText("저장한 제목");
+  await done;
+  await expect(notice).toHaveCount(0);
+});
+
 test("초안 저장 · 저장에 실패해도 편집 내용이 남고 공개할 수 있다", async ({ page }) => {
   const { retitle, title, saves } = await savedDraft(page);
   await page.route(DRAFT, (route) =>
