@@ -156,3 +156,7 @@ def test_policy_cache_expires_and_keys_by_callback(monkeypatch):
     clock[0] = 65
     assert admin_cognito.checked_domain(*keys, "/new") == COGNITO
     assert len(calls) == 4
+    with admin_cognito._policy_lock:
+        with pytest.raises(HTTPException, match="503"):
+            admin_cognito.checked_domain(*keys, "/new")
+    assert len(calls) == 4

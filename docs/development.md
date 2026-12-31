@@ -160,7 +160,9 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 
 Use a dedicated Cognito user pool with managed login branding version 2 and support for ACR level 4 and password/TOTP AMR claims, administrator-created users, and required authenticator-app MFA. Disable public registration, other MFA methods, self-service recovery and external identity providers. Create a public app client with the authorization-code grant and the openid scope. Register the exact HTTPS control API callback at /v1/admin/cognito/callback. Studio and the control API need HTTPS origins on the same site for the operations session cookie.
 
-배포 전에 `GRIGO_ADMIN_AUTH_MODE=cognito`와 `.env.example`의 풀 ID, 앱 클라이언트 ID, 지정 운영자 `sub`를 설정한다. Control API 역할에 지정 풀·앱 클라이언트·도메인 조회와 풀 MFA 설정 읽기 권한을 부여한다. 콜백 쿼리 문자열은 접근 로그에서 제외한다. 배포 게이트웨이는 창업자 인증을 OAuth로 실행하므로 Cognito 설정을 빠뜨리면 기존 ID/PW로도 운영자 API에 접근할 수 없다. 트래픽을 전환하기 전에 `/admin`에서 로그인하고 `/v1/admin/me`와 긴급 중지 상태 조회가 정상인지 확인한다.
+`main`에 병합하기 전에 EC2의 `/etc/grigo/alpha.env`에 `GRIGO_ADMIN_AUTH_MODE=cognito`와 `.env.example`의 풀 ID, 앱 클라이언트 ID, 지정 운영자 `sub`를 설정한다. Control API 역할에 지정 풀·앱 클라이언트·도메인 조회와 풀 MFA 설정 읽기 권한을 부여한다. 콜백 쿼리 문자열은 접근 로그에서 제외한다. 배포 게이트웨이는 창업자 인증을 OAuth로 실행하므로 기존 ID/PW로 운영자 API에 접근할 수 없다.
+
+자동 배포는 새 릴리스의 `/admin` 응답과 Cognito 로그인 시작 요청의 `307` 및 콜백 주소를 확인한 뒤 nginx 트래픽을 전환한다. 확인에 실패하면 기존 릴리스를 유지한다. 병합 전 격리 환경에서 실제 TOTP 로그인과 `/v1/admin/me`, 긴급 중지 상태 조회를 확인하고, 배포 후 운영 주소에서 다시 확인한다.
 
 For account removal or MFA recovery, revoke the approved subject or increment GRIGO_ADMIN_SESSION_GENERATION across the control API before re-enabling access. This invalidates all application sessions. Confirm the affected operator cannot access a protected endpoint with a previously issued cookie. Use the designated administrator for account issuance and recovery.
 

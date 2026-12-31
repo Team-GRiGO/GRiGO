@@ -27,6 +27,7 @@ FLOW_TTL = 600
 IDLE_TTL = 1800
 POLICY_TTL = 60
 POLICY_FAILURE_TTL = 5
+POLICY_LOCK_TIMEOUT = 0.25
 TOTP_LEVEL = "urn:cognito:loa:4"
 SESSION_KIND = "cognito-session"
 LOG = logging.getLogger(__name__)
@@ -52,7 +53,9 @@ def config():
 def checked_domain(pool, client_id, callback):
     global _policy_cache
     key = (pool, client_id, callback)
-    with _policy_lock:
+    if not _policy_lock.acquire(timeout=POLICY_LOCK_TIMEOUT):
+        raise HTTPException(503, "Operator login unavailable")
+    try:
         if _policy_cache is not None:
             cached_key, expires, domain = _policy_cache
             if key == cached_key and monotonic() < expires:
@@ -66,6 +69,8 @@ def checked_domain(pool, client_id, callback):
             raise
         _policy_cache = (key, monotonic() + POLICY_TTL, domain)
         return domain
+    finally:
+        _policy_lock.release()
 
 
 def check_policy(pool, client_id, callback):
