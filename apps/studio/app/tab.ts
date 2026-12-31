@@ -12,6 +12,8 @@ export const TAB = {
   version: "grigo-version",
   // 서버에 없는 편집이 있는 초안의 작업 번호. 새로고침해 되살렸을 때 닫으면 묻는 데 쓴다.
   unsaved: "grigo-unsaved",
+  // 저장을 보냈지만 결과를 받지 못한 마지막 내용. 늦게 닿은 내 저장을 다른 창의 것과 가려낸다.
+  saving: "grigo-saving",
   // 고치던 요청과 고치기 전 초안
   fix: "grigo-edit",
   // 지금 초안이 새로 만든 뒤 아직 공개하지 않은 페이지라는 표시. AI가 고치면 작업 번호가 바뀌어 번호로는 알 수 없다.

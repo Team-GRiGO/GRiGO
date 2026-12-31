@@ -97,6 +97,7 @@ export function useDraftSave({
     saved.current = keyOf(d.jobId, d.spec);
     opened.current = "";
     sessionStorage.removeItem(TAB.unsaved);
+    sessionStorage.removeItem(TAB.saving);
   }
   function halt(why: "conflict" | "stopped") {
     halted.current = why;
@@ -112,6 +113,9 @@ export function useDraftSave({
     // 저장을 시도한 내용은 서버에 없는 것이다. 실패하면 닫을 때 묻는다.
     opened.current = "";
     markUnsaved(d.jobId);
+    // 이번 것보다 먼저 보내고 결과를 받지 못한 내용. 새로고침하기 전에 보낸 것일 수 있다.
+    const before = sessionStorage.getItem(TAB.saving);
+    sessionStorage.setItem(TAB.saving, keyOf(d.jobId, d.spec));
     try {
       keep(
         await saveDraft(site, {
@@ -134,6 +138,12 @@ export function useDraftSave({
       if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
         halt("conflict");
         const server = await loadDraft(site).catch(() => undefined);
+        // 서버의 초안이 이 탭이 먼저 보낸 그대로면 남의 저장이 아니다. 그 번호를 받고 flush가 다시 보낸다.
+        if (server && keyOf(server.jobId, server.spec) === before) {
+          keep(server);
+          halted.current = "";
+          return;
+        }
         setConflict({ server });
         return;
       }
