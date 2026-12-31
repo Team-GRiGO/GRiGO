@@ -179,7 +179,7 @@ function Blocks({
     <section className="landing" ref={container}>
       <div className="poster">
         <b>
-          {spec.siteName || <>WEEKEND<br />CLASS</>}
+          {spec.siteName || spec.blocks.find((block) => block.type === "heading")?.text || "홈"}
         </b>
         <span>{label}</span>
         <div className="orbit" />

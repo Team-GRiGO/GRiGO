@@ -195,9 +195,9 @@ export default function Runtime() {
   if (instead === "closed") return <Closed />;
   if (instead === "missing") return <Missing />;
   if (instead === "broken") return <Broken />;
-  const demo = !staticPublish && site?.current === undefined && !realLogin;
+  const isDemo = !staticPublish && site?.current === undefined && !realLogin;
   const onApply = () =>
-    say(demo ? "신청 기능은 후속 범위입니다." : "지금은 신청할 수 없어요.");
+    say(isDemo ? "신청 기능은 후속 범위입니다." : "지금은 신청할 수 없어요.");
   if (site && sections)
     return (
       <>
@@ -217,7 +217,7 @@ export default function Runtime() {
         <nav>
           <Brand />
           <small>
-            {demo ? site.siteId + " / " + site.releaseId : site.spec.siteName}
+            {isDemo ? site.siteId + " / " + site.releaseId : site.spec.siteName}
           </small>
         </nav>
       )}
@@ -226,7 +226,7 @@ export default function Runtime() {
           {site && (
             <Landing
               spec={site.spec}
-              label={demo ? site.releaseId : site.spec.siteName || ""}
+              label={isDemo ? site.releaseId : site.spec.siteName || ""}
               onApply={onApply}
             />
           )}
