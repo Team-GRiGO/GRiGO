@@ -73,3 +73,6 @@
     height: 36px;
   }
 }
+/* 금방 열리면 글이 번쩍이지 않게 0.5초 뒤에 보여준다. */
+.closed-wait { animation: closed-wait 0s 0.5s both; }
+@keyframes closed-wait { from { visibility: hidden; } }

@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Landing, Brand, isSections, offline, Sections, Spec } from "@grigo/renderer";
+import { Landing, isSections, offline, Sections, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
 import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
-import { Broken, Missing } from "./status";
+import { Broken, Loading, Missing } from "./status";
 const api = (process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001").replace(/\/$/, "");
 const realLogin = !offline && process.env.NEXT_PUBLIC_AUTH_MODE === "oauth";
 export default function Runtime() {
@@ -112,16 +112,19 @@ export default function Runtime() {
       say("로그아웃하지 못했어요.\n잠시 후 다시 눌러 주세요.");
     }
   }
+  const apply = () => say("지금은 온라인 신청을 받지 않고 있어요.");
   if (instead === "closed") return <Closed />;
   if (instead === "missing") return <Missing />;
   if (instead === "broken") return <Broken />;
+  // 모의 모드는 기다리지 않는다. 편집본을 읽지 못하면 아래에서 그 안내만 보여준다.
+  if (!site && !offline) return <Loading />;
   if (site && sections)
     return (
       <>
         <Sections
           spec={site.spec}
           full
-          onApply={() => say("신청 기능은 후속 범위입니다.")}
+          onApply={apply}
           onReady={ready}
         />
         {message && (
@@ -132,55 +135,47 @@ export default function Runtime() {
       </>
     );
   return (
-    <>
-      <nav>
-        <Brand />
-        <small>
-          {site?.siteId} / {site?.releaseId}
-        </small>
-      </nav>
-      <main>
-        <div className="center">
-          {site && (
-            <Landing
-              spec={site.spec}
-              label={site.releaseId}
-              onApply={() => say("신청 기능은 후속 범위입니다.")}
-            />
-          )}
-          {site?.siteId === "founder-b" && (
-            <section className="panel">
-              <h3>수강생 로그인{realLogin ? "" : " · Mock"}</h3>
-              {member ? (
-                <button onClick={logout}>{member} · 로그아웃</button>
-              ) : (
-                <div className="tabs">
-                  {(process.env.NEXT_PUBLIC_ENABLE_NAVER === "1"
-                    ? ["kakao", "google", "naver"]
-                    : ["kakao", "google"]
-                  ).map((k) => (
-                    <button
-                      key={k}
-                      onClick={() =>
-                        offline
-                          ? user(k)
-                          : location.assign(api + "/auth/" + k + "/start")
-                      }
-                    >
-                      {k === "kakao" ? "카카오" : k === "google" ? "Google" : "네이버"} 로그인
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-          {message && (
-            <p role="status" style={{ whiteSpace: "pre-line" }}>
-              {message}
-            </p>
-          )}
-        </div>
-      </main>
-    </>
+    <main>
+      <div className="center">
+        {site && (
+          <Landing
+            spec={site.spec}
+            label=""
+            onApply={apply}
+          />
+        )}
+        {site?.siteId === "founder-b" && (
+          <section className="panel">
+            <h3>수강생 로그인{realLogin ? "" : " · Mock"}</h3>
+            {member ? (
+              <button onClick={logout}>{member} · 로그아웃</button>
+            ) : (
+              <div className="tabs">
+                {(process.env.NEXT_PUBLIC_ENABLE_NAVER === "1"
+                  ? ["kakao", "google", "naver"]
+                  : ["kakao", "google"]
+                ).map((k) => (
+                  <button
+                    key={k}
+                    onClick={() =>
+                      offline
+                        ? user(k)
+                        : location.assign(api + "/auth/" + k + "/start")
+                    }
+                  >
+                    {k === "kakao" ? "카카오" : k === "google" ? "Google" : "네이버"} 로그인
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+        {message && (
+          <p role="status" style={{ whiteSpace: "pre-line" }}>
+            {message}
+          </p>
+        )}
+      </div>
+    </main>
   );
 }
