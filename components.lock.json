@@ -1,5 +1,12 @@
 {
   "commit": "0aae57347eaf6355b79effb0e92f6e23872244e0",
   "sha256": "9f7d29224da51a8eee3e939b49c690c960aa88d50e4abf3ac7d29256238af3d0",
-  "images": "35cfa20aa2ad983e3ef670239edd18a7046fdd40"
+  "images": "35cfa20aa2ad983e3ef670239edd18a7046fdd40",
+  "photos": {
+    "count": 332,
+    "sha256": "722179a9bfdb689e46d4040bdf7846bf7e02d12d1276b1c7e5a6fa0d4678d33c",
+    "withheld": [
+      "aab24e3284299ef63189eb4245989cc47aa651d2ba456bee742aca3ac04308d8"
+    ]
+  }
 }

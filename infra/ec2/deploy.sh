@@ -82,6 +82,12 @@ for app in studio runtime-web; do
   fi
 done
 
+# Verify the final export, including retained chunks, before touching the live unit.
+runuser -u ssm-user -- "$dir/.venv/bin/python" "$dir/scripts/components.py" --check-export >/dev/null 2>&1 || {
+  echo "Component export failed. Check the inactive release on the server."
+  exit 1
+}
+
 # The port tells a second deploy of the same commit from the first.
 echo "$rev $new" > "$dir/apps/studio/out/release.txt"
 chmod 644 "$dir/apps/studio/out/release.txt"

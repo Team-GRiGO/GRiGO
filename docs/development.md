@@ -59,6 +59,29 @@ git -C ../GRiGO-components fetch origin
 .venv\Scripts\python.exe -X utf8 scripts/components.py ../GRiGO-components --pin origin/main
 ```
 
+공용 사진을 바꾸는 경우 비공개 검토 폴더의 `catalog.json`과 `hold.json`을 먼저 확인한다.
+위 명령에 `--photo-review <검토 폴더>`를 추가하면 사진 ID·경로·내용과 출처 기록을 대조한다.
+사진과 원문을 제외한 승인 수량과 체크섬만 공개 잠금 파일에 기록한다.
+같은 파일의 출처를 복구한 경우에도 보류한 ID는 제외한다.
+출처·사용 권리 판단은 담당자 검토가 필요하다. 배포 전에 기존 공개 페이지에서
+보류 사진을 참조하는지 확인하고 해당 페이지에 승인 사진으로 교체하거나 사진을 제거한다.
+
+배포 서버에서는 승인한 사진만 받고 AI 선택 목록과 공개 파일을 함께 만든다.
+두 화면을 빌드한 뒤 보존한 정적 파일까지 검사하고, 불일치하면 기존 서버를 유지한다.
+개발 PC에서는 아래 명령으로 확인한다.
+
+```powershell
+npm.cmd run build
+.venv\Scripts\python.exe -X utf8 scripts/components.py --check-export
+```
+
+현재 고정본은 `332 reviewed photos`가 정상이다. 서로 다른 업종 두 곳의 미리보기와
+공개 화면에서 같은 사진이 보이고 출처 확인을 보류한 사진이 없는지 확인한다.
+검사는 파일별 체크섬, 공개 대상 경로와 알려진 토큰 패턴을 다룬다.
+이전 버전을 확인하려면 같은 검토 기준에서 `--pin <이전 커밋>`으로 다시 만들고
+빌드와 검사를 반복한다. 사진 검토 기준까지 바뀌면 해당 버전에 맞는 검토 폴더도 지정한다.
+비공개 검토 폴더와 `.local-data/component-release.json`은 커밋하지 않는다.
+
 서버가 S3를 읽으려면 AWS 관리자가 `infra/ec2/aws-components.sh <인스턴스 ID>`를 먼저 한 번 실행해야 한다.
 
 받은 컴포넌트로 페이지를 만들려면 `GRIGO_SECTIONS`를 `1`로 둔다. 새 페이지마다 코드가 섹션 구성을 새로 뽑고 AI는 글을 쓴다. 두지 않으면 제목·글·카드·버튼으로 된 기존 화면을 만든다. 배포 서버에서는 켜져 있고, 끄려면 서버 환경 파일에 `GRIGO_SECTIONS=0`을 적고 다시 시작한다. 이미 만든 페이지는 만들 때의 형식 그대로 보인다.
