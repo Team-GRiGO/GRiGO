@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import time
@@ -38,7 +39,7 @@ def aws(*args):
         env={**os.environ, "AWS_MAX_ATTEMPTS": "1"},
     )
     if result.returncode:
-        print(result.stderr.strip(), flush=True)
+        print(f"CodeBuild {args[0]} failed (exit {result.returncode})", flush=True)
         result.check_returncode()
     return json.loads(result.stdout)
 
@@ -84,13 +85,33 @@ def summary(line):
 def report_total(report):
     tests = report["testSummary"]
     total = tests["total"]
+    counts = tests["statusCounts"]
     if (
         report["status"] != "SUCCEEDED"
+        or report.get("truncated")
         or total <= 0
-        or tests["statusCounts"].get("SUCCEEDED", 0) != total
+        or counts.get("SUCCEEDED", 0) != total
+        or any(count for status, count in counts.items() if status != "SUCCEEDED")
     ):
         raise RuntimeError("Browser report contains failed, skipped or missing tests")
     return total
+
+
+def verify_report(build, reports):
+    if (
+        len(reports) != 1
+        or reports[0].get("executionId") != build["arn"]
+        or reports[0].get("arn") != build["reportArns"][0]
+    ):
+        raise RuntimeError("No matching AWS smoke report")
+    count = report_total(reports[0])
+    discovered = [
+        item["value"] for item in build.get("exportedEnvironmentVariables", [])
+        if item["name"] == "GRIGO_E2E_TOTAL"
+    ]
+    if discovered != [str(count)]:
+        raise RuntimeError("AWS report total differs from Playwright discovery")
+    return count
 
 
 def main():
@@ -98,6 +119,8 @@ def main():
     if not project:
         raise RuntimeError("Set AWS_E2E_PROJECT in the GitHub e2e-aws environment")
     sha = os.environ["GITHUB_SHA"]
+    if not re.fullmatch("[0-9a-f]{40}", sha):
+        raise RuntimeError("An exact GitHub commit SHA is required")
     run = os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
     values = {"GRIGO_E2E_SHA": sha, "GRIGO_E2E_RUN": run}
     overrides = [
@@ -126,7 +149,10 @@ def main():
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             # Resolve an ambiguous start using the same token, including on cancellation.
             build = aws(*args)["build"]
+        if build.get("projectName") != project or not build.get("arn"):
+            raise RuntimeError("Unexpected CodeBuild project or missing execution ARN")
         build_id = build["id"]
+        build_arn = build["arn"]
         region = os.environ["AWS_REGION"]
         summary(
             f"- [CodeBuild {build_id}](https://{region}.console.aws.amazon.com/codesuite/codebuild/projects/{project}/build/{build_id}/?region={region})"
@@ -138,37 +164,42 @@ def main():
                 time.sleep(3)
                 continue
             build = builds[0]
-            if build["id"] != build_id:
+            if (len(builds) != 1 or build["id"] != build_id
+                    or build.get("arn") != build_arn or build.get("projectName") != project):
                 raise RuntimeError("Unexpected CodeBuild execution ID")
             finished = build["buildComplete"]
             if not finished:
                 time.sleep(3)
         require_active(deadline)
-        actual = {
-            item["name"]: item["value"]
-            for item in build["environment"]["environmentVariables"]
-        }
+        actual = build["environment"]["environmentVariables"]
         status = build["buildStatus"]
-        summary(f"- AWS smoke: **{status}**")
         if status != "SUCCEEDED" or any(
-            actual.get(key) != value for key, value in values.items()
+            [item["value"] for item in actual if item["name"] == key] != [value]
+            for key, value in values.items()
         ):
             raise RuntimeError(
                 "AWS smoke failed or execution metadata differs. Check the CodeBuild log and rerun after resolving the cause."
             )
+        if len(build.get("reportArns", [])) != 1:
+            raise RuntimeError("Expected exactly one AWS smoke report")
         reports = read_aws(
             "batch-get-reports",
             "--report-arns",
             *build["reportArns"],
             deadline=deadline,
         )["reports"]
-        if len(reports) != 1 or reports[0]["executionId"] != build["arn"]:
-            raise RuntimeError("No matching AWS smoke report")
-        count = report_total(reports[0])
+        count = verify_report(build, reports)
         require_active(deadline)
+        summary("- AWS smoke: **SUCCEEDED**")
         summary(
             f"Total passed: **{count}** · AWS execution: {time.monotonic() - started:.0f}s"
         )
+    except InterruptedError:
+        summary("- Cancelled or timed out. Check the linked build before retrying.")
+        raise
+    except (RuntimeError, subprocess.SubprocessError, ValueError, KeyError):
+        summary("- Verification failed. Check the commit, build and report before retrying.")
+        raise
     finally:
         if build_id and not finished:
             stop(build_id)
