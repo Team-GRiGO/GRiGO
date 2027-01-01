@@ -1,6 +1,7 @@
 import json
 import os
 import random
+import sqlite3
 import subprocess
 import sys
 import time
@@ -380,7 +381,7 @@ def test_recovery_reads_attachment_data_only_for_claimable_jobs(monkeypatch):
             self.connection = connection
 
         def execute(self, sql, params=()):
-            if "job-input" in sql or "job-input" in params:
+            if sql.startswith("SELECT") and ("job-input" in sql or "job-input" in params):
                 reads.append((sql, params))
             return self.connection.execute(sql, params)
 
@@ -411,6 +412,87 @@ def test_status_checks_input_existence_without_loading_attachments(monkeypatch):
     monkeypatch.setattr(jobs, "get", get_without_input)
     with db() as c:
         assert jobs.current(c, SITE, job)["status"] == "running"
+
+
+def test_checkpoint_write_failure_keeps_paid_response(monkeypatch):
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    job = stored("c" * 32)
+    with db() as c:
+        put(c, SITE, "job-lease", job, time.time() + 60)
+    calls = []
+
+    def call(*args):
+        calls.append(args)
+        return json.dumps(A["spec"]).encode()
+
+    def generate(prompt, stopped, files):
+        return provider.ask("rules", prompt, json.loads, stopped, "generate", files=files)
+
+    original = put
+
+    def failed_checkpoint(c, site, kind, key, data):
+        if kind == "job-call" and "reply" in data:
+            raise sqlite3.OperationalError("database is locked")
+        original(c, site, kind, key, data)
+
+    monkeypatch.setattr("packages.local.put", failed_checkpoint)
+    monkeypatch.setattr(provider, "openai", lambda tokens: call)
+    monkeypatch.setattr(provider, "generate", generate)
+    jobs.run_owned("old", SITE, job, A["prompt"], None, 0, None, (), True)
+    assert len(calls) == 1
+    with db() as c:
+        assert get(c, SITE, "job", job)["status"] == "succeeded"
+        assert get(c, SITE, "job-run", job) is None
+
+
+def test_poisoned_recovery_does_not_block_another_site(monkeypatch):
+    queue = pending(monkeypatch)
+    stored("a-broken")
+    with db() as c:
+        snapshot = get(c, SITE, "job-input", "a-broken")
+        snapshot.pop("prompt")
+        put(c, SITE, "job-input", "a-broken", snapshot)
+    stored("z-good")
+    jobs.recover_jobs()
+    assert len(queue) == 1 and queue[0][0][3] == "z-good"
+    with db() as c:
+        assert get(c, SITE, "job", "a-broken")["status"] == "failed"
+        assert get(c, SITE, "job-meta", "a-broken")["recovery"] == "INVALID_RECOVERY_INPUT"
+        assert get(c, SITE, "job-run", "a-broken") is None
+    execute(queue[0])
+
+
+def test_repeated_worker_crashes_exhaust_recovery_budget(monkeypatch):
+    queue = pending(monkeypatch)
+    job = stored()
+    for attempt in range(jobs.RECOVERIES):
+        jobs.recover_jobs()
+        assert len(queue) == attempt + 1
+        jobs.WORKING.clear()
+        with db() as c:
+            put(c, SITE, "job-lease", job, time.time() - 1)
+    jobs.recover_jobs()
+    assert len(queue) == jobs.RECOVERIES
+    with db() as c:
+        assert get(c, SITE, "job", job)["status"] == "failed"
+        assert get(c, SITE, "job-meta", job)["recovery"] == "RECOVERY_LIMIT"
+        assert get(c, SITE, "job-input", job) is None
+        assert get(c, SITE, "job-run", job) is None
+
+
+def test_provider_import_does_not_load_local_env():
+    result = subprocess.run([sys.executable, "-c", """
+import sys
+from workers.ai import provider
+assert 'packages.local' not in sys.modules
+"""], capture_output=True, text=True, timeout=10, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_kind_queries_use_an_index():
+    with db() as c:
+        plan = c.execute("EXPLAIN QUERY PLAN SELECT site,id FROM records WHERE kind='job-input'").fetchall()
+    assert any("records_kind" in row[-1] for row in plan)
 
 
 def test_lifespan_recovers_job_after_process_exit(monkeypatch):

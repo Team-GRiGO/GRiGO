@@ -95,6 +95,7 @@ def db(scope="control", wait=None):
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS records (site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))"
             )
+            conn.execute("CREATE INDEX IF NOT EXISTS records_kind ON records(kind)")
             conn.execute("BEGIN IMMEDIATE")
             yield conn
     finally:
@@ -167,6 +168,7 @@ def postgres_test_db(scope="control", wait=None):
             "CREATE TABLE IF NOT EXISTS records "
             "(site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))"
         )
+        raw.execute("CREATE INDEX IF NOT EXISTS records_kind ON records(kind)")
         yield TestPostgresConnection(raw)
 
 

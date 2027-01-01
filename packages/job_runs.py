@@ -2,12 +2,11 @@
 import base64
 import hashlib
 import json
+import logging
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from itertools import count
-
-from packages.local import db, get, put
 
 execution = ContextVar("job_execution", default=None)
 
@@ -22,10 +21,14 @@ def running(site, job, token):
 
 
 def owns(c, site, job, token):
+    from packages.local import get
+
     return token is None or get(c, site, "job-run", job) == token
 
 
 def active(c):
+    from packages.local import get
+
     run = execution.get()
     if run is None:
         return True
@@ -41,6 +44,8 @@ def model_call(call, rules, parts, seconds, used, *, tokens, kind):
     run = execution.get()
     if run is None:
         return call(rules, parts, seconds, used)
+    from packages.local import db, get, put
+
     site, job, _, sequence = run
     key = f"{job}:{next(sequence)}"
     # Include bytes and call settings so a deployment cannot replay a different request.
@@ -65,8 +70,15 @@ def model_call(call, rules, parts, seconds, used, *, tokens, kind):
         # shortcut: ambiguous sends stop recovery; resume them only with provider-side lookup.
         raise RuntimeError("model result unknown; refusing duplicate call")
     raw = call(rules, parts, seconds, used)
-    with db() as c:
-        if not active(c):
-            raise RuntimeError("job execution stopped")
-        put(c, site, "job-call", key, {"digest": digest, "reply": base64.b64encode(raw).decode()})
+    stopped = False
+    try:
+        with db() as c:
+            stopped = not active(c)
+            if not stopped:
+                put(c, site, "job-call", key, {"digest": digest, "reply": base64.b64encode(raw).decode()})
+    except Exception as error:  # noqa: BLE001
+        # The final result still checks ownership in its transaction.
+        logging.getLogger(__name__).warning("model checkpoint not saved: %s", type(error).__name__)
+    if stopped:
+        raise RuntimeError("job execution stopped")
     return raw

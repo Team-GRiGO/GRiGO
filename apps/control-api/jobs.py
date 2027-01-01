@@ -73,6 +73,7 @@ POOL = ThreadPoolExecutor(JOBS, "ai-job")
 # stored jobs cannot tell whether POOL is full.
 WORKING: set[Future] = set()
 LEASE_SECONDS = 45
+RECOVERIES = 3  # Bound work that repeatedly kills a worker before it can finish.
 ACCEPTING = Lock()
 # Questions wait in the default pool of 40 threads, which also serves public pages.
 QUESTIONS = 10  # questions all sites can write at once
@@ -149,6 +150,8 @@ def accepting(background):
 def release_lease(c, site, job, token=None):
     if owns(c, site, job, token):
         c.execute("DELETE FROM records WHERE site=? AND kind='job-lease' AND id=?", (site, job))
+        if (get(c, site, "job", job) or {}).get("status") in ("succeeded", "failed"):
+            c.execute("DELETE FROM records WHERE site=? AND kind='job-run' AND id=?", (site, job))
 
 
 def renew_lease(c, site, job, token=None):
@@ -208,6 +211,14 @@ def discard_input(c, site, job):
               (site, job + ":", job + ";"))
 
 
+def fail_recovery(c, site, job, reason):
+    put(c, site, "job", job, dict(jobId=job, status="failed", errorCode="GENERATION_FAILED"))
+    meta = get(c, site, "job-meta", job) or {}
+    put(c, site, "job-meta", job, {**meta, "recovery": reason})
+    discard_input(c, site, job)
+    release_lease(c, site, job)
+
+
 def recover_jobs():
     """Claim abandoned snapshots atomically, without charging the daily counter again."""
     with ACCEPTING:
@@ -217,26 +228,40 @@ def recover_jobs():
             available = min(JOBS - len(WORKING), JOBS - sum(json.loads(row[0]) > time.time() for row in leases))
             rows = c.execute("SELECT site,id FROM records WHERE kind='job-input' ORDER BY site,id").fetchall()
             for site, job in rows:
-                item = get(c, site, "job", job)
-                if not item or item["status"] != "running":
-                    discard_input(c, site, job)
+                c.execute("SAVEPOINT recover_job")
+                try:
+                    item = get(c, site, "job", job)
+                    if not item or item["status"] != "running":
+                        discard_input(c, site, job)
+                        if (get(c, site, "job-lease", job) or 0) <= time.time():
+                            release_lease(c, site, job)
+                        continue
+                    if available <= 0 or (get(c, site, "job-lease", job) or 0) > time.time():
+                        continue
+                    snapshot = get(c, site, "job-input", job)
+                    if snapshot["settings"] != job_settings():
+                        fail_recovery(c, site, job, "SETTINGS_CHANGED")
+                        continue
+                    if snapshot.get("recoveries", 0) >= RECOVERIES:
+                        fail_recovery(c, site, job, "RECOVERY_LIMIT")
+                        continue
+                    files = [(f["name"], base64.b64decode(f["image"], validate=True) if "image" in f else f["text"])
+                             for f in snapshot["files"]]
+                    snapshot["recoveries"] = snapshot.get("recoveries", 0) + 1
+                    put(c, site, "job-input", job, snapshot)
+                    token = uuid4().hex
+                    put(c, site, "job-run", job, token)
+                    put(c, site, "job-lease", job, time.time() + LEASE_SECONDS)
+                    args = (token, site, job, snapshot["prompt"], snapshot["base"], snapshot["draft"],
+                            snapshot["edit"], files, snapshot["asked"])
+                except Exception as error:
+                    c.execute("ROLLBACK TO SAVEPOINT recover_job")
+                    logging.getLogger(__name__).warning("invalid recovery input: %s", type(error).__name__)
+                    fail_recovery(c, site, job, "INVALID_RECOVERY_INPUT")
                     continue
-                if available <= 0 or (get(c, site, "job-lease", job) or 0) > time.time():
-                    continue
-                snapshot = get(c, site, "job-input", job)
-                if snapshot["settings"] != job_settings():
-                    put(c, site, "job", job, dict(jobId=job, status="failed", errorCode="GENERATION_FAILED"))
-                    meta = get(c, site, "job-meta", job) or {}
-                    put(c, site, "job-meta", job, {**meta, "recovery": "SETTINGS_CHANGED"})
-                    discard_input(c, site, job)
-                    continue
-                files = [(f["name"], base64.b64decode(f["image"]) if "image" in f else f["text"])
-                         for f in snapshot["files"]]
-                token = uuid4().hex
-                put(c, site, "job-run", job, token)
-                put(c, site, "job-lease", job, time.time() + LEASE_SECONDS)
-                waiting.append((token, site, job, snapshot["prompt"], snapshot["base"], snapshot["draft"],
-                                snapshot["edit"], files, snapshot["asked"]))
+                finally:
+                    c.execute("RELEASE SAVEPOINT recover_job")
+                waiting.append(args)
                 available -= 1
         for token, site, job, *args in waiting:
             try:
