@@ -1004,6 +1004,16 @@ test("파일 첨부 · 업로드 후 생성과 수정 요청에 fileIds를 함�
   await ask.press("Enter");
   await expect(chat.getByText(/지원하지 않는 파일 형식이에요/)).toBeVisible();
   await expect(page.getByRole("list", { name: "첨부한 파일" }).getByText("bad.exe")).toBeVisible();
+
+  // 실패한 첨부를 지우고 다시 성공한 뒤 첫 화면을 왕복해도 예전 첨부가 되살아나지 않는다.
+  await page.getByRole("button", { name: "bad.exe 삭제" }).click();
+  await ask.fill("첨부 없이 다시 고치기");
+  await ask.press("Enter");
+  await expect(chat.getByText("페이지를 바꿨어요.")).toHaveCount(3);
+  await page.getByRole("link", { name: /GRiGO/ }).click();
+  await page.getByRole("button", { name: /계정 메뉴$/ }).click();
+  await page.getByRole("button", { name: "내 사이트 가기" }).click();
+  await expect(page.getByRole("list", { name: "첨부한 파일" })).toHaveCount(0);
 });
 
 test("방문자 화면 · 없는 사이트, 서버 오류, 점검 중을 구분한다", async ({ page }) => {

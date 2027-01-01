@@ -218,7 +218,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       files: [],
     }),
     uploadedFiles = useRef(new Map<string, string>()),
-    askedFiles = useRef<File[]>([]);
+    uploadKeys = useRef(new Map<string, string>()),
+    askedFiles = useRef<File[]>([]),
+    draftRef = useRef("");
+  draftRef.current = draft;
   // 다른 창에서 공개한 내용과 이 창에서 고친 내용. 고를 때까지 탭에 남은 초안을 바꾸지 않는다.
   const [choice, choose] = useState<{ mine: Draft; mineJob: Built; job: Built }>();
   const takeDown = useRef<HTMLDialogElement>(null),
@@ -380,9 +383,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     sessionStorage.removeItem(TAB.fix);
     setPhase("done");
     // 모아 보낸 답은 확인하는 자리에 그대로 있다. 새로고침해 질문이 없으면 문장으로 돌려놓는다.
+    const keepNew = !!draftRef.current;
     if (!from.answers || !questions.state) setDraft((now) => now || from.text);
     if (from.id) editing.select(from.id);
-    restoreAttachments(from.files);
+    if (!keepNew) restoreAttachments(from.files);
     add({ who: "ai", text });
   }
   function openForm(request = "") {
@@ -695,7 +699,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       sessionStorage.removeItem(TAB.job);
       // 다시 열려던 초안이 서버에 없으면 이어 쓸 수 없다.
       if (keptDraft()?.jobId === id) sessionStorage.removeItem(TAB.draft);
-      failed(asked.current, MAKE_REASONS[why]);
+      failed(asked.current, MAKE_REASONS[why], askedFiles.current);
     }
     // 바로 실패해도 다시 확인한 것이 보이도록 잠깐 둔다.
     if (manual) timer = setTimeout(refresh, 600);
@@ -743,9 +747,31 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         ids.push(cached);
         continue;
       }
-      const saved = await uploadFile(targetSite, file, crypto.randomUUID());
-      uploadedFiles.current.set(cacheKey, saved.fileId);
-      ids.push(saved.fileId);
+      let key = uploadKeys.current.get(cacheKey);
+      if (!key) {
+        key = crypto.randomUUID();
+        uploadKeys.current.set(cacheKey, key);
+      }
+      try {
+        const saved = await uploadFile(targetSite, file, key);
+        uploadKeys.current.delete(cacheKey);
+        uploadedFiles.current.set(cacheKey, saved.fileId);
+        ids.push(saved.fileId);
+      } catch (e) {
+        const status = statusOf(e);
+        if (status === 410) {
+          // 이전 업로드가 만료돼 410이 오면 새 키로 한 번 자동 재업로드한다.
+          const freshKey = crypto.randomUUID();
+          uploadKeys.current.set(cacheKey, freshKey);
+          const saved = await uploadFile(targetSite, file, freshKey);
+          uploadKeys.current.delete(cacheKey);
+          uploadedFiles.current.set(cacheKey, saved.fileId);
+          ids.push(saved.fileId);
+          continue;
+        }
+        if (status && status < 500) uploadKeys.current.delete(cacheKey);
+        throw e;
+      }
     }
     return ids;
   }
@@ -766,6 +792,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     sending.current = "";
     asked.current = text;
     askedFiles.current = files;
+    setRestoredFiles({ seq: 0, files: [] });
     sessionStorage.removeItem(TAB.fix);
     // 고르지 않고 첫 화면에서 새로 만들면 실패했을 때 이 창의 초안이 남게 한다.
     if (choice) {
@@ -943,6 +970,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 지금 화면의 페이지를 채팅 요청대로 고친다. 결과가 올 때까지 편집과 공개를 잠근다.
   async function improve(from: Draft, next: Fix) {
     const turn = ++run.current;
+    sending.current = "";
+    setRestoredFiles({ seq: 0, files: [] });
     lock(true);
     setSignal("");
     go("a");

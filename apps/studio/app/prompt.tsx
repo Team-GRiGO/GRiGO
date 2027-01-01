@@ -112,7 +112,11 @@ export function PromptBox({
   }
   useEffect(() => setFiles([]), [sent]);
   useEffect(() => {
-    if (restored?.seq) setFiles(restored.files);
+    if (!restored?.seq || !restored.files.length) return;
+    setFiles((now) => {
+      const seen = new Set(now.map(fileKey));
+      return [...restored.files.filter((f) => !seen.has(fileKey(f))), ...now];
+    });
   }, [restored]);
   // 파일을 더하면 방금 넣은 칩이 보이게 끝으로 넘긴다. 지울 때는 그대로 둔다.
   useEffect(() => {
