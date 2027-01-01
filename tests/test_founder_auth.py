@@ -211,7 +211,7 @@ def test_founder_mock_isolated_from_student(tmp_path, monkeypatch):
         start = studio.get("/v1/auth/google/start")
         assert studio.get(start.headers["location"]).status_code == 307
         assert studio.get("/v1/auth/me").json()["provider"] == "google"
-        student.cookies.set("grigo_student", studio.cookies["grigo_founder"])
+        student.cookies.set("grigo_student_founder-b", studio.cookies["grigo_founder"])
         assert student.get("/auth/me").json() == {}
         studio.post("/v1/auth/logout")
         denied = studio.get("/v1/auth/kakao/start?deny=true")
