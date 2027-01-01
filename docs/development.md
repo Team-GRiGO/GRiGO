@@ -240,6 +240,20 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
 
 OpenAI 서버 배포에서는 `GRIGO_OPENAI_SECRET_ARN`을 지정하면 같은 리전의 Secrets Manager JSON에서 `OPENAI_API_KEY`를 읽는다. EC2 역할에는 해당 비밀의 `secretsmanager:GetSecretValue`만 허용한다. 값은 프로세스에 캐시되므로 교체 후 재시작한다. 조회 실패 시 환경변수로 대체하지 않는다. 비밀 ARN 없이 로컬 `OPENAI_API_KEY`를 사용할 수 있다.
 
+### 개인 사이트 목록과 방문 기록 분리 (#105)
+
+```powershell
+python -m pytest -q -s tests/test_workspaces.py::test_dashboard_isolation_and_collection_after_restart
+```
+
+임시 SQLite에서 시험 계정 2개의 관리 API와 공개 API를 호출하고 새 Python 프로세스에서도 같은 DB를 읽는다. 성공하면 `owners=2 visitors=1,2 collect=off,on cross_access=403 private=404 restart=ok`가 나온다. 내 목록에는 소유한 사이트의 번호와 이름만 나온다. 타인의 공개 사이트를 모아서 보여주는 목록과 탈퇴 처리는 이 시험에 포함하지 않는다.
+
+별도 시험 환경에서 직접 볼 때는 브라우저 프로필 두 개에 서로 다른 개인 계정으로 로그인한다. 예시 지표를 쓰는 B는 제외한다.
+
+1. 각각 한 사이트를 공개하고, 첫 계정에 공개하지 않은 사이트도 하나 만든다. 두 번째 계정의 목록에는 자기 사이트만 보여야 한다. 공개 뒤 고친 초안 제목은 다시 공개하기 전까지 방문자에게 보이지 않아야 한다.
+2. 두 공개 주소를 같은 방문자 브라우저로 연다. 제작자의 사이트 보기 링크는 방문에 포함되지 않으므로 일반 공개 주소를 쓴다. 첫 계정의 분석에서 **방문 기록 그만 모으기**를 누른다.
+3. 새 방문자 프로필에서 두 주소를 다시 연다. 첫 사이트는 수집 중지 안내가 나오고, 두 번째 사이트는 방문자가 한 명 늘어야 한다. 첫 사이트의 기존 기록은 남는다. 앞의 자동 시험은 첫 사이트의 방문자 수가 그대로인지도 확인한다.
+
 ### A 사이트 공개 내리기와 다시 열기
 
 소유자 인증 후 `/v1/sites/{siteId}` 아래에서 다음 경로를 사용한다. 두 POST는 본문 없이 `Idempotency-Key` 헤더를 보낸다. 같은 동작의 재전송에만 같은 키를 쓰고 새 동작에는 새 키를 쓴다.
