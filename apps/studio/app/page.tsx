@@ -308,6 +308,28 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 접수 응답을 기다리는 만들기나 수정 요청
   const sending = useRef("");
+  async function requestAI(hash: string, turn: number, send: (version: number, key: string) => Promise<Job>) {
+    const resending = versions.current.has(hash);
+    for (let attempt = 0; ; attempt++) {
+      const key = keyFor(hash);
+      const version = versions.current.get(hash) ?? saving.currentVersion();
+      versions.current.set(hash, version);
+      sending.current = hash;
+      try {
+        const job = await send(version, key);
+        dropKey(hash, key);
+        return job;
+      } catch (e) {
+        const status = statusOf(e);
+        if (status && status < 500) dropKey(hash, key);
+        if (attempt > 0 || !resending || status !== 409 || detailOf(e) !== DRAFT_CHANGED) throw e;
+        // 이 키는 미접수다. 내 저장 후 알고 있는 version으로 한 번만 새 요청을 보낸다.
+        if (turn !== run.current) return;
+        const elsewhere = await saving.flush();
+        if (turn !== run.current || elsewhere) return;
+      }
+    }
+  }
   function openView() {
     if (!narrow || pane === "view") return;
     opened.current = true;
@@ -799,37 +821,17 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const body = bodyOf(answered);
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = hashOf(answered);
-    const resending = versions.current.has(hash);
-    let key = "";
     try {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
       const elsewhere = !versions.current.has(hash) && !choice && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE);
       editing.reset();
-      // 보내지 않은 요청이 접수됐을지 모르는 요청으로 남지 않게 보내기 직전에 만든다.
-      key = keyFor(hash);
-      const version = versions.current.get(hash) ?? saving.currentVersion();
-      versions.current.set(hash, version);
-      sending.current = hash;
-      let j: Job;
-      try {
-        j = await start(target, { ...body, version }, key);
-      } catch (e) {
-        if (!resending || statusOf(e) !== 409 || detailOf(e) !== DRAFT_CHANGED) throw e;
-        // 이 키는 접수되지 않았다. 내 저장을 끝내고 알고 있는 version으로 한 번만 새로 보낸다.
-        dropKey(hash, key);
-        if (turn !== run.current) return;
-        const elsewhere = await saving.flush();
-        if (turn !== run.current) return;
-        if (elsewhere) return failed(text, SAVED_ELSEWHERE);
-        key = keyFor(hash);
-        const version = saving.currentVersion();
-        versions.current.set(hash, version);
-        j = await start(target, { ...body, version }, key);
+      const j = await requestAI(hash, turn, (version, key) => start(target, { ...body, version }, key));
+      if (!j) {
+        if (turn === run.current) failed(text, SAVED_ELSEWHERE);
+        return;
       }
-      // 접수된 뒤에 다시 보내는 것은 새 요청이다.
-      dropKey(hash, key);
       // 접수되기 전에 멈췄으면 작업 번호를 받은 지금 취소한다.
       if (turn !== run.current) {
         cancel(target, j.jobId);
@@ -842,7 +844,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       sessionStorage.setItem(TAB.fresh, "1");
     } catch (e) {
       const status = statusOf(e);
-      if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) expire();
       else if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
@@ -869,19 +870,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const body = { revision, spec, baseRelease: from.baseRelease, request: next.text, selected: next.id };
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = JSON.stringify({ jobId, ...body });
-    let key = "";
     try {
       // 화면을 먼저 잠가야 저장을 기다리는 동안 고친 내용이 빠지거나 두 번 보내지지 않는다.
       const elsewhere = !versions.current.has(hash) && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return unfixed(next, SAVED_ELSEWHERE);
-      key = keyFor(hash);
-      const version = versions.current.get(hash) ?? saving.currentVersion();
-      versions.current.set(hash, version);
-      sending.current = hash;
-      const j = await edit(site, jobId, { ...body, version }, key);
-      // 접수된 뒤에 다시 보내는 것은 새 요청이다.
-      dropKey(hash, key);
+      const j = await requestAI(hash, turn, (version, key) => edit(site, jobId, { ...body, version }, key));
+      if (!j) {
+        if (turn === run.current) unfixed(next, SAVED_ELSEWHERE);
+        return;
+      }
       if (turn !== run.current) {
         cancel(site, j.jobId);
         return;
@@ -894,7 +892,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       );
     } catch (e) {
       const status = statusOf(e);
-      if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) return expire();
       if (status === 409 && detailOf(e) === DRAFT_CHANGED) {

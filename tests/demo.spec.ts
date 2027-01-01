@@ -3818,10 +3818,13 @@ for (const kind of ["edit", "generation"]) {
   test(`초안 버전 · 변경 없는 AI 수정 뒤에도 ${kind} 요청을 이어 보낸다`, async ({ page, request }) => {
     const { send, title } = await savedDraft(page);
     const before = await title.innerText();
-    await send("어두운 색으로 바꿔줘");
+    const draftUrl = "http://127.0.0.1:8000/v1/sites/founder-a/draft";
+    const initial = await (await request.get(draftUrl, { headers: { Authorization: "Bearer dev-a" } })).json();
+    // The API mock writes the requested text; requesting the existing title leaves it unchanged.
+    await title.click();
+    await send(initial.spec.blocks[0].text);
     await expect(page.getByText("페이지는 그대로 두었어요.", { exact: true })).toBeVisible();
     await expect(title).toHaveText(before, { useInnerText: true });
-    const draftUrl = "http://127.0.0.1:8000/v1/sites/founder-a/draft";
     const server = await (await request.get(draftUrl, { headers: { Authorization: "Bearer dev-a" } })).json();
     const pattern = kind === "edit" ? EDITS : /\/generations$/;
     const posted = page.waitForResponse((r) => pattern.test(r.url()) && r.request().method() === "POST");
@@ -3909,26 +3912,38 @@ for (const kind of ["edit", "generation"]) {
   });
 }
 
-test("초안 버전 · 접수되지 않은 생성은 이 탭의 저장 뒤 현재 버전으로 한 번 새로 보낸다", async ({ page }) => {
+for (const kind of ["edit", "generation"])
+test(`초안 버전 · 접수되지 않은 ${kind} 요청은 이 탭의 저장 뒤 현재 버전으로 한 번 새로 보낸다`, async ({ page }) => {
   const { send, ask, retitle, saved } = await savedDraft(page);
   const posted: { version: number; key: string | undefined }[] = [];
-  await page.route(/\/generations$/, (route) => {
+  const pattern = kind === "edit" ? EDITS : /\/generations$/;
+  let allowSave = kind !== "edit";
+  if (kind === "edit") {
+    await page.route(DRAFT, (route) => route.request().method() === "POST" && !allowSave
+      ? route.fulfill(answer({ detail: "temporarily unavailable" }, 503)) : route.fallback());
+    await retitle("이 탭의 새 저장");
+  }
+  await page.route(pattern, (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     posted.push({ version: route.request().postDataJSON().version, key: route.request().headers()["idempotency-key"] });
     return posted.length === 1 ? route.fulfill(answer({ detail: "temporarily unavailable" }, 503)) : route.continue();
   });
-  const text = "꽃집 사이트로 새로 만들어줘";
+  const text = kind === "edit" ? "제목을 짧게 고쳐줘" : "꽃집 사이트로 새로 만들어줘";
   const attempt = async () => {
     await send(text);
-    await page.getByRole("alertdialog", { name: "새로 만들까요?" }).getByRole("button", { name: "새로 만들기" }).click();
+    if (kind === "generation") {
+      await page.getByRole("alertdialog", { name: "새로 만들까요?" }).getByRole("button", { name: "새로 만들기" }).click();
+    }
   };
   await attempt();
   await expect(ask).toHaveValue(text);
   await expect(ask).toBeEnabled();
   const stored = saved("이 탭의 새 저장");
-  await retitle("이 탭의 새 저장");
+  allowSave = true;
+  if (kind === "generation") await retitle("이 탭의 새 저장");
   await stored;
-  const accepted = page.waitForResponse((r) => /\/generations$/.test(r.url()) && r.status() === 202);
+  if (kind === "generation") await page.keyboard.press("Escape");
+  const accepted = page.waitForResponse((r) => pattern.test(r.url()) && r.status() === 202);
   await attempt();
   await accepted;
   expect(posted).toHaveLength(3);
