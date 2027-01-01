@@ -63,6 +63,8 @@ export type Proposal = {
   about?: string;
 };
 export type Job = {
+  restoredBase?: string;
+  restoredRevision?: number;
   conflict?: { releaseId: string; jobId: string };
   status: string;
   jobId: string;
@@ -207,7 +209,9 @@ async function request(
   body?: unknown,
   key?: string,
   signal?: AbortSignal,
+  keep = false,
 ) {
+  const json = body ? JSON.stringify(body) : undefined;
   const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
   return fetch(
     control() + "/v1/sites" + (site ? "/founder-" + site + "/" + path : ""),
@@ -224,8 +228,10 @@ async function request(
             }
           : {}),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: json,
       signal,
+      // 탭을 닫아도 보내던 저장은 끝까지 보낸다. 브라우저가 64KB까지만 받아 큰 페이지는 평소처럼 보낸다.
+      keepalive: keep && !!json && new Blob([json]).size < 60_000,
     },
   );
 }
@@ -244,6 +250,8 @@ async function call(...args: Parameters<typeof request>) {
 // 서버에 저장한 이 사이트의 초안 하나. version은 저장할 때마다 오르며, 저장할 때 마지막으로 받은 값을 보낸다.
 // FE 모의 실행에는 이 API가 없어 지금처럼 탭에만 남긴다.
 export type SavedDraft = {
+  // 다른 창의 공개를 확인하고 이 초안을 고른 경우에만 서버가 보관한다.
+  baseRelease?: string;
   spec: Spec;
   jobId: string;
   revision: number;
@@ -255,9 +263,9 @@ export const loadDraft = (site: string): Promise<SavedDraft> =>
 // 같은 내용을 다시 보내도 안전해 Idempotency-Key가 필요 없다.
 export const saveDraft = (
   site: string,
-  // baseRelease는 다른 창의 공개를 확인하고 이 초안을 고른 것이다. 사용자에게 묻지 않고 채우지 않는다.
-  draft: Omit<SavedDraft, "savedAt"> & { baseRelease?: string },
-): Promise<SavedDraft> => call(site, "draft", draft, undefined, patience());
+  draft: Omit<SavedDraft, "savedAt">,
+): Promise<SavedDraft> =>
+  call(site, "draft", draft, undefined, patience(), true);
 // 서버가 다른 탭의 저장 때문에 거절했을 때의 이유. 다른 공개나 오래된 revision과 구분한다.
 export const DRAFT_CHANGED = "draft changed elsewhere";
 // site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
@@ -369,6 +377,19 @@ export const proposal = (site: string, id: string): Promise<Proposal> =>
         undefined,
         AbortSignal.timeout(35_000),
       );
+export type HistoryEntry = {
+  generation: number;
+  releaseId: string;
+  specHash: string;
+  mainSpecHash?: string;
+  restoredFrom: number | null;
+};
+export const releaseHistory = (site: string): Promise<HistoryEntry[]> =>
+  call(site, "releases", undefined, undefined, patience());
+export const releasePreview = (site: string, entry: HistoryEntry): Promise<{spec: Spec; pages: ExtraPage[]}> =>
+  call(site, "releases/" + entry.generation + "/preview?targetHash=" + entry.specHash,
+    undefined, undefined, patience());
+
 export async function publish(site: string, body: object, key: string) {
   if (offline)
     return {
@@ -382,11 +403,12 @@ export async function publish(site: string, body: object, key: string) {
             encodeURIComponent(JSON.stringify((body as { spec: Spec }).spec))
           : ""),
     };
-  const timeout = () => "slug" in body ? AbortSignal.timeout(240_000) : patience();
+  const slow = "slug" in body || ("targetGeneration" in body && domainPublishing);
+  const timeout = () => slow ? AbortSignal.timeout(240_000) : patience();
   let result = await call(site, "releases", body, key, timeout());
-  const deadline = Date.now() + ("slug" in body ? 240_000 : 35_000);
+  const deadline = Date.now() + (slow ? 240_000 : 35_000);
   while (result.status === "pending" && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, "slug" in body ? 1200 : 300));
+    await new Promise((resolve) => setTimeout(resolve, slow ? 1200 : 300));
     result = await call(
       site,
       "releases/" + result.requestId,
@@ -400,13 +422,7 @@ export async function publish(site: string, body: object, key: string) {
 // 지금 공개된 내용의 해시. 공개한 적이 없으면 undefined다. 이력은 최신순이라 첫 항목이 현재 공개본이다.
 async function latestHash(site: string): Promise<string | undefined> {
   if (offline) return;
-  const history: { specHash: string; mainSpecHash?: string }[] = await call(
-    site,
-    "releases",
-    undefined,
-    undefined,
-    patience(),
-  );
+  const history = await releaseHistory(site);
   return history[0]?.mainSpecHash ?? history[0]?.specHash;
 }
 // 공개한 초안의 해시. 창업자 B의 이력은 개선안 적용 기록이고 초안 공개와 상관없어 조회하지 않는다.
@@ -476,6 +492,22 @@ export async function setCollects(site: string, on: boolean) {
 // 방문자의 신청을 받고 있는지. 처음에는 꺼져 있다. FE 모의 실행에는 이 API가 없어 늘 꺼져 있다.
 // 바꾸는 중에 화면을 나갔다 오면 바꾸기 전 값을 읽지 않게 끝날 때까지 기다린다.
 let turning: Promise<unknown> = Promise.resolve();
+export type InboxPage = {
+  items: {
+    submissionId: string;
+    receivedAt: string;
+    releaseId: string;
+    status: "received";
+    answers: { id: string; label: string; type: string; value: string }[];
+  }[];
+  next: string | null;
+};
+
+export function submissions(site: string, before: string | undefined, signal: AbortSignal): Promise<InboxPage> {
+  const cursor = before ? "?before=" + encodeURIComponent(before) : "";
+  return call(site, "submissions" + cursor, undefined, undefined, AbortSignal.any([signal, patience()]));
+}
+
 export async function takesForms(site: string): Promise<boolean> {
   if (offline) return false;
   await turning;
@@ -483,10 +515,58 @@ export async function takesForms(site: string): Promise<boolean> {
 }
 export async function setTakesForms(site: string, open: boolean): Promise<boolean> {
   if (offline) return open;
-  const sent = call(site, "forms", { open }, undefined, patience());
+  const timeout = domainPublishing ? AbortSignal.timeout(240_000) : patience();
+  const sent = call(site, "forms", { open }, undefined, timeout);
   turning = sent.catch(() => {});
   return (await sent).open;
 }
+// 방문자 로그인과 예약. 모의 실행에는 이 API가 없어 꺼져 있고, 바꾸려 하면 아직 켤 수 없는 서버처럼 답한다.
+export type BookingSession = {
+  sessionId: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  closesAt: string;
+  cancelUntil: string;
+  capacity: number;
+  booked: number;
+  open: boolean;
+};
+export type SessionInput = Omit<BookingSession, "sessionId" | "booked" | "closesAt" | "cancelUntil"> & {
+  closesAt?: string;
+  cancelUntil?: string;
+};
+export type BookingRecord = {
+  bookingId: string;
+  status: "confirmed" | "cancelled";
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  name: string;
+  phone: string;
+};
+// customers는 방문자 로그인, booking은 예약 접수다.
+export type VisitorSwitch = "customers" | "booking";
+const live = (site: string, path: string, body?: unknown, key?: string) =>
+  offline ? Promise.reject(new ApiError(503)) : call(site, path, body, key, patience());
+export const isOpen = async (site: string, what: VisitorSwitch): Promise<boolean> =>
+  !offline && (await live(site, what)).open;
+export const setOpen = async (site: string, what: VisitorSwitch, open: boolean): Promise<boolean> =>
+  (await live(site, what, { open })).open;
+export const bookingSessions = async (site: string): Promise<BookingSession[]> =>
+  offline ? [] : live(site, "booking/sessions");
+// id가 없으면 새로 만든다. 같은 key로 다시 보내면 하나만 생긴다.
+export const saveSession = (
+  site: string,
+  session: SessionInput,
+  key: string,
+  id?: string,
+): Promise<BookingSession> => live(site, "booking/sessions" + (id ? "/" + id : ""), session, key);
+export const bookingRecords = async (
+  site: string,
+  before?: string,
+): Promise<{ items: BookingRecord[]; next: string | null }> =>
+  offline ? { items: [], next: null } : live(site, "bookings" + (before ? "?before=" + before : ""));
 // AI가 쓴 폼. 저장하지 않으므로 창업자가 확인하고 페이지에 넣는다. 서버는 AI의 답을 25초까지 기다린다.
 export const proposeForm = (
   site: string,
@@ -504,12 +584,23 @@ export const tryForm = (
   offline
     ? Promise.resolve(new Response(null, { status: 200 }))
     : request(site, "forms/trial", body, undefined, patience());
-type Publication = {
+export type Publication = {
+  latestRequestId?: string | null;
   status: "never" | "live" | "unpublished";
   reopenUntil: string | null;
 };
-async function publication(site: string): Promise<Publication> {
-  return call(site, "publication", undefined, undefined, AbortSignal.timeout(60_000));
+export type ReleaseResult = {
+  requestId: string;
+  status: "live" | "failed" | "pending";
+  errorCode?: string;
+};
+
+export function releaseResult(site: string, requestId: string): Promise<ReleaseResult> {
+  return call(site, "releases/" + encodeURIComponent(requestId), undefined, undefined, patience());
+}
+
+export async function publication(site: string, includeRequest = false): Promise<Publication> {
+  return call(site, includeRequest ? "publication?includeRequest=true" : "publication", undefined, undefined, AbortSignal.timeout(60_000));
 }
 // 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각. 아니면 빈 값이다.
 export async function closedUntil(site: string): Promise<string> {
@@ -589,7 +680,7 @@ export const ownedSites = (): Promise<Workspace[]> =>
   call(null, "", undefined, undefined, patience());
 export const createSite = (name: string, key: string): Promise<Workspace> =>
   call(null, "", { name }, key, patience());
-export const domains = (site: string): Promise<{ primary: string | null; slugs: string[] }> =>
+export const domains = (site: string): Promise<{ primary: string | null; primaryUrl?: string | null; slugs: string[] }> =>
   call(site, "domains", undefined, undefined, AbortSignal.timeout(60_000));
 export const checkDomain = (site: string, slug: string): Promise<{available: boolean; reason?: string}> =>
   call(site, "domains/" + encodeURIComponent(slug), undefined, undefined, AbortSignal.timeout(60_000));

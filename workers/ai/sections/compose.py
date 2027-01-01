@@ -26,13 +26,10 @@ FREE = {
     "TopicCards": "추천 ?대상|이런 분|누구에게",
     "CategoryCards": "커리큘럼|배우는 (내용|것)|주제별",
     "ServiceTabs": "분야별|탭",
-    "ServiceTiles": "아이콘 타일|수업 종류",
     "ServiceGrid": "사진 타일|격자|수업 방식",
     "ItemCards": "하는 일",
-    "ToolCards": "도구|준비물|프로그램 소개",
     "WorkCards": "작품|작업물|결과물|포트폴리오|갤러리",
     "StepCards": "단계|순서|절차|진행 ?과정",
-    "OverviewBand": "한눈에|요약",
     "ServiceRows": "서비스 안내",
     "PlusCards": "이어지는 (과정|수업)|이어 ?듣",
     "FocusTabs": "과정별",
@@ -45,17 +42,17 @@ FREE = {
     "ContactBand": "상담|문의",
 }
 INTRO = ("AboutSection", "AboutSplit")
-LEARN = ("CategoryCards", "ServiceTabs", "ServiceTiles", "ServiceGrid", "ItemCards", "ToolCards", "WorkCards", "StepCards")
+LEARN = ("CategoryCards", "ServiceTabs", "ServiceGrid", "ItemCards", "WorkCards", "StepCards")
 MORE = ("ServiceRows", "PlusCards", "FocusTabs", "PhotoPanels")  # 배우는 내용과 비슷해서 함께 센다
 CLOSING = ("CtaBanner", "ContactBand")
 # 내용이나 모양이 비슷해 한 페이지에 함께 두지 않는다.
-RIVALS = (INTRO, CLOSING, ("ServiceGrid", "ServiceTiles"), ("FeatureCards", "TopicCards"), ("CategoryCards", "ServiceTabs", "FocusTabs"),
-          ("ItemCards", "ToolCards", "ServiceRows"), ("StepCards", "PlusCards"), ("LinkCards", "QuickLinks", "MenuCircles"), ("OverviewBand", "PhotoPanels"))
+RIVALS = (INTRO, CLOSING, ("FeatureCards", "TopicCards"), ("CategoryCards", "ServiceTabs", "FocusTabs"),
+          ("ItemCards", "ServiceRows"), ("StepCards", "PlusCards"), ("LinkCards", "QuickLinks", "MenuCircles"))
 SLIDING = {"TopicCards", "WorkCards", "ClassCards", "ReviewCards", "NewsCards", "CaseCards"}  # 옆으로 넘기는 카드
 # 카드가 나란히 놓여 비슷해 보이는 섹션. 되도록 이어서 두지 않는다.
-CARDS = SLIDING | {"FeatureCards", "CategoryCards", "ServiceGrid", "ServiceTiles", "ItemCards", "ToolCards", "StepCards",
+CARDS = SLIDING | {"FeatureCards", "CategoryCards", "ServiceGrid", "ItemCards", "StepCards",
                    "PlusCards", "LinkCards", "EventCards", "PostCards"}
-DARK = {"OverviewBand", "PhotoPanels", "FocusTabs", "ContactBand"}  # 어두운 띠
+DARK = {"PhotoPanels", "FocusTabs", "ContactBand"}  # 어두운 띠
 BIG_PHOTO = "큰 사진|사진을? ?크게"
 HEROES = {
     "HeroFull": f"꽉 찬 사진|배경 사진|{BIG_PHOTO}",
@@ -99,7 +96,6 @@ def in_order(body, closing, strict):
     return (
         all(solid.index(name) < 2 for name in INTRO if name in at)
         and all(at.get(name, 1) > 0 for name in ("LinkCards", "ReviewCards", "CaseCards"))
-        and at.get("OverviewBand", 2) > 1
         and at.get("QuickLinks", 0) == 0
     )
 
@@ -189,10 +185,10 @@ def draw(request, photos, rng=random):
 
     variants = {
         "AboutSection": ["statement"], "AboutSplit": ["split"], "FeatureCards": ["highlight"], "ServiceTabs": ["tabs"],
-        "ServiceGrid": ["gap", "flush"], "ServiceTiles": ["tiles"], "ItemCards": ["row"], "StepCards": ["steps", "stagger"],
-        "OverviewBand": ["marquee", "still"], "PhotoStrip": ["pair", "single"] if len(photos) > 1 else ["single"],
+        "ServiceGrid": ["gap", "flush"], "ItemCards": ["row"], "StepCards": ["steps", "stagger"],
+        "PhotoStrip": ["pair", "single"] if len(photos) > 1 else ["single"],
         "CtaBanner": ["link"], "ContactBand": ["talk", "plain"], "ScheduleList": ["list"], "NoticeList": ["list", "cards"],
-        "ToolCards": ["grid"], "CategoryCards": ["grid"], "LinkCards": ["grid"], "EventCards": ["grid"], "PostCards": ["grid"],
+        "CategoryCards": ["grid"], "LinkCards": ["grid"], "EventCards": ["grid"], "PostCards": ["grid"],
         "ServiceRows": ["split"], "PlusCards": ["joined"], "FocusTabs": ["carousel"], "PhotoPanels": ["panels"], "QuickLinks": ["links"],
         "MenuCircles": ["circles"], "ServiceBand": ["band"],
         **{name: ["carousel"] for name in SLIDING},

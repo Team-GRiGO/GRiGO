@@ -22,6 +22,9 @@
   outline: 2px solid #17181c;
   outline-offset: 2px;
 }
+.login-bar .login-book {
+  margin-right: auto;
+}
 /* 섹션 페이지는 창 전체에 고정돼 있어 이 줄만큼 내린다. */
 .login-bar ~ .section-page--full {
   top: 56px;

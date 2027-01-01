@@ -1,23 +1,141 @@
 version: 0.2
 
+env:
+  shell: bash
+  exported-variables:
+    - GRIGO_E2E_TOTAL
+
 phases:
   install:
     runtime-versions:
       nodejs: 22
   pre_build:
     commands:
-      - test "$GRIGO_E2E_SHA" != ""
-      - git init .
-      - git fetch --depth=1 https://github.com/Team-GRiGO/GRiGO.git "$GRIGO_E2E_SHA"
-      - git checkout --detach FETCH_HEAD
-      - test "$(git rev-parse HEAD)" = "$GRIGO_E2E_SHA"
-      - npm ci
-      - if ! command -v google-chrome >/dev/null 2>&1; then npx playwright install --with-deps --force chrome; fi
-      - google-chrome --version
+      - |
+        (
+          set +x
+          python3 -I - <<'PY'
+        import os
+        import re
+        import shutil
+        import subprocess
+
+        sha = os.environ["GRIGO_E2E_SHA"]
+        if (not re.fullmatch("[0-9a-f]{40}", sha) or not re.fullmatch("[0-9]+-[0-9]+", os.environ["GRIGO_E2E_RUN"])
+                or os.environ["GRIGO_E2E_TARGET_ORIGIN"] != "${target_origin}"):
+            raise SystemExit("Invalid smoke revision, run or target")
+        if "GRIGO_E2E_VIEWER" in os.environ:
+            raise SystemExit("Viewer overrides are forbidden")
+        if "${signed}" == "true" and sha != "${release_sha}":
+            raise SystemExit("Requested revision differs from the reviewed release")
+        clean = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "CI": "1", "GIT_TERMINAL_PROMPT": "0"}
+
+        def run(*args):
+            subprocess.run(args, check=True, env=clean)
+
+        def revision(ref):
+            return subprocess.check_output(["git", "rev-parse", "--verify", ref + "^{commit}"], env=clean).decode().strip()
+
+        run("git", "init", ".")
+        run("git", "fetch", "--no-tags", "--no-recurse-submodules", "--depth=1", "https://github.com/Team-GRiGO/GRiGO.git",
+            "refs/heads/main:refs/remotes/e2e/main", "refs/heads/develop:refs/remotes/e2e/develop")
+        tip = next((ref for ref in ("refs/remotes/e2e/main", "refs/remotes/e2e/develop") if revision(ref) == sha), None)
+        if not tip:
+            raise SystemExit("Approved revision is not a current main or develop tip")
+        run("git", "checkout", "--detach", tip)
+        if revision("HEAD") != sha:
+            raise SystemExit("Checkout does not match the requested revision")
+        if "${signed}" == "true":
+            run("git", "ls-files", "--error-unmatch", "infra/terraform/e2e/viewer.ts",
+                "infra/terraform/e2e/playwright.config.ts", "infra/terraform/e2e/aws-smoke.spec.ts",
+                "scripts/e2e-count.mjs")
+        run("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+        if not shutil.which("google-chrome"):
+            run("node", "node_modules/@playwright/test/cli.js", "install", "--with-deps", "--force", "chrome")
+        run("google-chrome", "--version")
+        PY
+        )
   build:
     commands:
-      - echo "Commit=$GRIGO_E2E_SHA run=$GRIGO_E2E_RUN build=$CODEBUILD_BUILD_ID"
-      - PLAYWRIGHT_JUNIT_OUTPUT_FILE=test-results/e2e.xml npx playwright test --config=infra/terraform/e2e/playwright.config.ts --reporter=line,junit
+      - |
+        set +x
+        umask 077
+        GRIGO_E2E_TOTAL=$(python3 -I - <<'PY'
+        import json
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        clean = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "CI": "1"}
+        runner = {**clean, **{key: os.environ[key] for key in (
+            "GRIGO_E2E_TARGET_ORIGIN", "GRIGO_E2E_SHA", "GRIGO_E2E_RUN", "CODEBUILD_BUILD_ID",
+        )}}
+        signed = "${signed}" == "true"
+        if runner["GRIGO_E2E_TARGET_ORIGIN"] != "${target_origin}" or "GRIGO_E2E_VIEWER" in os.environ:
+            raise SystemExit("Target and viewer configuration do not match")
+
+        def read_viewer():
+            # No Parameter Store environment injection. Only this AWS CLI call
+            # receives the build role, after both revision checks have passed.
+            name = "${viewer_parameter}"
+            aws_env = {**clean, **{key: os.environ[key] for key in (
+                "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_ACCESS_KEY_ID",
+                "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+            ) if key in os.environ}}
+            try:
+                raw = subprocess.run([
+                    "aws", "ssm", "get-parameters", "--region", "ap-northeast-2", "--names", name,
+                    "--with-decryption", "--output", "json", "--no-cli-pager",
+                ], env=aws_env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=20)
+                response = json.loads(raw.stdout)
+                row, = response["Parameters"]
+                if (response.get("InvalidParameters") or row["Type"] != "SecureString" or row["Name"] != name
+                        or row["Version"] != 1 or not isinstance(row["Value"], str) or not row["Value"]):
+                    raise ValueError
+                return row["Value"]
+            except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+                raise SystemExit("Could not confirm the dedicated viewer parameter") from None
+
+        if signed:
+            sha = runner["GRIGO_E2E_SHA"]
+            if not sha or sha != "${release_sha}":
+                raise SystemExit("Build revision differs from the reviewed release")
+            if not Path("infra/terraform/e2e/viewer.ts").is_file() or os.environ.get("GRIGO_E2E_FADMIN") == "1":
+                raise SystemExit("Signed target requires the dedicated viewer runner")
+            git_env = {**clean, "GIT_TERMINAL_PROMPT": "0"}
+            head = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD^{commit}"], env=git_env)
+            if head.decode().strip() != sha:
+                raise SystemExit("Checkout changed during setup")
+            subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], env=git_env, check=True)
+            branches = ["refs/heads/main", "refs/heads/develop"]
+            tips = subprocess.check_output([
+                "git", "ls-remote", "--refs", "https://github.com/Team-GRiGO/GRiGO.git", *branches,
+            ], env=git_env).decode().splitlines()
+            if not any(sha + "\t" + ref in tips for ref in branches):
+                raise SystemExit("Reviewed release is no longer a current branch tip")
+            runner["GRIGO_E2E_VIEWER"] = read_viewer()
+        if os.environ.get("GRIGO_E2E_FADMIN") == "1":
+            runner["GRIGO_E2E_FADMIN"] = "1"
+        print("Commit={GRIGO_E2E_SHA} run={GRIGO_E2E_RUN} build={CODEBUILD_BUILD_ID}".format_map(runner),
+              file=sys.stderr)
+        cli = ["node", "node_modules/@playwright/test/cli.js", "test", "--config=infra/terraform/e2e/playwright.config.ts"]
+        counter = ["node", "scripts/e2e-count.mjs"]
+        diagnostics = subprocess.DEVNULL if signed else sys.stderr
+        with open("e2e-list.json", "wb") as listing:
+            subprocess.run([*cli, "--list", "--reporter=json"], env=runner, check=True, stdout=listing, stderr=diagnostics)
+        total = subprocess.check_output([*counter, "e2e-list.json"], env=clean)
+        if signed and int(total) < 2:
+            raise SystemExit("Missing signed or negative viewer checks")
+        runner.update(PLAYWRIGHT_JSON_OUTPUT_FILE="e2e-results.json", PLAYWRIGHT_JUNIT_OUTPUT_FILE="test-results/e2e.xml")
+        subprocess.run([*cli, "--reporter=line,json,junit"], env=runner, check=True, stdout=diagnostics, stderr=diagnostics)
+        passed = subprocess.check_output([*counter, "e2e-results.json", "--passed"], env=clean)
+        if passed != total:
+            raise SystemExit("Not every discovered browser check passed")
+        print(int(total))
+        PY
+        ) || exit 1
+        export GRIGO_E2E_TOTAL
 reports:
   '${report_group_arn}':
     files:

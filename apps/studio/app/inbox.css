@@ -1,0 +1,9 @@
+.g-inbox { margin: 22px 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.g-inbox p { margin: 12px 0; }
+.g-inbox details { border-top: 1px solid #ddd; margin-top: 12px; }
+.g-inbox summary { cursor: pointer; padding: 14px 0; }
+.g-inbox summary strong { margin-right: 6px; color: #186248; }
+.g-inbox summary span { display: block; font-size: 13px; color: #555; }
+.g-inbox dl { background: #f5f7f8; border-radius: 12px; padding: 16px; }
+.g-inbox dt { font-weight: 700; }
+.g-inbox dd { margin: 2px 0 12px; white-space: pre-wrap; }

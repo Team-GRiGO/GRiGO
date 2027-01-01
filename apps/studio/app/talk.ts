@@ -101,6 +101,10 @@ export const PUBLISH_REASONS: Record<string, string> = {
   409: "다른 창에서 이미 공개했어요.\n새로고침해도 안 되면 새로 만들어주세요.",
   422: "지금 페이지에 공개할 수 없는 내용이 있어요.\n내용을 고친 뒤 다시 공개해주세요.",
 };
+// 서버가 공개 전에 기능을 검사해 막은 이유(apps/control-api/releases.py의 publish).
+export const PUBLISH_BLOCKS: Record<string, string> = {
+  UNKNOWN_FEATURE: "아직 지원하지 않는 기능으로 가는 버튼이 있어 공개하지 못했어요.\n채팅으로 그 버튼을 바꿔 달라고 하거나 페이지를 새로 만들어주세요.",
+};
 export const PUBLISH_CHOICE =
   "다른 창에서 이미 공개했어요.\n새로고침하면 어떤 내용을 공개할지 고를 수 있어요.";
 // 답을 받지 못했으면 이미 공개됐을 수도 있다. 다시 누르면 같은 요청으로 이어진다.
