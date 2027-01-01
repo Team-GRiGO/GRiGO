@@ -20,6 +20,10 @@ HEARTBEAT = "checker-heartbeat"
 RETRY = 15
 WATCH = 60
 BEAT = 30
+# DNS and CDN changes reach visitors late, and an early lookup caches "no such name".
+FIRST_CHECK = 60
+SETTLE = 300
+UNSETTLED = {"PAGE_UNAVAILABLE", "WRONG_VERSION"}
 COMPARISONS = 3
 KEEP = timedelta(days=90)
 PAGES = TypeAdapter(Page | ExistingPage)
@@ -138,8 +142,14 @@ def close(conn, incident, kind, reason, **fields):
     )
 
 
+def static_address(conn, site):
+    """Whether the site is served as static files from its own address."""
+    return bool(domains.addresses(conn, site) and os.getenv("GRIGO_PUBLISH_STACK"))
+
+
 def queue_check(conn, site, generation, release_id, digest, incident_id=None):
     """Ask for a check of the generation that just went live."""
+    static = static_address(conn, site)
     put(
         conn,
         site,
@@ -150,7 +160,8 @@ def queue_check(conn, site, generation, release_id, digest, incident_id=None):
             "releaseId": release_id,
             "specHash": digest,
             "status": "pending",
-            "dueAt": now(),
+            "dueAt": now() + (FIRST_CHECK if static else 0),
+            "settlesAt": now() + SETTLE if static else 0,
             "runs": [],
             "failures": 0,
             "incidentId": incident_id,
@@ -225,11 +236,10 @@ def flag_interrupted(conn, site):
 def views(conn, site):
     """Every public page of the site: its address, delivery path, release and content."""
     page = live_page(conn, site)
-    slugs = domains.addresses(conn, site)
     pages = [("", page["spec"])]
-    static = bool(slugs and os.getenv("GRIGO_PUBLISH_STACK"))
+    static = static_address(conn, site)
     if static:
-        url = domains.url(slugs[0])
+        url = domains.url(domains.addresses(conn, site)[0])
         pages += [(p["path"], p["spec"]) for p in domains.published_pages(conn, site)]
     else:
         # Additional pages open only at the site's own address.
@@ -367,6 +377,12 @@ def judge(conn, incident, reasons, comparison_ok):
         change(conn, incident, kind, reasons=reasons, **new)
 
 
+def unsettled(check, reasons):
+    """Whether the failure may only mean that visitors cannot reach the new version yet."""
+    # By the time the check was due: it can end, or compare other sites, much later.
+    return check["dueAt"] < check.get("settlesAt", 0) and UNSETTLED.issuperset(reasons)
+
+
 def record(conn, site, seen, run_id, reasons, comparison_ok=None):
     """Store one result of the check read by due().
 
@@ -405,6 +421,8 @@ def record(conn, site, seen, run_id, reasons, comparison_ok=None):
         check["status"] = "passed"
         if incident:
             close(conn, incident, "recovered", "RECOVERED", recoveredAt=stamp())
+    elif unsettled(seen, reasons):
+        pass  # Look again after WATCH.
     else:
         check["failures"] += 1
         if check["failures"] == 1:

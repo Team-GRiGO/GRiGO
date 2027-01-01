@@ -634,6 +634,7 @@ def test_interrupted_switch_that_still_finishes_is_checked(halted):
     [incident] = feed(halted)
     assert (incident["status"], incident["reason"]) == ("restoring", None)
     assert incident["restoredGeneration"] == 3
+    assert run_for(halted, 58)["status"] == "restoring"
     assert run_for(halted, 2)["reason"] == "RECOVERED"
 
 
@@ -681,6 +682,125 @@ def test_approval_needs_an_administrator_with_recent_mfa(site):
     assert live(site) == site.v2
 
 
+@pytest.fixture
+def static(site):
+    """The sites are served from their own addresses, where V3 works once it has spread."""
+    site.patch.setenv("GRIGO_PUBLISH_STACK", "test")
+    site.patch.setattr(publish_assets, "stage", lambda *_: "staged")
+    site.patch.setattr(publish_assets, "switch", lambda *_: None)
+    site.patch.setattr(publish_assets, "withdraw", lambda *_: None)
+    with db() as conn:
+        domains.bind(conn, OTHER, ["other"])  # served the same way, to compare with
+    publish(site, "V3", slug="shop")  # the first release at this address
+    site.found, site.opened = [], []
+
+    def browse(name, _):
+        if name == A:
+            site.opened.append(site.clock[0])
+            return site.found
+        return []
+
+    site.patch.setattr(worker, "browse", browse)
+    return site
+
+
+@pytest.mark.parametrize("reason", ["PAGE_UNAVAILABLE", "WRONG_VERSION"])
+@pytest.mark.parametrize("reopened", [False, True])
+def test_new_version_that_is_still_spreading_opens_no_incident(static, reason, reopened):
+    if reopened:
+        static.clock[0] += 120  # the time to spread starts again
+        for action in ("unpublish", "reopen"):
+            path = f"/v1/sites/{A}/{action}"
+            assert static.control.post(path, headers=headers(action)).status_code == 200
+    start = static.clock[0]
+    static.found = [reason]
+    worker.run_once()
+    for _ in range(149):
+        static.clock[0] += 2
+        worker.run_once()
+    assert [at - start for at in static.opened] == pytest.approx([60, 120, 180, 240])
+    assert (check(3)["status"], check(3)["failures"], feed(static)) == ("pending", 0, [])
+    static.found = []
+    static.clock[0] += 2
+    worker.run_once()
+    assert (check(3)["status"], feed(static)) == ("passed", [])
+
+
+def test_page_still_unavailable_after_spreading_is_an_incident(static):
+    static.found = []
+    static.clock[0] += 60
+    worker.run_once()
+    assert check(3)["status"] == "passed"
+    publish(static, "V4")
+    static.found = ["PAGE_UNAVAILABLE"]
+    for _ in range(4):
+        static.clock[0] += 60
+        worker.run_once()
+        assert feed(static) == []
+    static.clock[0] += 60
+    incident = fail_twice(static)
+    assert (incident["status"], incident["target"]["generation"]) == ("awaiting_approval", 3)
+    assert kinds(incident) == ["check_failed", "awaiting_approval"]
+
+
+@pytest.mark.parametrize("found", [BROKEN, ["CTA_BROKEN"], ["WRONG_VERSION", *BROKEN]])
+def test_broken_content_is_counted_while_the_version_spreads(static, found):
+    static.found = found
+    static.clock[0] += 60
+    assert fail_twice(static)["status"] == "awaiting_approval"
+
+
+@pytest.mark.parametrize(("failures", "status"), [(1, "checking"), (2, "awaiting_approval")])
+def test_uncounted_result_neither_opens_nor_withdraws_an_approval(static, failures, status):
+    static.found = BROKEN
+    for wait in (60, 15)[:failures]:
+        static.clock[0] += wait
+        worker.run_once()
+    [incident] = feed(static)
+    assert incident["status"] == status
+
+    def slow(name, _):
+        static.clock[0] += 200  # ends after the time to spread
+        return ["PAGE_UNAVAILABLE"] if name == A else None
+
+    static.patch.setattr(worker, "browse", slow)
+    static.clock[0] += 60
+    worker.run_once()
+    assert feed(static) == [incident]
+    assert check(3)["failures"] == failures
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_restored_version_gets_time_to_spread(static, works):
+    static.found = BROKEN
+    static.clock[0] += 60
+    assert approve(static, fail_twice(static)).status_code == 200
+    static.found = ["WRONG_VERSION"]
+    for _ in range(4):
+        static.clock[0] += 60
+        worker.run_once()
+        [incident] = feed(static)
+        assert (incident["status"], kinds(incident)[-1]) == ("restoring", "restore_published")
+    if works:
+        static.found = []
+    for wait in (60, 15):
+        static.clock[0] += wait
+        worker.run_once()
+    [incident] = feed(static)
+    expected = ("closed", "RECOVERED") if works else ("manual", "RESTORE_FAILED")
+    assert (incident["status"], incident["reason"]) == expected
+    assert kinds(incident).count("restore_failed") == (not works)
+
+
+def test_check_stored_without_a_spreading_time_is_judged_at_once(static):
+    with db() as conn:
+        old = get(conn, A, incidents.CHECK, "3")
+        del old["settlesAt"]
+        put(conn, A, incidents.CHECK, "3", {**old, "dueAt": static.clock[0]})
+    static.found = ["PAGE_UNAVAILABLE"]
+    assert fail_twice(static)["status"] == "awaiting_approval"
+
+
 def test_every_page_at_the_sites_own_address_is_checked_and_restored(site):
     site.patch.setenv("GRIGO_PUBLISH_STACK", "test")
     site.patch.setattr(publish_assets, "stage", lambda *_: "staged")
@@ -702,10 +822,14 @@ def test_every_page_at_the_sites_own_address_is_checked_and_restored(site):
 
     publish(site, "V3", pages=[about("첫 소개")], pagesVersion=0)
     worker.run_once()
+    assert opened == []
+    site.clock[0] += 60
+    worker.run_once()
     assert opened == ["https://shop.grigo.site/", "https://shop.grigo.site/about"]
     assert check(3)["status"] == "passed"
     publish(site, "V4", pages=[about("새 소개")], pagesVersion=1)
     broken.add(("https://shop.grigo.site/about", live(site)["releaseId"]))
+    site.clock[0] += 60
     incident = fail_twice(site)
     assert (incident["status"], incident["target"]["generation"]) == ("awaiting_approval", 3)
 
@@ -725,6 +849,7 @@ def test_every_page_at_the_sites_own_address_is_checked_and_restored(site):
         assert domains.published_pages(conn, A) == [about("첫 소개")]
         drafts = get(conn, A, "page-drafts", "current")
     assert drafts == [about("새 소개")]
+    site.clock[0] += 60
     worker.run_once()
     assert feed(site)[0]["reason"] == "RECOVERED"
 
