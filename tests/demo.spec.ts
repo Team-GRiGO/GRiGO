@@ -3967,6 +3967,60 @@ test("먼저 묻기 · 인사만 보내면 만들지 않고 안내하고, 묻지
   expect(starts).toEqual([{ prompt: demo.a.prompt }]);
 });
 
+test("먼저 묻기 · 접수됐는지 모르면 다시 보낼 때 묻지 않고 같은 본문과 키를 보낸다", async ({ page }) => {
+  const sent: { body: object; key: string }[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/generations"))
+      sent.push({ body: r.postDataJSON(), key: r.headers()["idempotency-key"] });
+  });
+  // 서버는 접수했지만 응답만 끊긴다.
+  const jobs: string[] = [];
+  await page.route("**/generations", async (route) => {
+    const response = await route.fetch();
+    jobs.push((await response.json()).jobId);
+    return jobs.length === 1 ? route.abort() : route.fulfill({ response });
+  });
+  // 처음에는 묻지 못하고, 다시 물으면 물을 것이 없다고 답한다.
+  let asks = 0;
+  await page.route(ASK_FIRST, (route) =>
+    route.fulfill(asks++ ? answer({ questions: [] }) : answer({}, 502)),
+  );
+  await signIn(page);
+  const chat = await make(page);
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  await chat.getByLabel("바꾸고 싶은 점").press("Enter");
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  expect(asks).toBe(1);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+  expect(jobs[1]).toBe(jobs[0]);
+});
+
+for (const last of ["다음", "바로 만들기"])
+  test("먼저 묻기 · 이전으로 저장한 긴 답도 " + last + "에서 2,000자를 넘으면 보내지 않는다", async ({ page }) => {
+    const { chat, starts, button } = await askedFirst(page, {
+      questions: [
+        { id: "q1", label: "강의", text: "어떤 강의인가요?", type: "text" },
+        { id: "q2", label: "대상", text: "누구에게 강의하나요?", type: "text" },
+      ],
+    });
+    await button("건너뛰기").click();
+    const input = chat.getByLabel("대상 답", { exact: true });
+    await input.fill("가".repeat(2_000));
+    await button("이전").click();
+    if (last === "다음") await button("건너뛰기").click();
+    await button(last).click();
+    await expect(chat.getByText(/글이 너무 길어요/)).toBeVisible();
+    expect(starts).toEqual([]);
+    // 답은 남아 있어 줄여서 이어 갈 수 있다.
+    if (last === "바로 만들기") await button("건너뛰기").click();
+    await expect(input).toHaveValue("가".repeat(2_000));
+    await input.fill("직장인");
+    await input.press("Enter");
+    await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+    expect(starts).toEqual([{ prompt: demo.a.prompt + "\n\n- 대상: 직장인", asked: true }]);
+  });
+
 test("신청 폼 · 틀린 항목과 바뀐 폼을 알리고, 다시 보내도 같은 번호를 쓴다", async ({ page }) => {
   const form = {
     title: "견적 요청",

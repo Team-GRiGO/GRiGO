@@ -684,9 +684,20 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     editing.clear();
     questions.close();
     setStep(0);
+    const bodyOf = (asked: boolean) => ({
+      prompt: text,
+      ...(asked && { asked: true as const }),
+    });
+    const hashOf = (asked: boolean) =>
+      JSON.stringify({ site: target, ...bodyOf(asked) });
+    // 접수됐는지 모르는 같은 요청이 남아 있으면 다시 묻지 않고 그때 본문 그대로 보낸다.
+    const unsure = [true, false].find((asked) =>
+      writes.current.has(hashOf(asked)),
+    );
     let answered =
-      phase === "failed" && !!told.current && text.includes(told.current);
-    if (!answered) {
+      unsure ??
+      (phase === "failed" && !!told.current && text.includes(told.current));
+    if (!answered && unsure === undefined) {
       setPhase("reading");
       add({ who: "me", text });
       if (!target) {
@@ -735,9 +746,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       add(...opening(""));
     } else add(...opening(text));
     setPhase("making");
-    const body = { prompt: text, ...(answered && { asked: true as const }) };
+    const body = bodyOf(answered);
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
-    const hash = JSON.stringify({ site: target, ...body });
+    const hash = hashOf(answered);
     const key = keyFor(hash);
     sending.current = hash;
     try {
