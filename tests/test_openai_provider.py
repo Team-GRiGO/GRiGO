@@ -304,4 +304,16 @@ def test_openai_token_log(model_send, flower_page, caplog, status, part, result)
     [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith("tokens call=")]
     assert (f" kind=generate try=1 model=gpt-6.1-terra result={result} "
             "input=2000 cached=1024 cache_write=900 output=30 latency_ms=") in line
+    assert " usage_status=confirmed" in line
     assert "PRIVATE_" not in caplog.text and "꽃집" not in caplog.text
+
+
+def test_openai_inconsistent_cache_is_partial(model_send, flower_page, caplog):
+    caplog.set_level(logging.INFO, logger=provider.log.name)
+    reply = json.loads(openai_reply(json.dumps(flower_page)))
+    reply["usage"]["input_tokens_details"] = {"cached_tokens": 13}
+    model_send.return_value = json.dumps(reply).encode()
+    assert provider.generate("꽃집") == flower_page
+    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith("tokens call=")]
+    assert " input=12 cached=unknown cache_write=unknown output=6 " in line
+    assert " usage_status=partial" in line
