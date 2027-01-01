@@ -9,6 +9,8 @@ import { usePopup } from "./popup";
 import { TrialDomains } from "./trial-domains";
 import { PromptBox } from "./prompt";
 import type { Release } from "./release";
+import { offline as mockStudio } from "@grigo/renderer";
+import { Inbox } from "./inbox";
 import { SupportRequests } from "./support-requests";
 import {
   LATER,
@@ -433,6 +435,9 @@ export function Account({
         </p>
       )}
       {children}
+      {!mockStudio && founder.siteId && (
+        <Inbox key={JSON.stringify([founder.userId, founder.siteId])} founder={founder} />
+      )}
       <h2>로그인 정보</h2>
       <dl className="g-account-list">
         <div>

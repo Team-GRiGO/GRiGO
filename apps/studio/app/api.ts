@@ -476,6 +476,22 @@ export async function setCollects(site: string, on: boolean) {
 // 방문자의 신청을 받고 있는지. 처음에는 꺼져 있다. FE 모의 실행에는 이 API가 없어 늘 꺼져 있다.
 // 바꾸는 중에 화면을 나갔다 오면 바꾸기 전 값을 읽지 않게 끝날 때까지 기다린다.
 let turning: Promise<unknown> = Promise.resolve();
+export type InboxPage = {
+  items: {
+    submissionId: string;
+    receivedAt: string;
+    releaseId: string;
+    status: "received";
+    answers: { id: string; label: string; type: string; value: string }[];
+  }[];
+  next: string | null;
+};
+
+export function submissions(site: string, before: string | undefined, signal: AbortSignal): Promise<InboxPage> {
+  const cursor = before ? "?before=" + encodeURIComponent(before) : "";
+  return call(site, "submissions" + cursor, undefined, undefined, AbortSignal.any([signal, patience()]));
+}
+
 export async function takesForms(site: string): Promise<boolean> {
   if (offline) return false;
   await turning;
