@@ -4,6 +4,7 @@ import { Apply, Landing, Brand, isSections, offline, Sections, Spec } from "@gri
 import demo from "../../../fixtures/demo.json";
 import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
+import { Login } from "./login";
 import { Broken, Missing } from "./status";
 const api = (
   process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001"
@@ -14,6 +15,8 @@ type PublicPage = { path: string; title: string; spec?: Spec };
 type PublicSite = {
   pages?: PublicPage[];
   formVersion?: string;
+  // 방문자 로그인을 받는 동안만 온다.
+  login?: boolean;
   current?: string;
   status?: string;
   spec: Spec;
@@ -46,8 +49,7 @@ function PageMenu({ site }: { site?: PublicSite }) {
 export default function Runtime() {
   const [site, set] = useState<PublicSite>();
   const form = useRef<HTMLDialogElement>(null);
-  const [member, user] = useState(""),
-    [message, say] = useState(""),
+  const [message, say] = useState(""),
     // 사이트 대신 보여줄 화면
     [instead, show] = useState<"" | "closed" | "missing" | "broken">("");
   // 섹션 페이지가 다 그려진 iframe의 문서
@@ -107,8 +109,6 @@ export default function Runtime() {
       return;
     }
     markOwner(id);
-    if (params.has("loginError"))
-      say("로그인을 완료하지 못했어요. 다시 로그인해 주세요.");
     if (params.has("denied")) say("로그인 동의를 취소했습니다.");
     if (offline) {
       const releaseId = params.get("preview") || "v1";
@@ -149,7 +149,7 @@ export default function Runtime() {
           return;
         }
       }
-      set({ siteId: id, releaseId, spec });
+      set({ siteId: id, releaseId, spec, login: id === "founder-b" });
       return;
     }
     fetch(api + "/sites/" + id, { cache: "no-store" })
@@ -162,30 +162,18 @@ export default function Runtime() {
             show("closed");
           });
         if (!r.ok) throw Error();
-        return r.json().then(set);
+        return r.json().then((found: PublicSite) => {
+          set(found);
+          if (params.has("loginError"))
+            say(
+              found.login
+                ? "로그인을 완료하지 못했어요. 다시 로그인해 주세요."
+                : "지금은 로그인을 받지 않아요.",
+            );
+        });
       })
       .catch(() => show("broken"));
-    if (id === "founder-b")
-      fetch(api + "/auth/me", { credentials: "include" })
-        .then((r) => r.json())
-        .then((m) => user(m.provider || ""))
-        .catch(() => say("로그인 상태 확인 실패"));
   }, []);
-  async function logout() {
-    say("");
-    try {
-      if (!offline) {
-        const res = await fetch(api + "/auth/logout", {
-          method: "POST",
-          credentials: "include",
-        });
-        if (!res.ok) throw Error();
-      }
-      user("");
-    } catch {
-      say("로그아웃하지 못했어요.\n잠시 후 다시 눌러 주세요.");
-    }
-  }
   function apply() {
     if (site?.formVersion) form.current?.showModal();
     else say(site?.spec.form ? "지금은 신청을 받지 않아요." : isDemo ? "신청 기능은 후속 범위입니다." : "지금은 신청할 수 없어요.");
@@ -213,6 +201,15 @@ export default function Runtime() {
       renew={renew}
     />
   );
+  const login = site?.login && (
+    <Login
+      api={api}
+      site={site.siteId}
+      color={site.spec.brandColor}
+      real={realLogin}
+      say={say}
+    />
+  );
   if (instead === "closed") return <Closed />;
   if (instead === "missing") return <Missing />;
   if (instead === "broken") return <Broken />;
@@ -221,6 +218,7 @@ export default function Runtime() {
     return (
       <>
         <PageMenu site={site} />
+        {login}
         <Sections spec={site.spec} full onApply={apply} onReady={ready} />
         {dialog}
         {message && (
@@ -233,6 +231,7 @@ export default function Runtime() {
   return (
     <>
       <PageMenu site={site} />
+      {login}
       {site?.current === undefined && !staticPublish && site && (
         <nav>
           <Brand />
@@ -251,37 +250,6 @@ export default function Runtime() {
             />
           )}
           {dialog}
-          {site?.current === undefined && site?.siteId === "founder-b" && (
-            <section className="panel">
-              <h3>수강생 로그인{realLogin ? "" : " · Mock"}</h3>
-              {member ? (
-                <button onClick={logout}>{member} · 로그아웃</button>
-              ) : (
-                <div className="tabs">
-                  {(process.env.NEXT_PUBLIC_ENABLE_NAVER === "1"
-                    ? ["kakao", "google", "naver"]
-                    : ["kakao", "google"]
-                  ).map((k) => (
-                    <button
-                      key={k}
-                      onClick={() =>
-                        offline
-                          ? user(k)
-                          : location.assign(api + "/auth/" + k + "/start")
-                      }
-                    >
-                      {k === "kakao"
-                        ? "카카오"
-                        : k === "google"
-                          ? "Google"
-                          : "네이버"}{" "}
-                      로그인
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
           {message && (
             <p role="status" style={{ whiteSpace: "pre-line" }}>
               {message}

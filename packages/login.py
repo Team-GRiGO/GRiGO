@@ -180,6 +180,7 @@ def login_router(*, founder: bool):
     @router.get("/{provider}/start", response_class=RedirectResponse, status_code=307)
     def start(
         provider: Provider,
+        request: Request,
         site: Site,
         deny: bool = False,
         mock_site: Literal["founder-a", "founder-b"] | None = Query(
@@ -208,7 +209,10 @@ def login_router(*, founder: bool):
             url = f"{prefix}/{provider}/callback?state={state}&deny={int(deny)}"
         with login_store("control" if founder else "runtime") as conn:
             if not founder:
-                customers.admit(conn, site)
+                try:  # a page opened before the founder closed it still has the button
+                    customers.admit(conn, site)
+                except HTTPException as exc:
+                    return callback_failure(request, site, provider, exc, "closed")
             conn.execute(
                 "INSERT INTO logins VALUES (?, 'state', ?, ?, ?, ?)",
                 (

@@ -119,8 +119,13 @@ def test_missing_and_closed_sites_take_no_login(browser):
     assert browser.post("/auth/logout", params={"site": "a b"}).status_code == 422
     live("founder-a", on=False)
     assert start(browser, "founder-a").status_code == 403
+    page = browser.get("/auth/google/start", params={"site": "founder-a"}, headers={"Accept": "text/html"})
+    assert page.headers["location"].endswith("/?site=founder-a&loginError=1")
+    assert "login" not in browser.get("/sites/founder-a").json()
     assert switch().json() == {"open": False}
     assert switch(True).json() == switch().json() == {"open": True}
+    for site in ("founder-a", "founder-b"):
+        assert browser.get("/sites/" + site).json()["login"] is True
     login(browser, "founder-a")
     member = me(browser, "founder-a")
     assert member
