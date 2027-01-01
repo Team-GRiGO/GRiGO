@@ -48,6 +48,44 @@ it("이전 API가 기준 공개본을 응답에서 생략해도 같은 초안은
   expect(result.current.isSaved()).toBe(true);
 });
 
+it.each(["수정 직후", "저장 재시도", "늦은 실패"])("%s에 AI 요청을 재전송하면 이전 초안의 저장을 멈추고 작업 종료 후 재개한다", async (scenario) => {
+  vi.useFakeTimers();
+  try {
+    const draft = {
+      jobId: "job",
+      revision: 1,
+      spec: { schemaVersion: 1, blocks: [{ id: "title", type: "title", text: "이전 제목" }] },
+    };
+    const save = vi.spyOn(api, "saveDraft");
+    let fail!: () => void;
+    const delayed = new Promise<never>((_, reject) => { fail = () => reject(new Error("503")); });
+    if (scenario === "저장 재시도") save.mockRejectedValueOnce(new Error("503"));
+    if (scenario === "늦은 실패") save.mockReturnValueOnce(delayed);
+    save.mockResolvedValue({ ...draft, version: 1 });
+    const { result, rerender } = renderHook(
+      (paused) => useDraftSave({ site: "founder-a", checking: false, draft, paused, onExpired: vi.fn(), canChoose: async () => false }),
+      { initialProps: false },
+    );
+    if (scenario === "저장 재시도") await act(async () => { await result.current.flush(); });
+    if (scenario === "늦은 실패") await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    const attempts = scenario === "수정 직후" ? 0 : 1;
+    expect(save).toHaveBeenCalledTimes(attempts);
+    rerender(true);
+    await act(async () => {
+      if (scenario === "늦은 실패") fail();
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    expect(save).toHaveBeenCalledTimes(attempts);
+    expect(result.current.currentVersion()).toBe(0);
+    rerender(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(save).toHaveBeenCalledTimes(attempts + 1);
+    expect(result.current.currentVersion()).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 // 기준 공개본을 고른 저장이 답 없이 끊긴 뒤, 더 고친 내용의 저장이 거절된 상황
 async function lateSave(serverBase: string) {
   const first = {

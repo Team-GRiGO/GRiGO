@@ -120,6 +120,7 @@ export function useDraftSave({
     sending = useRef<Promise<void>>(undefined),
     syncing = useRef<Promise<void>>(undefined),
     timer = useRef<ReturnType<typeof setTimeout>>(undefined),
+    canAutosave = useRef(false),
     fails = useRef(0),
     // 자동 저장을 멈춘 이유. 새 초안을 열면 다시 저장한다.
     halted = useRef<"" | "conflict" | "stopped">(""),
@@ -128,6 +129,23 @@ export function useDraftSave({
   const [trouble, setTrouble] = useState(""),
     [conflict, setConflict] = useState<Conflict>();
   latest.current = draft;
+  useEffect(() => {
+    canAutosave.current = on && !paused;
+    return () => {
+      canAutosave.current = false;
+      cancelScheduled();
+    };
+  }, [on, paused]);
+  function cancelScheduled() {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+  }
+  // 이전 저장의 응답이 AI 작업을 시작한 뒤에 와도 저장을 예약하지 않는다.
+  function schedule(delay: number) {
+    cancelScheduled();
+    if (canAutosave.current)
+      timer.current = setTimeout(() => void flush(true), delay);
+  }
   // 탭에 남은 값부터 쓴다. 새로고침해도 이 탭이 마지막으로 받은 version을 이어 보낸다.
   useEffect(() => {
     if (on) version.current = keptVersion();
@@ -252,17 +270,18 @@ export function useDraftSave({
       }
       // 일시적인 문제. 같은 내용을 다시 보내도 안전하다. 한 번 더 실패하면 알린다.
       if (++fails.current >= 2) setTrouble(SAVE_FAILED);
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => void flush(), SAVE_RETRY_MS);
+      schedule(SAVE_RETRY_MS);
     }
   }
   // 남은 저장을 끝낸다. 생성이나 AI 수정, 공개를 보내기 전에 부른다.
   // 다른 탭이 먼저 저장해 묻는 중이면 true다. 그 밖의 실패는 그대로 진행한다.
-  async function flush(): Promise<boolean> {
+  async function flush(automatic = false): Promise<boolean> {
     if (!on) return false;
-    clearTimeout(timer.current);
+    cancelScheduled();
     await syncing.current;
     for (;;) {
+      // 예약 이후 동기화나 전송을 기다리는 동안에도 작업이 시작될 수 있다.
+      if (automatic && !canAutosave.current) return false;
       if (sending.current) {
         await sending.current;
         continue;
@@ -285,15 +304,14 @@ export function useDraftSave({
   }
   // 편집을 마치고 1초 뒤에 저장한다. 그사이 또 고치면 다시 1초를 기다린다.
   useEffect(() => {
+    cancelScheduled();
     if (!on || !draft || paused) return;
     const key = keyOf(draft);
     // 저장한 내용으로 되돌렸으면 저장을 멈춘 때에도 남은 편집이 없다. 보내는 중이거나 충돌로 멈춘 때는 saved가 비어 있다.
     if (same(saved.current, draft)) return sessionStorage.removeItem(TAB.unsaved);
     if (halted.current || key === rejected.current) return;
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
+    schedule(SAVE_DELAY_MS);
   }, [on, draft, paused]);
-  useEffect(() => () => clearTimeout(timer.current), []);
   // 새로고침해 되살린 초안처럼 sync 없이 열린 첫 내용
   useEffect(() => {
     if (draft)
@@ -341,6 +359,7 @@ export function useDraftSave({
     trouble,
     conflict,
     flush,
+    cancelScheduled,
     get version() { return version.current; },
     changed,
     currentVersion: () => version.current,
@@ -379,8 +398,7 @@ export function useDraftSave({
             if (left && sentSaves().length) {
               saved.current = undefined;
               markUnsaved(next.jobId);
-              clearTimeout(timer.current);
-              timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
+              schedule(SAVE_DELAY_MS);
             }
           }
         })

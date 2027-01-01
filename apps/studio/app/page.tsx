@@ -323,6 +323,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   async function requestAI(hash: string, turn: number, send: (version: number, key: string) => Promise<Job>, shownVersion?: number) {
     const resending = versions.current.has(hash);
     for (let attempt = 0; ; attempt++) {
+      // 재전송은 처음 보낸 version을 유지한다. 대기 중인 저장만 취소한다.
+      saving.cancelScheduled();
       const key = keyFor(hash);
       const version = versions.current.get(hash) ?? shownVersion ?? saving.currentVersion();
       versions.current.set(hash, version);
