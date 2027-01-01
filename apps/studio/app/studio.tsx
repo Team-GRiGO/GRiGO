@@ -8,6 +8,7 @@ import { DOWN, Icon, RETRY } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
 import type { Release } from "./release";
+import { SupportRequests } from "./support-requests";
 import {
   LATER,
   lines,
@@ -402,6 +403,7 @@ export function Account({
           <dd>{site}</dd>
         </div>
       </dl>
+      <SupportRequests key={founder.userId} />
       {/* 회원탈퇴는 로그아웃과 떨어뜨려 잘못 누르지 않게 한다. */}
       <div className="g-account-acts">
         <button

@@ -15,6 +15,15 @@
   gap: 0.75rem;
 }
 
+/* packages/renderer/style.css의 전역 nav 배치를 운영 메뉴에서 해제한다. */
+.tabs {
+  justify-content: flex-start;
+  width: 100%;
+  margin: 0;
+  padding: 0.5rem 0;
+  border-bottom: 0;
+}
+
 .header {
   justify-content: space-between;
   margin-bottom: 1.5rem;
@@ -52,6 +61,7 @@
   border: 1px solid #d8e1eb;
   border-radius: 0.75rem;
   background: #fff;
+  overflow-wrap: anywhere;
 }
 
 .panel h2 {
@@ -68,4 +78,67 @@
   padding: 0.85rem 0;
   border-bottom: 1px solid #d8e1eb;
   overflow-wrap: anywhere;
+}
+
+.tasks button,
+.form button {
+  justify-self: start;
+}
+
+.page button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.summaryCard,
+.form {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.summaryCard {
+  text-align: left;
+  margin-bottom: 1rem;
+}
+
+.form {
+  margin-block: 0.75rem;
+}
+
+.panel select,
+.panel textarea {
+  max-width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.5rem;
+  border: 1px solid #b5c3d1;
+  border-radius: 0.5rem;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
+.panel textarea {
+  min-height: 5rem;
+  resize: vertical;
+}
+
+.panel select:focus-visible,
+.panel textarea:focus-visible {
+  outline: 3px solid #275da5;
+  outline-offset: 3px;
+}
+
+.message {
+  white-space: pre-wrap;
+}
+
+.details dd {
+  margin: 0 0 0.5rem;
+}
+
+.details dt {
+  font-weight: 700;
 }

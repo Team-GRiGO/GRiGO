@@ -151,10 +151,19 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 | `GET /v1/admin/tasks` | 둘 다 | AI 작업과 공개 작업 목록, 최신순. `siteId`, `kind`(`job`, `release`), `outcome`, `limit`(기본 50, 최대 200) |
 | `POST /v1/admin/controls` | 관리자 | `{target: "ai" 또는 "publish", blocked, siteId, reason}`. `siteId`를 빼면 전체 사이트. `Idempotency-Key` 필요 |
 | `GET /v1/admin/controls` | 둘 다 | 차단·재개 이력, 최신순 |
+| `POST /v1/support/requests` | 로그인한 창업자 | `{message, requestId}`로 직접 접수하고 요청 1건을 반환 |
+| `GET /v1/support/requests` | 로그인한 창업자 | 본인 요청의 `id`, `message`, `replies`, `status`, `createdAt`을 최신순으로 반환 |
+| `GET /v1/admin/support/requests` | 둘 다 | `id`, `status`, `assigned`, `version`, `createdAt`, `updatedAt`만 최신 접수순으로 반환 |
+| `GET /v1/admin/support/requests/{id}` | 관리자 | 목록 필드와 원문 `message`, 답변 `replies`, 담당자 `assignee`, 처리 이력 `history`를 반환 |
+| `POST /v1/admin/support/requests/{id}` | 관리자 | `{version, action, reply?, status?}`로 배정·해제(`assign`, `unassign`), 답변(`reply`), 상태 변경(`status`) 중 한 가지를 수행하고 최신 상세를 반환 |
 
 로그인하지 않으면 401, 권한이 없으면 403이다. 전체와 사이트 중 하나라도 차단이면 창업자의 새 생성·AI 수정 또는 새 공개(복원 포함)를 503으로 거절한다. 이미 접수된 작업은 모델 호출 전이나 공개 전환 전에 `CANCELLED`, `PUBLISH_CANCELLED`로 끝나며 재개해도 다시 실행하지 않는다. 직접 편집, 공개 중인 페이지, 공개 내리기·다시 열기는 그대로 동작한다.
 
-페이지 내용, 요청 문장, 회원 정보는 응답에 없다. 토큰과 비용은 아직 저장하지 않아 제공하지 않는다.
+현황의 `siteBlocked`는 해당 사이트에 직접 설정한 차단 값이고 `blocked`는 전체 차단까지 적용한 실효 값이다. 제어 요청이 같은 키와 내용으로 다시 오면 최초 결과를 반환하며 같은 키로 내용을 바꾸면 409다. 차단 값이 그대로인 요청은 성공해도 변경 이력을 추가하지 않는다.
+
+지원 요청은 창업자별 UUID `requestId`로 중복 접수를 막는다. 같은 식별자와 내용으로 재시도하면 기존 요청을 반환하며 같은 식별자로 내용을 바꾸면 409다. 관리자 변경에는 조회한 `version`이 필요하며 다른 변경이 먼저 적용되면 409다. 상태는 `open`, `in_progress`, `resolved`다. 미배정 요청을 자신에게 배정하고 자신에게 배정된 요청을 해제할 수 있다.
+
+관리자 상세와 창업자 본인의 요청 목록에서 원문과 답변을 확인할 수 있다. 처리 이력에는 조치, 시각, 내부 운영자 ID, 변경 후 상태만 기록한다. 현황과 작업 목록은 페이지 내용, 생성 요청 문장, 회원 정보를 제외한다.
 
 ### Operator Cognito login
 

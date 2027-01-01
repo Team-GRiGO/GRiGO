@@ -6,6 +6,7 @@ from pathlib import Path
 import jobs
 import pytest
 import releases
+from admin import put as admin_put
 from fastapi.testclient import TestClient
 from main import app
 from runtime import app as runtime
@@ -118,6 +119,7 @@ def test_access(admin):
         assert {viewer.get(p).status_code for p in paths} == {200}
         assert viewer.get(URL + "overview").json()["role"] == "viewer"
         assert control(viewer, "ai", True, "v").status_code == 403
+        assert viewer.get(URL + "overview").json()["blocked"]["ai"] is False
         assert viewer.get(URL + "controls").json() == []
         saved = dict(viewer.cookies)
         assert viewer.post(URL + "logout").json() == {"ok": True}
@@ -291,3 +293,46 @@ def test_control_log(admin):
     log = admin.get(URL + "controls").json()
     assert [(e["before"], e["blocked"]) for e in log] == [(True, False), (False, True)]
     assert log[0]["userId"] == "ops" and log[0]["reason"] == "test"
+
+
+def test_control_concurrent_retries(admin):
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(
+            lambda key: control(admin, "ai", True, key, "founder-a"),
+            ("same", "same", "another", "another"),
+        ))
+    assert [r.status_code for r in results] == [200] * 4
+    assert results[0].json() == results[1].json()
+    assert results[2].json() == results[3].json()
+    assert {results[0].json()["before"], results[2].json()["before"]} == {False, True}
+    assert len(admin.get(URL + "controls").json()) == 1
+    assert control(admin, "ai", False, "same", "founder-a").status_code == 409
+
+    assert control(admin, "ai", True, "global").status_code == 200
+    assert control(admin, "publish", True, "publish", "founder-b").status_code == 200
+    assert control(admin, "ai", False, "resume", "founder-a").status_code == 200
+    overview = admin.get(URL + "overview").json()
+    assert overview["blocked"] == {"ai": True, "publish": False}
+    a, b = overview["sites"]
+    assert a["siteBlocked"] == {"ai": False, "publish": False}
+    assert a["blocked"] == {"ai": True, "publish": False}
+    assert b["siteBlocked"] == {"ai": False, "publish": True}
+    assert b["blocked"] == {"ai": True, "publish": True}
+    assert len(admin.get(URL + "controls").json()) == 4
+
+
+def test_control_failed_request_can_retry(admin, monkeypatch):
+    def fail_log(conn, site, kind, key, data):
+        if kind == "control-log":
+            raise RuntimeError("simulated audit write failure")
+        admin_put(conn, site, kind, key, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("admin.put", fail_log)
+        with pytest.raises(RuntimeError, match="simulated audit write failure"):
+            control(admin, "publish", True, "retry")
+
+    assert admin.get(URL + "overview").json()["blocked"]["publish"] is False
+    assert admin.get(URL + "controls").json() == []
+    assert control(admin, "publish", True, "retry").status_code == 200
+    assert len(admin.get(URL + "controls").json()) == 1

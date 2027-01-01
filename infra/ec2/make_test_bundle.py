@@ -13,6 +13,7 @@ FILES = (
     "fixtures/demo.json",
     "apps/control-api/main.py",
     "apps/control-api/support_chat.py",
+    "apps/control-api/support_requests.py",
     "apps/control-api/admin.py",
     "apps/control-api/files.py",
     "apps/control-api/jobs.py",
