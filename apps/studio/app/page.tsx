@@ -866,7 +866,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           return failed(text, uploadReason(e), files);
         }
       }
-      const found = await askFirst(target, text).catch(() => undefined);
+      // 첨부 파일이 있으면 사전 질문(파일 내용을 보지 못함)을 건너뛰고 바로 생성으로 넘겨
+      // 첨부 내용을 읽은 모델이 필요할 때만 생성 후 질문을 하도록 한다.
+      const found = fileIds.length
+        ? undefined
+        : await askFirst(target, text).catch(() => undefined);
       if (turn !== run.current) return;
       if (found?.errorCode) {
         lock(false);
@@ -1417,6 +1421,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           onSend={ask}
           sent={sent}
           restored={restoredFiles}
+          onRestored={() => setRestoredFiles({ seq: 0, files: [] })}
           input={chat}
           about={answering ? answering.label + " 답하기" : kind}
           // 만들기 전의 질문을 지우면 만들기를 멈추고 처음 요청을 돌려놓는다.

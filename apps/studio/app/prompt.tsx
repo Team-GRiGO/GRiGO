@@ -48,6 +48,7 @@ export function PromptBox({
   onSend,
   sent = 0,
   restored,
+  onRestored,
   busy,
   onStop,
   stopLabel,
@@ -70,6 +71,7 @@ export function PromptBox({
   sent?: number;
   // 실패·중지 후 입력창에 되돌려놓을 첨부 파일
   restored?: { seq: number; files: File[] };
+  onRestored?: () => void;
   busy: boolean;
   // 있으면 보내기 자리에 멈추기를 보여준다.
   onStop?: () => void;
@@ -117,7 +119,8 @@ export function PromptBox({
       const seen = new Set(now.map(fileKey));
       return [...restored.files.filter((f) => !seen.has(fileKey(f))), ...now];
     });
-  }, [restored]);
+    onRestored?.();
+  }, [restored, onRestored]);
   // 파일을 더하면 방금 넣은 칩이 보이게 끝으로 넘긴다. 지울 때는 그대로 둔다.
   useEffect(() => {
     if (files.length > count.current)
