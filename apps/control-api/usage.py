@@ -17,11 +17,16 @@ Status = Literal["running", "confirmed", "partial", "unknown"]
 # A lifespan, not on_startup: FastAPI runs on_startup again for every router around this one.
 @asynccontextmanager
 async def lifespan(_):
+    attempt(usage.start)
+    yield
+    attempt(usage.stop)
+
+
+def attempt(save):
     try:
-        usage.start()
+        save()
     except Exception as error:  # noqa: BLE001
         logging.getLogger(__name__).warning("token usage not saved: %s", type(error).__name__)
-    yield
 
 
 router = APIRouter(prefix="/v1/admin/usage", dependencies=[Depends(operator)], lifespan=lifespan)
@@ -89,6 +94,9 @@ class Calls(Strict):
 
 def totals(rows):
     counts = {name: sum(row[name] or 0 for row in rows) for name in usage.TOKENS}
+    counts["input"] += sum(  # without an input count, the cached tokens are what is known of it
+        (row["cacheRead"] or 0) + (row["cacheWrite"] or 0) for row in rows if row["input"] is None
+    )
     return {
         "tokens": dict(counts, total=counts["input"] + counts["output"]),
         "tasks": len({row["taskId"] for row in rows}),

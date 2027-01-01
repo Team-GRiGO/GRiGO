@@ -11,5 +11,6 @@ def mock_modes(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path_factory.mktemp("data")))
     if usage := sys.modules.get("packages.usage"):  # importing it here would load .env
         monkeypatch.setattr(usage, "started", None)
+        monkeypatch.setattr(usage, "waiting", {})
     monkeypatch.delenv("GRIGO_TIMEOUT", raising=False)
     monkeypatch.delenv("GRIGO_SECTIONS", raising=False)

@@ -272,7 +272,8 @@ def sending(used: dict, model: str) -> None:
         record.update(model=model, order=next(used["order"]))
         save_usage(used)
         if cancelled(used):
-            save_usage(used, sent=False)
+            record["result"] = "stopped"  # never sent: left out of every count
+            save_usage(used)
             raise Stopped("stopped")
     used.update(model=model, sent_at=monotonic())
 
@@ -289,13 +290,13 @@ def cancelled(used: dict) -> bool:
         used["saving"] += monotonic() - start
 
 
-def save_usage(used: dict, sent: bool = True) -> None:
+def save_usage(used: dict) -> None:
     """A failed save must not stop the AI work."""
     start = monotonic()
     try:
         from packages import usage  # here, not above: it loads .env
 
-        (usage.save if sent else usage.forget)(used["record"])
+        usage.save(used["record"])
     except Exception as error:  # noqa: BLE001
         log.warning("token usage not saved: %s", type(error).__name__)
     used["saving"] += monotonic() - start
