@@ -63,7 +63,7 @@ def app_for(name):
         allow_origins=origins,
         allow_credentials=True,
         allow_methods=["GET", "POST"],
-        allow_headers=["Authorization", "Idempotency-Key", "Content-Type"],
+        allow_headers=["Authorization", "Idempotency-Key", "Content-Type", "X-GRIGO-Background"],
     )
 
     @app.get("/health")

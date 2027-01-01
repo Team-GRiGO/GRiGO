@@ -92,6 +92,9 @@ def test_https_launch(tmp_path, monkeypatch):
         assert c.post("/sites/founder-b/events", json=event, headers={"Origin": "https://bad.example"}).status_code == 403
         assert c.get("/v1/sites/founder-a/collect").status_code == 401
         assert c.get("/v1/sites/founder-a/submissions").status_code == 401
+        assert c.get("/v1/sites/founder-a/customers").status_code == 401
+        moved = c.get(origin + "/auth/google/start?site=founder-a")
+        assert parse_qs(urlsplit(moved.headers["location"]).query)["site"] == ["founder-a"]
         apply = dict(formVersion="x", answers={}, consent=True)
         sent = c.post("/sites/founder-b/submissions", json=apply, headers={"Origin": origin, "Idempotency-Key": "k"})
         assert (sent.status_code, sent.json()["detail"]) == (404, "no public form")
