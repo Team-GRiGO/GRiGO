@@ -1,0 +1,293 @@
+import json
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from time import monotonic
+from urllib.error import URLError
+from uuid import uuid4
+
+import pytest
+import test_ai_provider
+from fastapi.testclient import TestClient
+from main import app
+from test_admin import ACCOUNTS, enter, login
+from test_ai_provider import (
+    BAD_FIELD,
+    BLOCK,
+    KEY,
+    LEAK,
+    PAGE,
+    PROMPT,
+    VALID,
+    response,
+    token_lines,
+    usage_reply,
+)
+
+from packages import local, usage
+from workers.ai import provider
+
+network = test_ai_provider.network
+fake_model = test_ai_provider.real
+URL = "/v1/admin/usage"
+JOB = "a" * 32
+AT = datetime(2026, 12, 31, 15, tzinfo=UTC)
+TICK = timedelta(microseconds=1)
+
+
+class Clock:
+    @staticmethod
+    def now(tz):
+        return AT.astimezone(tz)
+
+
+@pytest.fixture(autouse=True)
+def frozen(monkeypatch):
+    monkeypatch.setattr(usage, "now", lambda: AT)
+    monkeypatch.setattr(provider, "datetime", Clock)
+
+
+@pytest.fixture
+def api(monkeypatch):
+    monkeypatch.delenv("GRIGO_ADMIN_AUTH_MODE", raising=False)
+    monkeypatch.setenv("GRIGO_ADMIN_ACCOUNTS", ", ".join(ACCOUNTS))
+    with TestClient(app) as browser:
+        assert enter(browser, "eyes").status_code == 200
+        yield browser
+
+
+def record(at=AT, **fields):
+    return {
+        "siteId": "founder-a", "taskId": JOB, "jobId": None, "kind": "generate", "model": "fake",
+        "startedAt": usage.stamp(at), "attemptId": uuid4().hex, "order": 1,
+    } | fields
+
+
+def detail(api, task=JOB):
+    response = api.get(URL + "/calls", params={"taskId": task})
+    assert response.status_code == 200
+    return response.json()["calls"]
+
+
+def test_attempts(api, fake_model, caplog):
+    caplog.set_level("INFO")
+    fake_model[1].extend([
+        usage_reply(BAD_FIELD, inputTokens=500, cacheReadInputTokens=400, outputTokens=100),
+        usage_reply(VALID, inputTokens=700, cacheReadInputTokens=0, outputTokens=300),
+        URLError(LEAK),
+    ])
+    with provider.usage_task(JOB, "founder-a"):
+        assert provider.generate(PROMPT) == PAGE
+        with pytest.raises(RuntimeError, match="provider call failed"):
+            provider.ask("", PROMPT, json.loads, lambda: False, "other")
+    calls = detail(api)
+    logs = token_lines(caplog)
+    assert [call["order"] for call in calls] == [1, 2, 3]
+    assert [call["result"] for call in calls] == ["invalid", "ok", "error"]
+    assert [call["status"] for call in calls] == ["confirmed", "confirmed", "unknown"]
+    assert [call["latencyMs"] for call in calls] == [int(log["latency_ms"]) for log in logs]
+    assert [datetime.fromisoformat(call["startedAt"]) for call in calls] == [
+        datetime.fromisoformat(log["started_at"]) for log in logs
+    ]
+    _, rows = usage.task(JOB)
+    for value in (KEY, PROMPT, BLOCK["text"], LEAK, "provider call failed"):
+        assert value not in json.dumps(rows, ensure_ascii=False)
+    assert all(row.keys() == record().keys() | usage.UNFINISHED.keys() for row in rows)
+    assert all(row["siteId"] == "founder-a" and row["jobId"] == JOB for row in rows)
+    with local.db() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM records WHERE data IS NULL").fetchone() == (0,)
+    usage.save(rows[0])
+    usage.save({name: rows[0][name] for name in record()})  # a late start
+    payload = api.get(URL).json()
+    total = payload["total"]
+    assert total == {
+        "tokens": {"input": 1600, "cacheRead": 400, "cacheWrite": 0, "output": 400, "total": 2000},
+        "tasks": 1, "calls": 3, "unconfirmed": 1, "running": 0,
+    }
+    for field, count in total["tokens"].items():
+        assert sum(group["tokens"][field] for group in payload["kinds"]) == count
+    assert sum(group["calls"] for group in payload["kinds"]) == total["calls"]
+    assert detail(api) == calls
+
+
+def test_partial_refusal_timeout_and_task_lookup(api, fake_model, caplog):
+    caplog.set_level("INFO")
+    fake_model[1].extend([
+        lambda: response("", "guardrail_intervened"),
+        usage_reply('{"pageType":"none"}', outputTokens=8),
+        TimeoutError(LEAK),
+    ])
+    with provider.usage_task(site_id="founder-b"):
+        with pytest.raises(provider.NotPageRequest):
+            provider.generate(PROMPT)
+        with pytest.raises(provider.GenerationTimeout):
+            provider.generate(PROMPT)
+    task = token_lines(caplog)[0]["task_id"]
+    refusal, partial, timeout = detail(api, task)
+    assert (refusal["result"], refusal["status"]) == ("refused", "partial")
+    assert (partial["result"], partial["status"], partial["output"], partial["input"]) == (
+        "not_page", "partial", 8, None,
+    )
+    assert (timeout["result"], timeout["status"]) == ("timeout", "unknown")
+    total = api.get(URL).json()["total"]
+    assert total["tokens"]["total"] == 10 and total["unconfirmed"] == 3
+
+
+def test_korean_boundaries(api):
+    for at in (AT - TICK, AT, AT + TICK, AT + timedelta(days=1) - TICK, AT + timedelta(days=1)):
+        usage.save(record(at))
+    today = api.get(URL).json()
+    assert today["start"] == "2027-01-01T00:00:00+09:00"
+    assert today["end"] == "2027-01-02T00:00:00+09:00"
+    assert today["total"]["calls"] == 3
+    assert [day["date"] for day in today["days"]] == ["2027-01-01"]
+    month = api.get(URL, params={"period": "month"}).json()
+    assert month["end"] == "2027-02-01T00:00:00+09:00"
+    assert month["total"]["calls"] == 4
+    december = api.get(URL, params={"period": "custom", "start": "2026-12-01", "end": "2027-01-01"})
+    assert december.status_code == 200 and december.json()["total"]["calls"] == 1
+    with local.db() as conn:
+        plan = conn.execute("EXPLAIN QUERY PLAN " + usage.PERIOD, (usage.stamp(AT), "z")).fetchall()
+    assert "SEARCH" in plan[0][-1] and "SCAN" not in plan[0][-1]
+
+
+@pytest.mark.parametrize("query", [
+    "period=custom", "period=custom&start=2027-01-01", "period=custom&end=2027-01-01",
+    "period=custom&start=2027-01-01&end=2027-02-02",
+    "period=custom&start=2027-01-01&end=2027-01-01",
+    "period=custom&start=2027-01-02&end=2027-01-01",
+    "period=custom&start=1999-12-31&end=2000-01-01",
+    "period=custom&start=9999-12-31&end=10000-01-01",
+    "period=custom&start=2027-02-30&end=2027-03-01",
+    "start=2027-01-01", "period=month&end=2027-01-01", "period=year",
+])
+def test_bad_period(api, query):
+    assert api.get(URL + "?" + query).status_code == 422
+
+
+def test_since_and_running(api, monkeypatch):
+    with local.db() as conn:
+        row = conn.execute("SELECT kind, data FROM records").fetchall()
+        assert row == [("ai-call-since", json.dumps(usage.stamp(AT)))]
+    monkeypatch.setattr(usage, "now", lambda: AT + timedelta(minutes=10) - TICK)
+    assert api.get(URL).json()["since"] == "2026-12-31T15:00:00Z"
+    assert detail(api) == []
+    usage.save(record())
+    assert detail(api)[0]["status"] == "running"
+    assert api.get(URL).json()["total"]["running"] == 1
+    monkeypatch.setattr(usage, "now", lambda: AT + timedelta(minutes=10))
+    assert detail(api)[0]["status"] == "unknown"
+    assert api.get(URL).json()["total"]["unconfirmed"] == 1
+
+
+def test_access(monkeypatch):
+    monkeypatch.delenv("GRIGO_ADMIN_AUTH_MODE", raising=False)
+    monkeypatch.setenv("GRIGO_ADMIN_ACCOUNTS", ", ".join(ACCOUNTS))
+    with TestClient(app) as browser:
+        paths = (URL, URL + "/calls?taskId=" + JOB)
+        assert [browser.get(path).status_code for path in paths] == [401, 401]
+        login(browser)
+        assert [browser.get(path).status_code for path in paths] == [401, 401]
+        assert enter(browser, "eyes").status_code == 200
+        assert [browser.get(path).status_code for path in paths] == [200, 200]
+        assert browser.get(URL + "/calls?taskId=bad").status_code == 422
+
+
+@pytest.mark.parametrize("fail", ["both", "start", "result"])
+def test_save_failure(api, fake_model, monkeypatch, caplog, fail):
+    save = usage.save
+
+    def broken(row):
+        if fail in ("both", "result" if "result" in row else "start"):
+            raise RuntimeError(LEAK)
+        save(row)
+
+    monkeypatch.setattr(usage, "save", broken)
+    fake_model[1].append(VALID)
+    with provider.usage_task(JOB):
+        assert provider.generate(PROMPT) == PAGE
+    assert caplog.text.count("token usage not saved: RuntimeError") == (2 if fail == "both" else 1)
+    assert LEAK not in caplog.text
+    states = {"both": [], "start": ["partial"], "result": ["running"]}[fail]
+    assert [call["status"] for call in detail(api)] == states
+    if fail == "result":
+        monkeypatch.setattr(usage, "now", lambda: AT + timedelta(minutes=10))
+        assert [call["status"] for call in detail(api)] == ["unknown"]
+        assert api.get(URL).json()["total"]["unconfirmed"] == 1
+
+
+def test_locked_database(fake_model, caplog):
+    fake_model[1].append(VALID)
+    with local.db():
+        start = monotonic()
+        assert provider.generate(PROMPT) == PAGE
+        assert monotonic() - start < 4
+    assert caplog.text.count("token usage not saved: OperationalError") == 2
+
+
+def test_default_wait(monkeypatch):
+    timeouts = []
+    connect = sqlite3.connect
+
+    def observed(*args, timeout):
+        timeouts.append(timeout)
+        return connect(*args, timeout=timeout)
+
+    monkeypatch.setattr(sqlite3, "connect", observed)
+    monkeypatch.delenv("GRIGO_PUBLISH_STACK", raising=False)
+    with local.db():
+        pass
+    monkeypatch.setenv("GRIGO_PUBLISH_STACK", "1")
+    usage.save(record())
+    usage.period(AT, AT + TICK)
+    usage.task(JOB)
+    assert timeouts == [5, 1, 30, 30]  # reading waits like everything else
+
+
+def test_unsent_and_mock(api, fake_model, monkeypatch):
+    monkeypatch.delenv("GRIGO_AI_MODEL")
+    with pytest.raises(RuntimeError):
+        provider.generate(PROMPT)
+    monkeypatch.setenv("GRIGO_AI_MODE", "mock")
+    provider.generate(PROMPT)
+    assert api.get(URL).json()["total"]["calls"] == 0
+    assert fake_model[0] == []
+
+
+@pytest.mark.parametrize("sections", [False, True])
+def test_site_context(api, fake_model, monkeypatch, caplog, sections):
+    components = Path(__file__).resolve().parents[1] / "workers/ai/sections/components"
+    if sections and not all((components / name).is_file() for name in ("build.py", "catalog.json")):
+        pytest.skip("private components missing")
+    caplog.set_level("INFO")
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_SECTIONS", str(int(sections)))
+    monkeypatch.delenv("GRIGO_DAILY_JOB_LIMIT", raising=False)
+    site = "/v1/sites/founder-a/"
+    auth = {"Authorization": "Bearer dev-a"}
+
+    def post(path, key, body):
+        return api.post(site + path, headers={**auth, "Idempotency-Key": key}, json=body)
+
+    with monkeypatch.context() as mock:
+        mock.setenv("GRIGO_AI_MODE", "mock")
+        created = post("generations", "draft", {"prompt": PROMPT})
+    source = created.json()["jobId"]
+    draft = api.get(site + f"generations/{source}", headers=auth).json()
+    fake_model[1].extend([URLError(LEAK) for _ in range(5)])
+    assert post("questions", "question", {"prompt": PROMPT}).status_code == 502
+    assert post("generations", "generate", {"prompt": PROMPT}).status_code == 202
+    assert post(f"generations/{source}/edits", "edit", {
+        "revision": draft["revision"], "spec": draft["spec"], "request": PROMPT,
+    }).status_code == 202
+    assert post("forms/proposal", "form", {"request": PROMPT, "spec": draft["spec"]}).status_code == 502
+    assert api.get("/v1/sites/founder-b/reports/report-b-01/proposal",
+                   headers={"Authorization": "Bearer dev-b"}).status_code == 200
+    logs = token_lines(caplog)
+    assert [log["kind"] for log in logs][1:3] == (
+        ["sections", "sections-edit"] if sections else ["generate", "edit"]
+    )
+    for log, site_id in zip(logs, ["founder-a"] * 4 + ["founder-b"], strict=True):
+        key = log["task_id"] if log["job_id"] == "unknown" else log["job_id"]
+        [call] = detail(api, key)
+        assert call["siteId"] == site_id and call["kind"] == log["kind"]
