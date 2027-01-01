@@ -140,7 +140,7 @@ export function TrialPayments({ site }: { site: string }) {
                 </label>
                 <button
                   type="button"
-                  className="g-btn g-btn--primary"
+                  className={config.enabled ? "g-btn" : "g-btn g-btn--primary"}
                   disabled={busy}
                   onClick={() => configure(config.merchant, !config.enabled)}
                 >

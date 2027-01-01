@@ -28,7 +28,29 @@ const status = {
   PARTIAL: "일부 금액이 환불됐어요.",
 };
 
-export function TrialCheckout({ api, site }: { api: string; site: string }) {
+// Use the site's button colour, even for pale brands on a white checkout.
+function checkoutTheme(color?: string) {
+  if (!color || !/^#[\da-f]{6}$/i.test(color)) return;
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const v = parseInt(color.slice(i, i + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return {
+    "--apply": color,
+    "--on-apply": luminance > 0.179 ? "#000" : "#fff",
+  } as React.CSSProperties;
+}
+
+export function TrialCheckout({
+  api,
+  site,
+  color,
+}: {
+  api: string;
+  site: string;
+  color?: string;
+}) {
   const [catalog, set] = useState<Catalog>();
   const [sku, pick] = useState("kit");
   const [qty, amount] = useState(1);
@@ -36,7 +58,8 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
   const [receipt, show] = useState<Order>();
   const [busy, lock] = useState(false);
   const [error, fail] = useState("");
-  const [pending, uncertain] = useState<"" | "check" | "retry">("");
+  const [pending, uncertain] = useState<"" | "check" | "retry" | "verify">("");
+  const [confirmed, confirm] = useState(false);
   const url = api + "/sites/" + encodeURIComponent(site) + "/trial-payments";
   const storage = "grigo-trial-payment-" + site;
   const product = catalog?.items.find((i) => i.sku === sku);
@@ -57,7 +80,13 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
         set(c);
         const interrupted = sessionStorage.getItem(storage);
         show(interrupted ? undefined : c.last);
-        uncertain(interrupted ? "retry" : "");
+        uncertain(
+          !interrupted
+            ? ""
+            : JSON.parse(interrupted).needsReview
+              ? "verify"
+              : "retry",
+        );
       })
       .catch(() => {
         if (!controller.signal.aborted)
@@ -99,11 +128,16 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
   }
 
   async function send(read: boolean) {
-    if (busy || !catalog) return;
+    if (busy || !catalog || (!read && pending && pending !== "retry")) return;
     lock(true);
     fail("");
     try {
       const saved = sessionStorage.getItem(storage);
+      if ((pending === "verify" || pending === "retry") && !saved) {
+        uncertain("verify");
+        fail("이전 방문에서만 결제 결과를 확인할 수 있어요.");
+        return;
+      }
       const request = saved
         ? JSON.parse(saved)
         : read
@@ -155,16 +189,27 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
           fail("이전 결제의 결과 확인이 필요해요.");
           return;
         }
-        if (message === "VISITOR_CHANGED" || message === "VISIT_REQUIRED") {
-          uncertain("check");
-          fail(
-            "방문 세션이 바뀌었어요. 중복 주문을 막기 위해 재주문을 중지했어요. 제작자에게 원거래 확인을 요청하세요.",
-          );
+        if (
+          message === "VISITOR_CHANGED" ||
+          message === "VISIT_REQUIRED" ||
+          (read && result.status === 404 && (pending === "verify" || receipt))
+        ) {
+          // A new visit cannot prove what happened to the original order.
+          // Keep its key for lookups, never for another purchase.
+          uncertain("verify");
+          confirm(false);
+          show(undefined);
+          if (saved && !request.needsReview) {
+            sessionStorage.setItem(
+              storage,
+              JSON.stringify({ ...request, needsReview: true }),
+            );
+          }
           return;
         }
         if (read && saved && result.status === 404) {
           fail(
-            "서버가 이 주문을 아직 받지 못했어요. 같은 요청으로 재시도해 주세요.",
+            "이 방문에서 주문을 찾지 못했어요. 같은 요청으로 재시도해 주세요.",
           );
           return;
         }
@@ -189,16 +234,31 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
       uncertain("");
     } catch {
       fail(
-        "응답을 받지 못했어요. 결제 확인 또는 같은 요청으로 다시 시도해 주세요.",
+        !read || pending === "retry"
+          ? "응답을 받지 못했어요. 결제 결과를 확인하거나 같은 요청으로 재시도해 주세요."
+          : "응답을 받지 못했어요. 잠시 후 결제 결과를 다시 확인해 주세요.",
       );
     } finally {
       lock(false);
     }
   }
 
+  async function forgetAfterReview() {
+    if (busy || pending !== "verify" || !confirmed) return;
+    sessionStorage.removeItem(storage);
+    uncertain("");
+    confirm(false);
+    set(undefined);
+    await freshCatalog();
+  }
+
   if (!catalog && !error) return null;
   return (
-    <section className="g-trial-checkout" aria-labelledby="trial-title">
+    <section
+      className="g-trial-checkout"
+      aria-labelledby="trial-title"
+      style={checkoutTheme(color)}
+    >
       <div className="g-trial-heading">
         <span>테스트</span>
         <h2 id="trial-title">주문 · 결제</h2>
@@ -206,6 +266,24 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
       <p>가상 주문으로 연습해요. 실제 청구는 없습니다.</p>
       {catalog?.closed && <p>현재는 이전 결제 결과만 확인할 수 있어요.</p>}
       {error && <p role="alert">{error}</p>}
+      {pending === "verify" && (
+        <>
+          <p role="alert">
+            방문 정보가 바뀌어 주문을 멈췄어요. 제작자에게 원거래 확인을
+            요청하세요.
+          </p>
+          <label className="g-trial-confirm">
+            <input
+              type="checkbox"
+              checked={confirmed}
+              disabled={busy}
+              onChange={(e) => confirm(e.target.checked)}
+            />
+            제작자와 이전 주문 결과를 확인했어요
+          </label>
+          <p>이 탭의 요청만 지워요. 주문을 취소하거나 새 결제를 하지 않아요.</p>
+        </>
+      )}
       {receipt && (
         <div className="g-trial-receipt" role="status">
           <strong>{status[receipt.state]}</strong>
@@ -221,7 +299,7 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
           <small>주문번호 {receipt.orderId}</small>
         </div>
       )}
-      {product && !pending && !receipt && (
+      {product && !catalog?.closed && !pending && !receipt && (
         <>
           <label>
             시험 상품
@@ -264,7 +342,11 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
           <button disabled={busy} onClick={() => send(true)}>
             결제 결과 확인
           </button>
-          {pending === "retry" ? (
+          {pending === "verify" ? (
+            <button disabled={busy || !confirmed} onClick={forgetAfterReview}>
+              이 탭의 요청 지우기
+            </button>
+          ) : pending === "retry" ? (
             <button disabled={busy} onClick={() => send(false)}>
               같은 요청 재시도
             </button>

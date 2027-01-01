@@ -1,22 +1,25 @@
 .g-test-pay {
   border: 1px solid var(--g-line);
   border-radius: var(--g-r-panel);
-  margin-block: 20px;
-  font-size: 15px;
+  margin-block: 24px;
+  font: 15px/1.5 var(--g-font);
   color: var(--g-ink);
+  background: var(--g-bg);
   text-align: left;
+  overflow-wrap: anywhere;
 }
 .g-test-pay .g-test-summary,
 .g-test-line {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 .g-test-pay .g-test-summary {
   width: 100%;
-  padding: 18px;
+  min-height: 44px;
+  padding: 16px;
   font: inherit;
   font-weight: 700;
   border: 0;
@@ -26,49 +29,62 @@
 }
 .g-test-summary span:last-child {
   font-size: 14px;
-  color: #375653;
+  color: var(--g-link);
 }
 .g-test-body {
-  padding: 0 18px 16px;
+  padding: 0 16px 16px;
 }
 .g-test-body p,
 .g-test-order small {
   display: block;
-  margin: 8px 0 14px;
-  color: var(--g-weak);
+  margin: 8px 0 16px;
+  color: var(--g-mute);
   font-size: 14px;
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .g-test-body p[role="alert"] {
-  color: #912910;
+  color: var(--g-error-text);
 }
 .g-test-body p[role="status"] {
-  background: #f1fade;
-  color: #334625;
-  border-radius: 10px;
-  padding: 10px;
+  background: var(--g-fill-panel);
+  color: var(--g-ink);
+  border-radius: var(--g-r-panel);
+  padding: 12px;
 }
 .g-test-body a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
   text-decoration: underline;
-  color: #135240;
+  color: var(--g-link);
   font-weight: 600;
 }
 .g-test-body label {
-  display: block;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-height: 44px;
+  max-width: 100%;
+  gap: 8px;
   font: inherit;
-  margin-block: 10px;
+  margin-block: 12px;
 }
 .g-test-body select,
 .g-test-order input:not([type="checkbox"]) {
-  max-width: 140px;
-  min-height: 40px;
-  border: 1px solid var(--g-line);
+  min-width: 0;
+  max-width: min(140px, 100%);
+  min-height: 44px;
+  border: 1px solid var(--g-line-strong);
   font: inherit;
-  background: white;
+  background: var(--g-bg);
   color: inherit;
-  padding-inline: 7px;
-  border-radius: 9px;
+  padding-inline: 8px;
+  border-radius: var(--g-r-field);
 }
 .g-test-order {
   margin-top: 16px;
@@ -78,5 +94,25 @@
 .g-test-order label input[type="checkbox"] {
   width: 16px;
   height: 16px;
+  margin: 0;
+  accent-color: var(--g-ink);
   vertical-align: middle;
+}
+.g-test-pay .g-btn {
+  border: 0;
+  max-width: 100%;
+  white-space: normal;
+  padding-block: 0;
+}
+.g-test-pay :focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+@media (max-width: 480px) {
+  .g-test-line > * {
+    width: 100%;
+  }
+  .g-test-order label {
+    flex-wrap: nowrap;
+  }
 }

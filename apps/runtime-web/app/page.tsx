@@ -237,7 +237,7 @@ export default function Runtime() {
   }
   const submitOrigin = formsOrigin(site?.formsApi);
   const checkout = process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && !offline && !staticPublish && site && (
-    <TrialCheckout key={site.siteId} api={api} site={site.siteId} />
+    <TrialCheckout key={site.siteId} api={api} site={site.siteId} color={site.spec.brandColor} />
   );
   const dialog = site?.formVersion && site.spec.form && (
     <Apply
