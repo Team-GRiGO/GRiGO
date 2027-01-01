@@ -140,6 +140,11 @@ def test_failed_publish_preserves_live_version(clients, monkeypatch, failure):
         finish(A["siteId"], request_id)
     result = control.get(path + "/" + request_id, headers=headers("read")).json()
     assert result == {"requestId": request_id, "status": "failed", "errorCode": failure}
+    lookup = "/v1/sites/founder-a/publication?includeRequest=true"
+    assert control.get(lookup, headers=headers("other", "b")).status_code == 403
+    state = control.get(lookup, headers=headers("read")).json()
+    assert state["status"] == "live" and state["latestRequestId"] == request_id
+    assert control.get(path + "/" + state["latestRequestId"], headers=headers("read")).json() == result
     assert public.get("/sites/founder-a").json() == before
     assert control.post(path, headers=headers("second"), json=edited).json() == receipt
     if failure == "PUBLISH_FAILED":

@@ -256,7 +256,9 @@ def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
     from types import SimpleNamespace
 
     import packages
+    # Load the real reservation helper before replacing the module on packages.
     from packages import domains
+    import packages.publish_assets  # noqa: F401
     from packages.local import db
 
     deployments = []
@@ -331,9 +333,11 @@ def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
 
     fields["revision"] += 1
     failed = post("releases", "bad", dict(fields, slug="broken", pages=[], pagesVersion=1)).json()
-    assert (
-        owner.get(root + "releases/" + failed["requestId"]).json()["status"] == "failed"
-    )
+    state = owner.get(root + "publication?includeRequest=true").json()
+    assert state["latestRequestId"] == failed["requestId"]
+    assert state["status"] == "live"
+    assert owner.get(root + "releases/" + state["latestRequestId"]).json()["status"] == "failed"
+    assert owner.get(root + "domains").json()["primaryUrl"] == "https://test-atelier.grigo.site/"
     with db() as conn:
         assert domains.resolve(conn, "broken") is None
         assert domains.published_pages(conn, site) == [page]
@@ -356,7 +360,9 @@ def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
     assert post("reopen", "fail", {"slug": "broken"}).status_code == 503
     assert owner.get(root + "publication").json()["status"] == "unpublished"
     assert post("reopen", "on", {"slug": "atelier"}).status_code == 200
-    assert owner.get(root + "domains").json()["primary"] == "atelier"
+    addresses = owner.get(root + "domains").json()
+    assert addresses["primary"] == "atelier"
+    assert addresses["primaryUrl"] == domains.url("atelier")
 
 
 def test_owner_shares_daily_and_running_limits(monkeypatch):

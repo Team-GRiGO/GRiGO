@@ -466,12 +466,23 @@ export const tryForm = (
   offline
     ? Promise.resolve(new Response(null, { status: 200 }))
     : request(site, "forms/trial", body, undefined, patience());
-type Publication = {
+export type Publication = {
+  latestRequestId?: string | null;
   status: "never" | "live" | "unpublished";
   reopenUntil: string | null;
 };
-export async function publication(site: string): Promise<Publication> {
-  return call(site, "publication", undefined, undefined, AbortSignal.timeout(60_000));
+export type ReleaseResult = {
+  requestId: string;
+  status: "live" | "failed" | "pending";
+  errorCode?: string;
+};
+
+export function releaseResult(site: string, requestId: string): Promise<ReleaseResult> {
+  return call(site, "releases/" + encodeURIComponent(requestId), undefined, undefined, patience());
+}
+
+export async function publication(site: string, includeRequest = false): Promise<Publication> {
+  return call(site, includeRequest ? "publication?includeRequest=true" : "publication", undefined, undefined, AbortSignal.timeout(60_000));
 }
 // 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각. 아니면 빈 값이다.
 export async function closedUntil(site: string): Promise<string> {
@@ -551,7 +562,7 @@ export const ownedSites = (): Promise<Workspace[]> =>
   call(null, "", undefined, undefined, patience());
 export const createSite = (name: string, key: string): Promise<Workspace> =>
   call(null, "", { name }, key, patience());
-export const domains = (site: string): Promise<{ primary: string | null; slugs: string[] }> =>
+export const domains = (site: string): Promise<{ primary: string | null; primaryUrl?: string | null; slugs: string[] }> =>
   call(site, "domains", undefined, undefined, AbortSignal.timeout(60_000));
 export const checkDomain = (site: string, slug: string): Promise<{available: boolean; reason?: string}> =>
   call(site, "domains/" + encodeURIComponent(slug), undefined, undefined, AbortSignal.timeout(60_000));

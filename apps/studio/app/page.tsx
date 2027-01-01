@@ -56,6 +56,7 @@ import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
 import { reopenExpired, useRelease } from "./release";
 import {
   Account,
+  SiteCard,
   Chat,
   Message,
   PAGES,
@@ -1421,7 +1422,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 />
               )
             ) : view === "b" ? (
-              stage === "off" ? (
+              <>
+              {site && <SiteCard key={JSON.stringify([founder.userId, site])} founder={founder}
+                name={spec ? nameOfSite(spec) : "내 사이트"} />}
+              {stage === "off" ? (
                 <NotCollecting onStart={() => record(true)} />
               ) : r ? (
                 <Analysis
@@ -1441,7 +1445,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                     }
                   />
                 )
-              )
+              )}
+              </>
             ) : (
               p &&
               r && (

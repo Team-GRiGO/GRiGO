@@ -2,7 +2,7 @@
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
 import { selectedFounder } from "./workspaces";
-import { LOGOUT_FAILED, me, ownerUrl, publication, type Founder } from "./api";
+import { LOGOUT_FAILED, domains, me, namedAddress, ownerUrl, publication, releaseResult, type Founder, type Publication, type ReleaseResult } from "./api";
 import { Confirm } from "./confirm";
 import { Ask, Find } from "./find";
 import { DOWN, Icon, RETRY } from "./icons";
@@ -375,29 +375,55 @@ const PROVIDERS: Record<Founder["provider"], string> = {
 // 관리 API에 회원탈퇴가 생기면 true로 바꾸고 탈퇴 요청을 연결한다. 그 전에는 탈퇴하기 버튼을 막아 둔다.
 const LEAVE_READY = false;
 
-function SiteCard({ founder, name, onTab }: {
+export function SiteCard({ founder, name, onTab }: {
   founder: Founder;
   name: string;
-  onTab: (tab: Tab) => void;
+  onTab?: (tab: Tab) => void;
 }) {
   const [revision, refresh] = useState(0);
-  const [state, setState] = useState<"loading" | "failed" | "empty" | "live" | "unpublished" | "never">("loading");
+  const [info, setInfo] = useState<{
+    state: Publication["status"];
+    url: string | null;
+    result: ReleaseResult | null;
+    incomplete: boolean;
+  }>();
+  const [loading, setLoading] = useState(true);
+  const [failed, fail] = useState(false);
   useEffect(() => {
     let current = true;
     async function load() {
-      setState("loading");
+      setLoading(true);
+      fail(false);
       const signedIn = await me();
+      if (!current) return;
       const account = signedIn && await selectedFounder(signedIn);
       if (!current) return;
       if (!account || account.userId !== founder.userId || account.siteId !== founder.siteId) {
         window.location.reload();
         return;
       }
-      if (!account.siteId) return setState("empty");
-      const result = await publication(account.siteId.replace(/^founder-/, ""));
-      if (current) setState(result.status);
+      if (!account.siteId) return;
+      const site = account.siteId.replace(/^founder-/, "");
+      const initial = await publication(site, true);
+      const id = initial.latestRequestId;
+      const result = id ? await releaseResult(site, id).catch(() => null) : null;
+      // Reading the request may complete a pending release. Read the live state afterwards.
+      const [state, addresses] = await Promise.all([
+        id ? publication(site, true) : initial,
+        domains(site).catch(() => null),
+      ]);
+      if (!current) return;
+      const sameRequest = state.latestRequestId === id;
+      const url = addresses?.primary ? addresses.primaryUrl || namedAddress(addresses.primary) : null;
+      setInfo({
+        state: state.status,
+        url,
+        result: sameRequest ? result : null,
+        incomplete: !addresses || !sameRequest || (!!id && !result),
+      });
     }
-    load().catch(() => { if (current) setState("failed"); });
+    load().catch(() => { if (current) fail(true); })
+      .finally(() => { if (current) setLoading(false); });
     const update = () => refresh(value => value + 1);
     window.addEventListener("focus", update);
     return () => {
@@ -406,33 +432,48 @@ function SiteCard({ founder, name, onTab }: {
     };
   }, [founder.userId, founder.siteId, revision]);
 
-  return (
+  if (!founder.siteId) return onTab ? (
     <section className="g-owned-site" aria-label="사이트 관리">
-      {state === "loading" ? <p role="status">사이트를 확인하고 있어요.</p>
-        : state === "failed" ? (
-          <>
-            <p role="alert">사이트 공개 상태를 확인하지 못했어요.</p>
-            <button className="g-btn" onClick={() => refresh(value => value + 1)}>다시 확인</button>
-          </>
-        ) : state === "empty" ? (
-          <>
-            <p>아직 만든 사이트가 없어요.</p>
-            <button className="g-btn g-btn--primary" onClick={() => onTab("site")}>첫 사이트 만들기</button>
-          </>
-        ) : (
-          <>
-            <div>
-              <small>{state === "live" ? "공개 중" : state === "never" ? "공개 전" : "공개 중지"}</small>
-              <h2>{name}</h2>
-            </div>
-            <div className="g-owned-actions">
-              <button className="g-btn" onClick={() => onTab("site")}>사이트 편집</button>
-              {state === "live" && (
-                <button className="g-btn g-btn--primary" onClick={() => onTab("data")}>방문 분석</button>
+      <p>아직 만든 사이트가 없어요.</p>
+      <button className="g-btn g-btn--primary" onClick={() => onTab("site")}>첫 사이트 만들기</button>
+    </section>
+  ) : null;
+
+  return (
+    <section className="g-owned-site" aria-label="사이트 관리" aria-busy={loading}>
+      <div>
+        <h2>{name}</h2>
+        {loading ? <p role="status">사이트를 확인하고 있어요.</p>
+          : failed ? <p role="alert">사이트 공개 상태를 확인하지 못했어요.</p>
+          : info && (
+            <>
+              <strong>{{ live: "공개 중", never: "미공개", unpublished: "공개 내림" }[info.state]}</strong>
+              {info.url ? (
+                <p>대표 주소 · {info.state === "live" ?
+                  <a href={info.url} target="_blank" rel="noopener noreferrer">{info.url}</a> : info.url}</p>
+              ) : !info.incomplete && <p>등록한 대표 주소가 없어요.</p>}
+              {info.result?.status === "pending" && <p>새 공개 요청을 처리하고 있어요.</p>}
+              {info.result?.status === "failed" && (
+                <p role="status">
+                  {info.result.errorCode === "DOMAIN_TAKEN" ? "이미 사용 중인 주소예요."
+                    : info.result.errorCode === "PUBLISH_TIMEOUT" ? "공개 처리 시간이 초과됐어요."
+                    : "마지막 공개 요청이 실패했어요."}
+                  {info.state === "live" && " 기존 공개본은 계속 볼 수 있어요."}
+                </p>
               )}
-            </div>
+              {info.incomplete && <p role="alert">주소 또는 최근 공개 결과를 확인하지 못했어요.</p>}
+            </>
+          )}
+      </div>
+      <div className="g-owned-actions">
+        <button className="g-btn" disabled={loading} onClick={() => refresh(value => value + 1)}>다시 확인</button>
+        {onTab && info && !failed && !loading && (
+          <>
+            <button className="g-btn" onClick={() => onTab("site")}>사이트 편집</button>
+            {info.state === "live" && <button className="g-btn g-btn--primary" onClick={() => onTab("data")}>방문 분석</button>}
           </>
         )}
+      </div>
     </section>
   );
 }

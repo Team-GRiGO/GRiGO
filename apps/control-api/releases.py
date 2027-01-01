@@ -324,10 +324,21 @@ def publication_state(conn, site):
     )
 
 
-@site_releases.get("/publication", response_model=Publication)
-def publication(siteId: str):
+class PublicationDetails(Publication):
+    latestRequestId: str | None = None
+
+
+@site_releases.get("/publication", response_model=PublicationDetails, response_model_exclude_unset=True)
+def publication(siteId: str, includeRequest: bool = False):
     with db() as conn:
-        return publication_state(conn, siteId)
+        state = publication_state(conn, siteId)
+        if not includeRequest:
+            return state.model_dump()
+        # The last accepted request stays here even after it finishes or fails.
+        return PublicationDetails(
+            **state.model_dump(),
+            latestRequestId=get(conn, siteId, "release-pending", "current"),
+        )
 
 
 def change_visibility(site, key, action, slug=None):
