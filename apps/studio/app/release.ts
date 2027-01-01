@@ -9,10 +9,22 @@ import {
   GIVE_UP_MS,
   hashOf,
   publishedHash,
+  type ReleaseResult,
   RETRY_MS,
   statusOf,
 } from "./api";
 import { TAB } from "./tab";
+
+export const LINK_TARGET_CHANGED =
+  "연결한 신청·예약 또는 상품·서비스 상태가 바뀌어 공개하지 못했어요. 버튼이 연결된 곳을 확인한 뒤 다시 공개해 주세요.";
+
+// 접수 후 연결 상태가 바뀌면 초안 공개와 개선 시안 적용 모두 기존 공개본을 유지한다.
+export function publishFailure({ errorCode, requestId }: ReleaseResult, own: boolean) {
+  if (!own && errorCode !== "LINK_TARGET_CHANGED")
+    return "공개 실패 · 기존 공개본 유지 · " + requestId;
+  const reason = errorCode === "LINK_TARGET_CHANGED" ? LINK_TARGET_CHANGED : "공개하지 못했어요.";
+  return reason + "\n방문자에게 보이는 화면은 바뀌지 않았어요.\n접수 번호 " + requestId;
+}
 
 // 창업자 사이트의 공개 상태. edited는 공개한 뒤 고친 내용이 아직 반영되지 않은 것이고,
 // new는 공개한 뒤 페이지를 새로 만든 것이다.

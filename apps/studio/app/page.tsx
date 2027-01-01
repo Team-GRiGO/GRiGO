@@ -56,7 +56,7 @@ import { Login } from "./login";
 import { nameOfSite, pitchOf, renameSite } from "./proposal";
 import { LATER, LIMIT, REVIEWS, useQuestions, withAnswers } from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
-import { reopenExpired, useRelease } from "./release";
+import { publishFailure, reopenExpired, useRelease } from "./release";
 import {
   Account,
   SiteCard,
@@ -1017,12 +1017,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           say("다른 사이트가 이 주소를 먼저 사용했어요. 새 주소를 선택해 다시 공개해 주세요.");
           return;
         }
-        say(
-          own
-            ? "공개하지 못했어요.\n방문자에게 보이는 화면은 바뀌지 않았어요.\n접수 번호 " +
-                result.requestId
-            : "공개 실패 · 기존 공개본 유지 · " + result.requestId,
-        );
+        say(publishFailure(result, own));
         return;
       }
       if (result.status === "pending") {

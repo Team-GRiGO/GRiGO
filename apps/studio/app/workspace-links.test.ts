@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { detailOf, type ExtraPage, PAGE_LINKS_PAUSED, reopen, sitePages } from "./api";
+import { detailOf, type ExtraPage, PAGE_LINKS_PAUSED, publish, reopen, sitePages } from "./api";
+import { publishFailure } from "./release";
 import { useDraftSave } from "./save";
 import { PUBLISH_BLOCKS } from "./talk";
 import { usePages } from "./workspaces";
@@ -48,6 +49,27 @@ it("쓰기가 중단되면 다른 탭의 변경으로 오인하지 않고 홈과
   await act(async () => { result.current.save([moved]); await result.current.saved(); });
   expect(result.current.error).toBe(PAGE_LINKS_PAUSED);
   expect(result.current.readOnly).toBe(true);
+});
+
+it("공개 접수 후 연결 대상이 달라지면 확인할 곳과 이전 화면 유지 여부, 접수 번호를 알린다", async () => {
+  const requestId = "trial-request";
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ requestId, status: "pending" }))
+    .mockResolvedValueOnce(Response.json({ requestId, status: "failed", errorCode: "LINK_TARGET_CHANGED" }));
+  vi.stubGlobal("fetch", fetcher);
+  const result = await publish("a", { jobId: "job" }, "trial");
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  for (const own of [true, false]) {
+    const message = publishFailure(result, own);
+    expect(message).toContain("버튼이 연결된 곳을 확인");
+    expect(message).toContain("다시 공개해 주세요");
+    expect(message).toContain("방문자에게 보이는 화면은 바뀌지 않았어요");
+    expect(message).toContain("접수 번호 " + requestId);
+    expect(message).not.toContain("LINK_TARGET_CHANGED");
+  }
+  const unknown = { ...result, errorCode: "UNKNOWN" };
+  expect(publishFailure(unknown, true)).toMatch(/^공개하지 못했어요\./);
+  expect(publishFailure(unknown, false)).toBe("공개 실패 · 기존 공개본 유지 · " + requestId);
 });
 
 it.each(["PAGE_LINKS_NOT_ENABLED", "FEATURE_UNAVAILABLE", "ITEM_NOT_FOUND"])(

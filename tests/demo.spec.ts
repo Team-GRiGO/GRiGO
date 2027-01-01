@@ -1058,6 +1058,40 @@ async function fakeSections(page: Page) {
   });
 }
 
+test("섹션 페이지 · 폭 360에서 시험 결제와 약도 아래 본문까지 스크롤한다", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await fakeSections(page);
+  await page.route("**/sites/founder-b", route => route.fulfill({
+    json: { siteId: "founder-b", releaseId: "v1", spec: socialSpec,
+      pages: [{ pageId: "p_info", path: "info", title: "안내", spec: socialSpec }] },
+    headers: { "access-control-allow-origin": "*" },
+  }));
+  await page.goto("http://127.0.0.1:3001/?site=founder-b");
+  await expect(page.getByRole("navigation", { name: "페이지 이동" })).toBeVisible();
+  const frame = page.locator("iframe.section-page");
+  await expect(frame).toBeInViewport({ ratio: 0.99 });
+  const normal = await frame.evaluate(node => node.clientHeight);
+  expect(normal).toBeLessThan(640);
+  // 기본 CI 빌드에서는 시험 기능을 켜지 않는다. 같은 위치에 가상 카드만 추가한다.
+  for (const panel of ["g-trial-checkout", "g-trial-location"]) {
+    await frame.evaluate((node, name) => {
+      const card = document.createElement("section");
+      card.className = name;
+      card.style.height = "400px";
+      node.before(card);
+    }, panel);
+    await expect.poll(() => frame.evaluate(node => node.clientHeight)).toBeGreaterThanOrEqual(640);
+  }
+  await expect(frame).not.toBeInViewport();
+  await page.mouse.move(25, 250);
+  await page.mouse.wheel(0, 2000);
+  await expect(frame).toBeInViewport({ ratio: 0.99 });
+  await page.locator(".g-trial-checkout").evaluate(node => node.remove());
+  expect(await frame.evaluate(node => node.clientHeight)).toBeGreaterThanOrEqual(640);
+  await page.locator(".g-trial-location").evaluate(node => node.remove());
+  expect(await frame.evaluate(node => node.clientHeight)).toBe(normal);
+});
+
 test("섹션 페이지 · 공개 화면의 소셜 링크는 새 탭에서 열고 페이지는 남긴다", async ({ page, context }) => {
   await fakeSections(page);
   await page.route("**/sites/founder-b", (route) =>
