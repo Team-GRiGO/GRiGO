@@ -9,6 +9,9 @@ import time
 from packages import domains, publish_assets as assets
 from packages.local import db, get, put
 
+# No switch is given up on sooner, as it may still be running.
+GRACE = 300
+
 
 def restore(site, marker):
     if marker.get("stack") != os.getenv("GRIGO_PUBLISH_STACK"):
@@ -47,7 +50,7 @@ def recover(site, *, automatic=False):
         marker = get(conn, site, "edge-switch", "current")
         if not marker:
             return
-        if "started" not in marker or time.time() < marker["started"] + 300:
+        if "started" not in marker or time.time() < marker["started"] + GRACE:
             if automatic:
                 return
             raise RuntimeError("Wait five minutes after reservation")

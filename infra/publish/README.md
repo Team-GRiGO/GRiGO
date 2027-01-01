@@ -53,7 +53,8 @@ GRIGO_PUBLISH_LOCAL=1 and GRIGO_PUBLISH_DIR to the test build.
 
 ## Interrupted switch and alias maintenance
 
-After five minutes, status polling and visibility requests release abandoned
+After five minutes, status polling, visibility requests and, for an approved
+incident restore, the page checker (`workers.checks.main`) release abandoned
 reservations when the batch was never journalled or every original key still
 matches. Changed or unreadable pointers retain the recovery journal.
 

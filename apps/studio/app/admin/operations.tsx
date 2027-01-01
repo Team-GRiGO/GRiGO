@@ -56,7 +56,7 @@ export async function adminRequest<T>(path: string, options?: RequestInit): Prom
   return response.json();
 }
 
-function post<T>(path: string, body: object, key?: string) {
+export function post<T>(path: string, body: object, key?: string) {
   return adminRequest<T>(path, {
     method: "POST",
     headers: {
@@ -71,10 +71,10 @@ export function isAccessError(error: unknown) {
   return error === 401 || error === 403;
 }
 
-export function localTime(value: string) {
+export function localTime(value: string, timeStyle: "short" | "medium" = "short") {
   return new Intl.DateTimeFormat("ko-KR", {
     dateStyle: "medium",
-    timeStyle: "short",
+    timeStyle,
     timeZone: "Asia/Seoul",
   }).format(new Date(value));
 }

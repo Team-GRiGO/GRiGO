@@ -1,0 +1,106 @@
+"""Incidents of published pages, and the operator's approval to restore one."""
+
+from datetime import UTC, datetime
+from typing import Annotated
+
+import releases
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
+from pydantic import Field
+
+from packages.admin_login import Operator, mfa_until, operator
+from packages.incidents import INCIDENT, Incident, change, incidents, settle
+from packages.local import db, get, once
+from packages.sitespec import Strict
+
+Caller = Annotated[Operator, Depends(operator)]
+router = APIRouter(prefix="/v1/admin/incidents", dependencies=[Depends(operator)])
+
+
+class IncidentFeed(Strict):
+    asOf: datetime
+    # Until when this login may approve a restore. None asks for a new login.
+    mfaUntil: datetime | None
+    incidents: list[Incident]
+
+
+class Approval(Strict):
+    version: int = Field(ge=1, strict=True)
+
+
+@router.get("", response_model=IncidentFeed)
+def incident_feed(request: Request):
+    until = mfa_until(request)
+    with db() as conn:
+        settle(conn)
+        found = [Incident.model_validate(item) for item in incidents(conn)]
+    return IncidentFeed(
+        asOf=datetime.now(UTC),
+        mfaUntil=until,
+        # Open incidents first, so the limit never hides one.
+        incidents=sorted(found, key=lambda i: (i.status != "closed", i.openedAt), reverse=True)[:100],
+    )
+
+
+@router.post(
+    "/{id}/restore",
+    response_model=Incident,
+    responses={
+        403: {"description": "Viewers cannot approve"},
+        404: {"description": "Unknown or expired incident"},
+        409: {"description": "The incident or the public page changed"},
+        428: {"description": "MFA within the last five minutes required"},
+        503: {"description": "Publishing is paused by operators"},
+    },
+)
+def approve_restore(
+    id: str,
+    body: Approval,
+    request: Request,
+    caller: Caller,
+    background: BackgroundTasks,
+    idempotency_key: str = Header(min_length=1),
+):
+    """Publish the last good version again as a new generation."""
+    if caller.role != "admin":
+        raise HTTPException(403, "Viewers cannot approve restores")
+    if not mfa_until(request):
+        raise HTTPException(428, "Recent MFA required")
+    with db() as conn:
+        known = get(conn, "*", INCIDENT, id)
+    if known:
+        releases.reconcile(known["siteId"])
+    with db() as conn:
+        # Closes the incident first if its page was changed or taken down.
+        settle(conn)
+        if not get(conn, "*", INCIDENT, id):
+            raise HTTPException(404, "Incident not found")
+
+        def create(request_id):
+            incident = get(conn, "*", INCIDENT, id)
+            if (
+                incident["status"] != "awaiting_approval"
+                or incident["version"] != body.version
+            ):
+                raise HTTPException(409, "Incident changed")
+            site, target = incident["siteId"], incident["target"]
+            base, generation = releases.publish_base(conn, site)
+            restore = releases.Restore(
+                expectedGeneration=incident["generation"],
+                targetGeneration=target["generation"],
+                targetHash=target["specHash"],
+            )
+            spec, pages, version = releases.restore_page(conn, site, restore, generation, request_id)
+            releases.accept(
+                conn, site, request_id, background,
+                spec=spec, pages=pages, source=restore.model_dump(),
+                baseRelease=base, baseGeneration=generation, releaseId=version, incidentId=id,
+            )
+            change(
+                conn, incident, "restore_approved", actor=caller.userId,
+                status="restoring", restoreRequestId=request_id,
+            )
+            return id
+
+        fields = {"id": id, **body.model_dump(), "userId": caller.userId}
+        once(conn, "*", "incident-restore", idempotency_key, fields, create)
+        return get(conn, "*", INCIDENT, id)

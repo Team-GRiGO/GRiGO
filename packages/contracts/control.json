@@ -119,6 +119,21 @@
         "title": "Answer",
         "type": "object"
       },
+      "Approval": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "Approval",
+        "type": "object"
+      },
       "Approved": {
         "additionalProperties": false,
         "properties": {
@@ -1485,6 +1500,258 @@
         "title": "HistoryEntry",
         "type": "object"
       },
+      "Incident": {
+        "additionalProperties": false,
+        "properties": {
+          "closedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closedat"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/IncidentEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "openedAt": {
+            "format": "date-time",
+            "title": "Openedat",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "SHARED_FAILURE",
+                  "NO_COMPARISON",
+                  "NO_GOOD_VERSION",
+                  "RESTORE_FAILED",
+                  "SWITCH_INTERRUPTED",
+                  "VERSION_CHANGED",
+                  "UNPUBLISHED",
+                  "RECOVERED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "recoveredAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recoveredat"
+          },
+          "releaseId": {
+            "title": "Releaseid",
+            "type": "string"
+          },
+          "restoreRequestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restorerequestid"
+          },
+          "restoredGeneration": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restoredgeneration"
+          },
+          "siteId": {
+            "title": "Siteid",
+            "type": "string"
+          },
+          "specHash": {
+            "title": "Spechash",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "checking",
+              "confirmed",
+              "awaiting_approval",
+              "restoring",
+              "manual",
+              "closed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Target"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "siteId",
+          "generation",
+          "releaseId",
+          "specHash",
+          "status",
+          "reason",
+          "target",
+          "version",
+          "openedAt",
+          "recoveredAt",
+          "closedAt",
+          "restoreRequestId",
+          "restoredGeneration",
+          "events"
+        ],
+        "title": "Incident",
+        "type": "object"
+      },
+      "IncidentEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "check_failed",
+              "check_passed",
+              "checker_error",
+              "shared_failure",
+              "no_comparison",
+              "awaiting_approval",
+              "no_good_version",
+              "restore_approved",
+              "restore_published",
+              "restore_failed",
+              "switch_interrupted",
+              "version_changed",
+              "unpublished",
+              "recovered"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "enum": [
+                "PAGE_UNAVAILABLE",
+                "WRONG_VERSION",
+                "BLOCK_MISSING",
+                "CTA_BROKEN"
+              ],
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "at",
+          "actor",
+          "generation",
+          "reasons"
+        ],
+        "title": "IncidentEvent",
+        "type": "object"
+      },
+      "IncidentFeed": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "title": "Asof",
+            "type": "string"
+          },
+          "incidents": {
+            "items": {
+              "$ref": "#/components/schemas/Incident"
+            },
+            "title": "Incidents",
+            "type": "array"
+          },
+          "mfaUntil": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mfauntil"
+          }
+        },
+        "required": [
+          "asOf",
+          "mfaUntil",
+          "incidents"
+        ],
+        "title": "IncidentFeed",
+        "type": "object"
+      },
       "Kind": {
         "additionalProperties": false,
         "properties": {
@@ -2840,6 +3107,30 @@
         "title": "SupportSummary",
         "type": "object"
       },
+      "Target": {
+        "additionalProperties": false,
+        "properties": {
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "releaseId": {
+            "title": "Releaseid",
+            "type": "string"
+          },
+          "specHash": {
+            "title": "Spechash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "generation",
+          "releaseId",
+          "specHash"
+        ],
+        "title": "Target",
+        "type": "object"
+      },
       "Task": {
         "additionalProperties": false,
         "properties": {
@@ -3367,6 +3658,99 @@
           }
         },
         "summary": "Control"
+      }
+    },
+    "/v1/admin/incidents": {
+      "get": {
+        "operationId": "incident_feed_v1_admin_incidents_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentFeed"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Incident Feed"
+      }
+    },
+    "/v1/admin/incidents/{id}/restore": {
+      "post": {
+        "description": "Publish the last good version again as a new generation.",
+        "operationId": "approve_restore_v1_admin_incidents__id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Approval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Incident"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Viewers cannot approve"
+          },
+          "404": {
+            "description": "Unknown or expired incident"
+          },
+          "409": {
+            "description": "The incident or the public page changed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "428": {
+            "description": "MFA within the last five minutes required"
+          },
+          "503": {
+            "description": "Publishing is paused by operators"
+          }
+        },
+        "summary": "Approve Restore"
       }
     },
     "/v1/admin/login": {

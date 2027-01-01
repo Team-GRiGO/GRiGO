@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import AdminPage from "./page";
 
@@ -328,4 +328,151 @@ it("지원 상세가 403이면 세션 역할과 목록을 다시 조회하고 �
   expect(await screen.findByText("request-a")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /요청 상세/ })).toBeNull();
   expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/support/requests/request-a"))).toHaveLength(1);
+});
+
+const incident = {
+  id: "run-a",
+  siteId: "site-a",
+  generation: 5,
+  releaseId: "release-5",
+  status: "awaiting_approval",
+  reason: null as string | null,
+  target: { generation: 3, releaseId: "release-3" },
+  version: 4,
+  openedAt: "2026-12-31T00:00:00Z",
+  recoveredAt: null as string | null,
+  events: [
+    { kind: "check_failed", at: "2026-12-31T00:00:00Z", actor: null, generation: 5, reasons: ["PAGE_UNAVAILABLE"] },
+    { kind: "awaiting_approval", at: "2026-12-31T00:00:20Z", actor: null, generation: 5, reasons: [] },
+  ],
+};
+const recovered = {
+  ...incident,
+  id: "run-b",
+  siteId: "site-b",
+  status: "closed",
+  reason: "RECOVERED",
+  recoveredAt: "2026-12-31T00:01:15Z",
+  events: [
+    { ...incident.events[0], at: "2026-12-31T00:00:10Z" },
+    { kind: "recovered", at: "2026-12-31T00:01:15Z", actor: null, generation: 5, reasons: [] },
+  ],
+};
+const incidentFeed = {
+  asOf: "2026-12-31T00:02:00Z",
+  mfaUntil: "2026-12-31T00:04:00Z" as string | null,
+  incidents: [recovered, incident],
+};
+const restorePath = "incidents/run-a/restore";
+
+async function openIncidents() {
+  fireEvent.click(await screen.findByRole("button", { name: "장애" }));
+  return screen.findByRole("list", { name: "장애 기록" });
+}
+
+it("장애 이벤트를 최신순으로 섞어 보여 주고 승인에 버전과 키를 보낸다", async () => {
+  const fetchMock = mockOperations("admin", (path) => {
+    if (path === "incidents") return json(incidentFeed);
+    if (path === restorePath) return json({ ...incident, status: "restoring", version: 5 });
+  });
+  const entries = within(await openIncidents()).getAllByRole("listitem");
+  expect(entries.map((item) => item.querySelector("strong")?.textContent)).toEqual([
+    "정상 복구 확인", "복원 승인 요청", "공개 페이지 확인 실패", "공개 페이지 확인 실패",
+  ]);
+  expect(entries[0].textContent).toContain("복구까지 1분 15초");
+  expect(entries[1].textContent).toContain("현재 상태 · 승인 대기");
+  expect(entries[3].textContent).toContain("페이지가 열리지 않음");
+  expect(screen.getByText("승인 대기 1건 · 진행 중 1건")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "site-a 복원 검토" }));
+  expect(screen.getByText("버전 5 → 버전 3")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "site-a 복원 승인" }));
+  expect(await screen.findByText(/복원을 승인했습니다/)).toBeTruthy();
+  const posts = fetchMock.mock.calls.filter(([url]) => url.endsWith("/restore"));
+  expect(posts).toHaveLength(1);
+  expect(posts[0][1].headers).toMatchObject({ "Idempotency-Key": expect.any(String) });
+  expect(JSON.parse(String(posts[0][1].body))).toEqual({ version: 4 });
+});
+
+it("인증 앱 확인이 만료되면 승인 대신 재확인 링크를 보이고 돌아올 탭을 기억한다", async () => {
+  const handler = (path: string) =>
+    path === "incidents" ? json({ ...incidentFeed, mfaUntil: "2026-12-31T00:01:59Z" }) : undefined;
+  mockOperations("admin", handler);
+  await openIncidents();
+  fireEvent.click(screen.getByRole("button", { name: "site-a 복원 검토" }));
+  const link = screen.getByRole("link", { name: "인증 앱으로 다시 확인" });
+  expect(link.getAttribute("href")).toBe("/v1/admin/cognito/start");
+  expect(screen.queryByRole("button", { name: /복원 승인/ })).toBeNull();
+  link.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(link);
+  cleanup();
+  mockOperations("admin", handler);
+  expect(await screen.findByRole("list", { name: "장애 기록" })).toBeTruthy();
+  expect(sessionStorage.length).toBe(0);
+});
+
+it("조회 전용에는 장애 기록만 보이고 복원 검토가 없다", async () => {
+  mockOperations("viewer", (path) => path === "incidents" ? json(incidentFeed) : undefined);
+  await openIncidents();
+  expect(screen.getByText("복원할 버전 3 · release-3")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /복원/ })).toBeNull();
+});
+
+it.each([
+  [409, "사이트 상태가 바뀌어"],
+  [428, "최근 5분 안에 인증 앱으로"],
+])("복원 승인이 %s이면 확인을 닫고 최신 상태를 불러온다", async (status, message) => {
+  const fetchMock = mockOperations("admin", (path) => {
+    if (path === "incidents") return json(incidentFeed);
+    if (path === restorePath) return { ok: false, status };
+  });
+  await openIncidents();
+  fireEvent.click(screen.getByRole("button", { name: "site-a 복원 검토" }));
+  fireEvent.click(screen.getByRole("button", { name: "site-a 복원 승인" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(message);
+  expect(screen.queryByRole("region", { name: "site-a 복원 확인" })).toBeNull();
+  await waitFor(() =>
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/incidents"))).toHaveLength(2));
+});
+
+it("복원 승인 결과를 모르면 같은 키로 다시 시도한다", async () => {
+  let failed = false;
+  const fetchMock = mockOperations("admin", (path) => {
+    if (path === "incidents") return json(incidentFeed);
+    if (path !== restorePath) return;
+    if (failed) return json({ ...incident, status: "restoring", version: 5 });
+    failed = true;
+    return { ok: false, status: 500 };
+  });
+  await openIncidents();
+  fireEvent.click(screen.getByRole("button", { name: "site-a 복원 검토" }));
+  fireEvent.click(screen.getByRole("button", { name: "site-a 복원 승인" }));
+  fireEvent.click(await screen.findByRole("button", { name: "site-a 같은 요청 다시 시도" }));
+  expect(await screen.findByText(/복원을 승인했습니다/)).toBeTruthy();
+  const posts = fetchMock.mock.calls.filter(([url]) => url.endsWith("/restore"));
+  expect(posts).toHaveLength(2);
+  expect(posts[0][1]).toEqual(posts[1][1]);
+});
+
+it("15초마다 배경 조회하고 확인 중에는 멈추며 실패하면 이전 목록을 유지한다", async () => {
+  let failing = false;
+  const fetchMock = mockOperations("admin", (path) => {
+    if (path === "incidents") return failing ? { ok: false, status: 500 } : json(incidentFeed);
+  });
+  const feeds = () => fetchMock.mock.calls.filter(([url]) => url.endsWith("/incidents"));
+  await screen.findByRole("button", { name: "장애" });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "장애" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    failing = true;
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(feeds()).toHaveLength(2);
+    expect(feeds()[1][1].headers).toEqual({ "X-GRIGO-Background": "1" });
+    expect(screen.getByText(/이전 정보일 수 있습니다/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "site-a 복원 검토" }));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(feeds()).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
