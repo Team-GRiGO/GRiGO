@@ -119,6 +119,12 @@ export function useRelease(site: string, spec?: Spec) {
       if (fresh) sessionStorage.setItem(TAB.fresh, "1");
       else sessionStorage.removeItem(TAB.fresh);
     },
+    restored(url: string, hash: string, requestId: string) {
+      acted.current = true;
+      setPublished({ url, hash, requestId });
+      setClosed("");
+      settle();
+    },
     done(url: string, requestId: string) {
       acted.current = true;
       setPublished({ spec, url, requestId });

@@ -273,6 +273,16 @@ def test_restore_a_checks_history_and_rejects_stale_edits(clients, monkeypatch):
     stale = draft(control, "old draft")
     before = public.get("/sites/founder-a").json()
     first = control.get(path, headers=headers("read")).json()[1]
+    preview = path + "/1/preview"
+    params = {"targetHash": first["specHash"]}
+    assert control.get(preview, headers=headers("other", "b"), params=params).status_code == 403
+    assert control.get(preview, headers=headers("read"), params={"targetHash": "0" * 64}).status_code == 409
+    result = control.get(preview, headers=headers("read"), params=params)
+    assert result.status_code == 200
+    assert result.json()["spec"]["blocks"][0]["text"] == "first"
+    assert result.json()["pages"] == []
+    assert public.get("/sites/founder-a").json() == before
+    assert control.get(path, headers=headers("read")).json()[0]["generation"] == 2
     body = {
         "expectedGeneration": 2,
         "targetGeneration": 1,
@@ -604,6 +614,8 @@ def test_restore_pre_history_b_uses_original_v1(clients):
         )
     first = control.get(path, headers=auth).json()[1]
     assert first["specHash"] == releases.spec_hash(legacy["v1"])
+    preview = control.get(path + "/1/preview", headers=auth, params={"targetHash": first["specHash"]})
+    assert preview.json() == {"spec": legacy["v1"], "pages": []}
     body = {
         "expectedGeneration": 2,
         "targetGeneration": 1,

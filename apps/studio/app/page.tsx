@@ -56,6 +56,7 @@ import { nameOfSite, pitchOf, renameSite } from "./proposal";
 import { LATER, LIMIT, REVIEWS, useQuestions, withAnswers } from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
 import { reopenExpired, useRelease } from "./release";
+import { ReleaseHistory } from "./release-history";
 import {
   Account,
   Chat,
@@ -445,7 +446,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }, [site]);
   // 공개 확인·완료 화면과 비교 화면은 늘 처음부터 보여준다.
   useEffect(() => {
-    if (shipping || view === "review") viewBox.current?.scrollTo(0, 0);
+    if (shipping || view === "review" || view === "history") viewBox.current?.scrollTo(0, 0);
   }, [view]);
   // 채팅이 화면에 나온 뒤에 입력창으로 옮긴다. 숨어 있을 때는 포커스가 가지 않는다.
   useEffect(() => {
@@ -1318,6 +1319,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             />
           )}
           <main>
+            {view === "b" && site && !offline && (
+              <div className="g-history-link">
+                <button className="g-btn" disabled={busy || locked} onClick={() => go("history")}>
+                  공개 이력 보기
+                </button>
+              </div>
+            )}
             {view === "a" && release === "closed" && (
               <ClosedNotice until={closed} />
             )}
@@ -1383,6 +1391,19 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               )
             ) : view === "booking" ? (
               <BookingSetup site={site} onBack={() => go("a")} onExpired={expire} />
+            ) : view === "history" ? (
+              <ReleaseHistory
+                key={site}
+                site={site}
+                onBack={() => onTab("data")}
+                onExpired={expire}
+                onBusy={lock}
+                onRestored={(url, hash, requestId) => {
+                  publication.restored(url, hash, requestId);
+                  setApplied(undefined);
+                  compare(undefined);
+                }}
+              />
             ) : view === "me" ? (
               <Account founder={founder} onLogout={signOut}>
                 {domainPublishing && <SitePicker founder={founder}

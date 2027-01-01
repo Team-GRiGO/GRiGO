@@ -18,6 +18,7 @@ from packages.sitespec import (
     ROOT,
     A,
     B,
+    ExistingPage,
     Page,
     Strict,
     has_unknown_feature,
@@ -719,20 +720,38 @@ def publish_base(conn, site):
     return active_version(conn, site), current_generation(conn, site)
 
 
+def verified_snapshot(conn, site, generation, expected_hash):
+    target = get(conn, site, "release-history", str(generation))
+    if not target:
+        raise HTTPException(404, "unknown generation")
+    if (
+        target["specHash"] != expected_hash
+        or release_hash(target["spec"], target.get("pages")) != expected_hash
+    ):
+        raise HTTPException(409, "restore hash mismatch")
+    return target["spec"], target.get("pages", [])
+
+
+class ReleasePreview(Pages):
+    spec: Page | ExistingPage
+
+
+@site_releases.get("/releases/{generation}/preview", response_model=ReleasePreview,
+                   response_model_exclude_none=True)
+def preview(siteId: str, generation: int, targetHash: str):
+    """Read the approved snapshot without starting a release or changing the draft."""
+    with db() as conn:
+        spec, pages = verified_snapshot(conn, siteId, generation, targetHash)
+        return ReleasePreview(spec=spec, pages=pages)
+
+
 def restore_page(conn, site, body: Restore, generation, request_id):
     """The stored page and additional pages to restore, and their new release ID."""
     if body.expectedGeneration != generation or body.targetGeneration >= generation:
         raise HTTPException(409, "stale generation or invalid target")
-    target = get(conn, site, "release-history", str(body.targetGeneration))
-    if not target:
-        raise HTTPException(404, "unknown generation")
-    if (
-        target["specHash"] != body.targetHash
-        or release_hash(target["spec"], target.get("pages")) != body.targetHash
-    ):
-        raise HTTPException(409, "restore hash mismatch")
+    spec, pages = verified_snapshot(conn, site, body.targetGeneration, body.targetHash)
     version = f"v{generation + 1}" if site == B["siteId"] else "a-" + request_id
-    return target["spec"], target.get("pages", []), version
+    return spec, pages, version
 
 
 def accept(conn, site, request_id, background, *, spec, pages, source, **fields):
