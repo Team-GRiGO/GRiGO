@@ -5,7 +5,7 @@ import { control } from "../api";
 import { Logo } from "../logo";
 import { checkerPill, Incidents, incidentStatuses, isOpen, returnTabKey, type Feed } from "./incidents";
 import {
-  adminRequest, controlLabel, isAccessError, kstDay, localTime, shortTime, Support, WorkControls,
+  adminRequest, controlLabel, isAccessError, kstDay, localTime, overviewPath, shortTime, SiteStops, Support, WorkControls,
   type Blocks, type ControlChange, type Overview, type SupportRow,
 } from "./operations";
 import styles from "./page.module.css";
@@ -53,7 +53,7 @@ function ReadOnly({ canEdit }: { canEdit: boolean }) {
 }
 
 function StatusView({
-  overview, tasks, usage, support, changes, feed, onOpen, canEdit, onRefresh,
+  overview, tasks, usage, support, changes, feed, onOpen, canEdit, onRefresh, onAccessError,
 }: ScreenProps & {
   overview: Overview;
   tasks: Task[] | null;
@@ -62,6 +62,7 @@ function StatusView({
   changes: ControlChange[] | null;
   feed: Feed | null;
   onOpen: (tab: Tab) => void;
+  onAccessError: () => void;
 }) {
   const incidents = feed?.incidents.filter(isOpen);
   const checker = feed && checkerPill(feed);
@@ -97,13 +98,7 @@ function StatusView({
           <Pair name="주 DB"><Pill kind="ok">정상</Pill></Pair>
           <Pair name="AI 작업자"><NoData /></Pair>
           <Pair name="공개 사이트 점검">{!feed ? <LookupFailed /> : checker ?? <Pill kind="ok">정상</Pill>}</Pair>
-          {(["ai", "publish"] as const).map((target) => {
-            const name = target === "ai" ? "AI 생성" : "게시";
-            if (overview.blocked[target]) return <Pair key={target} name={name}><Pill kind="off">중지</Pill></Pair>;
-            return overview.sites.filter((site) => site.blocked[target]).map(({ siteId }) => (
-              <Pair key={target + siteId} name={name + " · " + siteId}><Pill kind="off">중지</Pill></Pair>
-            ));
-          })}
+          <SiteStops initial={overview} onAccessError={onAccessError} />
           {incidents?.map((incident) => (
             <Pair key={incident.id} name={incident.siteId}>
               <Pill kind={urgencyKinds.get(incident.status) ?? "bad"}>{incidentStatuses[incident.status]}</Pill>
@@ -179,7 +174,8 @@ function TaskView({
                 <TaskCalls key={selected.id} taskId={selected.id} createdAt={selected.createdAt} onAccessError={onAccessError} />
               )}
               <div className={styles.row}>
-                <button type="button" className={styles.btn} onClick={() => onControl(selected)}>이 사이트 작업 제어</button>
+                <button type="button" className={styles.btn} disabled={!selected.siteId?.trim()}
+                  onClick={() => onControl(selected)}>이 사이트 작업 제어</button>
                 <button type="button" className={styles.btn} onClick={() => {
                   setSelected(null);
                   opener.current?.focus();
@@ -338,7 +334,8 @@ export default function AdminPage() {
         setOperator(current);
         const home = tab === "현황";
         const [summary, rows, today, requests, recent, incidents] = await Promise.all([
-          home || tab === "작업 제어" ? adminRequest<Overview>("overview", options) : null,
+          home || tab === "작업 제어"
+            ? adminRequest<Overview>(overviewPath(0, home ? undefined : selection?.siteId), options) : null,
           home ? optional<Task[]>("tasks?limit=" + taskLimit)
             : tab === "작업 기록" ? adminRequest<Task[]>("tasks", options) : null,
           home ? optional<Usage>("usage?period=today") : null,
@@ -367,7 +364,7 @@ export default function AdminPage() {
     }
     void load();
     return () => request.abort();
-  }, [tab, retry, updateOpenCount]);
+  }, [tab, retry, updateOpenCount, selection]);
 
   async function logout() {
     setSigningOut(true);
@@ -493,7 +490,7 @@ export default function AdminPage() {
         {status === "ready" && (
           <>
             {tab === "현황" && overview && (
-              <StatusView {...screen} overview={overview} tasks={tasks} usage={usage} support={support} changes={changes} feed={feed} onOpen={navigate} />
+              <StatusView {...screen} overview={overview} tasks={tasks} usage={usage} support={support} changes={changes} feed={feed} onOpen={navigate} onAccessError={recheckAccess} />
             )}
             {tab === "작업 기록" && tasks && (
               <TaskView {...screen} tasks={tasks} onAccessError={recheckAccess} onControl={(task) => {

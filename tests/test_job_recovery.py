@@ -69,6 +69,7 @@ def execute(queued):
 def test_recovery_keeps_id_inputs_and_quota(monkeypatch):
     queue = pending(monkeypatch)
     monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "1")
+    monkeypatch.setenv("GRIGO_DAILY_TOTAL_JOB_LIMIT", "1")
     monkeypatch.setattr(BackgroundTasks, "add_task", lambda *a: None)
     client = TestClient(app, headers={"Authorization": "Bearer dev-a"})
     first = client.post(PATH, json={"prompt": A["prompt"], "asked": True},
