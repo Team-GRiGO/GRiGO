@@ -667,6 +667,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const turn = ++run.current;
     // 만들던 중에 새로 시작하면 이전 작업은 쓰지 않는다.
     if (waiting) cancel(site, id);
+    // 보내기 전에 멈출 때 이전 요청의 키를 버리지 않게 한다.
+    sending.current = "";
     asked.current = text;
     sessionStorage.removeItem(TAB.fix);
     // 고르지 않고 첫 화면에서 새로 만들면 실패했을 때 이 창의 초안이 남게 한다.
@@ -749,7 +751,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const body = bodyOf(answered);
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = hashOf(answered);
-    const key = keyFor(hash);
+    let key = "";
     sending.current = hash;
     try {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
@@ -757,6 +759,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE);
       editing.reset();
+      // 보내지 않은 요청이 접수됐을지 모르는 요청으로 남지 않게 보내기 직전에 만든다.
+      key = keyFor(hash);
       const j = await start(target, body, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.
       dropKey(hash, key);

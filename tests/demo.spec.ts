@@ -3982,13 +3982,24 @@ test("먼저 묻기 · 접수됐는지 모르면 다시 보낼 때 묻지 않고
   });
   // 처음에는 묻지 못하고, 다시 물으면 물을 것이 없다고 답한다.
   let asks = 0;
-  await page.route(ASK_FIRST, (route) =>
-    route.fulfill(asks++ ? answer({ questions: [] }) : answer({}, 502)),
-  );
+  const other = "꽃집 소개 페이지";
+  await page.route(ASK_FIRST, (route) => {
+    if (route.request().postDataJSON().prompt === other)
+      return route.fulfill(answer({ questions: [{ id: "q", label: "위치", text: "어디에 있나요?", type: "text" }] }));
+    return route.fulfill(asks++ ? answer({ questions: [] }) : answer({}, 502));
+  });
   await signIn(page);
   const chat = await make(page);
   await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
-  await chat.getByLabel("바꾸고 싶은 점").press("Enter");
+  // 다른 요청을 묻는 중에 멈춰도 처음 요청의 키는 남는다.
+  const input = chat.getByLabel("바꾸고 싶은 점");
+  await input.fill(other);
+  await input.press("Enter");
+  await expect(chat.getByText("어디에 있나요?")).toBeVisible();
+  await chat.getByRole("button", { name: /위치 답하기/ }).click();
+  await expect(chat.getByText(/만들기를 멈췄어요/)).toBeVisible();
+  await input.fill(demo.a.prompt);
+  await input.press("Enter");
   await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
   expect(asks).toBe(1);
   expect(sent).toHaveLength(2);
