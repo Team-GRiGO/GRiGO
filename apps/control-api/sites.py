@@ -159,7 +159,7 @@ def check_version(conn, site, version):
         raise HTTPException(409, "PAGES_CHANGED")
 
 
-def store_pages(conn, site, pages):
+def store_pages(conn, site, pages, *, published_home=None):
     trusted = page_links.originals(
         get(conn, site, "page-originals", "current") or {}, current_pages(conn, site),
     )
@@ -167,6 +167,14 @@ def store_pages(conn, site, pages):
         page_links.key(item): page_links.original_for(item, trusted, item["spec"])
         for item in pages
     }
+    if published_home is not None:
+        # Rebase only the trusted frame. User-edited body fields never become
+        # the baseline for the next edit merely because they were published.
+        for item in pages:
+            key = page_links.key(item)
+            baseline = {**item, "spec": originals[key]}
+            packed = page_links.compact(published_home, baseline)
+            originals[key] = page_links.expand(published_home, packed)["spec"]
     put(conn, site, "page-originals", "current", originals)
     put(conn, site, "page-drafts", "current", pages)
     put(conn, site, "page-version", "current", page_version(conn, site) + 1)

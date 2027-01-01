@@ -5,10 +5,11 @@ import os
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Literal
+from urllib.parse import urlencode
 
 from pydantic import TypeAdapter, ValidationError
 
-from packages import domains
+from packages import domains, page_links
 from packages.edge_recovery import GRACE
 from packages.local import get, put
 from packages.sitespec import ExistingPage, Page, Strict, release_hash
@@ -241,11 +242,21 @@ def views(conn, site):
     static = static_address(conn, site)
     if static:
         url = domains.url(domains.addresses(conn, site)[0])
-        pages += [(p["path"], p["spec"]) for p in domains.published_pages(conn, site)]
     else:
-        # Additional pages open only at the site's own address.
         origin = os.getenv("GRIGO_PUBLIC_ORIGIN", "http://127.0.0.1:3001").removesuffix("/")
         url = f"{origin}/?site={site}"
+    for stored in domains.published_pages(conn, site):
+        spec = page_links.expand(page["spec"], stored)["spec"]
+        if stored.get("kind") == "detail":
+            # There is no public view for a bare template without an item.
+            items = [entry["id"] for entry in stored.get("entries", [])]
+        else:
+            items = [None]
+        for item in items:
+            path = stored["path"] if static else "&" + urlencode({"page": stored["path"]})
+            if item is not None:
+                path += ("?" if static else "&") + urlencode({"item": item})
+            pages.append((path, spec))
     return [
         {"url": url + path, "static": static, "releaseId": page["releaseId"], "spec": spec}
         for path, spec in pages
@@ -335,7 +346,8 @@ def good_version(conn, site, generation):
         ):
             continue
         try:
-            for spec in (entry["spec"], *(p["spec"] for p in entry.get("pages", []))):
+            visible = page_links.visible_pages(entry["spec"], entry.get("pages", []))
+            for spec in (entry["spec"], *(p["spec"] for p in visible)):
                 PAGES.validate_python(spec)
         except ValidationError:
             continue

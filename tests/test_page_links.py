@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from main import app
 from runtime import app as runtime
 
-from packages import domains, page_links
+from packages import domains, incidents, page_links
 from packages.local import db, get, put
 from packages.sitespec import PAGE, A
 
@@ -191,3 +191,45 @@ def test_scene_stores_frame_once_and_checks_inherited_section_ids(clients):
     assert visitor.get("/sites/" + SITE).json()["pages"][0]["spec"] == extra
     assert owner.get(ROOT + "pages").json()["changed"] is False
     assert PAGE.validate_python(extra).model_dump(exclude_none=True) == extra
+
+    # Rebuilding the home changes both the shared settings and the header ID.
+    changed = deepcopy(home)
+    changed.update(theme="warm-paper", brandColor="#774466")
+    changed["blocks"][0]["id"] = "newheader"
+    current = owner.get(ROOT + "pages").json()
+    accepted = publish(owner, "redesigned", current["pages"], [], current["version"], changed)
+    assert accepted.status_code == 202, accepted.text
+    current = owner.get(ROOT + "pages").json()
+    spec = current["pages"][0]["spec"]
+    assert spec["theme"] == "warm-paper" and spec["blocks"][0]["id"] == "newheader"
+    spec["blocks"][1]["props"]["title"] = "A third title"
+    updated = owner.post(ROOT + "pages", json={"pages": current["pages"], "version": current["version"]})
+    assert updated.status_code == 200, updated.text
+    saved = updated.json()
+    assert publish(owner, "again", saved["pages"], [], saved["version"], changed).status_code == 202
+    with db() as conn:
+        entry = get(conn, SITE, "release-history", "2")
+        put(conn, SITE, incidents.CHECK, "2", {"status": "passed", "specHash": entry["specHash"]})
+        assert incidents.good_version(conn, SITE, 3)["generation"] == 2
+        assert incidents.views(conn, SITE)[1]["spec"]["blocks"][0]["id"] == "newheader"
+
+
+def test_check_visits_each_detail_entry_and_skips_empty_template(clients, monkeypatch):
+    owner, _ = clients
+    pages = [article(kind="detail")]
+    assert publish(owner, "template", pages, []).status_code == 202
+    with db() as conn:
+        assert len(incidents.views(conn, SITE)) == 1
+        put(conn, SITE, "trial-page-item", "item_two", {
+            "available": True, "public": {"id": "item_two", "name": "오후 프로그램", "price": 30000},
+        })
+    links = [button(key, kind="item", pageId="p_more", itemId=key) for key in ("item_one", "item_two")]
+    version = owner.get(ROOT + "pages").json()["version"]
+    assert publish(owner, "listed", pages, links, version).status_code == 202
+    with db() as conn:
+        dynamic = incidents.views(conn, SITE)
+        assert dynamic[1]["url"].endswith("?site=founder-a&page=more&item=item_one")
+        domains.bind(conn, SITE, ["test-shop"])
+        monkeypatch.setenv("GRIGO_PUBLISH_STACK", "test")
+        urls = [view["url"] for view in incidents.views(conn, SITE)]
+        assert urls == [urls[0], urls[0] + "more?item=item_one", urls[0] + "more?item=item_two"]

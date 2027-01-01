@@ -608,7 +608,7 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     # Do not roll back a newer tab's edits when publishing an explicit page set.
     draft_pages = page_links.visible_pages(spec, pages)
     if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)) and draft_pages != current_pages(conn, site):
-        store_pages(conn, site, draft_pages)
+        store_pages(conn, site, draft_pages, published_home=spec)
     archive(
         conn,
         site,
