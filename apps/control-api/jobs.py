@@ -15,7 +15,7 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from files import attached
 from pydantic import Field, ValidationError
-from releases import current_generation, proposal_pages, spec_hash
+from releases import current_generation, pending_request, proposal_pages, spec_hash
 
 from packages.generation import Notes
 from packages.generation import checked as checked_notes
@@ -34,6 +34,7 @@ from packages.sitespec import (
     InvalidOutput,
     NotPageRequest,
     Page,
+    Sections,
     Strict,
     within_edits,
 )
@@ -50,6 +51,12 @@ from packages.workspaces import owned_ids
 
 @asynccontextmanager
 async def lifespan(_):
+    # Check before starting even the recovery worker. EC2 keeps its team-only
+    # default. This also protects a future rollout that removes the restriction.
+    try:
+        generation_limits()
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
     stopped = Event()
     worker = Thread(target=recover_loop, args=(stopped,), name="ai-recovery", daemon=True)
     worker.start()
@@ -96,31 +103,53 @@ def quota_sites(c, site, caller):
     return owned_ids(c, caller.userId, caller.siteId)
 
 
-def consume_generation(c, site, counter="", *, sites=None):
-    """Limit new model jobs in the same transaction as the idempotency key.
+def generation_limits():
+    """A live model behind unrestricted founder OAuth requires both caps."""
+    from workers.ai.provider import LIVE
 
-    This local SQLite implementation is not a distributed production quota.
-    """
+    required = (
+        os.getenv("GRIGO_AI_MODE") in LIVE
+        and os.getenv("GRIGO_FOUNDER_AUTH_MODE") == "oauth"
+        and "GRIGO_TEAM_USER_IDS" not in os.environ
+    )
+
+    def limit(name):
+        raw = os.getenv(name)
+        if raw is None and not required:
+            return None
+        if not raw or not raw.isascii() or not raw.isdecimal():
+            raise ValueError(f"Set {name} to a non-negative daily request limit")
+        return int(raw)
+
+    return limit("GRIGO_DAILY_JOB_LIMIT"), limit("GRIGO_DAILY_TOTAL_JOB_LIMIT")
+
+
+def consume_generation(c, site, counter="", *, sites=None):
+    """Reserve one new request under the same writer lock as the idempotency key."""
     if blocked(c, site, "ai"):
         raise HTTPException(503, "AI requests are paused by operators")
-    configured = os.getenv("GRIGO_DAILY_JOB_LIMIT")
-    if configured is None:
-        return
     try:
-        limit = int(configured)
-        if limit < 0:
-            raise ValueError()
+        limit, total = generation_limits()
     except ValueError:
         raise HTTPException(503, "Invalid generation limit") from None
+    if limit is None and total is None:
+        return
+
     day = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
-    day += counter
-    counts = {
-        owned: get(c, owned, "daily-job-count", day) or 0
-        for owned in sites or [site]
-    }
-    if sum(counts.values()) >= limit:
+    key = day + counter
+    if total is not None:
+        # Count the same rows as the previous version, including its writes
+        # during a rolling deploy. Questions and forms also use this shared cap.
+        rows = c.execute(
+            "SELECT data FROM records WHERE kind='daily-job-count' AND id IN (?,?,?)",
+            (day, day + "-questions", day + "-forms"),
+        )
+        if sum(json.loads(data) for (data,) in rows) >= total:
+            raise HTTPException(429, "Daily service generation limit reached")
+    counts = {owned: get(c, owned, "daily-job-count", key) or 0 for owned in sites or [site]}
+    if limit is not None and sum(counts.values()) >= limit:
         raise HTTPException(429, "Daily generation limit reached")
-    put(c, site, "daily-job-count", day, counts[site] + 1)
+    put(c, site, "daily-job-count", key, counts[site] + 1)
 
 
 @contextmanager
@@ -465,8 +494,8 @@ class Proposal(Strict):
     candidateHash: str
     proposalId: str
     baseRelease: str
-    current: ExistingPage
-    candidate: ExistingPage
+    current: ExistingPage | Sections
+    candidate: ExistingPage | Sections
     # Only when the AI wrote it: what to do, the counted fact and a guess at the cause.
     title: str | None = None
     reason: str | None = None
@@ -1003,6 +1032,8 @@ def proposal(siteId: str, reportId: str, caller: Caller):
 def comparison_base(c) -> str:
     """Studio labels a comparison by its base and the following release."""
     site = B["siteId"]
+    if split():
+        pending_request(c, site)
     active = get(c, site, "active", "current")
     if not active:
         return B["baseRelease"]

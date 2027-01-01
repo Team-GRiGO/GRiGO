@@ -1088,12 +1088,29 @@
       "Sections": {
         "additionalProperties": false,
         "description": "A page made of component sections. workers/ai/sections checks the props.",
+        "else": {
+          "properties": {
+            "blocks": {
+              "maxItems": 9
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "set": {
+              "const": "photo"
+            }
+          },
+          "required": [
+            "set"
+          ]
+        },
         "properties": {
           "blocks": {
             "items": {
               "$ref": "#/components/schemas/Section"
             },
-            "maxItems": 9,
+            "maxItems": 12,
             "minItems": 1,
             "title": "Blocks",
             "type": "array"
@@ -1177,6 +1194,18 @@
             "const": 2,
             "title": "Schemaversion",
             "type": "integer"
+          },
+          "set": {
+            "anyOf": [
+              {
+                "const": "photo",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set"
           },
           "siteName": {
             "maxLength": 20,

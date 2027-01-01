@@ -143,6 +143,14 @@ class Section(Strict):
     props: dict[str, Any]
 
 
+STANDARD_SECTION_LIMIT = 9
+PHOTO_SECTION_LIMIT = 12
+
+
+def section_limit(page_set):
+    return PHOTO_SECTION_LIMIT if page_set == "photo" else STANDARD_SECTION_LIMIT
+
+
 class Sections(Strict):
     """A page made of component sections. workers/ai/sections checks the props."""
 
@@ -155,12 +163,20 @@ class Sections(Strict):
     brandColor: Annotated[str, StringConstraints(pattern=r"^#[0-9A-F]{6}$")] | None = None
     fill: Literal["gradient", "solid"] | None = None
     space: Literal["narrow", "normal", "wide"] | None = None
-    blocks: list[Section] = Field(min_length=1, max_length=9)
+    # Keep legacy request hashes unchanged when a set was not selected.
+    set: Literal["photo"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    blocks: list[Section] = Field(min_length=1, max_length=PHOTO_SECTION_LIMIT)
+    model_config = ConfigDict(json_schema_extra={
+        "if": {"required": ["set"], "properties": {"set": {"const": "photo"}}},
+        "else": {"properties": {"blocks": {"maxItems": STANDARD_SECTION_LIMIT}}},
+    })
     form: FormConfig | None = None
     links: list[SiteButton] | None = Field(default=None, max_length=12, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def validate_sections(self):
+        if len(self.blocks) > section_limit(self.set):
+            raise ValueError("more than nine sections requires a set")
         unique_buttons(self)
         if len({b.id for b in self.blocks}) != len(self.blocks):
             raise ValueError("duplicate section")
@@ -179,15 +195,18 @@ WORDS = set(
 )
 
 
-def reworded(old, new, key=""):
+PHOTO_WORDS = WORDS | {"answer", "question", "period", "monthly", "monthlyLabel", "until"}
+
+
+def reworded(old, new, key="", *, words=WORDS):
     """Whether new is old with only its words changed."""
     if type(old) is not type(new):
         return False
     if isinstance(old, dict):
-        return old.keys() == new.keys() and all(reworded(old[k], new[k], k) for k in old)
+        return old.keys() == new.keys() and all(reworded(old[k], new[k], k, words=words) for k in old)
     if isinstance(old, list):
-        return len(old) == len(new) and all(reworded(a, b, key) for a, b in zip(old, new))
-    if isinstance(old, str) and key in WORDS and old.strip():
+        return len(old) == len(new) and all(reworded(a, b, key, words=words) for a, b in zip(old, new))
+    if isinstance(old, str) and key in words and old.strip():
         return bool(new.strip()) and len(new) <= 400 and not set("<>") & (set(new) - set(old))
     return old == new
 
@@ -209,7 +228,10 @@ def section_edits(original: dict, spec: dict) -> bool:
         and all(
             b["id"] in known
             and (b["type"], b["variant"]) == (known[b["id"]]["type"], known[b["id"]]["variant"])
-            and reworded(known[b["id"]]["props"], b["props"])
+            and reworded(
+                known[b["id"]]["props"], b["props"],
+                words=PHOTO_WORDS if original.get("set") == "photo" else WORDS,
+            )
             for b in new
         )
     )

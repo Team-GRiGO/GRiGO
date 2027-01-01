@@ -148,10 +148,15 @@ def archive(
         restoredFrom=restored_from,
         jobId=job_id,
     )
+    # Older history readers omit only "spec" and reject unknown keys. Keep
+    # single-page entries readable after rolling back to a pre-multipage build.
+    stored = {**entry.model_dump(exclude_unset=True), "spec": spec}
+    if pages:
+        stored["pages"] = pages
     # INSERT only: never replace an earlier generation, even on a retry.
     conn.execute(
         "INSERT INTO records(site,kind,id,data) VALUES (?, 'release-history', ?, ?)",
-        (site, str(generation), json.dumps({**entry.model_dump(exclude_unset=True), "spec": spec, "pages": pages or []})),
+        (site, str(generation), json.dumps(stored)),
     )
     put(conn, site, "release-generation", "current", generation)
 
@@ -219,6 +224,8 @@ def proposal_base(conn, generation: int, baseline: dict) -> str | None:
 @site_releases.get("/releases", response_model=list[HistoryEntry], response_model_exclude_unset=True)
 def history(siteId: str):
     with db() as conn:
+        if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+            pending_request(conn, siteId)
         current_generation(conn, siteId)
         rows = conn.execute(
             "SELECT data FROM records WHERE site=? AND kind='release-history' "
@@ -387,7 +394,13 @@ def pending_request(conn, site):
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
         queued = conn.execute("SELECT delivered FROM grigo_delivery.outbox WHERE request_id=?", (request_id,)).fetchone()
         if queued:
-            return request_id
+            if not queued[0]:
+                return request_id
+            # The worker already switched the visitor copy. Record its receipt
+            # even if the originating tab stopped polling. Never enqueue it again.
+            snapshot = get(conn, site, "release-input", request_id)
+            activate(conn, site, request_id, snapshot, delivered=True)
+            return None
     snapshot = get(conn, site, "release-input", request_id)
     if get(conn, site, "edge-switch", "current"):
         return request_id
@@ -923,12 +936,6 @@ def status(siteId: str, requestId: str):
     with db() as c:
         pending_request(c, siteId)
         result = get(c, siteId, "release", requestId)
-        if result and result["status"] == "pending" and os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
-            receipt = c.execute("SELECT delivered FROM grigo_delivery.outbox WHERE request_id=?", (requestId,)).fetchone()
-            if receipt and receipt[0]:
-                snapshot = get(c, siteId, "release-input", requestId)
-                activate(c, siteId, requestId, snapshot, delivered=True)
-                result = get(c, siteId, "release", requestId)
         slugs = domains.addresses(c, siteId)
     if not result:
         raise HTTPException(404)
