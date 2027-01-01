@@ -4462,7 +4462,7 @@ test("먼저 묻기 · 늦게 열린 이전 초안을 채팅으로 고치다 새
 });
 
 test("먼저 묻기 · 늦게 열린 이전 초안을 고치거나 공개한 뒤 새로고침해도 그대로다", async ({ page }) => {
-  const { chat, ask, title, retitle, saved, button } = await openedLate(page);
+  const { chat, ask, title, retitle, saved } = await openedLate(page);
   async function restored() {
     await page.reload();
     await expect(title).toContainText("직접 고친 제목");
@@ -4478,7 +4478,7 @@ test("먼저 묻기 · 늦게 열린 이전 초안을 고치거나 공개한 뒤
   // 새로고침한 뒤의 공개 상태는 실제 이력에서 되살린다.
   await page.unroute(HISTORY);
   await restored();
-  await expect(button("공개 내리기")).toBeEnabled();
+  await expect(page.getByRole("banner").getByRole("button", { name: "공개 내리기", exact: true })).toBeEnabled();
 });
 
 for (const status of [429, 503])
