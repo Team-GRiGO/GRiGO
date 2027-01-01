@@ -190,7 +190,7 @@ export function useDraftSave({
       await syncing.current;
       await sending.current;
       const d = await loadDraft(of);
-      if (shown.some((v) => v.revision === d.revision && keyOf(v.jobId, v.spec) === keyOf(d.jobId, d.spec)))
+      if (shown.some((v) => v.revision === d.revision && v.jobId === d.jobId && contentOf(v.spec) === contentOf(d.spec)))
         return d.version;
     },
     isSaved() {
