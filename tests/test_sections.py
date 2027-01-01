@@ -618,6 +618,90 @@ def test_copy_edit_preserves_direct_choices(reply):
     assert result["blocks"][4] == {**banner, "props": {**banner["props"], "title": "새 소식"}}
 
 
+@pytest.mark.parametrize("prefix", ["asset_upload_", "asset_stock_"])
+@pytest.mark.parametrize("order", ["AC", "CAB", "AXBC"])
+def test_photo_matches_card_after_delete_reorder_or_insert(prefix, order):
+    from workers.ai.sections.appearance import retain_photos
+
+    old = [{"title": key, "image": prefix + key.lower() * 32} for key in "ABC"]
+    new = [{"title": key, "image": "asset_new"} for key in order]
+    retain_photos(old, new, {item["image"] for item in old})
+    assert [(card["title"], card["image"]) for card in new] == [
+        (key, "asset_new" if key == "X" else prefix + key.lower() * 32) for key in order
+    ]
+
+
+def test_photo_protection_does_not_guess_people_or_restore_withheld_photos():
+    from workers.ai.sections.appearance import retain_photos
+
+    before = [
+        {"id": "a", "name": "A", "avatar": "asset_stock_a"},
+        {"id": "b", "name": "B", "avatar": "asset_stock_b"},
+        {"name": "C", "avatar": "asset_stock_c"},
+        {"name": "C", "avatar": "asset_stock_d"},
+        {"name": "D", "avatar": "asset_stock_e"},
+    ]
+    after = [
+        {"id": "a", "name": "X", "avatar": "asset_new"},
+        {"id": "b", "name": "B", "avatar": "asset_new"},
+        {"name": "C", "avatar": "asset_new"},
+        {"name": "D", "avatar": "asset_new"},
+        {"name": "D", "avatar": "asset_new"},
+    ]
+    approved = {card["avatar"] for card in before} - {"asset_stock_b"}
+    assert retain_photos(before, deepcopy(after), approved) == after
+    strip = ["asset_stock_c", "asset_stock_a"]
+    assert retain_photos(strip[::-1], strip.copy(), approved, "images") == strip
+
+
+@pytest.mark.parametrize("prompt", [
+    "초록으로 바꿔줘", "전체 톤을 파랗게 해줘", "더 따뜻한 느낌으로", "한 단계 밝게 해줘",
+    "첫 화면 배경을 바꿔줘", "그림 바꿔줘", "제목과 배경을 함께 바꿔줘", "제목을 고치고 사진도 바꿔줘",
+    "두 번째 카드를 삭제해줘", "두 카드 순서를 바꿔줘", "문구와 색상을 바꿔줘",
+])
+def test_visual_request_can_change_appearance(prompt):
+    from workers.ai.sections.appearance import copy_only
+
+    assert not copy_only(prompt)
+
+
+@pytest.mark.parametrize("prompt", ["제목을 새 소식으로 바꿔줘", "문구를 ‘그림 전시’로 변경", "오타 수정", "Fix the title"])
+def test_copy_request_preserves_appearance(prompt):
+    from workers.ai.sections.appearance import copy_only
+
+    assert copy_only(prompt)
+
+
+@components
+@pytest.mark.parametrize(("prompt", "color"), [
+    ("초록으로 바꿔줘", "#13623C"),
+    ("전체 톤을 파랗게 해줘", "#204E9C"),
+    ("더 따뜻한 느낌으로", "#9B3A18"),
+    ("더 밝게 해줘", "#407154"),
+])
+def test_brand_change_without_color_keyword(reply, page, prompt, color):
+    from workers.ai.sections.edit import edit
+
+    page["blocks"] = reply["blocks"]
+    page["brandColor"] = "#101820"
+    reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": color}]}
+    assert edit(page, prompt)["spec"]["brandColor"] == color
+
+
+@components
+@pytest.mark.parametrize("prompt", ["첫 화면 배경을 바꿔줘", "그림 바꿔줘"])
+def test_photo_change_without_photo_keyword(reply, page, prompt):
+    from workers.ai.sections.edit import edit
+
+    page["blocks"] = reply["blocks"]
+    hero = page["blocks"][1]
+    replacement = deepcopy(hero)
+    ident = replacement.pop("id")
+    hero["props"]["backgroundImage"] = "asset_upload_" + "b" * 32
+    reply["answer"] = {"changes": [{"op": "replace", "id": ident, "section": replacement}]}
+    assert edit(page, prompt)["spec"]["blocks"][1]["props"] == replacement["props"]
+
+
 @components
 def test_edit_scope(reply, page):
     from workers.ai.sections.edit import edit
