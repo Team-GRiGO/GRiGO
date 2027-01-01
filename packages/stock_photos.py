@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import re
-from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,22 +75,37 @@ def edit_choices(images):
     return allowed
 
 
-def check_page_changes(before, after):
-    """An existing draft can be repaired one page or one block at a time.
+def _introduced(before, after):
+    """Exact slots matter. A held image cannot move between cards or fields."""
+    if before == after:
+        return
+    if isinstance(before, dict) and isinstance(after, dict):
+        for key, value in after.items():
+            if key not in before:
+                yield from references(key)
+            yield from _introduced(before.get(key), value)
+    elif isinstance(before, list) and isinstance(after, list):
+        for index, value in enumerate(after):
+            yield from _introduced(before[index] if index < len(before) else None, value)
+    else:
+        yield from references(after)
 
-    Within the same page, never treat a reference in another section or a
-    deleted original as approval. Publication always checks the entire set.
-    """
-    if after.get("schemaVersion") == 1:
+
+def check_page_changes(before, after):
+    """Keep existing held photos in place while the owner repairs a private draft."""
+    required = set(references(after))
+    if not required:
         return
-    if before is None:
-        require_available(after)
-        return
-    previous = {b["id"]: b for b in before["blocks"]}
-    for block in after["blocks"]:
-        added = Counter(references(block)) - Counter(references(previous.get(block["id"])))
-        if added:
-            require_available(["/sections/photos/" + name for name in added])
+    files = require_receipt()
+    if before and before.get("schemaVersion") == after.get("schemaVersion") == 2 and required - files.keys():
+        def by_id(page):
+            return {**page, "blocks": {block["id"]: block for block in page["blocks"]}}
+
+        # Reordering a section preserves its identity. Renaming a slot,
+        # copying a reference or undoing a deletion is a new use.
+        required.intersection_update(files)
+        required.update(_introduced(by_id(before), by_id(after)))
+    _require_files(required, files)
 
 
 def require_publishable(home, pages):
@@ -148,13 +162,15 @@ def check_photo_edit(page, request, selected):
 
 def require_available(*pages):
     """Historical data stays immutable. Reject re-use before changing any live state."""
+    required = {name for page in pages for name in references(page)}
+    if required:
+        _require_files(required, require_receipt())
+
+
+def _require_files(required, files):
     from fastapi import HTTPException
 
-    required = {name for page in pages for name in references(page)}
-    if not required:
-        return
     try:
-        files = require_receipt()
         studio = ROOT / "apps/studio"
         # Local development serves public directly. A built release must match
         # its actual export, even if a different file remains in public.

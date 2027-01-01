@@ -259,6 +259,86 @@ def test_main_page_request_can_replace_all_held_photos(release):
     stock_photos.check_photo_edit(section("stock_held"), "메인 페이지 사진을 모두 바꿔줘", None)
 
 
+@pytest.mark.parametrize("kind", ["ToolCards", "ServiceTiles", "OverviewBand"])
+def test_unavailable_section_stops_before_model_and_charge(release, tmp_path, monkeypatch, kind):
+    import jobs
+
+    from workers.ai.sections import legacy
+
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "retired-edit"))
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    for name in ("claim", "consume_generation", "finish"):
+        monkeypatch.setattr(jobs, name, lambda *a, **kw: pytest.fail("started an impossible edit"))
+    page = section("stock_held")
+    page["blocks"][0]["type"] = kind
+    assert not legacy.needs_migration(page["blocks"], {kind: {}})
+    monkeypatch.setitem(sys.modules, "workers.ai.sections.parts", SimpleNamespace(catalog=lambda: {"$defs": {}}))
+    with db() as conn:
+        put(conn, "founder-a", "job", "prior", dict(jobId="prior", revision=1, status="succeeded", spec=page))
+    with TestClient(app) as client:
+        result = client.post(
+            "/v1/sites/founder-a/generations/prior/edits",
+            headers={"Authorization": "Bearer dev-a", "Idempotency-Key": "retired"},
+            json=dict(spec=page, revision=1, request="공용 사진을 모두 바꿔줘"),
+        )
+        assert result.status_code == 409 and result.json() == {"detail": "RETIRED_SECTION_MIGRATION_REQUIRED"}
+
+
+def test_main_draft_can_keep_but_not_restore_or_publish_a_held_photo(release, tmp_path, monkeypatch):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "held-main"))
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    page = section("stock_held")
+    page["blocks"][0]["props"]["title"] = "Before"
+    page["blocks"].append(dict(id="info", type="FactCards", variant="basic", props={"title": "Info"}))
+    job = dict(jobId="prior", revision=1, spec=page)
+    with db() as conn:
+        for key in ("prior", "other"):
+            put(conn, "founder-a", "job", key, {**job, "jobId": key, "status": "succeeded"})
+        put(conn, "founder-a", "draft", "current", dict(jobId="prior", spec=page, version=1, savedAt="2027-01-01T00:00:00Z"))
+    auth = {"Authorization": "Bearer dev-a", "Idempotency-Key": "publish-held"}
+    url = "/v1/sites/founder-a/"
+    page["blocks"][0]["props"]["title"] = "After"
+    with TestClient(app) as client:
+        def save(version, **changes):
+            return client.post(url + "draft", headers=auth, json={**job, "version": version, **changes})
+
+        assert save(1, jobId="other").status_code == 409
+        saved = save(1)
+        assert saved.status_code == 200 and saved.json()["version"] == 2
+        assert client.get(url + "draft", headers=auth).json()["spec"] == page
+        assert save(1).json()["version"] == 2  # Same payload retry.
+        response = client.post(url + "releases", headers=auth, json=job)
+        assert response.status_code == 409 and response.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
+        removed = save(2, spec={**page, "blocks": page["blocks"][1:]})
+        assert removed.status_code == 200 and removed.json()["version"] == 3
+        denied = save(3)
+        assert denied.status_code == 409 and denied.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
+    with db() as conn:
+        assert get(conn, "founder-a", "job", "prior")["spec"]["blocks"][0]["props"]["title"] == "Before"
+        assert get(conn, "founder-a", "draft", "current")["version"] == 3
+        assert get(conn, "founder-a", "active", "current") is None
+
+
+def test_private_photos_must_stay_in_same_slot_with_valid_receipt(release, tmp_path):
+    page = section("stock_held")
+    block = page["blocks"][0]
+    held = block["props"]["image"]
+    for props in ({"photo": held}, {"image": held, "extra": held}, {"image": "asset_stock_held"},
+                  {"image": "assets/stock_other.svg"}):
+        with pytest.raises(HTTPException, match="STOCK_PHOTO_UNAVAILABLE"):
+            stock_photos.check_page_changes(page, {**page, "blocks": [{**block, "props": props}]})
+    with pytest.raises(HTTPException, match="STOCK_PHOTO_UNAVAILABLE"):
+        stock_photos.check_page_changes(page, {**page, "blocks": [{**block, "id": "other"}]})
+    stock_photos.check_page_changes(page, section("stock_class__01"))
+    valid = section("stock_class__01")
+    (tmp_path / "apps/studio/out/sections/photos" / PHOTO).write_bytes(b"changed")
+    with pytest.raises(HTTPException, match="STOCK_PHOTO_UNAVAILABLE"):
+        stock_photos.check_page_changes(valid, valid)
+    (tmp_path / ".local-data/component-release.json").unlink()
+    with pytest.raises(HTTPException, match="STOCK_PHOTO_CHECK_FAILED"):
+        stock_photos.check_page_changes(page, page)
+
+
 @pytest.mark.parametrize(("request_text", "selected"), [
     ("제목만 바꿔줘", None), ("대표 색상을 바꿔줘", None), ("첫 화면 사진을 바꿔줘", None),
     ("메인 사진을 바꿔줘", None), ("메인 페이지의 첫 화면 사진을 바꿔줘", None),

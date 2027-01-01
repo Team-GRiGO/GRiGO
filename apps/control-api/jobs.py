@@ -17,7 +17,8 @@ from files import attached
 from packages.generation import Notes, checked as checked_notes
 from packages.job_runs import active as execution_active, execution, owns, running
 from packages.login import Founder
-from packages.stock_photos import check_photo_edit, require_available, require_receipt
+from packages.stock_photos import check_page_changes, check_photo_edit, require_available, require_receipt
+from workers.ai.sections.legacy import needs_migration
 from packages.workspaces import owned_ids
 from packages.local import blocked, db, get, put, once, owner
 from releases import current_generation, pending_request, proposal_pages, spec_hash
@@ -814,6 +815,8 @@ def edit(
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
+        if page["schemaVersion"] == 2 and needs_migration(page["blocks"]):
+            raise HTTPException(409, "RETIRED_SECTION_MIGRATION_REQUIRED")
         # A draft may predate the stock-photo review. Let the owner replace
         # a withheld image. A missing receipt instead needs an operator fix:
         # stop before the job consumes quota or sends anything to the model.
@@ -944,7 +947,10 @@ def update_draft(siteId: str, body: DraftSave):
             raise HTTPException(409, "invalid job or revision")
         if not within_edits(source["spec"], page):
             raise HTTPException(422, "unexpected edit")
-        require_available(page)
+        # The original job or a historical release cannot reintroduce a removed
+        # photo. Only this job's currently stored draft can retain one in place.
+        previous = get(c, siteId, "draft", "current") or {}
+        check_page_changes(previous.get("spec") if previous.get("jobId") == body.jobId else None, page)
         return {
             **save_draft(c, siteId, body.jobId, page, submitted=body),
             "revision": source["revision"],

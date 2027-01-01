@@ -10,7 +10,7 @@ from workers.ai import provider
 from workers.ai.edit import FORM_WORDS
 from packages.sitespec import section_limit
 
-from . import compose, parts, photos
+from . import compose, legacy, parts, photos
 from .components.build import FOOTERS, HEADERS
 from .generate import (
     COPY_RULES,
@@ -193,7 +193,7 @@ def usable(page, request, images=(), picked=None):
     if not names and re.search(more, request):
         names = list(compose.FREE)
     defs = parts.catalog()["$defs"]
-    if any(s["type"] in parts.LEGACY_SECTIONS and s["type"] not in defs for s in page["sections"]):
+    if legacy.needs_migration(page["sections"], defs):
         raise ValueError("이전 섹션이 남아 있어요. 저장된 페이지를 먼저 변환한 뒤 수정해 주세요.")
     out = {name: list(defs[name]["properties"]["variant"]["enum"]) for name in names}
     out |= {s["type"]: list(defs[s["type"]]["properties"]["variant"]["enum"]) for s in page["sections"]}

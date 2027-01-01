@@ -205,6 +205,13 @@ export function heldPhotoPage(error: unknown) {
   if (statusOf(error) === 409) return heldLocation(detailOf(error));
 }
 
+// These requests never started a job. Refreshing or choosing a version cannot repair the content.
+export function editIssue(error: unknown) {
+  if (statusOf(error) === 409 && detailOf(error) === "RETIRED_SECTION_MIGRATION_REQUIRED")
+    return "지금은 지원하지 않는 섹션이 있어요. AI로 고치려면 먼저 관리자에게 이 페이지의 섹션 변환을 요청해 주세요. 이번 요청은 이용 한도에서 차감되지 않았어요.";
+  return stockPhotoIssue(error);
+}
+
 // A photo rejected before saving or publishing isn't a version conflict.
 export function stockPhotoIssue(error: unknown) {
   const page = heldPhotoPage(error);

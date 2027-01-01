@@ -6,6 +6,22 @@ VERBATIM = {"OverviewBand": ["stats.value"]}
 SPARE = {"OverviewBand": "media"}
 
 
+def needs_migration(blocks, definitions=None):
+    """A rollback catalog can still edit its own old blocks, never create them."""
+    old = SECTIONS.intersection(block["type"] for block in blocks)
+    if not old:
+        return False
+    if definitions is None:
+        try:
+            from .parts import catalog
+
+            definitions = catalog()["$defs"]
+        except (ImportError, OSError, ValueError, TypeError, KeyError):
+            # Public checkouts have no private catalog to prove compatibility.
+            return True
+    return not isinstance(definitions, dict) or not old.issubset(definitions)
+
+
 def clean(section, destinations):
     """Only used for a saved block. Never offer these designs for generation."""
     props = section["props"]

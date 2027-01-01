@@ -9,6 +9,7 @@ import {
   domains,
   start,
   edit,
+  editIssue,
   cancel,
   poll,
   report,
@@ -925,8 +926,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) return expire();
-      const photo = stockPhotoIssue(e);
-      if (photo) return unfixed(next, photo);
+      const issue = editIssue(e);
+      if (issue) return unfixed(next, issue);
       const other = status === 409 && (await canChoose(from));
       if (turn !== run.current) return;
       unfixed(next, other ? FIX_CHOICE : detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : FIX_REASONS[status ?? ""]);

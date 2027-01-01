@@ -80,12 +80,29 @@ it("보류 사진은 공개 충돌로 처리하지 않고 교체한 뒤 자동 �
   expect(result.current.trouble).toBe("");
 });
 
+it("지원이 끝난 섹션은 AI 수정 재시도 대신 변환 방법과 한도 보존을 안내한다", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ detail: "RETIRED_SECTION_MIGRATION_REQUIRED" }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ detail: "invalid job or revision" }, { status: 409 }));
+  const send = () => api.edit("a", "job", {
+    spec: photoDraft("asset_stock_ready").spec, revision: 1, request: "제목을 바꿔줘",
+  }, "edit").catch((error) => error);
+  const issue = api.editIssue(await send());
+  expect(issue).toContain("관리자");
+  expect(issue).toContain("섹션 변환");
+  expect(issue).toContain("차감되지 않았어요");
+  expect(issue).not.toMatch(/다시|새로고침|RETIRED/);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(api.editIssue(await send())).toBeUndefined();
+});
+
 it("공용 사진 수정이 필요한 섹션 번호를 보여 준다", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
     Response.json({ detail: "STOCK_PHOTO_REPLACE_FIRST:2,4" }, { status: 409 }),
   );
   const failure = await api.reopen("a", "test", "request").catch((e) => e);
   expect(api.stockPhotoIssue(failure)).toContain("2, 4번째 섹션");
+  expect(api.editIssue(failure)).toContain("2, 4번째 섹션");
 });
 
 it("추가 페이지 공개와 다시 열기에서 보류된 경로와 섹션을 구분하고 글 보관부터 안내한다", async () => {
