@@ -21,6 +21,7 @@ def isolate(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_ROLE", "all")
     for slot in ("A", "B"):
         monkeypatch.delenv("GRIGO_FOUNDER_" + slot + "_USER_ID", raising=False)
+    monkeypatch.delenv("GRIGO_TEAM_USER_IDS", raising=False)
 
 
 def signed(user, tab="tab"):
@@ -282,3 +283,25 @@ def test_personal_workspace_funnel_and_approval(monkeypatch):
     assert owner.post(root+"releases",headers={"Idempotency-Key":"approve"},json=approval).status_code==202
     assert owner.get(root+"journey?base=r1&days=7").status_code==409
     assert TestClient(runtime).get("/sites/"+site).json()["spec"]["blocks"][1]==button
+
+
+def test_only_the_approved_team_uses_the_management_api(monkeypatch):
+    member, outsider, founder = signed("member"), signed("outsider"), signed("founder")
+    kept = open_site(outsider).json()["siteId"]  # had a workspace before the rule
+    monkeypatch.setenv("GRIGO_FOUNDER_A_USER_ID", "founder")
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", " member ,")
+    site = open_site(member).json()["siteId"]
+    assert member.get(f"/v1/sites/{site}/collect").status_code == 200
+    assert founder.get("/v1/sites/founder-a/collect").status_code == 200
+    # Others can still sign in and read the ID to send to the operator.
+    assert outsider.get("/v1/auth/me").json()["userId"] == "outsider"
+    assert open_site(outsider).status_code == 403
+    assert outsider.get(f"/v1/sites/{kept}/collect").status_code == 403
+    job = outsider.post(f"/v1/sites/{kept}/generations", headers={"Idempotency-Key": "k"}, json={"prompt": A["prompt"]})
+    assert job.status_code == 403
+    # A signed-in member is out as soon as the ID is gone, and an empty list lets in only A/B.
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "")
+    assert member.get(f"/v1/sites/{site}/collect").status_code == 403
+    assert founder.get("/v1/sites/founder-a/collect").status_code == 200
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "outsider")
+    assert open_site(outsider).json()["siteId"] == kept

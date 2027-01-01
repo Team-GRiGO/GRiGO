@@ -13,6 +13,9 @@ if role in ("all", "be1"):
     from files import router as files
 
     app.include_router(files)
+    from submissions import router as submissions
+
+    app.include_router(submissions)
 if role in ("all", "be2"):
     from admin import router as admin
     from releases import router as releases
