@@ -1,12 +1,12 @@
 "use client";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
-import { TrialDomains } from "./trial-domains";
 import { LOGOUT_FAILED, ownerUrl, type Founder } from "./api";
 import { Confirm } from "./confirm";
 import { Ask, Find } from "./find";
 import { DOWN, Icon, RETRY } from "./icons";
 import { usePopup } from "./popup";
+import { TrialDomains } from "./trial-domains";
 import { PromptBox } from "./prompt";
 import type { Release } from "./release";
 import { SupportRequests } from "./support-requests";
@@ -433,10 +433,6 @@ export function Account({
         </p>
       )}
       {children}
-      {process.env.NEXT_PUBLIC_TRIAL_DOMAINS === "1" &&
-        process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE !== "oauth" && founder.siteId && (
-          <TrialDomains key={founder.userId + "/" + founder.siteId} siteId={founder.siteId} />
-        )}
       <h2>로그인 정보</h2>
       <dl className="g-account-list">
         <div>
@@ -449,6 +445,10 @@ export function Account({
         </div>
       </dl>
       <SupportRequests key={founder.userId} />
+      {process.env.NEXT_PUBLIC_TRIAL_DOMAINS === "1" &&
+        process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE !== "oauth" && founder.siteId && (
+          <TrialDomains key={founder.userId + "/" + founder.siteId} siteId={founder.siteId} />
+        )}
       {/* 회원탈퇴는 로그아웃과 떨어뜨려 잘못 누르지 않게 한다. */}
       <div className="g-account-acts">
         <button
