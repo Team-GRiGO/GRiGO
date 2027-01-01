@@ -131,6 +131,14 @@ class Section(Strict):
     props: dict[str, Any]
 
 
+STANDARD_SECTION_LIMIT = 9
+PHOTO_SECTION_LIMIT = 12
+
+
+def section_limit(page_set):
+    return PHOTO_SECTION_LIMIT if page_set == "photo" else STANDARD_SECTION_LIMIT
+
+
 class Sections(Strict):
     """A page made of component sections. workers/ai/sections checks the props."""
 
@@ -145,16 +153,16 @@ class Sections(Strict):
     space: Literal["narrow", "normal", "wide"] | None = None
     # Keep legacy request hashes unchanged when a set was not selected.
     set: Literal["photo"] | None = Field(default=None, exclude_if=lambda value: value is None)
-    blocks: list[Section] = Field(min_length=1, max_length=12)
+    blocks: list[Section] = Field(min_length=1, max_length=PHOTO_SECTION_LIMIT)
     model_config = ConfigDict(json_schema_extra={
         "if": {"required": ["set"], "properties": {"set": {"const": "photo"}}},
-        "else": {"properties": {"blocks": {"maxItems": 9}}},
+        "else": {"properties": {"blocks": {"maxItems": STANDARD_SECTION_LIMIT}}},
     })
     form: FormConfig | None = None
 
     @model_validator(mode="after")
     def validate_sections(self):
-        if self.set is None and len(self.blocks) > 9:
+        if len(self.blocks) > section_limit(self.set):
             raise ValueError("more than nine sections requires a set")
         if len({b.id for b in self.blocks}) != len(self.blocks):
             raise ValueError("duplicate section")

@@ -86,6 +86,137 @@ def test_ai_page_conversion_keeps_set_without_opening_model_style_changes():
     assert to_spec(to_page(spec)) == spec
 
 
+def test_photo_edit_scope_is_limited_to_text_fields_on_existing_slots():
+    original = example(count=4)
+    revised = deepcopy(original)
+    item = revised["blocks"][2]["props"]["items"][0]
+    item.update(question="When do you open?", answer="Tomorrow")
+    assert within_edits(original, revised)
+    # The same extra props on a legacy page do not expand its edit surface.
+    assert not within_edits(
+        {k: v for k, v in original.items() if k != "set"},
+        {k: v for k, v in revised.items() if k != "set"},
+    )
+    for field, value in (("answer", ""), ("answer", "a" * 401), ("action", "open-other"),
+                         ("target", "external"), ("image", "asset_unknown"), ("url", "/external")):
+        invalid = deepcopy(revised)
+        invalid["blocks"][2]["props"]["items"][0][field] = value
+        assert not within_edits(original, invalid)
+    assert not within_edits(original, dict(revised, theme="bold-mono"))
+
+
+@pytest.fixture
+def photo_editor(monkeypatch):
+    if not (ROOT / "workers/ai/sections/components/catalog.json").is_file():
+        pytest.skip("private components missing")
+    import re
+
+    from workers.ai import provider
+    from workers.ai.sections import parts
+    from workers.ai.sections.edit import edit
+    from workers.ai.sections.generate import texts
+
+    def read(name):
+        path = parts.COMPONENTS / "examples" / f"site-{name}.json"
+        return json.loads(path.read_text("utf8"))["sections"]
+
+    # Use distinct approved components, with the logo strip directly after the hero.
+    blocks = read("weekend-data")
+    blocks[3:3] = read("screen-hero")[2:4] + read("center-hero")[1:2]
+    for index, block in enumerate(blocks, 1):
+        block["id"] = f"el_{index:03}"
+    page = {"schemaVersion": 2, "pageType": "landing", "siteName": "Studio", "theme": "clean-blue",
+            "set": "photo", "blocks": blocks}
+    facts = " ".join(texts(page))
+    images = dict.fromkeys(re.findall(r"asset_[\w-]+", facts), "Image")
+    monkeypatch.setattr("workers.ai.sections.photos.find", lambda _: images)
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    monkeypatch.setattr(provider, "openai", lambda _: None)
+
+    def submit(source, *answers):
+        calls = []
+
+        def respond(_call, rules, messages, *args, **kwargs):
+            content = [{"text": json.dumps(answers[len(calls)])}]
+            calls.append((rules, messages))
+            return json.dumps({"stopReason": "end_turn", "output": {"message": {"content": content}}}).encode()
+
+        monkeypatch.setattr(provider, "model_call", respond)
+        request = "섹션 하나를 추가해줘" if answers[0]["changes"][0]["op"] == "add" else "요청한 부분을 수정해줘"
+        result = edit(source, request, prompt=facts)
+        assert len(calls) == len(answers)
+        assert PAGE.validate_python(result["spec"]).model_dump(exclude_none=True) == result["spec"]
+        return result, calls
+
+    return page, submit, facts, images
+
+
+def test_photo_catalog_copy_and_new_generation_guard(photo_editor):
+    from workers.ai.sections import parts
+    from workers.ai.sections.generate import finish, page_errors, to_page
+
+    page, _, facts, images = photo_editor
+    original = deepcopy(parts.catalog())
+    assert page_errors(to_page(page), facts, images) == []
+    ordinary = {k: v for k, v in page.items() if k != "set"}
+    assert page_errors(to_page(ordinary), facts, images)
+    assert parts.catalog() == original
+    with pytest.raises(ValueError, match="set"):
+        finish({"set": "photo"}, "", {}, [], "")
+
+
+def test_photo_twelve_remove_add_replace(photo_editor):
+    page, submit, _, _ = photo_editor
+    old = deepcopy(page)
+    removed = page["blocks"][5]
+    result, _ = submit(page, {"changes": [{"op": "remove", "id": removed["id"]}]})
+    reduced = result["spec"]
+    assert reduced["set"] == "photo" and len(reduced["blocks"]) == 11
+    assert removed["id"] not in {block["id"] for block in reduced["blocks"]}
+
+    extra = {k: v for k, v in removed.items() if k != "id"}
+    result, _ = submit(reduced, {"changes": [{"op": "add", "after": reduced["blocks"][4]["id"], "section": extra}]})
+    restored = result["spec"]
+    assert len(restored["blocks"]) == 12 and restored["set"] == "photo"
+    assert restored["blocks"][5]["type"] == removed["type"]
+
+    section = deepcopy(restored["blocks"][-2])
+    ident = section.pop("id")
+    section["props"]["title"] = "새 소식"
+    result, _ = submit(restored, {"changes": [{"op": "replace", "id": ident, "section": section}]})
+    assert result["spec"]["set"] == "photo" and len(result["spec"]["blocks"]) == 12
+    assert result["spec"]["blocks"][-2] == dict(section, id=ident)
+    assert page == old
+
+
+@pytest.mark.parametrize("count", [9, 10, 11])
+def test_photo_only_can_add_beyond_nine(photo_editor, count):
+    page, submit, _, _ = photo_editor
+    index = count - 6
+    extra = {k: v for k, v in page["blocks"][index].items() if k != "id"}
+    del page["blocks"][index:6]
+    after = page["blocks"][index - 1]["id"]
+    result, _ = submit(page, {"changes": [{"op": "add", "after": after, "section": extra}]})
+    assert result["spec"]["set"] == "photo" and len(result["spec"]["blocks"]) == count + 1
+    assert result["spec"]["blocks"][index]["type"] == extra["type"]
+
+
+@pytest.mark.parametrize("limit", [9, 12])
+def test_ai_limit_retries_before_returning_a_spec(photo_editor, limit):
+    page, submit, _, _ = photo_editor
+    if limit == 9:
+        page.pop("set")
+        del page["blocks"][3:6]
+    section = {k: v for k, v in page["blocks"][-2].items() if k != "id"}
+    change = {"op": "add", "after": page["blocks"][3]["id"], "section": section}
+    result, calls = submit(page, {"changes": [change]}, {"changes": [], "reason": "자리가 없어요."})
+    assert result["reason"] == "자리가 없어요."
+    assert result["spec"].get("set") == page.get("set") and len(result["spec"]["blocks"]) == limit
+    assert f"포함해 {limit}개까지" in calls[0][0]
+    assert f"포함해 최대 {limit}개" in calls[0][0]
+    assert f"섹션은 최대 {limit}개" in calls[1][1][-1]
+
+
 def test_candidate_only_changes_the_title(monkeypatch):
     from jobs import Proposal
 
