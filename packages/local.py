@@ -30,6 +30,7 @@ def owner(
 ):
     from packages.login import founder_session
     from packages.oauth import real_login
+    from packages.workspaces import approved
 
     real = real_login(True)
     if auth and not real:
@@ -39,8 +40,10 @@ def owner(
     founder = founder_session(request)
     if not founder:
         raise HTTPException(401, "Founder login required")
-    if auth or founder.siteId != siteId:
+    if auth or not founder.siteId or founder.siteId != siteId:
         raise HTTPException(403, "Site access denied")
+    if real and not approved(founder.userId):
+        raise HTTPException(403, "Approved team members only")
 
 
 def app_for(name):

@@ -212,7 +212,7 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await field.press("Enter");
   await expect(title).toContainText("토요 클래스");
   const pages = page.getByRole("navigation", { name: "페이지 이동" });
-  const site = pages.getByRole("button", { name: /^weekend/ });
+  const site = pages.locator("button[aria-expanded]");
   await site.click();
   await page.keyboard.press("Escape");
   await expect(site).toHaveAttribute("aria-expanded", "false");
@@ -228,10 +228,19 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await pages.getByRole("button", { name: "메인 페이지" }).click();
   await expect(title).toContainText("토요 클래스");
   await page.locator(".handle").first().click();
+  await page.getByRole("button", { name: "사이트 이름 변경" }).click();
+  const rename = page.getByRole("dialog", { name: "사이트 이름 변경" });
+  const nameInput = rename.getByRole("textbox");
+  await nameInput.fill("   ");
+  await expect(rename.getByRole("button", { name: "저장" })).toBeDisabled();
+  await nameInput.fill("주말 공방");
+  await rename.getByRole("button", { name: "저장" }).click();
+  await expect(site).toContainText("주말 공방");
   await publish(page);
   const a = await context.newPage();
   await a.goto("http://127.0.0.1:3001/?site=founder-a");
   await expect(a.getByText("토요 클래스")).toBeVisible();
+  await expect(a).toHaveTitle("주말 공방");
   // 공개한 뒤 고치면 다시 공개할 수 있게 돌아온다.
   await title.click();
   await field.fill("일요 클래스");
@@ -255,7 +264,7 @@ test("제작 화면 · 만들고 있는 작업이 많으면 안내하고 쓴 글
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
   await prompt.fill(demo.a.prompt);
   await prompt.press("Enter");
-  const text = "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요.";
+  const text = "지금 만들고 있는 작업이 많아요. 잠시 뒤 다시 보내주세요.";
   const message = page.getByText(text);
   await expect(message).toBeVisible();
   expect(await message.innerText()).toBe(text.replace(". ", ".\n"));
@@ -345,12 +354,12 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await expect(tool("PC")).toHaveAttribute("aria-pressed", "true");
   await tool("모바일").click();
   await expect(sheet).toHaveCSS("max-width", "380px");
-  await page.getByRole("button", { name: /^weekend/ }).click();
+  await page.getByRole("navigation", { name: "페이지 이동" }).getByRole("button", { expanded: false }).click();
   await tool("상세페이지 1").click();
   await expect(tool("선택")).toBeHidden();
   await tool("PC").click();
   await expect(sheet).not.toHaveCSS("max-width", "380px");
-  await page.getByRole("button", { name: /^weekend/ }).click();
+  await page.getByRole("navigation", { name: "페이지 이동" }).getByRole("button", { expanded: false }).click();
   await tool("메인 페이지").click();
   // 요소를 누르면 채팅에 담기고, 다른 요소를 누르면 바뀐다.
   const about = page.getByRole("list", { name: "요청할 부분" });
@@ -887,7 +896,7 @@ test("공개 확인 · 공개하지 못한 이유를 알리고 응답이 없으�
   await expect(page.getByRole("heading", { name: "사이트를 공개했어요" })).toBeVisible();
 });
 
-test("만들기 · 2000자를 넘거나 연결된 사이트가 없으면 보내지 않고 알린다", async ({ page }) => {
+test("만들기 · 2000자를 넘으면 보내지 않고, 사이트가 없으면 작업공간을 열고 만든다", async ({ page }) => {
   await signIn(page);
   let sent = 0;
   await page.route("**/generations", (route) => {
@@ -915,11 +924,32 @@ test("만들기 · 2000자를 넘거나 연결된 사이트가 없으면 보내�
   await page.route("**/v1/auth/me", (route) =>
     route.fulfill(answer({ userId: "none", provider: "google", name: "새 계정", profileImageUrl: null, siteId: null })),
   );
+  const mine = "founder-" + "0".repeat(32);
+  let refused = true,
+    opened = 0;
+  await page.route("**/v1/auth/site", (route) => {
+    opened++;
+    return refused
+      ? route.fulfill(answer({ detail: "Unresolved founder assignment" }, 403))
+      : route.fulfill(answer({ userId: "none", provider: "google", name: "새 계정", profileImageUrl: null, siteId: mine }));
+  });
   await page.goto("http://127.0.0.1:3000/");
   await prompt.fill("꽃집 홈페이지");
   await prompt.press("Enter");
-  await expect(page.getByText("이 계정에는 아직 연결된 사이트가 없어요.")).toBeVisible();
+  // 작업공간을 열 수 없는 계정이면 보내지 않고 알린다.
+  await expect(page.getByText("이 계정의 사이트를 확인하지 못했어요.")).toBeVisible();
   expect(sent).toBe(2);
+  // 열리면 그 작업공간으로 보낸다. 로그인만 했을 때는 열지 않는다.
+  refused = false;
+  opened = 0;
+  await page.goto("http://127.0.0.1:3000/");
+  await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
+  expect(opened).toBe(0);
+  const request = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/generations"));
+  await prompt.fill("꽃집 홈페이지");
+  await prompt.press("Enter");
+  expect((await request).url()).toContain(`/v1/sites/${mine}/generations`);
+  expect(opened).toBe(1);
 });
 
 test("파일 첨부 · 보내면 아직 전달되지 않는다고 알린다", async ({ page }) => {
@@ -1231,7 +1261,7 @@ test("로그아웃 · 뒤로 가도 이전 계정의 내용이 보이지 않는�
   const chat = page.getByRole("region", { name: "채팅" });
   const view = page.getByRole("region", { name: "미리보기" });
   await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
-  await expect(view.getByText(demo.a.spec.blocks[0].text)).toBeVisible();
+  await expect(view.getByRole("heading", { name: demo.a.spec.blocks[0].text })).toBeVisible();
   // 제작 화면의 계정 페이지에서 로그아웃한다.
   await page.getByRole("button", { name: "Demo Founder" }).click();
   await page.getByRole("button", { name: "로그아웃" }).click();
@@ -1435,6 +1465,8 @@ test("만드는 중 · 멈추고 고쳐서 다시 보낸다", async ({ page }) =
   const stop = chat.getByRole("button", { name: "만들기 멈추기" });
   const send = chat.getByRole("button", { name: "보내기" });
   const input = chat.getByLabel("바꾸고 싶은 점");
+  // 물을 것이 있는지 확인한 뒤에 만들기를 보낸다.
+  await expect.poll(() => starts).toBe(1);
   // 두 번 눌러도 멈추기만 하고 다시 보내지 않는다.
   await stop.dblclick();
   await expect(chat.getByText(/만들기를 멈췄어요/)).toBeVisible();
@@ -1558,6 +1590,8 @@ test("채팅 수정 · 고치는 동안 잠그고 되돌리기와 공개까지 �
   expect(body).toMatchObject({ revision: 1, request: "더 짧은 제목", selected: "title" });
   expect(body.spec.blocks[0].text).toBe("직접 고친 제목");
 
+  // 고치는 동안에는 사이트 이름도 바꿀 수 없다.
+  await expect(button("사이트 이름 변경")).toBeDisabled();
   // 고르고 있던 부분에 틀이 보이고 자리는 그대로다. 편집, 공개, 단축키가 모두 막힌다.
   await expect(title.locator(".g-frame")).toHaveText("고치는 중");
   expect(await title.boundingBox()).toEqual(before);
@@ -1648,7 +1682,7 @@ test("채팅 수정 · 거절, 시간 초과, 하지 못한 이유를 알린다"
   for (const [status, text] of [
     [403, "로그인한 계정이 바뀌어서 고치지 못했어요. 새로고침한 뒤 계정을 확인해주세요."],
     [422, "지금 페이지에 고칠 수 없는 내용이 있어요. 되돌리기를 누른 뒤 다시 보내주세요."],
-    [429, "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요."],
+    [429, "지금 만들고 있는 작업이 많아요. 잠시 뒤 다시 보내주세요."],
   ] as const) {
     await page.route(EDITS, (route) => route.fulfill(answer({ detail: "refused" }, status)));
     await send("새 제목");
@@ -1929,6 +1963,78 @@ test("공개 내리기 · 방문자에게 점검 중을 보여주고 새로고�
   await expect(title).toContainText("내린 뒤에 고친 제목");
   await visit();
   await expect(visitor.getByText("내렸다가 다시 여는 제목")).toBeVisible();
+});
+
+test("사이트 이름 · 바꾸면 푸터의 저작권 문구도 함께 바뀐다", async ({ page }) => {
+  const props = { copyright: "© All. All rights reserved.", notice: "All 안내" };
+  const spec = {
+    schemaVersion: 2,
+    pageType: "landing",
+    // 저작권 문구의 다른 낱말과 겹치는 이름
+    siteName: "All",
+    theme: "clean-blue",
+    brandColor: "#0059AF",
+    blocks: [{ id: "el_001", type: "SiteFooter", variant: "basic", props }],
+  };
+  const saved = { jobId: "saved", revision: 1, spec, version: 1, savedAt: new Date().toISOString() };
+  await signIn(page);
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "GET" ? route.fulfill(answer(saved)) : route.fallback(),
+  );
+  await page.route(POLL, (route) => route.fulfill(answer({ ...saved, status: "succeeded" })));
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.reload();
+  const sent = page.waitForRequest((r) => DRAFT.test(r.url()) && r.method() === "POST");
+  await page.getByRole("button", { name: "사이트 이름 변경" }).click();
+  const rename = page.getByRole("dialog", { name: "사이트 이름 변경" });
+  await rename.getByRole("textbox").fill("새 $& 공방");
+  await rename.getByRole("button", { name: "저장" }).click();
+  const next = (await sent).postDataJSON().spec;
+  expect(next.siteName).toBe("새 $& 공방");
+  expect(next.blocks[0].props).toEqual({ ...props, copyright: "© 새 $& 공방. All rights reserved." });
+});
+
+test("공개 내리기 · 개인 작업공간도 새로고침한 뒤에 내리고 다시 연다", async ({ page }) => {
+  // 모의 로그인에는 개인 작업공간이 없다. 화면에는 개인 siteId를 주고 요청은 서버의 A로 넘긴다.
+  const mine = "founder-" + "1".repeat(32);
+  await page.route("**/v1/auth/me", async (route) => {
+    const response = await route.fetch();
+    const who = await response.json();
+    await route.fulfill({ response, json: who.userId ? { ...who, siteId: mine } : who });
+  });
+  let published = false;
+  await page.route(`**/v1/sites/${mine}/**`, (route) => {
+    const url = route.request().url();
+    // 초안과 공개 전 이력은 다른 시험처럼 비어 있는 것으로 답한다.
+    if (DRAFT.test(url) || (!published && HISTORY.test(url) && route.request().method() === "GET"))
+      return route.fallback();
+    return route.continue({
+      url: url.replace(mine, "founder-a"),
+      headers: { ...route.request().headers(), authorization: "Bearer dev-a" },
+    });
+  });
+  const { button, retitle } = await drafted(page);
+  await page.unroute(POLL);
+  await retitle("개인 작업공간 제목");
+  await publish(page);
+  published = true;
+  const top = page.getByRole("banner");
+  const closed = page.getByRole("status").filter({ hasText: "공개를 내렸어요" });
+
+  await page.reload();
+  await expect(top.getByRole("link", { name: "사이트 보기" })).toHaveAttribute("href", new RegExp(mine));
+  await top.getByRole("button", { name: "공개 내리기" }).click();
+  await page
+    .getByRole("alertdialog", { name: "공개를 내릴까요?" })
+    .getByRole("button", { name: "공개 내리기" })
+    .click();
+  await expect(closed).toBeVisible();
+
+  await page.reload();
+  await expect(closed).toBeVisible();
+  await button("다시 열기").click();
+  await expect(closed).toHaveCount(0);
+  await expect(top.getByRole("button", { name: "공개 내리기" })).toBeVisible();
 });
 
 test("공개 내리기 · 변경 응답만 유실되면 서버 상태로 내리기와 다시 열기를 확인한다", async ({ page }) => {
@@ -3752,4 +3858,298 @@ test("첫 화면 · 로그인 상태를 모르면 비로그인으로 보지 않�
   await expect(page.locator(".g-home-error")).toHaveCount(0);
   await expect(prompt).toHaveValue("카페 사이트");
   await expect(send).toBeEnabled();
+});
+
+// 모의 모드의 서버는 만들기 전에 묻지 않는다. AI의 질문을 끼워 넣어 화면만 확인한다.
+const ASK_FIRST = /\/questions$/;
+async function askedFirst(page: Page, reply: object = {}) {
+  const asks: string[] = [];
+  const starts: { prompt: string; asked?: boolean }[] = [];
+  await page.route(ASK_FIRST, (route) => {
+    asks.push(route.request().postDataJSON().prompt);
+    return route.fulfill(
+      answer({
+        questions: [
+          { id: "q1", label: "강의", text: "어떤 강의인가요?", options: ["파이썬 교육", "영어 회화"], type: "text" },
+          { id: "q2", label: "대상", text: "누구에게 강의하나요?", options: ["직장인", "대학생"], type: "text" },
+          { id: "q3", label: "가격", text: "가격은 얼마인가요?", options: ["무료"], type: "text" },
+        ],
+        ...reply,
+      }),
+    );
+  });
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/generations")) starts.push(r.postDataJSON());
+  });
+  await signIn(page);
+  const chat = await make(page);
+  return { chat, asks, starts, button: (name: string) => chat.getByRole("button", { name, exact: true }) };
+}
+
+test("먼저 묻기 · 고르고 직접 쓰고 건너뛴 답을 붙여 한 번에 만든다", async ({ page }) => {
+  const { chat, asks, starts, button } = await askedFirst(page);
+  await expect(chat.getByText("1/3")).toBeVisible();
+  await expect(chat.getByText("누구에게 강의하나요?")).toHaveCount(0);
+  await button("파이썬 교육").click();
+  // 앞의 대화가 남고, 돌아가서 고칠 수 있다.
+  await expect(chat.getByText("2/3")).toBeVisible();
+  await expect(chat.locator(".g-me", { hasText: "파이썬 교육" })).toBeVisible();
+  await button("이전").click();
+  await button("영어 회화").click();
+  const input = chat.getByLabel("대상 답", { exact: true });
+  await input.fill("퇴근한 직장인");
+  await input.press("Enter");
+  expect(starts).toEqual([]);
+  await button("건너뛰기").click();
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  expect(asks).toEqual([demo.a.prompt]);
+  expect(starts).toEqual([
+    { prompt: demo.a.prompt + "\n\n- 강의: 영어 회화\n- 대상: 퇴근한 직장인", asked: true },
+  ]);
+  await expect(chat.locator(".g-me", { hasText: "영어 회화" })).toHaveCount(1);
+});
+
+test("먼저 묻기 · 바로 만들기는 남은 질문을 모두 건너뛴다", async ({ page }) => {
+  const { chat, starts, button } = await askedFirst(page);
+  await button("바로 만들기").click();
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  expect(starts).toEqual([{ prompt: demo.a.prompt, asked: true }]);
+});
+
+test("먼저 묻기 · 바로 만들기는 합친 요청이 2,000자를 넘으면 보내지 않는다", async ({ page }) => {
+  const { chat, starts, button } = await askedFirst(page);
+  const input = chat.getByLabel("강의 답", { exact: true });
+  const prefix = demo.a.prompt + "\n\n- 강의: ";
+  const fits = "가".repeat(2_000 - prefix.length);
+  const tooLong = fits + "가";
+
+  await input.fill(tooLong);
+  await button("바로 만들기").click();
+  await expect(chat.getByText(/글이 너무 길어요/)).toBeVisible();
+  await expect(chat.getByText("1/3")).toBeVisible();
+  await expect(input).toHaveValue(tooLong);
+  expect(starts).toEqual([]);
+
+  await input.fill(fits);
+  await button("바로 만들기").click();
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  expect(starts).toEqual([{ prompt: prefix + fits, asked: true }]);
+});
+
+test("먼저 묻기 · 묻는 중에 멈추면 처음 요청을 돌려놓고, 만들지 못해 다시 보낼 때는 또 묻지 않는다", async ({ page }) => {
+  const { chat, asks, starts, button } = await askedFirst(page);
+  await button("파이썬 교육").click();
+  await chat.getByRole("button", { name: /대상 답하기/ }).click();
+  const input = chat.getByLabel("바꾸고 싶은 점");
+  await expect(input).toHaveValue(demo.a.prompt);
+  await expect(chat.getByText("2/3")).toHaveCount(0);
+  await page.route("**/generations", (route) => route.fulfill(answer({}, 503)), { times: 1 });
+  await input.press("Enter");
+  await button("직장인").or(button("파이썬 교육")).click();
+  await button("바로 만들기").click();
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  const both = demo.a.prompt + "\n\n- 강의: 파이썬 교육";
+  await expect(input).toHaveValue(both);
+  await input.press("Enter");
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  expect(asks).toHaveLength(2);
+  expect(starts.map((s) => s.prompt)).toEqual([both, both]);
+});
+
+test("먼저 묻기 · 인사만 보내면 만들지 않고 안내하고, 묻지 못하면 바로 만든다", async ({ page }) => {
+  const { chat, starts } = await askedFirst(page, { questions: [], errorCode: "NOT_PAGE_REQUEST" });
+  await expect(chat.getByText(/저는 페이지를 만드는 일을 도와드려요/)).toBeVisible();
+  expect(starts).toEqual([]);
+  await page.unroute(ASK_FIRST);
+  await page.route(ASK_FIRST, (route) => route.fulfill(answer({}, 502)));
+  await chat.getByLabel("바꾸고 싶은 점").press("Enter");
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  expect(starts).toEqual([{ prompt: demo.a.prompt }]);
+});
+
+test("먼저 묻기 · 접수됐는지 모르면 다시 보낼 때 묻지 않고 같은 본문과 키를 보낸다", async ({ page }) => {
+  const sent: { body: object; key: string }[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/generations"))
+      sent.push({ body: r.postDataJSON(), key: r.headers()["idempotency-key"] });
+  });
+  // 서버는 접수했지만 응답만 끊긴다.
+  const jobs: string[] = [];
+  await page.route("**/generations", async (route) => {
+    const response = await route.fetch();
+    jobs.push((await response.json()).jobId);
+    return jobs.length === 1 ? route.abort() : route.fulfill({ response });
+  });
+  // 처음에는 묻지 못하고, 다시 물으면 물을 것이 없다고 답한다.
+  let asks = 0;
+  const other = "꽃집 소개 페이지";
+  await page.route(ASK_FIRST, (route) => {
+    if (route.request().postDataJSON().prompt === other)
+      return route.fulfill(answer({ questions: [{ id: "q", label: "위치", text: "어디에 있나요?", type: "text" }] }));
+    return route.fulfill(asks++ ? answer({ questions: [] }) : answer({}, 502));
+  });
+  await signIn(page);
+  const chat = await make(page);
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  // 다른 요청을 묻는 중에 멈춰도 처음 요청의 키는 남는다.
+  const input = chat.getByLabel("바꾸고 싶은 점");
+  await input.fill(other);
+  await input.press("Enter");
+  await expect(chat.getByText("어디에 있나요?")).toBeVisible();
+  await chat.getByRole("button", { name: /위치 답하기/ }).click();
+  await expect(chat.getByText(/만들기를 멈췄어요/)).toBeVisible();
+  await input.fill(demo.a.prompt);
+  await input.press("Enter");
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  expect(asks).toBe(1);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+  expect(jobs[1]).toBe(jobs[0]);
+});
+
+for (const last of ["다음", "바로 만들기"])
+  test("먼저 묻기 · 이전으로 저장한 긴 답도 " + last + "에서 2,000자를 넘으면 보내지 않는다", async ({ page }) => {
+    const { chat, starts, button } = await askedFirst(page, {
+      questions: [
+        { id: "q1", label: "강의", text: "어떤 강의인가요?", type: "text" },
+        { id: "q2", label: "대상", text: "누구에게 강의하나요?", type: "text" },
+      ],
+    });
+    await button("건너뛰기").click();
+    const input = chat.getByLabel("대상 답", { exact: true });
+    await input.fill("가".repeat(2_000));
+    await button("이전").click();
+    if (last === "다음") await button("건너뛰기").click();
+    await button(last).click();
+    await expect(chat.getByText(/글이 너무 길어요/)).toBeVisible();
+    expect(starts).toEqual([]);
+    // 답은 남아 있어 줄여서 이어 갈 수 있다.
+    if (last === "바로 만들기") await button("건너뛰기").click();
+    await expect(input).toHaveValue("가".repeat(2_000));
+    await input.fill("직장인");
+    await input.press("Enter");
+    await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+    expect(starts).toEqual([{ prompt: demo.a.prompt + "\n\n- 대상: 직장인", asked: true }]);
+  });
+
+test("신청 폼 · 틀린 항목과 바뀐 폼을 알리고, 다시 보내도 같은 번호를 쓴다", async ({ page }) => {
+  const form = {
+    title: "견적 요청",
+    purpose: "견적 안내",
+    submitLabel: "요청하기",
+    doneMessage: "곧 연락드려요.",
+    fields: [
+      { id: "phone", type: "phone", label: "연락처", required: true },
+      { id: "kind", type: "choice", label: "공사 종류", required: false, options: ["도배", "타일"] },
+    ],
+  };
+  let version = "one";
+  await page.route("**/sites/founder-a", (route) =>
+    route.fulfill({
+      headers: { "access-control-allow-origin": "http://127.0.0.1:3001" },
+      json: {
+        siteId: "founder-a",
+        releaseId: "r-" + version,
+        formVersion: version,
+        spec: {
+          schemaVersion: 1,
+          pageType: "landing",
+          siteName: "동네 공사",
+          form:
+            version === "one"
+              ? form
+              : {
+                  ...form,
+                  purpose: "방문 일정 안내",
+                  fields: [
+                    form.fields[0],
+                    { ...form.fields[1], options: ["도배", "미장"] },
+                    { id: "size", type: "text", label: "평수", required: true },
+                  ],
+                },
+          blocks: [
+            { id: "title", type: "heading", text: "집을 고쳐 드려요" },
+            { id: "go", type: "button", text: "견적 받기", targetId: "open-apply" },
+          ],
+        },
+      },
+    }),
+  );
+  const sent: { key: string; body: { formVersion: string; answers: Record<string, string>; consent: boolean } }[] = [];
+  const answers: ({ status: number; json: unknown } | "offline")[] = [
+    { status: 422, json: { detail: { fields: { phone: "전화번호를 확인해 주세요." } } } },
+    "offline",
+    { status: 429, json: { detail: "Too many submissions" } },
+    { status: 409, json: { detail: "form changed" } },
+    { status: 201, json: { submissionId: "s1", receivedAt: "2027-01-01T00:00:00Z" } },
+  ];
+  let release = () => {};
+  await page.route("**/sites/founder-a/submissions", async (route) => {
+    const headers = {
+      "access-control-allow-origin": "http://127.0.0.1:3001",
+      "access-control-allow-headers": "content-type, idempotency-key",
+    };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 200, headers });
+    sent.push({ key: route.request().headers()["idempotency-key"], body: route.request().postDataJSON() });
+    const next = answers.shift()!;
+    if (next === "offline") return route.abort();
+    if (next.status === 409) version = "two";
+    if (next.status === 201) await new Promise<void>((done) => (release = done));
+    return route.fulfill({ ...next, headers });
+  });
+  await page.goto("http://127.0.0.1:3001/?site=founder-a");
+  await page.getByRole("button", { name: /견적 받기/ }).click();
+  const pop = page.getByRole("dialog", { name: "견적 요청" });
+  const phone = pop.getByLabel("연락처"),
+    submit = pop.getByRole("button", { name: "요청하기" });
+
+  // 필수 항목과 동의가 없으면 보내지 않는다.
+  await submit.click();
+  expect(sent).toHaveLength(0);
+  await phone.fill("12");
+  await pop.getByLabel("공사 종류 (선택)").selectOption("타일");
+  await pop.getByRole("checkbox").check();
+  await submit.click();
+  await expect(phone).toHaveAttribute("aria-invalid", "true");
+  await expect(phone).toBeFocused();
+  await expect(pop.getByText("전화번호를 확인해 주세요.")).toBeVisible();
+
+  // 닫았다 열어도 내용이 남고, 끊긴 뒤 같은 내용을 보내면 같은 번호를 쓴다.
+  await phone.fill("010-0000-0000");
+  await pop.getByRole("button", { name: "닫기" }).click();
+  await page.getByRole("button", { name: /견적 받기/ }).click();
+  await expect(phone).toHaveValue("010-0000-0000");
+  await submit.click();
+  await expect(pop.getByRole("alert")).toContainText("신청을 보내지 못했어요");
+  await submit.click();
+  await expect(pop.getByRole("alert")).toContainText("신청이 많아");
+  expect(sent[2].key).toBe(sent[1].key);
+  expect(sent[1].key).not.toBe(sent[0].key);
+
+  // 폼이 바뀌면 새 폼을 받고 내용은 남긴다.
+  await submit.click();
+  await expect(pop.getByRole("alert")).toContainText("신청 항목이 바뀌었어요");
+  await expect(phone).toHaveValue("010-0000-0000");
+  await expect(pop.getByLabel(/공사 종류/)).toHaveValue("");
+  await pop.getByLabel("평수").fill("24평");
+  // 목적과 항목이 바뀌었으므로 다시 동의해야 보낸다.
+  await expect(pop.getByText("방문 일정 안내")).toBeVisible();
+  await expect(pop.getByRole("checkbox")).not.toBeChecked();
+  await submit.click();
+  expect(sent).toHaveLength(4);
+  await pop.getByRole("checkbox").check();
+  // 보내는 동안에는 고칠 수 없다.
+  await submit.click();
+  await expect(phone).toBeDisabled();
+  await expect.poll(() => sent.length).toBe(5);
+  release();
+  await expect(pop.getByText("곧 연락드려요.")).toBeVisible();
+  expect(sent[4].body).toEqual({
+    formVersion: "two",
+    answers: { phone: "010-0000-0000", kind: "", size: "24평" },
+    consent: true,
+  });
+  await pop.getByRole("button", { name: "확인" }).click();
+  await page.getByRole("button", { name: /견적 받기/ }).click();
+  await expect(phone).toHaveValue("");
 });

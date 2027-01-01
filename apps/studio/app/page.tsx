@@ -2,6 +2,7 @@
 import { useEffect, useState, useRef } from "react";
 import { contentOf, Landing, offline, Spec, textOf } from "@grigo/renderer";
 import {
+  askFirst,
   start,
   edit,
   cancel,
@@ -17,6 +18,7 @@ import {
   reopen,
   addressOf,
   me,
+  openSite,
   login,
   logout,
   statusOf,
@@ -43,8 +45,8 @@ import { Choose, Confirm } from "./confirm";
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
-import { pitchOf } from "./proposal";
-import { LATER, LIMIT, REVIEWS, useQuestions } from "./questions";
+import { nameOfSite, pitchOf, renameSite } from "./proposal";
+import { LATER, LIMIT, REVIEWS, useQuestions, withAnswers } from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
 import { reopenExpired, useRelease } from "./release";
 import {
@@ -148,8 +150,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 채팅 화면의 자리. API 명세가 정해지면 대화와 진행 단계를 응답 값으로 바꾼다.
   const [messages, setMessages] = useState<Message[]>([]),
     [draft, setDraft] = useState(""),
+    // reading은 만들기 전에 물을 것을 찾는 중, asking은 답을 기다리는 중이다.
     [phase, setPhase] = useState<
-      "idle" | "making" | "fixing" | "done" | "failed"
+      "idle" | "reading" | "asking" | "making" | "fixing" | "done" | "failed"
     >("idle"),
     [step, setStep] = useState(0);
   const [id, setId] = useState(""),
@@ -158,7 +161,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     [made, setMade] = useState<Draft>(),
     [fix, setFix] = useState<Fix>();
   const spec = made?.spec,
-    working = phase === "making" || phase === "fixing";
+    working = phase === "reading" || phase === "making" || phase === "fixing",
+    // 이전 초안이 있어도 새로 만드는 동안에는 고치거나 공개하지 않는다.
+    locked = working || phase === "asking";
   // null은 서버에 아직 이 사이트의 분석이 없는 것이다.
   const [found, stats] = useState<Report | null>(),
     [p, compare] = useState<Proposal>();
@@ -205,7 +210,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const lost = signal === "lost";
   // 마지막으로 보낸 요청 문장과 그 순번. 멈춘 요청의 늦은 응답은 순번이 달라 버려진다.
   const asked = useRef(""),
-    run = useRef(0);
+    run = useRef(0),
+    // 만들기 전 질문을 마친 요청. 만들지 못해 그대로 다시 보낼 때 또 묻지 않는다.
+    told = useRef("");
   const briefed = useRef<Stage>(undefined),
     proposed = useRef(""); // 채팅에 마지막으로 설명한 시안
   const opened = useRef(false),
@@ -259,10 +266,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (!narrow) chat.current?.focus();
     },
     onLater: () => add({ who: "ai", text: LATER }),
+    onTooLong: () => add({ who: "ai", text: TOO_LONG }),
   });
   // 분석 화면을 보는 중. 나머지 화면의 채팅은 내 사이트를 고친다.
   const analysis = view === "b" || view === "review";
-  const asking = phase === "done" && !analysis && !!questions.state;
+  const asking =
+    (phase === "done" || phase === "asking") && !analysis && !!questions.state;
   const answering =
     asking && !picked && questions.now?.type === "text"
       ? questions.now
@@ -437,8 +446,15 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 로그인이 풀린 것이면 같은 계정으로 다시 로그인했을 때 이어 가도록 탭에 남은 것을 그대로 둔다.
     if (!who) return;
     // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었으면 버린다.
-    if (sessionStorage.getItem(TAB.user) !== who.userId) forget();
+    const previousSite = sessionStorage.getItem("grigo-workspace");
+    if (
+      sessionStorage.getItem(TAB.user) !== who.userId ||
+      (previousSite && previousSite !== who.siteId)
+    ) forget();
+    sessionStorage.setItem("grigo-workspace", who.siteId || "");
     sessionStorage.setItem(TAB.user, who.userId);
+    // 아직 만든 적이 없는 계정은 불러올 초안도 없다.
+    if (!who.siteId) return;
     publication.readFresh();
     const last = sessionStorage.getItem(TAB.job);
     const saved = sessionStorage.getItem(TAB.fix);
@@ -647,10 +663,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }, [id, waiting, phase]);
   async function generate(text: string, fresh = false) {
     if (fresh) setMessages([]);
-    if (!site) return add({ who: "me", text }, { who: "ai", text: NO_SITE });
+    let target = site;
     const turn = ++run.current;
     // 만들던 중에 새로 시작하면 이전 작업은 쓰지 않는다.
     if (waiting) cancel(site, id);
+    // 보내기 전에 멈출 때 이전 요청의 키를 버리지 않게 한다.
+    sending.current = "";
     asked.current = text;
     sessionStorage.removeItem(TAB.fix);
     // 고르지 않고 첫 화면에서 새로 만들면 실패했을 때 이 창의 초안이 남게 한다.
@@ -667,25 +685,88 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     setPage(0);
     editing.clear();
     questions.close();
-    setPhase("making");
     setStep(0);
-    add(...opening(text));
+    const bodyOf = (asked: boolean) => ({
+      prompt: text,
+      ...(asked && { asked: true as const }),
+    });
+    const hashOf = (asked: boolean) =>
+      JSON.stringify({ site: target, ...bodyOf(asked) });
+    // 접수됐는지 모르는 같은 요청이 남아 있으면 다시 묻지 않고 그때 본문 그대로 보낸다.
+    const unsure = [true, false].find((asked) =>
+      writes.current.has(hashOf(asked)),
+    );
+    let answered =
+      unsure ??
+      (phase === "failed" && !!told.current && text.includes(told.current));
+    if (!answered && unsure === undefined) {
+      setPhase("reading");
+      add({ who: "me", text });
+      if (!target) {
+        // 처음 만드는 계정이면 초안을 담을 비공개 작업공간부터 연다. 공개 사이트는 첫 공개 때 생긴다.
+        try {
+          const who = await openSite();
+          if (turn !== run.current) return;
+          sign(who);
+          target = who.siteId?.replace(/^founder-/, "") || "";
+        } catch (e) {
+          if (turn !== run.current) return;
+          const status = statusOf(e);
+          if (status === 401) return expire();
+          lock(false);
+          return failed(text, status === 403 ? NO_SITE : undefined);
+        }
+      }
+      const found = await askFirst(target, text).catch(() => undefined);
+      if (turn !== run.current) return;
+      if (found?.errorCode) {
+        lock(false);
+        return failed(text, MAKE_REASONS[found.errorCode]);
+      }
+      if (found?.questions.length) {
+        setPhase("asking");
+        lock(false);
+        const answers = await questions.ask(text, found.questions);
+        if (turn !== run.current) return;
+        lock(true);
+        add(
+          ...found.questions.flatMap((q, i): Message[] =>
+            answers[i]
+              ? [
+                  { who: "ai", text: q.text },
+                  { who: "me", text: answers[i] },
+                ]
+              : [],
+          ),
+        );
+        text = withAnswers(text, found.questions, answers);
+        asked.current = text;
+      }
+      // 묻지 못했으면 표시하지 않는다. 그러면 지금처럼 만든 뒤에 묻는다.
+      answered = !!found;
+      told.current = answered ? text : "";
+      add(...opening(""));
+    } else add(...opening(text));
+    setPhase("making");
+    const body = bodyOf(answered);
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
-    const hash = JSON.stringify({ site, prompt: text });
-    const key = keyFor(hash);
-    sending.current = hash;
+    const hash = hashOf(answered);
+    let key = "";
     try {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
       const elsewhere = !choice && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE);
       editing.reset();
-      const j = await start(site, text, key);
+      // 보내지 않은 요청이 접수됐을지 모르는 요청으로 남지 않게 보내기 직전에 만든다.
+      key = keyFor(hash);
+      sending.current = hash;
+      const j = await start(target, body, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.
       dropKey(hash, key);
       // 접수되기 전에 멈췄으면 작업 번호를 받은 지금 취소한다.
       if (turn !== run.current) {
-        cancel(site, j.jobId);
+        cancel(target, j.jobId);
         return;
       }
       setId(j.jobId);
@@ -761,6 +842,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       writes.current.delete(sending.current);
     }
     settle();
+    if (phase === "asking") questions.close();
     if (phase === "fixing" && fix) unfixed(fix, "고치기를 멈췄어요.");
     else {
       // 접수 전이면 이 탭에 남은 작업은 이전 초안의 것이다.
@@ -773,7 +855,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     chat.current?.focus();
   }
   function ask(text: string, attached: number) {
-    if (!answering && text.length > LIMIT) {
+    if (answering ? questions.over(text) : text.length > LIMIT) {
       setDraft(text);
       add({ who: "ai", text: TOO_LONG });
       return false;
@@ -947,7 +1029,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           location.hash = "login";
         }}
         onLogout={signOut}
-        hasDraft={!!spec || phase === "making"}
+        hasDraft={!!spec || locked}
         onMySite={() => {
           go("a");
           location.hash = "make";
@@ -981,6 +1063,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (next === "site") return go("a");
     if (next === "me") return go("me");
     go("b");
+    // 아직 만든 적이 없는 계정은 분석도 없다. 공개 전으로 보여준다.
+    if (!site) return stats(null);
     const at = visit.current;
     report(site)
       .then(stats)
@@ -1047,7 +1131,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         release={release}
         siteUrl={!shipping && open ? published?.url : undefined}
         checking={view === "check"}
-        canPublish={!!spec && !busy && !working}
+        canPublish={!!spec && !busy && !locked}
         // 바로 공개하지 않고 공개할 화면을 먼저 보여준다.
         onPublish={() => go("check")}
         onTakeDown={askTakeDown}
@@ -1056,7 +1140,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       <div className="g-studio" data-pane={pane}>
         <Chat
           messages={messages}
-          step={signal || !working ? -1 : phase === "making" ? step : 0}
+          step={
+            signal || !working || phase === "reading"
+              ? -1
+              : phase === "making"
+                ? step
+                : 0
+          }
           suggest={phase === "done" && !analysis && !asking}
           busy={busy || working}
           onStop={working ? stop : undefined}
@@ -1077,7 +1167,15 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           sent={sent}
           input={chat}
           about={answering ? answering.label + " 답하기" : kind}
-          onAboutClear={answering ? questions.later : editing.clear}
+          // 만들기 전의 질문을 지우면 만들기를 멈추고 처음 요청을 돌려놓는다.
+          onAboutClear={
+            !answering
+              ? editing.clear
+              : phase === "asking"
+                ? stop
+                : questions.later
+          }
+          reading={phase === "reading"}
           questions={asking ? questions : undefined}
           onAnswers={() => {
             if (made)
@@ -1110,6 +1208,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               tab={tab}
               onTab={onTab}
               locked={busy}
+              siteName={spec ? nameOfSite(spec) : "내 사이트"}
+              renameLocked={busy || locked}
+              onRename={(siteName) => {
+                if (!made || locked || busy || !site) return;
+                const next = { ...made, spec: renameSite(made.spec, siteName) };
+                editing.replace(next);
+                saving.sync(next);
+              }}
               pages={view === "a" && !!spec}
               page={page}
               onPage={setPage}
@@ -1147,7 +1253,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 ) : spec ? (
                   <Landing
                     spec={spec}
-                    editor={working ? undefined : editing.editor}
+                    editor={locked ? undefined : editing.editor}
                     fixing={phase === "fixing" ? { id: fix?.id } : undefined}
                     label="A / 편집 중"
                   />
@@ -1204,7 +1310,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 stage === "closed" && (
                   <NotOpen
                     onPublish={
-                      release === "draft" && spec && !busy && !working
+                      release === "draft" && spec && !busy && !locked
                         ? () => go("check")
                         : undefined
                     }
@@ -1244,7 +1350,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           {view === "a" && spec && (
             <EditBar
               on={editing}
-              tools={page === 0 && !working}
+              tools={page === 0 && !locked}
               device={device}
               onDevice={setDevice}
             />

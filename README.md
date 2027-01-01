@@ -1,204 +1,89 @@
-# GRiGO · 12/30 교육 랜딩페이지 MVP
+<p align="center">
+  <img src="docs/design/logo_black.svg" alt="GRiGO" width="260">
+</p>
 
-각자 개발 PC에서 같은 소스와 합성 데이터를 사용한다. 시작할 때 AWS 계정, 소셜 로그인 키, LLM 키, Docker가 필요 없다. 이 저장소의 인증·생성·보고·배포는 로컬 모의 구현이다. 실제 고객 데이터와 비밀 키를 넣거나 서버를 외부에 공개하지 않는다.
+<p align="center">말로 만들고, 바로 고치고, 반응을 보며 키우는 웹사이트 빌더</p>
 
-## 시작하기
+<p align="center">
+  <a href="https://grigo.site">서비스 바로가기</a> ·
+  <a href="#내-컴퓨터에서-실행하기">내 컴퓨터에서 실행하기</a> ·
+  <a href="docs/development.md">개발 안내</a>
+</p>
 
-Node.js 22.14 이상 22.x 권장 버전은 .nvmrc에 있다. Python 3.12와 uv를 준비한다. ZIP은 먼저 풀고 package.json이 있는 루트에서 아래 명령을 실행한다. Windows PowerShell 기준이며 macOS와 Linux에서는 npm.cmd를 npm으로 바꾼다.
+## GRiGO란
 
-```powershell
-npm.cmd ci
-npm.cmd run setup
-npm.cmd run dev
-```
+GRiGO는 코드를 몰라도 웹사이트를 만들고 운영할 수 있게 돕는 서비스입니다. 만들고 싶은 사이트를 평소 말하듯 설명하면 AI가 초안을 만듭니다. 화면을 보며 고치고 공개한 뒤에는 방문자가 어디까지 봤는지 확인하고 다음에 고칠 점을 찾습니다. 업종을 가리지 않고 쓸 수 있는 서비스를 목표로 합니다.
 
-첫 두 줄은 설치다. setup은 uv sync --frozen을 실행한다. FE 단독 개발은 첫 줄만 설치하면 된다. 통합 실행 대신 아래에서 자신의 명령 하나를 골라도 된다. 종료는 Ctrl+C다. 한 PC에서는 같은 포트를 쓰는 모드를 동시에 실행하지 않는다. Python 파일을 수정한 뒤에는 해당 명령을 재시작한다.
+## 무엇을 할 수 있나요
 
-| 담당 | 루트 명령 | 바로 확인할 것 | 첫 구현과 공동 AI 실험 |
-|---|---|---|---|
-| FE | npm.cmd run dev:fe | [제작·보고](http://127.0.0.1:3000) 및 [공개본](http://127.0.0.1:3001/?site=founder-b) | apps/studio, apps/runtime-web, packages/renderer에서 긴 한국어 제목과 드래그 후 링크 검증 |
-| BE1 | npm.cmd run dev:be1 | [관리 API](http://127.0.0.1:8000/docs)의 생성·AI 수정·상태·보고·시안 5개 | apps/control-api/jobs.py와 packages/sitespec에서 고정 응답을 작업 처리기로 연결하고 잘못된 출력·시간 초과 시험 |
-| BE2 | npm.cmd run dev:be2 | [게시](http://127.0.0.1:8000/docs)와 [공개·인증](http://127.0.0.1:8001/docs) | apps/control-api/releases.py 및 apps/runtime-api/runtime.py에서 OAuth·저장소 교체, 타 사이트와 부적합 편집 거절 시험 |
-| Infra | npm.cmd run dev:infra | [V1](http://127.0.0.1:8080/) 및 [V2](http://127.0.0.1:8080/v2.html) | infra/smoke 정적 파일로 동일 URL 전환·복원 환경 구축, 모델 지연과 비용 측정 준비 |
-| AI | npm.cmd run dev:ai | 터미널에 단일 랜딩 JSON 출력 후 정상 종료 | workers/ai/provider.py의 generate(prompt) 교체, 기본·긴·모호한 질문 비교 |
-
-**통합 확인** · npm.cmd run dev 실행 후 127.0.0.1의 3000에서 A 생성을 누른다. 별도 브라우저 프로필에서 창업자 B로 로그인하고 기존 공개본 ‘주말 코딩 클래스’와 대시보드를 확인한다. [분석 화면의 세 가지 질문](docs/public/README.md#교육-랜딩페이지-분석-시연)을 확인하고 개선 시안을 비교한다. V2 적용 후 같은 공개 주소에서 제목 변경을 확인한다. A로 돌아가 AI로 문구를 수정하고 카드 순서와 제목을 직접 편집한 뒤 공개 링크를 연다.
-
-**상태 관리** · 통합·BE 모드는 .local-data/mock.sqlite를 공유한다. B를 V1부터 다시 시험하려면 프로세스를 종료한 뒤 PowerShell에서 `$env:GRIGO_DATA=".local-data/run-$([guid]::NewGuid())"`를 설정하고 재실행한다. 새 시크릿 창에서 시작한다. FE 단독은 URL로 미리보기를 전달하며 로그인 상태는 새로고침 시 사라진다. .env.example은 선택 사항이다. 별도 DB 실험에만 `docker compose up -d db`로 PostgreSQL 17을 5435에 띄운다. 로컬 API는 SQLite를 계속 사용한다.
-
-**AI 모드** · `GRIGO_AI_MODE`로 고른다. PowerShell에서 `$env:GRIGO_AI_MODE="cli"`처럼 설정한 뒤 npm.cmd run dev를 실행한다.
-
-| 값 | 동작 |
+| 기능 | 설명 |
 |---|---|
-| `mock` (기본) | 모델을 부르지 않고 정해진 결과를 돌려준다 |
-| `real` | Amazon Bedrock을 부른다. `GRIGO_AI_MODEL`, `GRIGO_AI_REGION`과 기본 bearer 모드의 `AWS_BEARER_TOKEN_BEDROCK` 또는 `GRIGO_AI_AUTH=iam` 자격 증명이 필요하고 비용이 든다 |
-| `openai` | OpenAI Responses API를 직접 부른다. `OPENAI_API_KEY`가 필요하고 `GRIGO_AI_MODEL` 기본값은 `gpt-6.1-terra`다. AWS와 별도로 과금된다. |
-| `cli` | 내 PC에 설치하고 로그인한 Claude Code(`claude`)를 그 로그인으로 부른다. 구독 사용량을 쓰고 요청 문장이 Anthropic으로 전송된다. **개발자 본인의 로컬 시험 전용이다.** 개인 계정으로 다른 사람의 요청을 처리하지 않도록 배포 서버에는 쓰지 않는다. `GRIGO_FOUNDER_AUTH_MODE=oauth`이면 거절한다. 결과는 Bedrock 모델의 품질을 뜻하지 않는다 |
+| **말로 만들기** | 원하는 사이트를 설명하면 초안을 만듭니다. 정보가 부족하면 먼저 물어보고, 사진이나 글을 참고 자료로 첨부할 수 있습니다 |
+| **AI로 고치기** | "제목을 더 짧게"처럼 요청하면 그 부분을 바꿉니다 |
+| **직접 고치기** | 화면에서 글과 순서를 직접 바꿉니다. 바꾼 내용은 자동으로 저장됩니다 |
+| **공개하기** | 확인한 버전만 공개합니다. 공개를 내려도 7일 안에는 바로 다시 열 수 있습니다 |
+| **반응 보기** | 하루 방문자 수, 구간별로 본 사람, 버튼을 누른 사람을 보여줍니다 |
 
-## 컴포넌트 받기
+### 준비 중인 기능
 
-페이지 섹션의 디자인과 규칙은 비공개 컴포넌트 저장소에 있다. 이 저장소에는 사용할 버전만 `components.lock.json`에 적고, 받은 파일은 커밋하지 않는다. 받을 때마다 모든 파일의 체크섬을 확인한다.
+- 여러 페이지로 된 사이트
+- 신청, 예약, 주문과 결제
+- 모든 사이트에서 받는 AI 개선 제안. 지금은 예시 사이트에서만 볼 수 있습니다
 
-| 곳 | 받는 방법 |
-|---|---|
-| 배포 서버 | `infra/ec2/deploy.sh`가 비공개 S3에서 받는다. 실패하면 새 배포만 멈추고 기존 서버는 그대로 둔다 |
-| 개발 PC | 이 저장소 옆에 컴포넌트 저장소를 받아 두고 아래 첫 명령을 실행한다. AWS 계정은 필요 없다 |
+## 사용법
 
-```powershell
-.venv\Scripts\python.exe -X utf8 scripts/components.py ../GRiGO-components
+1. [grigo.site](https://grigo.site)에서 Google 또는 카카오로 로그인합니다.
+2. 만들고 싶은 사이트를 입력합니다. 어떤 곳인지, 누가 보는지, 방문자가 무엇을 하길 바라는지 적으면 결과가 좋아집니다.
+3. 초안을 보며 채팅으로 요청하거나 화면에서 직접 고칩니다.
+4. **공개하기**를 누르고 내용을 확인하면 주소가 생깁니다.
+5. 분석 화면에서 방문자 반응을 보고 다시 고칩니다.
+
+이렇게 요청해 보세요.
+
+> 동네 빵집을 소개하는 페이지를 만들어줘. 대표 메뉴 세 가지와 영업시간, 찾아오는 길이 보이면 좋겠어.
+
+> 1인 인테리어 사무소 페이지가 필요해. 작업 방식과 상담 순서를 차분한 느낌으로 보여줘.
+
+로그인한 계정마다 사이트를 하나 만들 수 있습니다. 첫 초안은 본인만 볼 수 있고, 공개하기 전에는 주소를 열어도 보이지 않습니다.
+
+## 내 컴퓨터에서 실행하기
+
+[Node.js 22](https://nodejs.org)(22.14 이상), [Python 3.12](https://www.python.org/downloads/), [uv](https://docs.astral.sh/uv/getting-started/installation/)가 필요합니다. AWS 계정이나 소셜 로그인 키는 없어도 됩니다.
+
+**1. 내려받기**
+
+[ZIP으로 받아](https://github.com/Team-GRiGO/GRiGO/archive/refs/heads/main.zip) 압축을 풀거나 Git으로 받습니다.
+
+```bash
+git clone https://github.com/Team-GRiGO/GRiGO.git
+cd GRiGO
 ```
 
-새 버전으로 바꿀 때는 컴포넌트 저장소의 main에 병합되어 S3에 올라간 뒤 아래 명령을 실행하고, 바뀐 `components.lock.json`을 develop으로 PR을 보낸다.
+**2. 설치하고 실행하기**
 
-```powershell
-git -C ../GRiGO-components fetch origin
-.venv\Scripts\python.exe -X utf8 scripts/components.py ../GRiGO-components --pin origin/main
+```bash
+npm ci
+npm run setup
+npm run dev
 ```
 
-서버가 S3를 읽으려면 AWS 관리자가 `infra/ec2/aws-components.sh <인스턴스 ID>`를 먼저 한 번 실행해야 한다.
+Windows PowerShell에서 `npm` 실행이 막히면 `npm.cmd`를 씁니다.
 
-받은 컴포넌트로 페이지를 만들려면 `GRIGO_SECTIONS`를 `1`로 둔다. 새 페이지마다 코드가 섹션 구성을 새로 뽑고 AI는 글을 쓴다. 두지 않으면 제목·글·카드·버튼으로 된 기존 화면을 만든다. 배포 서버에서는 켜져 있고, 끄려면 서버 환경 파일에 `GRIGO_SECTIONS=0`을 적고 다시 시작한다. 이미 만든 페이지는 만들 때의 형식 그대로 보인다.
+**3. 열어 보기**
 
-```powershell
-$env:GRIGO_SECTIONS="1"; npm.cmd run dev
+브라우저에서 <http://127.0.0.1:3000>을 열고 Google로 로그인합니다. 실제 계정이 아닌 시험용 계정으로 바로 들어갑니다. 끝낼 때는 터미널에서 `Ctrl+C`를 누릅니다.
+
+처음에는 AI를 부르지 않습니다. 입력한 문장이 제목에 들어가고 나머지는 **정해진 예시 내용**으로 채워집니다. 요청대로 만들려면 `.env.example`을 `.env`로 복사하고 아래 두 값을 넣은 뒤 다시 실행합니다. OpenAI 사용 요금이 발생하며, 키는 Git에 올리지 마세요.
+
+```dotenv
+GRIGO_AI_MODE=openai
+OPENAI_API_KEY=발급받은_키
 ```
 
-## API와 예제
+## 개발에 참여하기
 
-[관리 OpenAPI](packages/contracts/control.json) · [공개 OpenAPI](packages/contracts/runtime.json) · [A 출력 스키마](packages/contracts/landing.json) · [공통 데이터](fixtures/demo.json) · [요청 본문](fixtures/requests.json)
+구조, API, 시험 방법은 [개발 안내](docs/development.md)에, 화면 규칙은 [디자인 가이드](DESIGN.md)에 있습니다. 오류나 제안은 [이슈](https://github.com/Team-GRiGO/GRiGO/issues)에 남겨 주세요.
 
-관리 API의 경로 앞에는 `/v1/sites/{siteId}/`가 붙는다. Swagger의 Authorize에는 founder-a용 dev-a 또는 founder-b용 dev-b를 입력한다. HTTP 헤더 예시는 `Authorization: Bearer dev-a`다. 쓰기마다 Idempotency-Key를 보내며 같은 요청의 재전송에만 키를 재사용한다.
+## 라이선스
 
-| 요청 | 입력과 확인 |
-|---|---|
-| POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실제 AI 모드에서 요청에 빠진 정보가 있으면 succeeded에 questions(최대 3개) 포함. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(모델 호출 120초 초과 또는 접수 후 기본 130초 초과. 서버 중단으로 남은 작업도 130초가 지난 뒤 조회하면 해당) |
-| POST generations/{jobId}/edits → GET generations/{새 jobId} | A의 완성된 jobId와 edit 예제 → 202 running과 새 jobId → succeeded의 spec과 revision 1. 처리하지 못한 내용이 있으면 reason 포함. spec은 화면의 현재 페이지 전체, selected는 고른 블록 id(선택). 오래된 revision이나 완성되지 않은 작업은 409, 원본에 없는 블록은 422. 실패해도 원본 작업은 그대로이며 errorCode와 mock:fail은 생성과 같다 |
-| POST generations/{jobId}/cancel | 실행 중인 생성이나 수정을 멈춘다. 본문과 Idempotency-Key는 없다. 200으로 작업의 최종 상태를 반환하며 취소되면 failed와 CANCELLED, 이미 끝난 작업은 그 결과 그대로다. 다시 보내도 같다. 없는 작업은 404. 취소한 뒤 도착한 결과는 버린다. 이미 시작한 모델 호출은 끊지 않고, 취소와 거의 동시에 시작되는 호출은 막지 못할 수 있어 그 비용은 든다. 다시 만들 때는 새 Idempotency-Key를 쓴다 |
-| GET draft | A 사이트의 현재 초안 하나. jobId·spec·version·savedAt과, 지금 공개할 때 보낼 revision을 반환한다. 생성이나 수정이 성공하면 서버가 결과를 초안으로 저장하고, 실패·취소되거나 작업 중에 다른 공개가 끝났으면 기존 초안을 유지한다. 초안이 없으면 404 |
-| POST draft | saveDraft 예제 → 200과 새 version. version은 화면이 마지막으로 받은 번호이고 초안이 없으면 0. 같은 내용은 다시 보내도 번호가 오르지 않아 Idempotency-Key가 없다. 다른 탭이 먼저 저장했거나, 오래된 revision, 완성되지 않은 작업, 다른 공개가 끝난 작업이면 409. 없는 작업은 404, 원본에 없는 블록은 422 |
-| GET report → GET reports/report-b-01/proposal | B의 고정 집계와 개선 시안. 실제 AI 모드에서 시안을 처음 조회하면 AI가 한 번 만들어 저장하고(최대 25초, 일일 작업 한도에 포함) prepared false와 title·reason·about을 함께 반환한다. 이미 적용한 시안은 모의 모드로 바꿔도 공개본과 일치하는 저장본을 우선한다. 저장된 시안이 없으면 모의 모드, AI 실패, 한도 초과에 사전 제작한 시안(prepared true)을 반환한다. 수치에서 이탈 원인을 단정하지 않는다 |
-| GET report (A) | 실제로 모은 방문 기록의 집계(synthetic=false). 공개 중이 아니면 404. 모두 하루의 사람 수이고 날짜는 한국 시간이다. cta와 reach는 지금 공개본의 기록만 세고, 어제 같은 공개본의 기록이 있을 때만 before를 준다. 시안(proposal)은 아직 B에만 있다 |
-| GET collect, POST collect | 방문 기록을 모을지. 처음에는 true. collect 예제를 보내면 다시 공개하지 않아도 바로 적용되고 이미 모은 기록은 남는다. 같은 값을 다시 보내도 같아 Idempotency-Key가 없다 |
-| POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 이력이 없는 구버전 B도 기존 공개본이 fixtures/legacy-b.json의 v2와 일치하면 해당 예시의 신청 코드 안내 시안을 사용한다. V1 내용을 V3로 복원하면 시안을 다시 조회해 새 baseRelease(v3)와 새 Idempotency-Key로 V4를 적용한다. 이전 V1 기준 요청은 새 키로 보내면 409다. 202 pending 후 live 또는 failed까지 조회 |
-| GET /sites/{siteId} | 8001 공개 API에서 B의 최신 releaseId와 내용을 확인한다. 복원도 새 번호를 발급한다. A는 첫 게시 전 404. collect가 true일 때만 공개 페이지가 방문 기록을 보낸다 |
-| POST /sites/{siteId}/events | 8001에서 event 예제 → 204. 로그인과 Idempotency-Key는 없고 같은 eventId는 한 번만 저장한다. 방문 기록을 끔 403, 공개본 없음 404, 예전 releaseId 409, 없는 blockId나 형식 오류 422, 사이트별 하루 5만 건 초과 429 |
-| GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |
-
-생성과 수정은 합쳐서 한 사이트가 동시에 2건까지 한다. 넘으면 429이며, 앞 작업이 끝나거나 취소되면 다시 보낼 수 있다.
-
-BE2 단독 실행 후 다른 PowerShell에서 아래 예제로 B를 전환할 수 있다.
-
-```powershell
-$sample = Get-Content fixtures/requests.json -Raw -Encoding UTF8 | ConvertFrom-Json
-$headers = @{Authorization='Bearer dev-b'; 'Idempotency-Key'='demo-b-01'}
-$url = 'http://127.0.0.1:8000/v1/sites/founder-b/releases'
-$result = Invoke-RestMethod -Method Post -Uri $url -Headers $headers -ContentType 'application/json' -Body ($sample.publishB | ConvertTo-Json)
-do {
-  Start-Sleep -Milliseconds 300
-  $state = Invoke-RestMethod -Uri "$url/$($result.requestId)" -Headers $headers
-} while ($state.status -eq 'pending')
-$state
-Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
-```
-
-401은 인증 누락, 403은 다른 소유자, 404는 없는 리소스, 409는 키 재사용 충돌 또는 오래된 시안, 422는 입력 오류다. 실제 OAuth, 모델 호출, 외부 저장소 복구, 무중단 배포는 팀이 구현·실측할 항목이다.
-
-A 편집본은 블록 삭제·재정렬·문구 수정을 허용한다. 하나 이상 남기고, 연결 대상을 지우면 해당 버튼도 삭제한다. 블록 추가·종류 변경·버튼 대상 변경은 422로 거절한다.
-
-## Studio 창업자 로그인 시험
-
-npm.cmd run dev:be2 실행 후 같은 브라우저에서 http://127.0.0.1:8000/v1/auth/google/start 또는 /v1/auth/kakao/start로 이동한다. 기본 Mock은 Studio 루트(3000)로 돌아온다. BE2 단독 실행 시 8000의 GET /v1/auth/me에서 프로필을 확인하고 POST /v1/auth/logout으로 종료한다. 두 요청은 쿠키를 포함한다. 취소 시험에는 시작 주소에 ?deny=true를 붙인다.
-
-실제 연동 시험에는 관리 API에서 GRIGO_FOUNDER_AUTH_MODE=oauth, GRIGO_CONTROL_ORIGIN, GRIGO_STUDIO_ORIGIN과 제공자별 CLIENT_ID 및 CLIENT_SECRET을 설정한다. 콜백은 관리 API 원점의 /v1/auth/{provider}/callback이다. Studio 빌드에는 NEXT_PUBLIC_CONTROL_API와 NEXT_PUBLIC_FOUNDER_AUTH_MODE=oauth를 설정한다.
-
-1. 각 시연자가 별도 브라우저 프로필에서 인증한 뒤 GET /v1/auth/me의 내부 userId를 확인한다. 제공자와 제공자 회원 ID로 사용자를 구분한다.
-2. 서버 관리자는 사이트별로 확인한 내부 userId를 비공개 환경변수에 지정한다. 단일 값 또는 쉼표로 구분한 여러 값을 허용한다. 예를 들어 A의 구글·카카오 계정은 `GRIGO_FOUNDER_A_USER_ID=googleAId,kakaoAId`, B는 `GRIGO_FOUNDER_B_USER_ID=googleBId,kakaoBId`로 설정한다. 실제 /me 값으로 바꾼 뒤 기존 계정 DB를 유지하고 관리 API를 재시작한다.
-3. GET /v1/auth/me의 siteId가 founder-a 또는 founder-b인지 확인한다. 미등록 또는 양쪽에 등록된 ID는 null이다. 관리 API는 세션 누락 시 401, 소유권 불일치 시 403을 반환한다.
-
-Mock 시연에서는 기본적으로 Google은 A, 카카오는 B로 로그인한다. 두 창업자를 동시에 시연할 때는 쿠키가 분리된 브라우저 프로필 두 개(또는 일반 창과 시크릿 창)를 쓴다. 같은 프로필의 새 창은 마지막 로그인 세션을 공유한다.
-
-- 다른 조합은 로그인 시작 주소에서 한 번씩 지정한다. 카카오 A는 `/v1/auth/kakao/start?mock_site=founder-a`, Google B는 `/v1/auth/google/start?mock_site=founder-b`를 사용한다. 실제 OAuth에서는 이 옵션을 거절한다.
-- 기존 시험용 GRIGO_MOCK_FOUNDER_SITE는 무시한다. 세션 시험 시 dev-a/dev-b 헤더를 생략하고 쿠키를 포함한다. 모의 개발 토큰은 별도 API 시험용이다.
-
-FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 기본 이미지를 표시한다. 로그아웃 POST 성공 후 로그인 화면으로 이동한다. 쿠키 기반 관리 API 요청에는 credentials: include를 사용한다.
-
-### 운영팀 API
-
-창업자 로그인과 별개인 ID/PW로 로그인한다. 가입 화면은 없고 서버 관리자가 계정을 만든다.
-
-1. `.venv` Python으로 `python -m packages.admin_login <ID> admin`을 실행하고 비밀번호(12자 이상)를 입력한다. 조회만 할 계정은 `admin` 대신 `viewer`를 쓴다.
-2. 출력된 한 줄을 관리 API의 `GRIGO_ADMIN_ACCOUNTS`에 넣고 재시작한다. 여러 계정은 쉼표로 잇는다. 비밀번호는 저장되지 않고 해시만 남는다. 이 값도 Git에 올리지 않는다.
-
-비밀번호나 역할을 바꾸거나 계정을 지우고 재시작하면 기존 로그인도 끊긴다. 로그인은 8시간 유지된다. 같은 ID로 5번, 같은 접속 주소에서 20번 실패하면 15분 동안 429로 거절한다. ID를 아는 사람이 일부러 잠글 수 있으므로 `admin`처럼 짐작하기 쉬운 ID는 피한다.
-
-| 요청 | 역할 | 내용 |
-| --- | --- | --- |
-| `POST /v1/admin/login` | 누구나 | `{id, password}`. 성공하면 쿠키와 `{userId, role}`, 틀리면 401, 잠기면 429 |
-| `POST /v1/admin/logout` | 누구나 | 로그아웃 |
-| `GET /v1/admin/me` | 둘 다 | `{userId, role}` |
-| `GET /v1/admin/overview` | 둘 다 | 내 역할, 전체 차단 상태, 사이트별 공개 상태·버전·차단 상태·작업 결과별 누적 건수 |
-| `GET /v1/admin/tasks` | 둘 다 | AI 작업과 공개 작업 목록, 최신순. `siteId`, `kind`(`job`, `release`), `outcome`, `limit`(기본 50, 최대 200) |
-| `POST /v1/admin/controls` | 관리자 | `{target: "ai" 또는 "publish", blocked, siteId, reason}`. `siteId`를 빼면 전체 사이트. `Idempotency-Key` 필요 |
-| `GET /v1/admin/controls` | 둘 다 | 차단·재개 이력, 최신순 |
-
-로그인하지 않으면 401, 권한이 없으면 403이다. 전체와 사이트 중 하나라도 차단이면 창업자의 새 생성·AI 수정 또는 새 공개(복원 포함)를 503으로 거절한다. 이미 접수된 작업은 모델 호출 전이나 공개 전환 전에 `CANCELLED`, `PUBLISH_CANCELLED`로 끝나며 재개해도 다시 실행하지 않는다. 직접 편집, 공개 중인 페이지, 공개 내리기·다시 열기는 그대로 동작한다.
-
-페이지 내용, 요청 문장, 회원 정보는 응답에 없다. 토큰과 비용은 아직 저장하지 않아 제공하지 않는다.
-
-### 창업자 네이버 로그인 (기본 꺼짐)
-
-Control API에 `GRIGO_ENABLE_NAVER=1`, Studio에 `NEXT_PUBLIC_ENABLE_NAVER=1`을 설정하고 재시작한다. Mock은 `/v1/auth/naver/start`로 A, `?mock_site=founder-b`로 B를 시험한다. 제공자 설정은 실행 프로세스에 적용되므로 수강생 로그인을 켜지 않으려면 Runtime과 공유하는 루트 환경에 플래그를 넣지 않는다.
-
-실제 연동은 관리 API의 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`과 네이버 앱의 콜백 `https://<관리 API 호스트>/v1/auth/naver/callback`이 필요하다. 로그인 후 /me의 내부 userId를 해당 사이트 허용 목록에 추가한다.
-
-## 공개 화면 주소
-
-관리 API와 공개 API의 환경에 `GRIGO_PUBLIC_ORIGIN=https://class.example.com`을 설정한다. Studio 실행 또는 빌드 환경에는 같은 주소를 `NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN`으로 전달한다. 루트 .env는 Python에서 읽는다. Studio는 셸이나 앱별 빌드 환경을 사용한다.
-
-기본값은 http://127.0.0.1:3001이다. 주소는 경로 없는 HTTPS 원점으로 지정한다. 개발용 HTTP는 localhost, 127.0.0.1, [::1]만 허용한다. 실제 OAuth는 HTTPS가 필요하다. 게시 완료 조회 시 현재 설정으로 A/B 링크를 구성한다. 관리 API 주소 설정은 별도다.
-
-## 이전 공개본 복원 · 로컬 관리 API
-
-위 예제로 B의 V2 게시가 완료된 뒤 같은 PowerShell 창에서 실행한다. GET releases는 소유자에게 성공한 세대를 최신순으로 반환한다. 첫 항목은 마지막 성공본이며 현재 노출 여부는 GET publication으로 확인한다. 아래 예제는 V2 상태에서만 V1 내용을 V3로 복원한다.
-
-```powershell
-$versions = @(Invoke-RestMethod -Uri $url -Headers $headers | ForEach-Object { $_ })
-if ($versions[0].generation -ne 2 -or $versions[1].generation -ne 1) { throw 'Expected V2 and V1' }
-$restore = @{
-  expectedGeneration = $versions[0].generation
-  targetGeneration = $versions[1].generation
-  targetHash = $versions[1].specHash
-} | ConvertTo-Json
-$headers['Idempotency-Key'] = [guid]::NewGuid().ToString()
-$receipt = Invoke-RestMethod -Method Post -Uri $url -Headers $headers -ContentType 'application/json' -Body $restore
-do {
-  Start-Sleep -Milliseconds 300
-  $state = Invoke-RestMethod -Uri "$url/$($receipt.requestId)" -Headers $headers
-} while ($state.status -eq 'pending')
-$state
-Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
-```
-
-재전송 시에는 같은 키와 본문을 유지한다. 세대 또는 해시가 다르면 409를 반환한다. 복원은 사이트 콘텐츠에만 적용하며 수강생 세션은 유지한다. A도 같은 API로 이전 게시를 복원할 수 있다. 복원 후에는 새 기준으로 생성한 초안을 사용한다.
-
-## 합치기 전 점검
-
-- API 모델이나 예제를 바꾸면 `npm.cmd run contracts`로 명세와 요청 예제를 재생성한다. 소비자와 함께 변경하고 PR에서 한 명의 승인을 받는다.
-- `npm.cmd run check:contracts`, `npm.cmd test`, `npm.cmd run typecheck`, `npm.cmd run build` 순서로 확인한다.
-- 브라우저 시험은 개발 서버를 종료하고 빌드한 뒤 실행한다. 설치된 Edge는 PowerShell에서 `$env:BROWSER_CHANNEL='msedge'`를 설정한다. 기본 Chromium을 쓸 경우 `npx.cmd playwright install chromium`을 한 번 실행한다. 이후 `npm.cmd run e2e`가 독립 DB로 4개 서버를 실행한다.
-
-OpenAI 서버 배포에서는 `GRIGO_OPENAI_SECRET_ARN`을 지정하면 같은 리전의 Secrets Manager JSON에서 `OPENAI_API_KEY`를 읽는다. EC2 역할에는 해당 비밀의 `secretsmanager:GetSecretValue`만 허용한다. 값은 프로세스에 캐시되므로 교체 후 재시작한다. 조회 실패 시 환경변수로 대체하지 않는다. 비밀 ARN 없이 로컬 `OPENAI_API_KEY`를 사용할 수 있다.
-
-### A 사이트 공개 내리기와 다시 열기
-
-소유자 인증 후 `/v1/sites/{siteId}` 아래에서 다음 경로를 사용한다. 두 POST는 본문 없이 `Idempotency-Key` 헤더를 보낸다. 같은 동작의 재전송에만 같은 키를 쓰고 새 동작에는 새 키를 쓴다.
-
-| 요청 | 동작 |
-|---|---|
-| GET /publication | 현재 상태 조회. 최초 게시 전은 `never`, 공개 중은 `live`, 내렸으면 `unpublished` |
-| POST /unpublish | 진행 중 게시를 `failed` / `PUBLISH_CANCELLED`로 종료하고 마지막 공개본을 숨긴다. 첫 게시 취소 시 `never` 유지 |
-| POST /reopen | 내린 시각부터 7일 미만에 마지막 성공본을 그대로 노출한다. 기한 만료·공개본 없음은 409 |
-
-응답 예시 `{"status":"unpublished","reopenUntil":"2027-01-04T00:00:00Z"}`. 나머지 상태에서는 기한이 null이다. 재전송은 이전 응답을 돌려주므로 화면을 복구할 때는 GET으로 다시 조회한다. B의 공개 상태 변경은 403이다.
-
-Runtime의 GET /sites/{siteId}는 내린 동안 503과 `{"errorCode":"SITE_UNPUBLISHED"}`만 반환한다. 이 조합에서만 점검 화면을 표시한다. 최초 공개 전은 404다. 기한이 지나도 계속 숨기며 초안과 이력을 보관한다. 최신 revision과 새 키로 POST /releases가 성공하면 다시 공개된다. 내리기와 다시 열기는 revision과 세대를 바꾸지 않는다.
+[Apache License 2.0](LICENSE)

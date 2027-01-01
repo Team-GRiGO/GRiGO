@@ -103,6 +103,18 @@ export function login(provider: Provider) {
   }
   location.href = control() + "/v1/auth/" + provider + "/start";
 }
+// 이 계정의 비공개 작업공간을 연다. 없으면 만들고, 다시 불러도 같은 것을 돌려준다.
+export async function openSite(): Promise<Founder> {
+  const res = await fetch(control() + "/v1/auth/site", {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    signal: patience(),
+  });
+  if (!res.ok) throw new ApiError(res.status);
+  return res.json();
+}
+
 // 로그인하지 않았으면 null이다.
 export async function me(): Promise<Founder | null> {
   if (offline) {
@@ -213,7 +225,8 @@ export const DRAFT_CHANGED = "draft changed elsewhere";
 // site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
 export const start = (
   site: string,
-  prompt: string,
+  // asked는 만들기 전에 물어봤다는 표시다. 만든 뒤에 다시 묻지 않는다.
+  body: { prompt: string; asked?: true },
   key: string,
 ): Promise<Job> =>
   offline
@@ -222,7 +235,21 @@ export const start = (
         status: "running",
         revision: 1,
       })
-    : call(site, "generations", { prompt }, key);
+    : call(site, "generations", body, key);
+// 만들기 전에 물을 것. 서버가 AI를 기다리는 시간(30초)보다 조금 더 기다린다.
+export const askFirst = (
+  site: string,
+  prompt: string,
+): Promise<{ questions: Question[]; errorCode?: string }> =>
+  offline
+    ? Promise.resolve({ questions: [] })
+    : call(
+        site,
+        "questions",
+        { prompt },
+        undefined,
+        AbortSignal.timeout(35_000),
+      );
 // FE 모의 실행의 수정 결과. 새로고침해도 이어서 조회할 수 있게 탭에 남긴다.
 const MOCK_EDIT = "grigo-mock-edit";
 // 결과는 새 작업이다. 화면의 현재 페이지를 보내므로 공개하지 않은 편집도 함께 고친다.
@@ -340,7 +367,7 @@ async function latestHash(site: string): Promise<string | undefined> {
 }
 // 공개한 초안의 해시. 창업자 B의 이력은 개선안 적용 기록이고 초안 공개와 상관없어 조회하지 않는다.
 export const publishedHash = async (site: string) =>
-  site === "a" ? latestHash(site) : undefined;
+  site === "b" ? undefined : latestHash(site);
 // 지금 공개된 내용이 개선 시안과 같으면 이미 적용한 것이다. 확인하지 못하면 적용하지 않은 것으로 본다.
 export const isApplied = (site: string, candidate: Spec) =>
   Promise.all([latestHash(site), hashOf(candidate)]).then(

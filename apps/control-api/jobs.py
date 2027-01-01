@@ -4,7 +4,9 @@ import logging
 import os
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
@@ -35,10 +37,21 @@ PROPOSING: dict[str, Future] = {}
 SITE_JOBS = 2  # generations and edits one site can run at once
 # AI jobs wait on the model for seconds. In the default pool they would take the threads
 # that answer every other request, public pages included.
-POOL = ThreadPoolExecutor(20, "ai-job")
+JOBS = 20  # generations and edits all sites can run at once
+POOL = ThreadPoolExecutor(JOBS, "ai-job")
+# Jobs holding a thread. A cancelled job holds its thread until the model answers, so
+# stored jobs cannot tell whether POOL is full.
+WORKING: set[Future] = set()
+ACCEPTING = Lock()
+# Questions wait in the default pool of 40 threads, which also serves public pages.
+QUESTIONS = 10  # questions all sites can write at once
+# Sites whose questions are being written now, once per request.
+# shortcut: counted in this process only. Store it when the API runs in several.
+ASKING: list[str] = []
+ASKING_LOCK = Lock()
 
 
-def consume_generation(c, site):
+def consume_generation(c, site, counter=""):
     """Limit new model jobs in the same transaction as the idempotency key.
 
     This local SQLite implementation is not a distributed production quota.
@@ -55,10 +68,28 @@ def consume_generation(c, site):
     except ValueError:
         raise HTTPException(503, "Invalid generation limit") from None
     day = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
+    day += counter
     used = get(c, site, "daily-job-count", day) or 0
     if used >= limit:
         raise HTTPException(429, "Daily generation limit reached")
     put(c, site, "daily-job-count", day, used + 1)
+
+
+@contextmanager
+def accepting(background):
+    """db() and start(*args), which runs finish(*args) in POOL once the job is stored.
+
+    The job does not depend on the request, which may fail or be dropped while answering.
+    """
+    waiting = []
+    with ACCEPTING:
+        with db() as c:
+            yield c, lambda *args: waiting.append(args)
+        for args in waiting:
+            job = POOL.submit(finish, *args)
+            WORKING.add(job)
+            job.add_done_callback(WORKING.discard)
+            background.add_task(wait, job)
 
 
 def claim(c, site, job):
@@ -67,6 +98,9 @@ def claim(c, site, job):
     Only the ids are kept. Reading each job again frees the slot of one that finished,
     was cancelled or timed out, so nothing has to give a slot back.
     """
+    # A job waiting for a thread would use up its time limit before it starts.
+    if len(WORKING) >= JOBS:
+        raise HTTPException(429, "Too many running jobs on the service")
     ids = get(c, site, "running-jobs", "current") or []
     ids = [i for i in ids if (current(c, site, i) or {}).get("status") == "running"]
     if len(ids) >= SITE_JOBS:
@@ -89,7 +123,14 @@ class Question(Strict):
     label: str
     text: str
     example: str | None = None
+    # Answers to pick from. Only for questions asked before the page is made.
+    options: list[str] | None = None
     type: Literal["text", "photo"]
+
+
+class Asked(Strict):
+    questions: list[Question]
+    errorCode: Literal["NOT_PAGE_REQUEST"] | None = None
 
 
 class Done(Strict):
@@ -170,6 +211,11 @@ class Prompt(Strict):
     fileIds: FileIds | None = None
 
 
+class Generate(Prompt):
+    # The questions were asked before this request, so the result asks nothing more.
+    asked: bool = False
+
+
 class Edit(Strict):
     baseRelease: str | None = Field(default=None, min_length=1)
     revision: int = Field(ge=1)
@@ -220,7 +266,7 @@ def save_draft(c, site, job, spec):
     return draft
 
 
-def finish(site, job, prompt, base_release, draft_base, edit=None, files=()):
+def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), asked=False):
     def stopped():
         with db() as c:
             result = current(c, site, job)
@@ -262,7 +308,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=()):
             else:
                 raw, reason = generate(prompt, stopped=stopped, files=files), None
             # The mock page is a fixed example, so nothing is missing from it.
-            if os.getenv("GRIGO_AI_MODE") in LIVE:
+            if os.getenv("GRIGO_AI_MODE") in LIVE and not asked:
                 # Code is left out: its 1/2 would read as a date.
                 notes = [text for name, text in files if name.lower().endswith((".txt", ".md"))]
                 asks = questions("\n".join([prompt, *notes]))
@@ -295,19 +341,58 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=()):
                 save_draft(c, site, job, result["spec"])
 
 
-async def run(*args):
-    """finish() in POOL. The request awaits it, so a stopping server still waits for it."""
-    await asyncio.get_running_loop().run_in_executor(POOL, finish, *args)
+async def wait(job):
+    """The request awaits its job, so a stopping server still waits for it."""
+    await asyncio.shield(asyncio.wrap_future(job))
+
+
+@router.post(
+    "/questions", response_model=Asked, response_model_exclude_none=True
+)
+def ask_first(siteId: str, body: Prompt):
+    """What to ask before a page is made. Nothing is stored.
+
+    On any error the caller can go straight to POST /generations.
+    """
+    if siteId == B["siteId"]:
+        raise HTTPException(403)
+    if os.getenv("GRIGO_ROLE") == "be1":
+        return dict(questions=[])
+    from workers.ai.provider import LIVE
+    from workers.ai.questions import ask_first as ask
+
+    # The mock page is a fixed example, so answers would change nothing.
+    if os.getenv("GRIGO_AI_MODE") not in LIVE:
+        return dict(questions=[])
+    with ASKING_LOCK:
+        if len(ASKING) >= QUESTIONS or ASKING.count(siteId) >= SITE_JOBS:
+            raise HTTPException(429, "Too many running questions")
+        ASKING.append(siteId)
+    try:
+        with db() as c:
+            # Counted apart, so asking never uses up the pages left for today.
+            consume_generation(c, siteId, "-questions")
+        return dict(questions=ask(body.prompt))
+    except NotPageRequest:
+        return dict(questions=[], errorCode="NOT_PAGE_REQUEST")
+    except HTTPException:
+        raise
+    except Exception:
+        # The provider already logged why, without the prompt.
+        raise HTTPException(502, "Questions are unavailable") from None
+    finally:
+        with ASKING_LOCK:
+            ASKING.remove(siteId)
 
 
 @router.post("/generations", status_code=202, response_model=Running)
 def generate(
     siteId: str,
-    body: Prompt,
+    body: Generate,
     background: BackgroundTasks,
     idempotency_key: str = Header(min_length=1),
 ):
-    if siteId != A["siteId"]:
+    if siteId == B["siteId"]:
         raise HTTPException(403)
 
     def create(job):
@@ -322,14 +407,12 @@ def generate(
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
         draft_base = draft_version(c, siteId)
-        background.add_task(
-            run, siteId, job, body.prompt, base_release, draft_base, None, files
-        )
+        start(siteId, job, body.prompt, base_release, draft_base, None, files, body.asked)
         return result
 
-    with db() as c:
-        # Preserve the idempotency digest of clients predating fileIds.
-        fields = body.model_dump(exclude_none=True)
+    with accepting(background) as (c, start):
+        # Preserve the idempotency digest of clients predating fileIds and asked.
+        fields = body.model_dump(exclude_defaults=True)
         return once(c, siteId, "job", idempotency_key, fields, create)
 
 
@@ -341,8 +424,8 @@ def edit(
     background: BackgroundTasks,
     idempotency_key: str = Header(min_length=1),
 ):
-    """Edit an A draft from a request in words. The result is a new job."""
-    if siteId != A["siteId"]:
+    """Edit the owner's draft from a request in words. The result is a new job."""
+    if siteId == B["siteId"]:
         raise HTTPException(403)
     page = body.spec.model_dump(exclude_none=True)
 
@@ -373,12 +456,10 @@ def edit(
         put(c, siteId, "job-meta", new, dict(type="edit", createdAt=time.time()))
         change = dict(spec=page, request=body.request, selected=body.selected)
         draft_base = draft_version(c, siteId)
-        background.add_task(
-            run, siteId, new, prompt, base_release, draft_base, change, files
-        )
+        start(siteId, new, prompt, base_release, draft_base, change, files)
         return result
 
-    with db() as c:
+    with accepting(background) as (c, start):
         # Preserve the idempotency digest of clients predating baseRelease.
         fields = body.model_dump()
         if body.baseRelease is None:
@@ -454,7 +535,7 @@ class Draft(DraftFields):
 @router.get("/draft", response_model=Draft, response_model_exclude_none=True)
 def draft(siteId: str):
     """The site's draft, with the revision to publish it with now."""
-    if siteId != A["siteId"]:
+    if siteId == B["siteId"]:
         raise HTTPException(403)
     with db() as c:
         saved = get(c, siteId, "draft", "current")
@@ -466,7 +547,7 @@ def draft(siteId: str):
 @router.post("/draft", response_model=Draft, response_model_exclude_none=True)
 def update_draft(siteId: str, body: DraftSave):
     """Save edits made on the screen. Sending the same content again is safe."""
-    if siteId != A["siteId"]:
+    if siteId == B["siteId"]:
         raise HTTPException(403)
     page = body.spec.model_dump(exclude_none=True)
     with db() as c:

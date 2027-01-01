@@ -1,0 +1,26 @@
+version: 0.2
+
+phases:
+  install:
+    runtime-versions:
+      nodejs: 22
+  pre_build:
+    commands:
+      - test "$GRIGO_E2E_SHA" != ""
+      - git init .
+      - git fetch --depth=1 https://github.com/Team-GRiGO/GRiGO.git "$GRIGO_E2E_SHA"
+      - git checkout --detach FETCH_HEAD
+      - test "$(git rev-parse HEAD)" = "$GRIGO_E2E_SHA"
+      - npm ci
+      - if ! command -v google-chrome >/dev/null 2>&1; then npx playwright install --with-deps --force chrome; fi
+      - google-chrome --version
+  build:
+    commands:
+      - echo "Commit=$GRIGO_E2E_SHA run=$GRIGO_E2E_RUN build=$CODEBUILD_BUILD_ID"
+      - PLAYWRIGHT_JUNIT_OUTPUT_FILE=test-results/e2e.xml npx playwright test --config=infra/terraform/e2e/playwright.config.ts --reporter=line,junit
+reports:
+  '${report_group_arn}':
+    files:
+      - e2e.xml
+    base-directory: test-results
+    file-format: JUNITXML

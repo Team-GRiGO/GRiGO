@@ -18,7 +18,7 @@ from uuid import UUID
 
 import pytest
 
-from packages.sitespec import A, Landing, NotPageRequest
+from packages.sitespec import A, InvalidOutput, Landing, NotPageRequest
 from workers.ai import edit as editing, provider
 
 KEY = "test-key"
@@ -325,6 +325,27 @@ def test_price(real, given, shown):
     replies.append(json.dumps(page))
     assert provider.generate(f"꽃다발 {given}원") == page
     assert len(calls) == 1
+
+
+def test_new_page_rejects_form(real):
+    # 신청을 켜 둔 사이트의 접수 항목과 수집 목적을 모델이 바꾸면 안 된다.
+    form = {
+        "title": "신청",
+        "purpose": "안내",
+        "submitLabel": "보내기",
+        "doneMessage": "연락드려요",
+        "fields": [{"id": "phone", "type": "phone", "label": "연락처", "required": True}],
+    }
+    with_form = {**PAGE, "form": form}
+    assert Landing.model_validate(with_form).form  # 저장한 페이지에는 그대로 쓸 수 있다
+    calls, replies = real
+    bad = json.dumps(with_form, ensure_ascii=False)
+    replies.extend([bad, VALID])
+    assert provider.generate(PROMPT) == PAGE
+    assert "form" in check_retry(calls)[1]
+    calls.clear()
+    replies.extend([bad, bad])
+    check_error("invalid provider response")
 
 
 def test_repair_feedback(real):
@@ -1258,6 +1279,21 @@ def test_edit_target_feedback(real, draft, target, reason):
     assert all(key in hint for key in ("title", "course", "note", "lilyPanel"))
 
 
+def test_edit_target_feedback_keeps_the_form_button(real, draft):
+    # 신청 폼을 여는 버튼은 정상이므로 고치라고 하지 않는다.
+    calls, replies = real
+    phone = {"id": "phone", "type": "phone", "label": "연락처", "required": True}
+    form = {"title": "신청", "purpose": "안내", "submitLabel": "보내기", "doneMessage": "받았어요", "fields": [phone]}
+    apply = {"id": "applyGo", "type": "button", "text": "신청", "targetId": "open-apply"}
+    page = {**draft, "form": form, "blocks": [*draft["blocks"], apply]}
+    replies.extend([reply(add({**LINK, "targetId": "lostGarden"})), reply(TEXT)])
+    spec = editing.edit(page, PROMPT)["spec"]
+    assert spec["blocks"][-1] == apply and spec["form"] == form
+    hint = retry_hint(calls)
+    assert "irisLink" in hint and "applyGo" not in hint
+    assert "open-apply" in hint
+
+
 @pytest.mark.parametrize(
     "bad,reason",
     [
@@ -1832,3 +1868,63 @@ def test_analyze_invalid_page(real, report):
         run_analysis(report, {**PAGE, "blocks": [{**BLOCK, "text": PRIVATE + "<"}]})
     safe_error(error)
     assert not real[0]
+
+
+def asks(count, **change):
+    one = {"label": "대상", "text": "누구에게 강의하나요?", "options": ["직장인", "대학생"]}
+    return json.dumps({"questions": [{**one, **change} for _ in range(count)]})
+
+
+def test_first_questions(real):
+    # 요청 글로 모델을 한 번 불러 최대 5개를 받고, 답을 한 줄로 붙일 수 있게 정리한다.
+    from workers.ai.questions import FIRST_RULES, ask_first
+
+    calls, replies = real
+    replies.append(asks(6, label=" 대\n상 ", options=["직장인", "직장인 ", "대학생"]))
+    items = ask_first(PROMPT)
+    assert [q["id"] for q in items] == ["q1", "q2", "q3", "q4", "q5"]
+    assert items[0] == {
+        "id": "q1",
+        "label": "대 상",
+        "text": "누구에게 강의하나요?",
+        "options": ["직장인", "대학생"],
+        "type": "text",
+    }
+    body = json.loads(calls[0][0].data)
+    assert len(calls) == 1 and body["system"][0]["text"] == FIRST_RULES
+    assert body["messages"][0]["content"] == [{"text": PROMPT}]
+    # 빠진 것이 없으면 묻지 않는다.
+    replies.append(asks(0))
+    assert ask_first(PROMPT) == []
+
+
+def test_first_questions_not_page(real):
+    from workers.ai.questions import ask_first
+
+    calls, replies = real
+    replies.append(NOT_PAGE)
+    with pytest.raises(NotPageRequest):
+        ask_first("안녕")
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("bad", [asks(1, options=[]), asks(1, text=""), asks(1, label="가" * 21), "[]"])
+def test_first_questions_invalid(real, bad):
+    # 형식이 틀리면 한 번만 다시 요청하고, 그래도 틀리면 실패로 끝난다.
+    from workers.ai.questions import ask_first
+
+    calls, replies = real
+    replies.extend([bad, bad])
+    with pytest.raises(InvalidOutput):
+        ask_first(PROMPT)
+    assert len(calls) == 2
+
+
+def test_first_questions_timeout(monkeypatch, real):
+    # 페이지를 만드는 120초보다 짧게 기다린다.
+    from workers.ai import questions
+
+    calls, replies = real
+    replies.append(asks(1))
+    questions.ask_first(PROMPT)
+    assert calls[0][1] <= questions.FIRST_SECONDS < provider.TIMEOUT
