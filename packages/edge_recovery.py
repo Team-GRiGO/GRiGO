@@ -10,7 +10,7 @@ from contextlib import closing
 
 from packages import domains
 from packages import publish_assets as assets
-from packages.local import db, get, put
+from packages.local import get, publication_db, put
 from packages.sitespec import ROOT
 
 # No switch is given up on sooner, as it may still be running.
@@ -63,7 +63,7 @@ def _inspect_db():
         conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
         conn.execute("BEGIN")
         return closing(conn)
-    return db()
+    return publication_db()
 
 
 def restore(site, marker, *, check_only=False):
@@ -110,7 +110,7 @@ def recover(site, *, automatic=False, check_only=False):
     # successful batch automatically: that needs a stopped publisher.
     if automatic and check_only:
         raise ValueError("Inspection cannot perform automatic cleanup")
-    with (db() if automatic else _inspect_db()) as conn:
+    with (publication_db() if automatic else _inspect_db()) as conn:
         marker = get(conn, site, "edge-switch", "current")
         if not marker:
             return "idle"
@@ -144,7 +144,7 @@ def recover(site, *, automatic=False, check_only=False):
         state = restore(site, marker, check_only=check_only)
         if check_only:
             return state
-    with db() as conn:
+    with publication_db() as conn:
         try:
             _check_reservation(conn, site, marker, automatic=automatic)
         except _MarkerChanged:
@@ -169,7 +169,7 @@ def recover(site, *, automatic=False, check_only=False):
 
 
 def release_alias(site, slug):
-    with db() as conn:
+    with publication_db() as conn:
         if (get(conn, site, "edge-switch", "current")
                 or get(conn, site, "publication", "reopenUntil") is None
                 or get(conn, "studio", "edge-reservation", slug)):

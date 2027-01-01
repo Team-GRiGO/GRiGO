@@ -158,6 +158,46 @@ def test_import_and_rollback(cluster, monkeypatch):
         assert client.get("/v1/auth/me").json() == {}
 
 
+def test_mapping_conflict_returns_safe_retry_without_a_login(cluster, monkeypatch, caplog):
+    open_db, _ = cluster
+    install(open_db)
+    monkeypatch.setenv("GRIGO_FOUNDER_AUTH_MODE", "oauth")
+    monkeypatch.setenv("GRIGO_CONTROL_ORIGIN", "https://control.test")
+    monkeypatch.setenv("GRIGO_STUDIO_ORIGIN", "https://studio.test")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "fixture")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "fixture")
+    monkeypatch.setattr(oauth, "exchange", lambda *args: ("private_id", "Test", None))
+
+    def mismatched(*args):
+        from fastapi import HTTPException
+
+        raise HTTPException(403, "Member mapping mismatch")
+
+    monkeypatch.setattr(login, "resolve_identity", mismatched)
+    app = FastAPI()
+    app.include_router(login.login_router(founder=True))
+    path = "/v1/auth/google"
+    with TestClient(app, base_url="https://control.test", follow_redirects=False) as client:
+        for html in (True, False):
+            start = client.get(path + "/start")
+            state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
+            result = client.get(
+                path + "/callback", params={"code": "private_code", "state": state},
+                headers={"Accept": "text/html" if html else "application/json"},
+            )
+            if html:
+                assert result.status_code == 307
+                assert result.headers["location"] == "https://studio.test/?loginError=1#login"
+                assert result.headers["referrer-policy"] == "no-referrer"
+                assert result.headers["cache-control"] == "no-store"
+            else:
+                assert result.status_code == 403
+            assert client.get("/v1/auth/me").json() == {}
+    failures = [s for s in caplog.messages if s.startswith("LOGIN_FAILED")]
+    assert len(failures) == 2
+    assert all("reason=identity_mismatch" in msg and "private" not in msg for msg in failures)
+
+
 def test_operator_login(cluster, monkeypatch):
     # #132 is a separate pull request. Exercise its actual router when present.
     admin = pytest.importorskip("packages.admin_login")

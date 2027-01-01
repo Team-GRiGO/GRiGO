@@ -85,7 +85,7 @@ def app_for(name):
 
 
 @contextmanager
-def db(scope="control", wait=None, *, read_only=False):
+def db(scope="control", wait=None, *, read_only=False, publish_lane=None):
     storage = os.getenv("GRIGO_STORAGE", "sqlite")
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and storage != "postgres-test":
         raise RuntimeError("Split test mode requires local PostgreSQL")
@@ -96,7 +96,8 @@ def db(scope="control", wait=None, *, read_only=False):
     if storage == "rds":
         from packages.rds import transaction
 
-        with transaction(scope, wait, read_only=read_only) as raw:
+        options = {"publish_lane": publish_lane} if publish_lane else {}
+        with transaction(scope, wait, read_only=read_only, **options) as raw:
             yield PostgresConnection(raw)
         return
     if storage != "sqlite":
@@ -125,6 +126,13 @@ def db(scope="control", wait=None, *, read_only=False):
             yield conn
     finally:
         conn.close()
+
+
+def publication_db(*, journal=False):
+    """Reserve separate capacity for the short, nested CloudFront journal writes."""
+    if os.getenv("GRIGO_STORAGE") == "rds" and os.getenv("GRIGO_PUBLISH_STACK"):
+        return db(wait=30, publish_lane="journal" if journal else "publisher")
+    return db()
 
 
 class PostgresConnection:

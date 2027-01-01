@@ -345,7 +345,12 @@ def login_router(*, founder: bool):
             if real:
                 key = digest(provider + ":" + identity)
                 if getenv("GRIGO_STORAGE") == "rds":
-                    member = resolve_identity(conn, site, provider, key)
+                    try:
+                        member = resolve_identity(conn, site, provider, key)
+                    except HTTPException as exc:
+                        if exc.status_code != 403:
+                            raise
+                        return callback_failure(request, site, provider, exc, "identity_mismatch")
                 else:
                     member = get(conn, site, "member", key)
                     if not member:

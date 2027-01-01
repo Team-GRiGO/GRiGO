@@ -22,7 +22,7 @@ from sites import router as sites
 
 from packages import domains
 from packages.incidents import queue_check, settle
-from packages.local import blocked, db, get, once, owner, put
+from packages.local import blocked, get, once, owner, publication_db, put
 from packages.sitespec import (
     ROOT,
     A,
@@ -219,12 +219,6 @@ def proposal_base(conn, generation: int, baseline: dict) -> str | None:
     ):
         return active["releaseId"]
     return None
-
-
-def publication_db():
-    if os.getenv("GRIGO_STORAGE") == "rds" and os.getenv("GRIGO_PUBLISH_STACK"):
-        return db(wait=30)
-    return db()
 
 
 @site_releases.get("/releases", response_model=list[HistoryEntry], response_model_exclude_unset=True)

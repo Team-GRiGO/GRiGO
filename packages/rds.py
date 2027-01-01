@@ -78,18 +78,22 @@ def _borrow(lane, **settings):
             pool = ConnectionPool(
                 name="grigo-" + lane,
                 kwargs={**settings, "prepare_threshold": None},
-                min_size=0, max_size=4, max_waiting=24, max_idle=60,
+                min_size=0, max_size=2 if lane == "journal" else 4, max_waiting=24, max_idle=60,
                 max_lifetime=600, reconnect_timeout=10, num_workers=2,
                 reset=_reset, check=ConnectionPool.check_connection, open=False,
             )
             pool.open()
             _POOLS[lane] = settings, pool
-    return pool.connection(timeout=2.5 if lane == "origin" else 6)
+    return pool.connection(timeout={"origin": 2.5, "publisher": 30, "journal": 30}.get(lane, 6))
 
 
 @contextmanager
-def transaction(scope, wait=None, *, read_only=False):
-    lane = scope + ("-reader" if read_only else "")
+def transaction(scope, wait=None, *, read_only=False, publish_lane=None):
+    if publish_lane is not None and (
+        scope != "control" or read_only or publish_lane not in {"publisher", "journal"}
+    ):
+        raise ValueError("Only control writes may use publication connections")
+    lane = publish_lane or scope + ("-reader" if read_only else "")
     with _borrow(
         lane, **connection_settings(scope),
         connect_timeout=5, options="-c search_path=pg_catalog,grigo -c lock_timeout=6000 -c statement_timeout=12000",

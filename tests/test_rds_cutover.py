@@ -149,14 +149,13 @@ def test_origin_refusals_distinguish_capacity_and_query_errors_without_request_d
 
 
 def test_publication_static_lock_covers_acceptance_and_failure(monkeypatch):
-    import releases
-
     monkeypatch.setenv("GRIGO_STORAGE", "rds")
     monkeypatch.setenv("GRIGO_PUBLISH_STACK", "isolated")
-    monkeypatch.setattr(releases, "db", lambda wait=None: wait)
-    assert releases.publication_db() == 30
+    monkeypatch.setattr(local, "db", lambda **kwargs: kwargs)
+    assert local.publication_db() == {"wait": 30, "publish_lane": "publisher"}
+    assert local.publication_db(journal=True) == {"wait": 30, "publish_lane": "journal"}
     monkeypatch.delenv("GRIGO_PUBLISH_STACK")
-    assert releases.publication_db() is None
+    assert local.publication_db() == {}
 
 
 def test_publication_reacquisition_extends_only_the_lock_statement():

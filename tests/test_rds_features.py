@@ -133,6 +133,43 @@ def test_origin_burst_and_pool_session_cleanup(web):
         assert conn.execute("SELECT current_user").fetchone() == ("grigo_web_control",)
 
 
+def test_concurrent_edge_switches_leave_connections_for_journal_and_logins(web, monkeypatch):
+    from threading import Barrier
+
+    from packages.local import publication_db
+
+    monkeypatch.setenv("GRIGO_PUBLISH_STACK", "isolated-test")
+    switching = Barrier(5)
+    complete = Barrier(4)
+
+    def publish(number):
+        site = f"founder-{number}"
+
+        def switch():
+            switching.wait(timeout=10)
+            # All four outer transactions are waiting for the CDN with durable
+            # reservations. Recording the previous pointer needs a second lease.
+            with publication_db(journal=True) as journal:
+                record = get(journal, site, "edge-switch", "current")
+                assert record["operation"] == "publish"
+                put(journal, site, "edge-switch", "current", {**record, "originals": {}})
+            complete.wait(timeout=10)
+
+        with publication_db() as conn:
+            edge_switch(conn, site, [f"item-{number}"], "publish", switch)
+            assert get(conn, site, "edge-switch", "current") is None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pending = [pool.submit(publish, number) for number in range(4)]
+        switching.wait(timeout=10)
+        with login_store() as conn:
+            assert conn.execute("SELECT current_user").fetchone() == ("grigo_web_control",)
+        for job in pending:
+            job.result(timeout=12)
+    assert rds._POOLS["publisher"][1].get_stats()["pool_size"] == 4
+    assert rds._POOLS["journal"][1].get_stats()["pool_size"] <= 2
+
+
 def test_static_publication_gets_longer_lock_wait_but_not_longer_query_timeout(web, monkeypatch):
     from releases import publication_db
 
