@@ -58,13 +58,19 @@ def change_schema(choices, images, targets, ids, current=None):
         required = ["op", *(fields if required is None else required)]
         return {"type": "object", "properties": {"op": {"const": op}, **fields}, "required": required, "additionalProperties": False}
 
+    # Reuse the photo-filtered schema. Saved types can be reworded in place,
+    # but may never be offered as new sections.
+    options = page["$defs"]["Section"]["anyOf"]
+    addable = [item for item in options if item["$ref"].rsplit("/", 1)[-1] not in parts.LEGACY_SECTIONS]
     commands = [
         command("replace", {"id": here, "section": section}),
-        command("add", {"after": here, "section": section}),
         command("move", {"id": here, "after": here}),
         command("remove", {"id": here}),
         command("setBrand", brand, []),
     ]
+    if addable:
+        additions = section if len(addable) == len(options) else {"anyOf": addable}
+        commands.insert(1, command("add", {"after": here, "section": additions}))
     return {
         "type": "object",
         "properties": {"changes": {"type": "array", "items": {"anyOf": commands}}, "reason": {"type": "string"}, "form": {"type": "boolean"}},
@@ -91,6 +97,9 @@ def apply(page, changes):
         missing = {change[k] for k in ("id", "after") if k in change} - set(ids)
         if missing or (op == "move" and change["id"] == change["after"]):
             raise ValueError(f"{op}: 쓸 수 없는 섹션 id {', '.join(sorted(missing)) or change['id']}")
+        if op in ("add", "replace") and change["section"]["type"] in parts.LEGACY_SECTIONS:
+            if op == "add" or sections[ids.index(change["id"])]["type"] != change["section"]["type"]:
+                raise ValueError("이전 섹션은 기존 자리에서만 수정할 수 있습니다. 다른 종류를 선택하세요.")
         if op == "replace":
             old = sections[ids.index(change["id"])]
             new = sections[ids.index(change["id"])] = {**copy.deepcopy(change["section"]), "id": change["id"]}

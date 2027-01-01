@@ -153,6 +153,21 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 
 생성과 수정은 소유자 한 명의 모든 사이트를 합쳐 동시에 2건, 서비스 전체에서 20건까지 받는다. 한도를 넘어 429로 거절된 요청은 하루 횟수를 쓰지 않는다. 취소된 작업도 처리 중인 AI 호출이 끝나거나 작업 임대가 만료될 때까지 자리를 차지한다. 이 때문에 소유자 한도에 걸리면 `CANCELLED_JOBS_DRAINING`이 온다. 잠시 후 같은 요청을 다시 보낼 수 있다.
 
+일일 한도는 한국 시간 자정에 초기화한다. 승인한 팀원 전용 EC2에는 임의의 기본값을 넣지 않는다.
+실제 AI와 창업자 OAuth를 모든 계정에 열려면 아래 두 값을 모두 0 이상의 정수로 정해야 한다.
+누락되거나 잘못된 값이 있으면 복구 작업이 시작되기 전 관리 API의 기동이 중단된다.
+0은 새 요청 거절을 뜻한다. 값을 넣어도 팀원 제한은 풀리지 않는다.
+
+| 설정 | 세는 범위 |
+|---|---|
+| `GRIGO_DAILY_JOB_LIMIT` | 한 소유자에게 속한 사이트를 합산한다. 생성·수정·시안이 한 묶음이고 사전 질문과 폼 제안에는 같은 한도를 각각 따로 적용한다. |
+| `GRIGO_DAILY_TOTAL_JOB_LIMIT` | 같은 DB를 쓰는 모든 소유자의 세 묶음을 합산한다. 여러 프로세스가 있는 경우 모든 프로세스에 같은 값을 설정한다. |
+
+이미 접수한 생성·수정의 동일 키 재전송과 작업 복구는 새 횟수를 쓰지 않는다.
+실제 모델은 작업 하나에 여러 번 호출될 수 있다. `/v1/admin/usage`의 호출 수와 공급자 과금은 따로 확인한다.
+처음 한도를 켜기 전에 횟수가 기록되지 않은 요청은 복원할 수 없다. 팀원 제한 해제는
+별도 승인 후 모든 서버에 한도를 적용한 다음 한국 시간으로 새 날짜가 시작된 뒤 검토한다.
+
 아래 두 시험은 임시 DB와 응답을 지연시킨 모의 AI를 사용한다. 실행 중 공개 페이지도 조회한다.
 
 ```powershell
@@ -200,6 +215,29 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 
 ### 운영팀 API
 
+현황을 나눠 볼 때는 `GET /v1/admin/overview?limit=50&offset=0`으로 시작한다.
+`limit`은 1~200이고 `offset`은 0부터 센다. `page`에 `offset`, `limit`, 전체 사이트 수
+`total`, 다음 위치 `nextOffset`(마지막은 null), 전체 사이트 중 개별 중지 건수
+`blockedCounts.ai`와 `blockedCounts.publish`를 담는다. 전체 중지 여부는 기존 `blocked`로 본다.
+`limit`과 `siteId`를 같이 보내면 해당 사이트가 있는 페이지로 이동한다. 없는 사이트는 404다.
+기존 쿼리 없는 호출은 `page` 없이 전체 목록을 돌려준다. 각 요청은 한 시점의 상태를 조회한다.
+사이트가 추가되면 페이지 경계가 달라질 수 있어 제어 대상은 항상 사이트 ID로 확인한다.
+
+실제 Studio에서 보려면 의존성을 설치하고 첫 터미널에서 `python -I scripts/review_admin.py`를 실행한다.
+이 명령은 임시 DB와 모의 운영자 인증을 127.0.0.1:18210에서만 연다. 운영 계정은 쓰지 않는다.
+두 번째 PowerShell에서 다음과 같이 실행한다.
+
+```powershell
+$env:NEXT_PUBLIC_CONTROL_API = 'http://127.0.0.1:18210'
+$env:NEXT_PUBLIC_FOUNDER_AUTH_MODE = 'mock'
+npm.cmd run dev -w @grigo/studio -- --hostname 127.0.0.1 --port 18211
+```
+
+[운영자 화면](http://127.0.0.1:18211/admin)에서 로그인하기를 누른다. 55개 사이트 중
+끝자리가 52인 사이트는 AI가, 53인 사이트는 게시가 중지돼 있다. 작업 제어에서
+53번 게시를 재개한 뒤 같은 사이트를 다시 선택해 상태를 확인한다. 다른 사이트와
+전체 제어 설정은 유지된다. 두 터미널에서 Ctrl+C로 종료하면 임시 DB가 삭제된다.
+
 배포 환경에서는 `/admin`에서 지정 운영자가 Cognito와 인증 앱 TOTP로 로그인한다. 기존 ID/PW 로그인과 `viewer`는 창업자 인증도 모의 모드인 로컬 테스트에서만 사용할 수 있다.
 
 1. `.venv` Python으로 `python -m packages.admin_login <ID> admin`을 실행하고 비밀번호(12자 이상)를 입력한다. 조회만 할 계정은 `admin` 대신 `viewer`를 쓴다.
@@ -214,7 +252,7 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 | `POST /v1/admin/login` | 로컬 모의 환경 | `{id, password}`. 성공하면 쿠키와 `{userId, role}`, 틀리면 401, 잠기면 429 |
 | `POST /v1/admin/logout` | 누구나 | 로그아웃 |
 | `GET /v1/admin/me` | 둘 다 | `{userId, role}` |
-| `GET /v1/admin/overview` | 둘 다 | 내 역할, 전체 차단 상태, 사이트별 공개 상태·버전·차단 상태·작업 결과별 누적 건수 |
+| `GET /v1/admin/overview` | 둘 다 | 내 역할, 전체 차단 상태, 사이트별 공개 상태·버전·차단 상태·작업 결과별 누적 건수. `limit` 생략 시 전체 목록, `?offset=0&limit=50`으로 페이지 조회 |
 | `GET /v1/admin/tasks` | 둘 다 | AI 작업과 공개 작업 목록, 최신순. `siteId`, `kind`(`job`, `release`), `outcome`, `limit`(기본 50, 최대 200) |
 | `POST /v1/admin/controls` | 관리자 | `{target: "ai" 또는 "publish", blocked, siteId, reason}`. `siteId`를 빼면 전체 사이트. `Idempotency-Key` 필요 |
 | `GET /v1/admin/controls` | 둘 다 | 차단·재개 이력, 최신순 |

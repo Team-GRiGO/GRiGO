@@ -1,4 +1,4 @@
-import { test, expect, Page, Route } from "@playwright/test";
+import { test, expect, Locator, Page, Route } from "@playwright/test";
 import { readFileSync } from "node:fs";
 const demo = JSON.parse(readFileSync("fixtures/demo.json", "utf8"));
 // 관리 API의 모의 로그인으로 들어가 Studio 첫 화면에서 로그인 확인이 끝날 때까지 기다린다.
@@ -23,6 +23,8 @@ async function signIn(page: Page, provider = "google") {
   await page.goto(`http://127.0.0.1:8000/v1/auth/${provider}/start`);
   await expect(page).toHaveURL("http://127.0.0.1:3000/");
   await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
+  // 서버에 만들던 초안이 있는지 확인하기 전에는 보낼 수 없다.
+  await expect(page.getByRole("button", { name: "보내기" })).toBeEnabled();
 }
 // 모든 시험이 서버 하나를 함께 쓴다. 앞 시험의 공개 기록이 보이지 않게 이력을 비워 두고, 이력을 보는 시험만 푼다.
 const HISTORY = /\/releases$/;
@@ -54,6 +56,9 @@ async function publish(page: Page, again = false) {
   await expect(page.getByRole("button", { name: "공개 내리기", exact: true })).toBeVisible();
 }
 test("M01–06 · integrated mock", async ({ page, context, browser }) => {
+  // Six flows across separate browser contexts can exceed a minute on a cold CI worker.
+  // Keep the same per-action and assertion deadlines so broken interactions still fail fast.
+  test.setTimeout(120_000);
   await page.goto("http://127.0.0.1:3000");
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
   const avatar = page.getByAltText("내 프로필");
@@ -72,6 +77,7 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await page.getByRole("button", { name: "로그인", exact: true }).click();
   await page.getByRole("button", { name: "Google로 로그인" }).click();
   await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "보내기" })).toBeEnabled();
   await prompt.fill(demo.a.prompt);
   await prompt.press("Enter");
   await expect(page).toHaveURL(/#make$/);
@@ -936,6 +942,7 @@ test("만들기 · 2000자를 넘으면 보내지 않고, 사이트가 없으면
       : route.fulfill(answer({ userId: "none", provider: "google", name: "새 계정", profileImageUrl: null, siteId: mine }));
   });
   await page.goto("http://127.0.0.1:3000/");
+  await expect(page.getByRole("button", { name: "보내기" })).toBeEnabled();
   await prompt.fill("꽃집 홈페이지");
   await prompt.press("Enter");
   // 작업공간을 열 수 없는 계정이면 보내지 않고 알린다.
@@ -1574,6 +1581,8 @@ test("로그인 확인 · 잠깐 실패해도 만들던 작업을 이어 간다"
   await expect(failed).toBeVisible();
   await expect(chat).toHaveCount(0);
   expect(await saved()).toEqual(before);
+  // 배경 없는 버튼은 초안 확인에 실패한 곳에서만 쓴다.
+  await expect(retry).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   down = "offline";
   const asked = page.waitForEvent("requestfailed");
   await retry.click();
@@ -4429,6 +4438,212 @@ test("먼저 묻기 · 인사만 보내면 만들지 않고 안내하고, 묻지
   await chat.getByLabel("바꾸고 싶은 점").press("Enter");
   await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
   expect(starts).toEqual([{ prompt: demo.a.prompt }]);
+});
+
+const FINDING = "만들던 사이트가 있는지 확인하고 있어요";
+const NOT_FOUND_OUT = "만들던 사이트가 있는지 확인하지 못했어요.\n다시 시도한 뒤 만들어 주세요.";
+const NOT_OPENED = "만들던 사이트를 불러오지 못했어요";
+// 서버의 초안 조회만 바꾼다. 저장 요청은 앞의 가짜 응답으로 넘긴다.
+const draftReply = (page: Page, reply: (route: Route) => Promise<void>) =>
+  page.route(DRAFT, (route) => (route.request().method() === "GET" ? reply(route) : route.fallback()));
+// 서버에 저장한 초안이 있는 것처럼 답한다. 그 작업의 조회도 함께 답한다.
+async function savedReply(page: Page) {
+  await page.route(/\/generations\/saved-job$/, (route) =>
+    route.fulfill(answer({ jobId: "saved-job", status: "succeeded", spec: demo.a.spec, revision: 1 })),
+  );
+  return answer({ jobId: "saved-job", spec: demo.a.spec, revision: 1, version: 1 });
+}
+// 만들기로 이어지는 요청
+function creations(page: Page) {
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    const path = r.url().match(/\/(questions|generations)$/)?.[1];
+    if (r.method() === "POST" && path) sent.push(path);
+  });
+  return sent;
+}
+// 30초 동안 다시 확인한 뒤에야 알린다.
+async function giveUp(page: Page, notice: Locator) {
+  await page.clock.runFor(20_000);
+  await expect(notice).toHaveCount(0);
+  await expect(async () => {
+    await page.clock.runFor(2_000);
+    await expect(notice).toBeVisible({ timeout: 200 });
+  }).toPass();
+}
+async function clear(button: Locator) {
+  await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await button.hover();
+  await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+}
+
+test("초안 확인 · 확인하지 못하면 새로 만들지 않고 다시 시도하게 한다", async ({ page }) => {
+  await page.clock.install();
+  await signIn(page);
+  const sent = creations(page);
+  const found = await savedReply(page);
+  let down = true,
+    gate = Promise.resolve();
+  await draftReply(page, async (route) => {
+    await gate;
+    await route.fulfill(down ? answer({}, 503) : found);
+  });
+  await page.reload();
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?"),
+    send = page.getByRole("button", { name: "보내기" }),
+    checking = page.getByText(FINDING),
+    failed = page.locator(".g-home-error"),
+    retry = page.getByRole("button", { name: "다시 시도" });
+  await expect(checking).toBeVisible();
+  await prompt.fill("카페 사이트를 새로 만들어줘");
+  await prompt.press("Enter");
+  await expect(send).toBeDisabled();
+  await giveUp(page, failed);
+  await expect(failed).toHaveText(NOT_FOUND_OUT);
+  await expect(checking).toHaveCount(0);
+  await expect(send).toBeDisabled();
+  await prompt.press("Enter");
+  await clear(retry);
+  // 다시 눌러도 실패하면 30초를 기다리지 않고 바로 알린다.
+  let release = () => {};
+  gate = new Promise<void>((done) => (release = done));
+  await retry.click();
+  const busy = page.getByRole("button", { name: "확인하는 중" });
+  await expect(busy).toBeDisabled();
+  await clear(busy);
+  release();
+  await page.clock.runFor(1_000);
+  await expect(retry).toBeEnabled();
+  await expect(failed).toHaveText(NOT_FOUND_OUT);
+  down = false;
+  await retry.click();
+  await expect(async () => {
+    await page.clock.runFor(1_000);
+    await expect(failed).toHaveCount(0, { timeout: 200 });
+  }).toPass();
+  await expect(prompt).toHaveValue("카페 사이트를 새로 만들어줘");
+  await expect(send).toBeEnabled();
+  await prompt.press("Enter");
+  await expect(page.getByRole("alertdialog", { name: "새로 만들까요?" })).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
+test("초안 확인 · 초안이 없다고 확인되면 바로 만든다", async ({ page }) => {
+  await page.clock.install();
+  await signIn(page);
+  const sent = creations(page);
+  let down = true;
+  await draftReply(page, (route) => (down ? route.abort() : route.fulfill(answer({ detail: "Not Found" }, 404))));
+  await page.reload();
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?"),
+    failed = page.locator(".g-home-error");
+  await giveUp(page, failed);
+  down = false;
+  await page.getByRole("button", { name: "다시 시도" }).click();
+  await expect(async () => {
+    await page.clock.runFor(1_000);
+    await expect(failed).toHaveCount(0, { timeout: 200 });
+  }).toPass();
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  await expect(page).toHaveURL(/#make$/);
+  await expect(page.getByRole("region", { name: "채팅" }).getByText("첫 화면이 완성됐어요")).toBeVisible();
+  expect(sent.filter((path) => path === "generations")).toHaveLength(1);
+});
+
+test("초안 확인 · 제작 화면은 확인하기 전에 열지 않는다", async ({ page }) => {
+  await page.clock.install();
+  await signIn(page);
+  const found = await savedReply(page);
+  let down = true;
+  await draftReply(page, (route) => (down ? route.fulfill(answer({}, 503)) : route.fulfill(found)));
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.reload();
+  const chat = page.getByRole("region", { name: "채팅" }),
+    failed = page.getByRole("heading", { name: NOT_OPENED }),
+    retry = page.getByRole("button", { name: "다시 시도" });
+  await expect(page.getByText(FINDING)).toBeVisible();
+  await expect(chat).toHaveCount(0);
+  await giveUp(page, failed);
+  await expect(chat).toHaveCount(0);
+  await clear(retry);
+  await page.evaluate(() => (location.hash = "view"));
+  await expect(failed).toBeVisible();
+  down = false;
+  await retry.click();
+  await expect(async () => {
+    await page.clock.runFor(1_000);
+    await expect(page.locator('[data-block="title"]')).toContainText(demo.a.spec.blocks[0].text, { timeout: 200 });
+  }).toPass();
+  await expect(failed).toHaveCount(0);
+});
+
+for (const status of [200, 401])
+  test("초안 확인 · 로그아웃한 뒤 늦게 온 " + status + " 응답은 버린다", async ({ page }) => {
+    await signIn(page);
+    const found = await savedReply(page);
+    let release = () => {};
+    const late = new Promise<void>((done) => (release = done));
+    await draftReply(page, async (route) => {
+      await late;
+      await route.fulfill(status === 200 ? found : answer({}, 401));
+    });
+    let checks = 0;
+    page.on("request", (r) => {
+      if (r.url().endsWith("/auth/me")) checks++;
+    });
+    const asked = page.waitForRequest((r) => DRAFT.test(r.url()) && r.method() === "GET");
+    await page.reload();
+    await asked;
+    await page.getByRole("button", { name: /계정 메뉴$/ }).click();
+    await page.getByRole("button", { name: "로그아웃" }).click();
+    await expect(page.getByRole("button", { name: "로그인", exact: true })).toBeVisible();
+    const before = checks;
+    const answered = page.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "GET");
+    release();
+    await (await answered).finished();
+    // 화면이 응답을 처리할 틈을 둔다.
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => ["grigo-draft", "grigo-version"].map((k) => sessionStorage.getItem(k)))).toEqual([
+      null,
+      null,
+    ]);
+    expect(checks).toBe(before);
+  });
+
+test("초안 확인 · 요청이 많다는 응답은 초안이 없는 것으로 보지 않는다", async ({ page }) => {
+  await page.clock.install();
+  await signIn(page);
+  const sent = creations(page);
+  await draftReply(page, (route) => route.fulfill(answer({}, 429)));
+  await page.reload();
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await giveUp(page, page.locator(".g-home-error"));
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  await expect(page.getByRole("button", { name: "보내기" })).toBeDisabled();
+  expect(sent).toEqual([]);
+});
+
+test("초안 확인 · 탭에 작업이 있으면 조회에 실패해도 그대로 연다", async ({ page }) => {
+  const { held, title } = await drafted(page);
+  held.on = false;
+  await draftReply(page, (route) => route.fulfill(answer({}, 503)));
+  await page.reload();
+  await expect(title).toContainText(demo.a.spec.blocks[0].text);
+  await expect(page.getByText(FINDING)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: NOT_OPENED })).toHaveCount(0);
+});
+
+test("초안 확인 · 로그인이 풀렸으면 로그인 화면으로 보낸다", async ({ page }) => {
+  await signIn(page);
+  await draftReply(page, async (route) => {
+    await page.context().clearCookies();
+    await route.fulfill(answer({}, 401));
+  });
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.reload();
+  await expect(page).toHaveURL(/#login$/);
 });
 
 test("먼저 묻기 · 접수됐는지 모르면 다시 보낼 때 묻지 않고 같은 본문과 키를 보낸다", async ({ page }) => {
