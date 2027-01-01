@@ -140,6 +140,11 @@ def test_failed_publish_preserves_live_version(clients, monkeypatch, failure):
         finish(A["siteId"], request_id)
     result = control.get(path + "/" + request_id, headers=headers("read")).json()
     assert result == {"requestId": request_id, "status": "failed", "errorCode": failure}
+    lookup = "/v1/sites/founder-a/publication?includeRequest=true"
+    assert control.get(lookup, headers=headers("other", "b")).status_code == 403
+    state = control.get(lookup, headers=headers("read")).json()
+    assert state["status"] == "live" and state["latestRequestId"] == request_id
+    assert control.get(path + "/" + state["latestRequestId"], headers=headers("read")).json() == result
     assert public.get("/sites/founder-a").json() == before
     assert control.post(path, headers=headers("second"), json=edited).json() == receipt
     if failure == "PUBLISH_FAILED":
@@ -564,6 +569,41 @@ def test_unpublish_cancels_pending(clients, monkeypatch, first):
     result = control.get(SITE + "/releases/" + request, headers=headers("read")).json()
     assert result["status"] == "failed" and result["errorCode"] == "PUBLISH_CANCELLED"
     assert public.get(VISITOR).status_code == (404 if first else 503)
+
+
+@pytest.mark.parametrize("state", ["expired", "cancelled", "different-target", "legacy"])
+def test_local_retry_cannot_revive_or_redirect_an_approval(clients, monkeypatch, state, tmp_path):
+    control, public = clients
+    for name in ("GRIGO_PUBLISH_STACK", "GRIGO_PUBLISH_DIR", "GRIGO_CONTROL_ORIGIN"):
+        monkeypatch.delenv(name, raising=False)
+    body = draft(control, "first")
+    scheduled = []
+    monkeypatch.setattr(releases, "finish_publish", lambda *args: scheduled.append(args))
+    url, key = SITE + "/releases", headers("pending")
+    accepted = control.post(url, headers=key, json=body).json()
+    request_id = accepted["requestId"]
+    assert scheduled == [(A["siteId"], request_id)]
+    monkeypatch.setattr(releases, "LOCAL_PUBLISHER", "after-restart")
+    if state == "cancelled":
+        assert control.post(SITE + "/unpublish", headers=headers("hide")).status_code == 200
+    elif state == "different-target":
+        monkeypatch.setenv("GRIGO_PUBLISH_DIR", str(tmp_path))
+    else:
+        with db() as conn:
+            snapshot = get(conn, A["siteId"], "release-input", request_id)
+            if state == "expired":
+                snapshot["deadline"] = 0
+            else:
+                del snapshot["localPublisher"]
+            put(conn, A["siteId"], "release-input", request_id, snapshot)
+    assert control.post(url, headers=key, json=body).json() == accepted
+    assert len(scheduled) == 1
+    assert public.get(VISITOR).status_code == 404
+    result = control.get(url + "/" + request_id, headers=headers("read")).json()
+    if state in ("expired", "cancelled"):
+        assert result["errorCode"] == ("PUBLISH_TIMEOUT" if state == "expired" else "PUBLISH_CANCELLED")
+    else:
+        assert result == accepted
 
 
 def test_failed_republish_keeps_site_hidden(clients, monkeypatch):

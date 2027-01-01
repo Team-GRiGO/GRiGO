@@ -24,6 +24,7 @@ it.each([
       onPage={vi.fn()}
       formLocked={false}
       onForm={vi.fn()}
+      onBooking={vi.fn()}
       pageNames={[...PAGES, ...added]}
       onTab={vi.fn()}
       locked={false}

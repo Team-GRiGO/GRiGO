@@ -28,6 +28,7 @@ FILES = (
     "packages/local.py",
     "packages/usage.py",
     "packages/generation.py",
+    "packages/job_runs.py",
     "packages/admin_cognito.py",
     "packages/admin_login.py",
     "packages/login.py",

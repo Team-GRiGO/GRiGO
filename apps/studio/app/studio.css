@@ -114,6 +114,24 @@
   letter-spacing: normal;
   color: var(--g-weak);
 }
+.g-owned-site {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 24px;
+  padding: 20px;
+  border: 1px solid var(--g-line);
+  border-radius: var(--g-r-panel);
+}
+.g-owned-site > div:first-child { flex: 1 1 180px; min-width: 0; }
+.g-owned-site h2 { font-size: 18px; margin: 6px 0 0; overflow-wrap: anywhere; }
+.g-owned-site p { margin: 6px 0 0; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
+.g-owned-site strong { display: inline-block; margin-top: 8px; font-size: 14px; }
+.g-owned-site a { color: inherit; text-underline-offset: 3px; }
+.g-owned-site + .g-data { margin-top: 20px; }
+.g-owned-site small { color: var(--g-text-sub); }
+.g-owned-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .g-account-page > h2 {
   margin: 26px 0 8px;
   font-size: 13px;
@@ -262,6 +280,17 @@
   height: 16px;
   margin: 0;
   accent-color: var(--g-ink);
+}
+.g-pub-form {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: var(--g-r-item);
+  background: var(--g-fill-panel);
+}
+.g-pub-form > p {
+  margin: 0 0 10px;
+  font-size: 15px;
+  line-height: 1.6;
 }
 .g-pub-acts {
   display: flex;
@@ -1212,6 +1241,10 @@
   background: #fff;
   resize: vertical;
 }
+.g-form-line input:disabled {
+  color: var(--g-text-sub);
+  background: var(--g-fill-panel);
+}
 .g-form-said {
   min-height: 24px;
   margin-top: 10px;
@@ -1264,6 +1297,55 @@
     grid-column: 1 / -1;
   }
 }
+.g-pub > .g-book-list {
+  display: grid;
+  margin: 0 0 12px;
+  padding: 0 16px;
+  list-style: none;
+}
+.g-book-list > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0;
+}
+.g-book-list > li + li {
+  border-top: 1px solid var(--g-line);
+}
+.g-book-list > li > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.g-book-list small {
+  font: 400 14px/1.5 var(--g-font);
+  letter-spacing: 0;
+  color: var(--g-text-sub);
+}
+.g-book-list .g-btn {
+  flex: none;
+}
+.g-book-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 12px;
+  font-size: 15px;
+}
+.g-book-check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--g-ink);
+}
+.g-pages .g-pages-form + .g-pages-form {
+  margin-left: 8px;
+}
 .g-pages .g-pages-form {
   flex: none;
   height: 32px;
@@ -1278,7 +1360,7 @@
   outline-offset: 2px;
 }
 @media (max-width: 860px) {
-  /* 좁은 화면에는 자리가 없다. 채팅의 ‘신청 받기’ 칩으로 연다. */
+  /* 좁은 화면에는 자리가 없다. 채팅의 ‘신청 받기’와 ‘예약 받기’ 칩으로 연다. */
   .g-pages .g-pages-form {
     display: none;
   }

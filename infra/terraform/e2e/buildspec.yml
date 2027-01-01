@@ -1,12 +1,16 @@
 version: 0.2
 
+env:
+  exported-variables:
+    - GRIGO_E2E_TOTAL
+
 phases:
   install:
     runtime-versions:
       nodejs: 22
   pre_build:
     commands:
-      - test "$GRIGO_E2E_SHA" != ""
+      - printf '%s\n' "$GRIGO_E2E_SHA" | grep -Eq '^[0-9a-f]{40}$'
       - git init .
       - git fetch --depth=1 https://github.com/Team-GRiGO/GRiGO.git "$GRIGO_E2E_SHA"
       - git checkout --detach FETCH_HEAD
@@ -17,7 +21,11 @@ phases:
   build:
     commands:
       - echo "Commit=$GRIGO_E2E_SHA run=$GRIGO_E2E_RUN build=$CODEBUILD_BUILD_ID"
-      - PLAYWRIGHT_JUNIT_OUTPUT_FILE=test-results/e2e.xml npx playwright test --config=infra/terraform/e2e/playwright.config.ts --reporter=line,junit
+      - npx playwright test --config=infra/terraform/e2e/playwright.config.ts --list --reporter=json > e2e-list.json
+      - GRIGO_E2E_TOTAL=$(node scripts/e2e-count.mjs e2e-list.json)
+      - export GRIGO_E2E_TOTAL
+      - PLAYWRIGHT_JSON_OUTPUT_FILE=e2e-results.json PLAYWRIGHT_JUNIT_OUTPUT_FILE=test-results/e2e.xml npx playwright test --config=infra/terraform/e2e/playwright.config.ts --reporter=line,json,junit
+      - test "$(node scripts/e2e-count.mjs e2e-results.json --passed)" = "$GRIGO_E2E_TOTAL"
 reports:
   '${report_group_arn}':
     files:

@@ -1,0 +1,272 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { addressOf, control } from "./api";
+import "./trial-payments.css";
+
+type Merchant = "test-1" | "test-2";
+type Order = {
+  orderId: string;
+  merchant: Merchant;
+  amount: number;
+  refunded: number;
+  label: string;
+  quantity: number;
+  state: "PAID" | "UNKNOWN" | "FAILED" | "PARTIAL" | "CANCELLED";
+};
+type Dashboard = {
+  connection: { enabled: boolean; merchant: Merchant };
+  orders: Order[];
+};
+const state = {
+  PAID: "승인 완료",
+  UNKNOWN: "확인 필요",
+  FAILED: "승인 거절",
+  PARTIAL: "부분 환불",
+  CANCELLED: "전액 취소",
+};
+const won = (n: number) => n.toLocaleString("ko-KR") + "원";
+
+async function call(path: string, body?: object, key?: string) {
+  const response = await fetch(control() + path, {
+    method: body ? "POST" : "GET",
+    credentials: "include",
+    cache: "no-store",
+    signal: AbortSignal.timeout(12_000),
+    body: body && JSON.stringify(body),
+    headers: body
+      ? {
+          "Content-Type": "application/json",
+          ...(key ? { "Idempotency-Key": key } : {}),
+        }
+      : {},
+  });
+  if (!response.ok) throw Error(String(response.status));
+  return response.json();
+}
+
+export function TrialPayments({ site }: { site: string }) {
+  const [data, update] = useState<Dashboard>();
+  const [message, tell] = useState("");
+  const [busy, wait] = useState(false);
+  const [open, expand] = useState(false);
+  const [mark, refresh] = useState(0);
+  const base = "/v1/sites/" + encodeURIComponent(site) + "/trial-payments";
+  const running = useRef(false);
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    wait(true);
+    call(base)
+      .then((result) => {
+        if (current) update(result);
+      })
+      .catch(() => {
+        if (current) {
+          update(undefined);
+          tell("거래를 확인할 수 없어요. 계정과 연결을 확인해 주세요.");
+        }
+      })
+      .finally(() => {
+        if (current) wait(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [base, open, mark]);
+
+  async function change(path: string, body: object, key?: string) {
+    if (running.current || busy) return;
+    wait(true);
+    running.current = true;
+    tell("");
+    try {
+      const reply = await call(base + path, body, key);
+      tell(
+        reply.state === "UNKNOWN"
+          ? "결과가 확정되지 않았어요. 원거래를 조회하세요."
+          : "시험 내역에 반영했어요.",
+      );
+    } catch (err) {
+      tell(
+        err instanceof Error && err.message === "409"
+          ? "거래 상태 또는 환불 금액을 확인해 주세요."
+          : "요청 결과를 확인하지 못했어요. 원거래를 먼저 확인해 주세요.",
+      );
+    } finally {
+      running.current = false;
+      refresh((n) => n + 1);
+    }
+  }
+  const config = data?.connection;
+  const configure = (merchant: Merchant, enabled: boolean) =>
+    change("/connection", { merchant, enabled, mode: "test" });
+  const visitor = addressOf(site.replace(/^founder-/, "")) + "&checkout=trial";
+  return (
+    <section className="g-test-pay" aria-label="시험 결제">
+      <button
+        type="button"
+        className="g-test-summary"
+        aria-expanded={open}
+        disabled={busy}
+        onClick={() => {
+          expand(!open);
+          tell("");
+          update(undefined);
+        }}
+      >
+        <span>시험 결제</span>
+        <span>{open ? "닫기" : "거래 확인"}</span>
+      </button>
+      {open && (
+        <div className="g-test-body" aria-busy={busy}>
+          <p>가상 주문과 시험 가맹점으로만 처리해요. 매출에 포함되지 않아요.</p>
+          {message && <p role="status">{message}</p>}
+          {config && (
+            <>
+              <div className="g-test-line">
+                <label>
+                  시험 가맹점{" "}
+                  <select
+                    disabled={busy}
+                    value={config.merchant}
+                    onChange={(e) =>
+                      configure(e.target.value as Merchant, config.enabled)
+                    }
+                  >
+                    <option value="test-1">가맹점 1</option>
+                    <option value="test-2">가맹점 2</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className={config.enabled ? "g-btn" : "g-btn g-btn--primary"}
+                  disabled={busy}
+                  onClick={() => configure(config.merchant, !config.enabled)}
+                >
+                  {config.enabled ? "연결 해제" : "시험 연결"}
+                </button>
+              </div>
+              {config.enabled && (
+                <p>
+                  공개 후{" "}
+                  <a href={visitor} rel="noopener noreferrer" target="_blank">
+                    방문자 시험 주문 열기 ↗
+                  </a>
+                </p>
+              )}
+            </>
+          )}
+          <div className="g-test-line">
+            <strong>최근 시험 거래</strong>
+            <button
+              className="g-btn"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                tell("");
+                refresh((n) => n + 1);
+              }}
+            >
+              목록 새로고침
+            </button>
+          </div>
+          {data?.orders.length === 0 && <p>아직 시험 주문이 없어요.</p>}
+          {data?.orders.map((item) => (
+            <Transaction
+              key={item.orderId + "/" + item.state + "/" + item.refunded}
+              item={item}
+              busy={busy}
+              change={change}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Transaction({
+  item,
+  busy,
+  change,
+}: {
+  item: Order;
+  busy: boolean;
+  change: (path: string, body: object, key?: string) => Promise<void>;
+}) {
+  const balance = item.amount - item.refunded;
+  const [value, set] = useState(String(balance));
+  const [lost, drop] = useState(false);
+  const refundable = item.state === "PAID" || item.state === "PARTIAL";
+  const valid = /^[1-9]\d*$/.test(value) && Number(value) <= balance;
+  const path = "/" + encodeURIComponent(item.orderId);
+  return (
+    <article className="g-test-order">
+      <strong>
+        {state[item.state]} · {item.label} × {item.quantity}
+      </strong>
+      <small>
+        주문번호 {item.orderId} · 가맹점 {item.merchant.slice(-1)}
+      </small>
+      <p>
+        주문 {won(item.amount)} · 환불 {won(item.refunded)} · 잔액{" "}
+        {won(item.state === "FAILED" ? 0 : balance)}
+      </p>
+      {refundable && (
+        <>
+          <label>
+            환불액{" "}
+            <input
+              value={value}
+              inputMode="numeric"
+              onChange={(e) => set(e.target.value)}
+            />{" "}
+            원
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={lost}
+              onChange={(e) => drop(e.target.checked)}
+            />{" "}
+            환불 응답 유실 시험
+          </label>
+          {!valid && (
+            <p role="alert">환불액은 1원부터 {won(balance)}까지 입력하세요.</p>
+          )}
+        </>
+      )}
+      <div className="g-test-line">
+        <button
+          type="button"
+          className="g-btn"
+          disabled={busy}
+          onClick={() => change(path + "/reconcile", {})}
+        >
+          원거래 조회
+        </button>
+        {refundable && (
+          <button
+            type="button"
+            className="g-btn"
+            disabled={busy || !valid}
+            onClick={() =>
+              change(
+                path + "/refund",
+                {
+                  amount: Number(value),
+                  expectedRefunded: item.refunded,
+                  lostResponse: lost,
+                },
+                [item.orderId, item.refunded, value, Number(lost)].join("-"),
+              )
+            }
+          >
+            {Number(value) === balance ? "전액 취소" : "부분 환불"}
+          </button>
+        )}
+      </div>
+    </article>
+  );
+}

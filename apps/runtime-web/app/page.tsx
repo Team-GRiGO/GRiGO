@@ -1,20 +1,45 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Apply, Landing, Brand, isSections, offline, Sections, Spec } from "@grigo/renderer";
+import { Apply, Landing, isSections, offline, Sections, Spec } from "@grigo/renderer";
+import { stagingRevision } from "../../../packages/renderer/staging-mark";
 import demo from "../../../fixtures/demo.json";
+import { Booking, comeBack } from "./booking";
 import { Closed } from "./closed";
+import { TrialCheckout } from "./trial-checkout";
 import { markOwner, useCollect } from "./collect";
 import { Login } from "./login";
-import { Broken, Missing } from "./status";
+import { Broken, Loading, Missing } from "./status";
+import { TrialAddress } from "./trial-address";
 const api = (
   process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001"
 ).replace(/\/$/, "");
 const realLogin = !offline && process.env.NEXT_PUBLIC_AUTH_MODE === "oauth";
 const staticPublish = process.env.NEXT_PUBLIC_STATIC_PUBLISH === "1";
+function formsOrigin(raw?: string) {
+  if (!raw) return api;
+  try {
+    const url = new URL(raw);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (
+      (url.protocol === "https:" || (local && url.protocol === "http:")) &&
+      !url.username &&
+      !url.password &&
+      url.pathname === "/" &&
+      !url.search &&
+      !url.hash
+    )
+      return url.origin;
+  } catch {
+    // 잘못된 주소는 빌드 시 지정한 공개 API 주소를 그대로 쓴다.
+  }
+  return api;
+}
 type PublicPage = { path: string; title: string; spec?: Spec };
 type PublicSite = {
   pages?: PublicPage[];
   formVersion?: string;
+  // 정적 공개본에서 신청을 보낼 공개 API 출처. 없으면 NEXT_PUBLIC_RUNTIME_API를 쓴다.
+  formsApi?: string;
   // 방문자 로그인을 받는 동안만 온다.
   login?: boolean;
   current?: string;
@@ -47,8 +72,14 @@ function PageMenu({ site }: { site?: PublicSite }) {
 }
 
 export default function Runtime() {
+  const [trialSite, setTrialSite] = useState("");
   const [site, set] = useState<PublicSite>();
-  const form = useRef<HTMLDialogElement>(null);
+  const form = useRef<HTMLDialogElement>(null),
+    loginPop = useRef<HTMLDialogElement>(null),
+    bookPop = useRef<HTMLDialogElement>(null);
+  // 예약을 받고 있는지와, 예약하기를 누른 횟수
+  const [booking, setBooking] = useState(false),
+    [asked, book] = useState(0);
   const [message, say] = useState(""),
     // 사이트 대신 보여줄 화면
     [instead, show] = useState<"" | "closed" | "missing" | "broken">("");
@@ -65,7 +96,9 @@ export default function Runtime() {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const host = /^([a-z0-9-]+)[.]grigo[.]site$/.exec(location.hostname)?.[1];
-    if (!staticPublish && host && !["api", "www", "origin", "studio"].includes(host)) {
+    const staging = host === "staging" && api === "https://staging.grigo.site"
+      && location.origin === api && stagingRevision();
+    if (!staticPublish && !staging && host && !["api", "www", "origin", "studio"].includes(host)) {
       show("missing");
       return;
     }
@@ -93,6 +126,8 @@ export default function Runtime() {
           set({
             ...data,
             spec,
+            // 신청 폼은 대표 페이지에서만 연다(runtime.py의 published_page와 같은 규칙).
+            formVersion: path ? undefined : data.formVersion,
             current: path,
             collect: false,
           });
@@ -108,6 +143,8 @@ export default function Runtime() {
       show("missing");
       return;
     }
+    if (process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && !offline && !staticPublish && params.get("checkout") === "trial")
+      setTrialSite(id);
     markOwner(id);
     if (params.has("denied")) say("로그인 동의를 취소했습니다.");
     if (offline) {
@@ -164,6 +201,12 @@ export default function Runtime() {
         if (!r.ok) throw Error();
         return r.json().then((found: PublicSite) => {
           set(found);
+          // 예약은 로그인을 받는 사이트에서만 켤 수 있다. 확인하지 못하면 버튼을 보여주지 않는다.
+          if (found.login)
+            fetch(api + "/sites/" + id + "/booking", { cache: "no-store" })
+              .then((res) => (res.ok ? res.json() : { open: false }))
+              .then(({ open }) => setBooking(open))
+              .catch(() => {});
           if (params.has("loginError"))
             say(
               found.login
@@ -176,20 +219,35 @@ export default function Runtime() {
   }, []);
   function apply() {
     if (site?.formVersion) form.current?.showModal();
-    else say(site?.spec.form ? "지금은 신청을 받지 않아요." : isDemo ? "신청 기능은 후속 범위입니다." : "지금은 신청할 수 없어요.");
+    // 신청 폼이 없는 사이트는 신청 버튼으로 예약을 받는다.
+    else if (booking && !site?.spec.form) book((n) => n + 1);
+    else say(site?.spec.form ? "지금은 신청을 받지 않아요." : "지금은 온라인 신청을 받지 않고 있어요.");
   }
   // 신청하는 사이에 폼이 바뀌었을 때 새 폼을 받는다. 더는 받지 않으면 보던 폼을 그대로 둔다.
   async function renew() {
+    if (staticPublish) {
+      const next = await fetch("/__published.json", { cache: "no-store" });
+      const found: PublicSite = next.ok ? await next.json() : ({} as PublicSite);
+      if (!site?.current && found.formVersion && found.spec) {
+        set({ ...found, spec: found.spec, current: "", collect: false });
+        return true;
+      }
+      return false;
+    }
     const next = await fetch(api + "/sites/" + site!.siteId, { cache: "no-store" });
     const found = next.ok ? await next.json() : {};
     if (found.formVersion) set(found);
     return !!found.formVersion;
   }
+  const submitOrigin = formsOrigin(site?.formsApi);
+  const checkout = process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && !offline && !staticPublish && site && (
+    <TrialCheckout key={site.siteId} api={api} site={site.siteId} color={site.spec.brandColor} />
+  );
   const dialog = site?.formVersion && site.spec.form && (
     <Apply
       pop={form}
       send={(body, key) =>
-        fetch(api + "/sites/" + site.siteId + "/submissions", {
+        fetch(submitOrigin + "/sites/" + site.siteId + "/submissions", {
           method: "POST",
           headers: { "Content-Type": "application/json", "Idempotency-Key": key },
           body: JSON.stringify(body),
@@ -201,24 +259,50 @@ export default function Runtime() {
       renew={renew}
     />
   );
+  const directions = process.env.NEXT_PUBLIC_TRIAL_CONNECTIONS === "1" &&
+    !realLogin && !staticPublish && !offline && site && (
+      <TrialAddress key={site.siteId} site={site.siteId} api={api} color={site.spec.brandColor} />
+    );
   const login = site?.login && (
-    <Login
-      api={api}
-      site={site.siteId}
-      color={site.spec.brandColor}
-      real={realLogin}
-      say={say}
-    />
+    <>
+      <Login
+        api={api}
+        site={site.siteId}
+        color={site.spec.brandColor}
+        real={realLogin}
+        say={say}
+        pop={loginPop}
+        // 예약 창에서 연 로그인이면 돌아와서 예약을 잇는다.
+        onStart={() => bookPop.current?.open && comeBack(site.siteId)}
+        onBook={booking ? () => book((n) => n + 1) : undefined}
+      />
+      {booking && (
+        <Booking
+          api={api}
+          site={site.siteId}
+          color={site.spec.brandColor}
+          asked={asked}
+          pop={bookPop}
+          onLogin={() => loginPop.current?.showModal()}
+        />
+      )}
+    </>
   );
-  if (instead === "closed") return <Closed />;
+  if (instead === "closed") return <>
+    <Closed />
+    {trialSite && <TrialCheckout key={trialSite} api={api} site={trialSite} />}
+  </>;
   if (instead === "missing") return <Missing />;
   if (instead === "broken") return <Broken />;
-  const isDemo = !staticPublish && site?.current === undefined && !realLogin;
+  // 모의 모드는 기다리지 않는다. 편집본을 읽지 못하면 아래에서 그 안내만 보여준다.
+  if (!site && !offline) return <Loading />;
   if (site && sections)
     return (
       <>
         <PageMenu site={site} />
+        {checkout}
         {login}
+        {directions}
         <Sections spec={site.spec} full onApply={apply} onReady={ready} />
         {dialog}
         {message && (
@@ -231,24 +315,18 @@ export default function Runtime() {
   return (
     <>
       <PageMenu site={site} />
+      {checkout}
       {login}
-      {site?.current === undefined && !staticPublish && site && (
-        <nav>
-          <Brand />
-          <small>
-            {isDemo ? site.siteId + " / " + site.releaseId : site.spec.siteName}
-          </small>
-        </nav>
-      )}
       <main>
         <div className="center">
           {site && (
             <Landing
               spec={site.spec}
-              label={isDemo ? site.releaseId : site.spec.siteName || ""}
+              label=""
               onApply={apply}
             />
           )}
+          {directions}
           {dialog}
           {message && (
             <p role="status" style={{ whiteSpace: "pre-line" }}>
