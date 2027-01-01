@@ -115,7 +115,7 @@ export function useDraftSave({
   const latest = useRef(draft),
     version = useRef(0),
     // 서버에 있다고 아는 내용. 모르면 비운다.
-    saved = useRef<Mark>(undefined),
+    saved = useRef<Mark & { writtenHere?: boolean }>(undefined),
     // 서버가 형식 또는 사진 문제로 거절한 내용. 다시 고치기 전에는 보내지 않는다.
     rejected = useRef(""),
     sending = useRef<Promise<void>>(undefined),
@@ -151,11 +151,11 @@ export function useDraftSave({
   useEffect(() => {
     if (on) version.current = keptVersion();
   }, [on]);
-  function keep(server: SavedDraft, accepted: Draft = server) {
+  function keep(server: SavedDraft, accepted?: Draft) {
     rejected.current = "";
     version.current = server.version;
     sessionStorage.setItem(TAB.version, String(server.version));
-    saved.current = markOf(accepted);
+    saved.current = { ...markOf(accepted ?? server), writtenHere: !!accepted };
     opened.current = "";
     sessionStorage.removeItem(TAB.unsaved);
     // 이보다 낮은 번호로 보낸 것은 이제 서버가 받지 않는다. 같은 번호로 보낸 다른 내용은 아직 닿을 수 있다.
@@ -246,7 +246,7 @@ export function useDraftSave({
             (s) => s.version + 1 === server.version && same(s, server, at),
           )
         ) {
-          keep(server);
+          keep(server, server);
           halted.current = "";
           return;
         }
@@ -379,6 +379,12 @@ export function useDraftSave({
     get version() { return version.current; },
     changed,
     currentVersion: () => version.current,
+    // 재시도 전에 이미 보낸 자동 저장만 기다린다. 서버에서 읽은 같은 내용은 이 창의 저장이 아니다.
+    async savedHereSince(d: Draft, previous: number) {
+      await sending.current;
+      return latest.current === d && version.current > previous &&
+        !!saved.current?.writtenHere && same(saved.current, d);
+    },
     // Read, but never save over a draft while the publication choice is unanswered.
     // Only a draft already shown to the user may supply the new generation's CAS version.
     async versionOfShown(of: string, shown: Draft[]): Promise<number | undefined> {

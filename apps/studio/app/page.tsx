@@ -308,8 +308,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 접수 응답을 못 받은 요청은 같은 키와 최초 version으로 다시 보낸다.
   const versions = useRef(new Map<string, number>());
   // 공개본을 고르지 않고 새로 만드는 동안에만 쓴다. 이전 초안의 자동 저장에는 넘기지 않는다.
-  // 접수 키가 사라져도 실패·중단 후 재시도는 처음 확인한 버전으로 보낸다.
-  const generationBase = useRef<{ site: string; draft: Draft; shown: Draft[]; version?: number }>(undefined);
+  // 실패·중단 후에도 이 창에서 같은 초안을 저장하기 전까지는 처음 확인한 버전을 쓴다.
+  const generationBase = useRef<{ site: string; draft: Draft; shown: Draft[]; localVersion: number; version?: number }>(undefined);
   useEffect(() => {
     const base = generationBase.current;
     if (base && (base.site !== site || base.draft !== made || saving.conflict))
@@ -815,10 +815,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       publication.shipped();
       // 고른 것은 아니므로 다른 창의 공개본을 확인했다는 표시는 뺀다.
       const previous = { ...choice.mine, baseRelease: undefined };
-      generationBase.current = { site: target, draft: previous, shown: [choice.mine, choice.job] };
+      generationBase.current = {
+        site: target, draft: previous, shown: [choice.mine, choice.job], localVersion: saving.currentVersion(),
+      };
       setMade(previous);
     }
-    const base = generationBase.current;
+    let base = generationBase.current;
     lock(true);
     settle();
     say("");
@@ -893,6 +895,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = hashOf(answered);
     try {
+      // 실패한 뒤 이 창에서 자동 저장한 경우에만 공개 선택 당시의 번호를 내려놓는다.
+      // 접수 여부가 불확실한 요청은 requestAI에서 여전히 같은 키와 최초 버전으로 보낸다.
+      if (base && await saving.savedHereSince(base.draft, base.localVersion)) {
+        if (turn !== run.current) return;
+        generationBase.current = base = undefined;
+      }
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
       const elsewhere = !versions.current.has(hash) && !base && (await saving.flush());
       if (turn !== run.current) return;

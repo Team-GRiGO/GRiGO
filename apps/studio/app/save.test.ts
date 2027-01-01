@@ -219,6 +219,35 @@ function open(draft: Parameters<typeof useDraftSave>[0]["draft"]) {
   );
 }
 
+it("재시도 중인 창의 자동 저장은 기다리되 같은 내용을 서버에서 읽은 버전은 채택하지 않는다", async () => {
+  vi.useFakeTimers();
+  try {
+    sessionStorage.setItem(TAB.version, "4");
+    let finish!: (value: api.SavedDraft) => void;
+    const save = vi.spyOn(api, "saveDraft").mockReturnValueOnce(
+      new Promise((resolve) => { finish = resolve; }),
+    );
+    const { result } = open(shipped);
+    expect(await result.current.savedHereSince(shipped, 4)).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(save).toHaveBeenCalledOnce();
+    const pending = result.current.savedHereSince(shipped, 4);
+    await act(async () => {
+      finish({ ...shipped, version: 5 });
+      expect(await pending).toBe(true);
+    });
+    expect(await result.current.savedHereSince(shipped, 5)).toBe(false);
+    vi.spyOn(api, "loadDraft").mockResolvedValueOnce({ ...shipped, version: 6 });
+    await result.current.load("founder-a", () => true);
+    expect(result.current.currentVersion()).toBe(6);
+    expect(await result.current.savedHereSince(shipped, 4)).toBe(false);
+    expect(save).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("저장한 초안을 공개해 기준 공개본이 지워져도 닫을 때 묻지 않고 다시 저장하지 않는다", async () => {
   const save = vi
     .spyOn(api, "saveDraft")

@@ -683,6 +683,80 @@ for (const changed of [false, true]) {
   });
 }
 
+for (const scenario of ["429", "작업 실패", "멈추기", "다른 창 저장"] as const) {
+  test("같은 작업 공개 충돌 후 생성 재시도 · " + scenario, async ({ page }) => {
+    await realDraft(page);
+    const mine = { jobId: "same", revision: 1, spec: { ...demo.a.spec, siteName: "이 창의 제목" } };
+    const published = { jobId: mine.jobId, revision: 2, spec: demo.a.spec };
+    let saved = { ...published, version: 4 };
+    const sent: number[] = [], saves: number[] = [];
+    await page.addInitScript((first) => {
+      sessionStorage.setItem("grigo-user", "owner");
+      sessionStorage.setItem("grigo-job", first.jobId);
+      sessionStorage.setItem("grigo-draft", JSON.stringify(first));
+      sessionStorage.setItem("grigo-version", "4");
+    }, mine);
+    await page.route("**/v1/auth/me", (route) =>
+      route.fulfill(answer({ userId: "owner", siteId: "founder-a", name: "시험", provider: "google" })));
+    await page.route("**/questions", (route) => route.fulfill(answer({ questions: [] })));
+    await page.route(DRAFT, (route) => {
+      if (route.request().method() === "GET") return route.fulfill(answer(saved));
+      const body = route.request().postDataJSON();
+      saves.push(body.version);
+      if (body.jobId !== published.jobId || body.revision !== published.revision || body.version !== saved.version)
+        return route.fulfill(answer({ detail: "draft changed elsewhere" }, 409));
+      saved = { ...body, version: saved.version + 1 };
+      return route.fulfill(answer(saved));
+    });
+    await page.route(CANCEL, (route) => route.fulfill(answer({ errorCode: "CANCELLED" })));
+    await page.route(POLL, (route) => {
+      const id = route.request().url().split("/").pop();
+      if (id === "first") return route.fulfill(answer({
+        jobId: id, status: scenario === "멈추기" ? "running" : "failed", revision: 1,
+      }));
+      return route.fulfill(answer({ ...(id === "same" ? published : saved), status: "succeeded" }));
+    });
+    await page.route(AI_REQUEST, (route) => {
+      const version = route.request().postDataJSON().version;
+      sent.push(version);
+      if (version !== saved.version) return route.fulfill(answer({ detail: "draft changed elsewhere" }, 409));
+      if (sent.length === 1) {
+        if (scenario === "429" || scenario === "다른 창 저장") return route.fulfill(answer({}, 429));
+        return route.fulfill(answer({ jobId: "first", status: "running" }, 202));
+      }
+      saved = { ...published, jobId: "next", version: 6 };
+      return route.fulfill(answer({ jobId: "next", status: "running" }, 202));
+    });
+
+    await page.goto("http://127.0.0.1:3000/#make");
+    await expect(page.getByRole("alertdialog", { name: "다른 창에서 공개한 내용이 있어요" })).toBeVisible();
+    await page.evaluate(() => (location.hash = ""));
+    const chat = await make(page);
+    if (scenario === "멈추기") {
+      await expect.poll(() => sent).toEqual([4]);
+      await chat.getByRole("button", { name: "만들기 멈추기" }).click();
+    }
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("grigo-version"))).toBe("5");
+    expect(saved.spec.siteName).toBe(mine.spec.siteName);
+    if (scenario === "다른 창 저장") saved = { ...saved, version: 6, spec: { ...saved.spec, siteName: "다른 창의 제목" } };
+    const ask = page.getByLabel("바꾸고 싶은 점");
+    await expect(ask).toHaveValue(demo.a.prompt);
+    await ask.press("Enter");
+    await page.getByRole("alertdialog", { name: "새로 만들까요?" }).getByText("새로 만들기").click();
+    await expect.poll(() => sent).toEqual([4, 5]);
+    const conflict = page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" });
+    if (scenario === "다른 창 저장") {
+      await expect(conflict).toBeVisible();
+      expect(saved.spec.siteName).toBe("다른 창의 제목");
+    } else {
+      await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+      await expect(conflict).toHaveCount(0);
+    }
+    expect(saves).toEqual([4]);
+    expect(sent).toEqual([4, 5]);
+  });
+}
+
 test("다른 창에서 공개한 뒤 · 공개된 내용을 고르거나 두 내용이 같으면 묻지 않는다", async ({ page }) => {
   const { title, other, retitleOther, pop } = await twoWindows(page);
   await publish(other);
