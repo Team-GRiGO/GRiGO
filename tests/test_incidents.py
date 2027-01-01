@@ -12,6 +12,7 @@ from main import app
 from runtime import app as runtime
 from test_admin import ACCOUNTS, COGNITO_SETTINGS, control, enter
 from test_releases import draft, headers
+from test_visits import SECTIONS
 
 from packages import admin_cognito, admin_login, domains, incidents, login, publish_assets
 from packages.local import db, get, put
@@ -64,6 +65,17 @@ def site(tmp_path, monkeypatch):
         env.broken.add((A, env.v2["releaseId"]))
         sign_in(browser)
         yield env
+
+
+def add_site(env, name, age, spec=releases.A["spec"]):
+    """Another live site. A lower age passed its check later, and OTHER is the oldest."""
+    with db() as conn:
+        put(conn, name, "active", "current", {"siteId": name, "releaseId": name, "spec": spec})
+        releases.archive(conn, name, 1, name, spec)
+        incidents.queue_check(conn, name, 1, name, releases.spec_hash(spec))
+        queued = get(conn, name, incidents.CHECK, "1")
+        passed = {**queued, "status": "passed", "dueAt": env.clock[0] + 1000 - age}
+        put(conn, name, incidents.CHECK, "1", passed)
 
 
 def sign_in(browser, mfa=True):
@@ -244,6 +256,67 @@ def test_no_approval_without_comparison_or_good_version(site, cause, status, rea
     assert feed(site)[0]["reason"] == "RECOVERED"
 
 
+@pytest.mark.parametrize(
+    ("found", "status", "reason"),
+    [
+        ([BROKEN, []], "awaiting_approval", None),
+        ([BROKEN, None, BROKEN], "confirmed", "SHARED_FAILURE"),
+        ([None, None, None], "checking", None),
+    ],
+)
+def test_up_to_three_latest_sites_are_compared_until_one_works(site, found, status, reason):
+    # Stored in another order than they were checked.
+    for age in (3, 1, 4, 2):
+        add_site(site, f"site-{age}", age)
+    results = {f"site-{age}": result for age, result in enumerate(found, 1)}
+    opened = []
+
+    def browse(name, view):
+        if name == A:
+            return BROKEN
+        opened.append(name)
+        return results.get(name, [])
+
+    site.patch.setattr(worker, "browse", browse)
+    incident = fail_twice(site)
+    assert opened == list(results)
+    assert (incident["status"], incident["reason"]) == (status, reason)
+
+
+@pytest.mark.parametrize("difference", ["format", "path"])
+def test_sites_served_another_way_are_not_compared(site, difference):
+    if difference == "path":
+        site.patch.setenv("GRIGO_PUBLISH_STACK", "test")
+        with db() as conn:
+            domains.bind(conn, OTHER, ["other"])
+    else:
+        with db() as conn:
+            old = get(conn, OTHER, incidents.CHECK, "1")
+            put(conn, OTHER, incidents.CHECK, "1", {**old, "status": "void"})
+        add_site(site, "sections", 1, SECTIONS)
+    incident = fail_twice(site)
+    assert (incident["status"], incident["reason"]) == ("confirmed", "NO_COMPARISON")
+
+
+def test_comparison_has_the_format_of_the_page_that_failed(site):
+    add_site(site, "sections", 2, SECTIONS)
+    add_site(site, "landing", 1)
+    views, opened = incidents.views, []
+
+    def with_about(conn, name):
+        found = views(conn, name)
+        return found + [{**found[0], "url": "about", "spec": SECTIONS}] if name == A else found
+
+    def browse(name, view):
+        opened.append(name)
+        return BROKEN if view["url"] == "about" else []
+
+    site.patch.setattr(incidents, "views", with_about)
+    site.patch.setattr(worker, "browse", browse)
+    assert fail_twice(site)["status"] == "awaiting_approval"
+    assert opened == [A, A, A, A, "sections"]
+
+
 def test_checker_error_and_change_during_check_never_ask_for_approval(site):
     worker.run_once()
     found = worker.browse
@@ -268,6 +341,29 @@ def test_checker_error_and_change_during_check_never_ask_for_approval(site):
     assert check(2)["status"] == "void"
 
 
+@pytest.mark.parametrize("unchecked", [A, OTHER])
+def test_checker_error_withdraws_the_approval_until_the_next_check(site, unchecked):
+    incident = fail_twice(site)
+    found = worker.browse
+    site.patch.setattr(
+        worker, "browse", lambda name, view: None if name == unchecked else found(name, view)
+    )
+    for _ in range(2):
+        site.clock[0] += 60
+        worker.run_once()
+    [stopped] = feed(site)
+    assert (stopped["status"], stopped["target"]) == ("checking", None)
+    assert kinds(stopped).count("checker_error") == 1
+    assert approve(site, incident).status_code == 409
+    assert approve(site, stopped).status_code == 409
+    site.patch.setattr(worker, "browse", found)
+    site.clock[0] += 60
+    worker.run_once()
+    [incident] = feed(site)
+    assert incident["status"] == "awaiting_approval"
+    assert approve(site, incident, "again").status_code == 200
+
+
 def test_repeated_run_changes_nothing(site):
     for _ in range(2):
         with db() as conn:
@@ -276,37 +372,63 @@ def test_repeated_run_changes_nothing(site):
     assert [i["id"] for i in feed(site)] == ["run"]
 
 
-def test_failed_restore_check_is_manual_and_final(site):
+def test_failed_restore_check_is_manual_until_the_page_works(site):
     incident = fail_twice(site)
     assert approve(site, incident).status_code == 200
     site.broken.add((A, live(site)["releaseId"]))
-    for wait in (0, 15, 600):
+    for wait in (0, 15):
         site.clock[0] += wait
         worker.run_once()
     [incident] = feed(site)
     assert (incident["status"], incident["reason"]) == ("manual", "RESTORE_FAILED")
-    assert check(3)["status"] == "failed" and len(check(3)["runs"]) == 2
+    assert kinds(incident).count("restore_failed") == 1
+    for wait in (59, 1, 60):
+        site.clock[0] += wait
+        worker.run_once()
+    assert feed(site) == [incident]
+    assert check(3)["status"] == "pending" and len(check(3)["runs"]) == 4
+    site.broken.clear()
+    site.clock[0] += 60
+    worker.run_once()
+    [incident] = feed(site)
+    assert (incident["status"], incident["reason"]) == ("closed", "RECOVERED")
+    assert check(3)["status"] == "passed"
 
 
 @pytest.mark.parametrize("stopped", [False, True])
-def test_failed_restore_release_is_manual(site, stopped):
+def test_failed_restore_release_is_manual_until_approved_again(site, stopped):
     incident = fail_twice(site)
     finish = releases.finish_publish
     site.patch.setattr(releases, "finish_publish", lambda *_: None)
     request = approve(site, incident).json()["restoreRequestId"]
     worker.run_once()
     assert feed(site)[0]["status"] == "restoring"
-    if not stopped:  # otherwise the server stopped before finishing it
-        with db() as conn:
-            snapshot = get(conn, A, "release-input", request)
-            put(conn, A, "release-input", request, {**snapshot, "specHash": "0" * 64})
+    # Either the server stopped and the deadline passed, or publishing it failed.
+    change = {"deadline": 0} if stopped else {"specHash": "0" * 64}
+    with db() as conn:
+        snapshot = get(conn, A, "release-input", request)
+        put(conn, A, "release-input", request, {**snapshot, **change})
+    if not stopped:
         finish(A, request)
-    for _ in range(2):
-        site.clock[0] += 60
-        worker.run_once()
+    site.clock[0] += 60
     [incident] = feed(site)
     assert (incident["status"], incident["reason"]) == ("manual", "RESTORE_FAILED")
+    for _ in range(2):
+        worker.run_once()
+        site.clock[0] += 60
+    [incident] = feed(site)
+    assert (incident["status"], incident["reason"]) == ("awaiting_approval", None)
     assert live(site) == site.v2
+    with db() as conn:
+        assert releases.current_generation(conn, A) == 2
+
+    site.patch.setattr(releases, "finish_publish", finish)
+    again = approve(site, incident, "again")
+    assert again.status_code == 200, again.text
+    assert live(site)["spec"] == site.v1["spec"]
+    worker.run_once()
+    [incident] = feed(site)
+    assert (incident["reason"], incident["restoredGeneration"]) == ("RECOVERED", 3)
 
 
 def test_closed_incidents_are_kept_for_90_days(site):
@@ -359,6 +481,7 @@ def test_every_page_at_the_sites_own_address_is_checked_and_restored(site):
     site.patch.setattr(publish_assets, "switch", lambda *_: None)
     with db() as conn:
         domains.bind(conn, A, ["shop"])
+        domains.bind(conn, OTHER, ["other"])  # served the same way, to compare with
     opened, broken = [], set()
 
     def browse(_, view):

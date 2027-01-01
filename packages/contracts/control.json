@@ -469,6 +469,17 @@
               }
             ]
           },
+          "form": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form"
+          },
           "jobId": {
             "title": "Jobid",
             "type": "string"
@@ -975,6 +986,69 @@
           "required"
         ],
         "title": "FormField",
+        "type": "object"
+      },
+      "FormProposal": {
+        "additionalProperties": false,
+        "properties": {
+          "form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "FormProposal",
+        "type": "object"
+      },
+      "FormRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "request": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Request",
+            "type": "string"
+          },
+          "spec": {
+            "discriminator": {
+              "mapping": {
+                "1": "#/components/schemas/Landing",
+                "2": "#/components/schemas/Sections"
+              },
+              "propertyName": "schemaVersion"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Landing"
+              },
+              {
+                "$ref": "#/components/schemas/Sections"
+              }
+            ],
+            "title": "Spec"
+          }
+        },
+        "required": [
+          "request",
+          "spec"
+        ],
+        "title": "FormRequest",
         "type": "object"
       },
       "FormSwitch": {
@@ -2803,6 +2877,45 @@
         "title": "Task",
         "type": "object"
       },
+      "Trial": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Answers",
+            "type": "object"
+          },
+          "consent": {
+            "title": "Consent",
+            "type": "boolean"
+          },
+          "form": {
+            "$ref": "#/components/schemas/FormConfig"
+          }
+        },
+        "required": [
+          "form",
+          "answers",
+          "consent"
+        ],
+        "title": "Trial",
+        "type": "object"
+      },
+      "Tried": {
+        "additionalProperties": false,
+        "properties": {
+          "stored": {
+            "const": false,
+            "default": false,
+            "title": "Stored",
+            "type": "boolean"
+          }
+        },
+        "title": "Tried",
+        "type": "object"
+      },
       "Uploaded": {
         "additionalProperties": false,
         "properties": {
@@ -4249,6 +4362,115 @@
           }
         ],
         "summary": "Update Forms"
+      }
+    },
+    "/v1/sites/{siteId}/forms/proposal": {
+      "post": {
+        "description": "A form written by the AI for the founder to check. Nothing is stored or published.",
+        "operationId": "propose_form_v1_sites__siteId__forms_proposal_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormProposal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests now or today"
+          },
+          "502": {
+            "description": "The AI gave no usable form"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Propose Form"
+      }
+    },
+    "/v1/sites/{siteId}/forms/trial": {
+      "post": {
+        "description": "Check a founder's trial answers like real ones. It opens no store, so nothing can be kept, counted or sent.",
+        "operationId": "try_form_v1_sites__siteId__forms_trial_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Trial"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tried"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Invalid request, or detail.fields with a message for each wrong answer"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Try Form"
       }
     },
     "/v1/sites/{siteId}/generations": {

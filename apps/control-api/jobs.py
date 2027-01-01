@@ -6,7 +6,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from threading import Lock
+from threading import Event, Lock, Thread
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
@@ -45,6 +45,7 @@ POOL = ThreadPoolExecutor(JOBS, "ai-job")
 # Jobs holding a thread. A cancelled job holds its thread until the model answers, so
 # stored jobs cannot tell whether POOL is full.
 WORKING: set[Future] = set()
+LEASE_SECONDS = 45
 ACCEPTING = Lock()
 # Questions wait in the default pool of 40 threads, which also serves public pages.
 QUESTIONS = 10  # questions all sites can write at once
@@ -98,30 +99,85 @@ def accepting(background):
     with ACCEPTING:
         with db() as c:
             yield c, lambda *args: waiting.append(args)
+            for site, job, *_ in waiting:
+                put(c, site, "job-lease", job, time.time() + LEASE_SECONDS)
         for args in waiting:
-            job = POOL.submit(finish, *args)
+            try:
+                job = POOL.submit(run_job, *args)
+            except Exception:
+                with db() as c:
+                    release_lease(c, args[0], args[1])
+                raise
             WORKING.add(job)
             job.add_done_callback(WORKING.discard)
             background.add_task(wait, job)
 
 
+def release_lease(c, site, job):
+    c.execute("DELETE FROM records WHERE site=? AND kind='job-lease' AND id=?", (site, job))
+
+
+def renew_lease(c, site, job):
+    until = get(c, site, "job-lease", job)
+    if until is None or until <= time.time():
+        return False  # An expired worker must not resurrect its lease.
+    put(c, site, "job-lease", job, time.time() + LEASE_SECONDS)
+    return True
+
+
+def heartbeat(site, job, stopped):
+    while not stopped.wait(LEASE_SECONDS / 3):
+        try:
+            with db() as c:
+                if not renew_lease(c, site, job):
+                    return
+        except Exception:
+            logging.getLogger(__name__).exception("job lease renewal failed")
+
+
+def run_job(site, job, *args):
+    stopped = Event()
+    pulse = Thread(target=heartbeat, args=(site, job, stopped), daemon=True)
+    try:
+        pulse.start()
+        finish(site, job, *args)
+    finally:
+        stopped.set()
+        if pulse.ident is not None:
+            pulse.join()
+        with db() as c:
+            release_lease(c, site, job)
+
+
+def holding_slot(c, site, job):
+    item = current(c, site, job)
+    until = get(c, site, "job-lease", job)
+    return bool(item and item["status"] == "running") or (
+        until is not None and until > time.time()
+    )
+
+
 def claim(c, site, job, sites=None):
     """Take one of the owner's job slots in the transaction that stores the job.
 
-    Only the ids are kept. Reading each job again frees the slot of one that finished,
-    was cancelled or timed out, so nothing has to give a slot back.
+    A cancelled job still holds its slot until the worker releases its lease.
     """
     # A job waiting for a thread would use up its time limit before it starts.
     if len(WORKING) >= JOBS:
         raise HTTPException(429, "Too many running jobs on the service")
     running = 0
+    draining = False
     local_ids = []
     for owned in sites or [site]:
         ids = get(c, owned, "running-jobs", "current") or []
-        active = [i for i in ids if (current(c, owned, i) or {}).get("status") == "running"]
+        active = [i for i in ids if holding_slot(c, owned, i)]
+        draining |= any(
+            (get(c, owned, "job", i) or {}).get("errorCode") == "CANCELLED"
+            for i in active
+        )
         running += len(active)
         if running >= SITE_JOBS:
-            raise HTTPException(429, "Too many running jobs")
+            raise HTTPException(429, "CANCELLED_JOBS_DRAINING" if draining else "Too many running jobs")
         if owned == site:
             local_ids = active
     put(c, site, "running-jobs", "current", [*local_ids, job])
@@ -160,6 +216,8 @@ class Done(Strict):
     revision: int
     # What the model could not do, in its own words.
     reason: str | None = None
+    # The request asked for a form. The page is unchanged there: see POST /forms/proposal.
+    form: bool | None = None
     # Only for a new page: what the first request left out.
     questions: list[Question] | None = None
 
@@ -249,14 +307,22 @@ def overdue(job):
     return time.time() - started >= float(os.getenv("GRIGO_TIMEOUT", "130"))
 
 
+def expired(c, site, job, item):
+    until = get(c, site, "job-lease", job)
+    return until <= time.time() if until is not None else overdue(item)
+
+
 def current(c, site, job):
-    """Fail an overdue job on read, so a stopped server cannot leave it running."""
+    """Expire abandoned jobs; elapsed time alone cannot expire a live worker."""
     result = get(c, site, "job", job)
     if result and result["status"] == "running":
-        if overdue(result):
+        if expired(c, site, job, result):
             result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
             put(c, site, "job", job, result)
         result.pop("startedAt", None)
+    until = get(c, site, "job-lease", job)
+    if until is not None and until <= time.time():
+        release_lease(c, site, job)
     return result
 
 
@@ -295,7 +361,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 put(c, site, "job", job, result)
             return result["status"] != "running"
 
-    asks = []
+    asks, wants_form = [], False
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
         # Do not pay for a model call whose result would be discarded.
@@ -307,25 +373,31 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
             raw = edit["spec"] if edit else A["spec"]
             reason = "BE1 단독 모드에서는 페이지를 고치지 않습니다." if edit else None
         elif edit:
+            from workers.ai.provider import usage_task
+
             if edit["spec"]["schemaVersion"] == 2:
                 from workers.ai.sections.edit import edit as edit_page
             else:
                 from workers.ai.edit import edit as edit_page
 
-            edited = edit_page(**edit, prompt=prompt, stopped=stopped, files=files)
+            with usage_task(job):
+                edited = edit_page(**edit, prompt=prompt, stopped=stopped, files=files)
             raw, reason = edited["spec"], edited["reason"]
+            wants_form = edited.get("form", False)
         else:
-            from workers.ai.provider import LIVE, generate
+            from workers.ai.provider import LIVE, generate, usage_task
             from workers.ai.questions import questions
 
             # Pages made of components. Without it, the text blocks of schemaVersion 1.
             if os.getenv("GRIGO_SECTIONS") == "1":
                 from workers.ai.sections.generate import generate as generate_sections
 
-                made = generate_sections(prompt, stopped=stopped, files=files)
+                with usage_task(job):
+                    made = generate_sections(prompt, stopped=stopped, files=files)
                 raw, reason = made["spec"], made["reason"]
             else:
-                raw, reason = generate(prompt, stopped=stopped, files=files), None
+                with usage_task(job):
+                    raw, reason = generate(prompt, stopped=stopped, files=files), None
             # The mock page is a fixed example, so nothing is missing from it.
             if os.getenv("GRIGO_AI_MODE") in LIVE and not asked:
                 # Code is left out: its 1/2 would read as a date.
@@ -335,6 +407,8 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         if reason:
             result["reason"] = reason
+        if wants_form:
+            result["form"] = True
         if asks:
             result["questions"] = asks
     except (ValidationError, InvalidOutput):
@@ -346,7 +420,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
     except Exception:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
     with db() as c:
-        # Late results must not replace a job that timed out or was cancelled.
+        # Abandoned or cancelled jobs must not accept late results.
         if current(c, site, job)["status"] == "running":
             put(c, site, "job", job, {**result, "baseRelease": base_release})
             active = get(c, site, "active", "current")
@@ -365,6 +439,24 @@ async def wait(job):
     await asyncio.shield(asyncio.wrap_future(job))
 
 
+@contextmanager
+def asking(site, counter, caller):
+    """Hold one of the few places for a short AI answer that the request itself waits for."""
+    with ASKING_LOCK:
+        with db() as c:
+            sites = quota_sites(c, site, caller)
+            if len(ASKING) >= QUESTIONS or sum(active in sites for active in ASKING) >= SITE_JOBS:
+                raise HTTPException(429, "Too many running questions")
+            # Counted apart across the same sites, so asking never uses up the pages left for today.
+            consume_generation(c, site, counter, sites=sites)
+        ASKING.append(site)
+    try:
+        yield
+    finally:
+        with ASKING_LOCK:
+            ASKING.remove(site)
+
+
 @router.post(
     "/questions", response_model=Asked, response_model_exclude_none=True
 )
@@ -377,22 +469,15 @@ def ask_first(siteId: str, body: Prompt, caller: Caller):
         raise HTTPException(403)
     if os.getenv("GRIGO_ROLE") == "be1":
         return dict(questions=[])
-    from workers.ai.provider import LIVE
+    from workers.ai.provider import LIVE, usage_task
     from workers.ai.questions import ask_first as ask
 
     # The mock page is a fixed example, so answers would change nothing.
     if os.getenv("GRIGO_AI_MODE") not in LIVE:
         return dict(questions=[])
-    with ASKING_LOCK:
-        with db() as c:
-            sites = quota_sites(c, siteId, caller)
-            if len(ASKING) >= QUESTIONS or sum(active in sites for active in ASKING) >= SITE_JOBS:
-                raise HTTPException(429, "Too many running questions")
-            # Questions have their own daily counter across the same sites.
-            consume_generation(c, siteId, "-questions", sites=sites)
-        ASKING.append(siteId)
     try:
-        return dict(questions=ask(body.prompt))
+        with asking(siteId, "-questions", caller), usage_task():
+            return dict(questions=ask(body.prompt))
     except NotPageRequest:
         return dict(questions=[], errorCode="NOT_PAGE_REQUEST")
     except HTTPException:
@@ -400,9 +485,6 @@ def ask_first(siteId: str, body: Prompt, caller: Caller):
     except Exception:
         # The provider already logged why, without the prompt.
         raise HTTPException(502, "Questions are unavailable") from None
-    finally:
-        with ASKING_LOCK:
-            ASKING.remove(siteId)
 
 
 @router.post("/generations", status_code=202, response_model=Running)
@@ -732,8 +814,10 @@ def choose(site: str, report_id: str, ready: dict, caller: Founder | None) -> di
 def propose(ready: dict) -> dict:
     """Ask the AI for one change and return it as a proposal, ready to store."""
     from workers.ai.analyze import analyze
+    from workers.ai.provider import usage_task
 
-    found = analyze(B, ready["current"], seconds=PROPOSAL_SECONDS)
+    with usage_task():
+        found = analyze(B, ready["current"], seconds=PROPOSAL_SECONDS)
     page = found.pop("spec")
     digest = spec_hash(page)
     return {

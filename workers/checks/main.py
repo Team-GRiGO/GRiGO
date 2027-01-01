@@ -69,16 +69,22 @@ def browse(site, view):
 def check_page(site, check, views):
     comparison_ok = None
     # Stops at the first page that is broken or could not be checked.
-    reasons = next((found for found in (browse(site, view) for view in views) if found != []), [])
+    for view in views:
+        reasons = browse(site, view)
+        if reasons != []:
+            break
     if reasons and check["failures"] and not check["incidentId"]:
         with db() as conn:
-            other = incidents.comparison(conn, site)
-        if other:
-            seen = browse(*other)
-            if seen is None:
+            others = incidents.comparison(conn, site, view)
+        seen = []
+        for other in others:
+            seen.append(browse(*other))
+            if seen[-1] == []:
+                break
+        if seen:
+            comparison_ok = seen[-1] == []
+            if all(found is None for found in seen):
                 reasons = None
-            else:
-                comparison_ok = not seen
     with db() as conn:
         incidents.record(conn, site, check, uuid4().hex, reasons, comparison_ok)
     LOG.info("CHECKED site=%s generation=%s reasons=%s", site, check["generation"], reasons)
