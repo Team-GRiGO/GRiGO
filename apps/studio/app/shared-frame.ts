@@ -2,7 +2,7 @@ import { isSections, type Block, type Spec } from "@grigo/renderer";
 import type { ExtraPage } from "./api";
 
 const appearance = ["siteName", "theme", "tone", "font", "brandColor", "fill", "space", "set"] as const;
-const framing = (block: Block) => /^(SiteHeader|SiteFooter)/.test(block.type);
+export const framing = (block: Block) => /^(SiteHeader|SiteFooter)/.test(block.type);
 
 // packages/page_links.py와 같은 순서로 공통 영역에만 새 ID를 붙인다.
 // 서버가 원본과 대조하는 초안은 그대로 두고 미리보기에만 적용한다.

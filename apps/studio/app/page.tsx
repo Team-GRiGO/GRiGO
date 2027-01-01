@@ -1629,6 +1629,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             <EditBar
               site={site}
               on={extras.active ? extras.editor : editing}
+              sharedPreview={shared ? visibleExtra : undefined}
               tools={(page === 0 || (!!extras.active && !extras.readOnly)) && !locked && !busy}
               device={device}
               onDevice={setDevice}
