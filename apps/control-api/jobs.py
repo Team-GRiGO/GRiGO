@@ -578,15 +578,23 @@ def saved_draft(c, site):
     return draft
 
 
-def save_draft(c, site, job, spec, *, submitted=None):
+def save_draft(c, site, job, spec, *, submitted=None, original=None):
     """A confirmed change of publication base counts as a draft change."""
     # A new AI job only needs the previous version, never the previous choice.
     old = (saved_draft(c, site) if submitted else get(c, site, "draft", "current")) or dict(version=0)
     base = submitted.baseRelease if submitted else None
-    if (old.get("jobId"), old.get("spec"), old.get("baseRelease")) == (job, spec, base):
+    replay = (old.get("jobId"), old.get("spec"), old.get("baseRelease")) == (job, spec, base)
+    if submitted:
+        # A stale tab must reload before it can reason about a photo which
+        # may have been replaced. Exact retries still verify the receipt.
+        if not replay and submitted.version != old["version"]:
+            raise HTTPException(409, "draft changed elsewhere")
+        saved = old.get("spec") if old.get("jobId") == job else None
+        if not section_images.editable(c, site, original, spec, saved_draft=saved):
+            raise HTTPException(422, "unexpected edit")
+        check_page_changes(saved, spec)
+    if replay:
         return old
-    if submitted and submitted.version != old["version"]:
-        raise HTTPException(409, "draft changed elsewhere")
     now = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
     draft = dict(jobId=job, spec=spec, version=old["version"] + 1, savedAt=now)
     # Keep the original strict draft record readable by a rolled-back API.
@@ -950,15 +958,8 @@ def update_draft(siteId: str, body: DraftSave):
             != (active["releaseId"] if active else None)
         ):
             raise HTTPException(409, "invalid job or revision")
-        # The original job or a historical release cannot reintroduce a removed
-        # photo. Only this job's currently stored draft can retain one in place.
-        previous = get(c, siteId, "draft", "current") or {}
-        saved = previous.get("spec") if previous.get("jobId") == body.jobId else None
-        if not section_images.editable(c, siteId, source["spec"], page, saved_draft=saved):
-            raise HTTPException(422, "unexpected edit")
-        check_page_changes(saved, page)
         return {
-            **save_draft(c, siteId, body.jobId, page, submitted=body),
+            **save_draft(c, siteId, body.jobId, page, submitted=body, original=source["spec"]),
             "revision": source["revision"],
         }
 

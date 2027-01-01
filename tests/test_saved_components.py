@@ -311,6 +311,11 @@ def test_main_draft_can_keep_but_not_restore_or_publish_a_held_photo(release, tm
         assert response.status_code == 409 and response.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
         removed = save(2, spec={**page, "blocks": page["blocks"][1:]})
         assert removed.status_code == 200 and removed.json()["version"] == 3
+        # Tab A still has the old photo. Tab B removed it, so the appropriate
+        # recovery is the draft conflict prompt, not another photo selection.
+        stale = save(2)
+        assert stale.status_code == 409 and stale.json()["detail"] == "draft changed elsewhere"
+        assert save(2, spec=removed.json()["spec"]).json()["version"] == 3
         denied = save(3)
         assert denied.status_code == 409 and denied.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
     with db() as conn:
@@ -392,6 +397,8 @@ def test_manually_chosen_photo_later_held_is_retained_only_in_its_current_home_s
         public = client.post(url + "releases", headers=headers, json=dict(jobId="prior", revision=1, spec=revised))
         assert public.status_code == 422 and public.json()["detail"] == "unexpected edit"
         assert save(original, 2).status_code == 200
+        stale = save(revised, 2)
+        assert stale.status_code == 409 and stale.json()["detail"] == "draft changed elsewhere"
         assert save(revised, 3).status_code == 422
     with db() as conn:
         assert get(conn, "founder-a", "job", "prior")["spec"] == original
