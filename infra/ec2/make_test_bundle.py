@@ -51,6 +51,8 @@ FILES = (
     "workers/ai/edit.py",
     "workers/ai/form.py",
     "workers/ai/questions.py",
+    "workers/ai/sections/__init__.py",
+    "workers/ai/sections/legacy.py",
     "infra/ec2/run_local_test.sh",
 )
 
