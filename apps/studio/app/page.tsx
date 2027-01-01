@@ -565,7 +565,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     }
   }
   // 다른 탭이 저장한 초안을 불러온다. 되돌리기 기록은 이 초안에서 다시 시작한다.
-  function openSaved(d: SavedDraft, baseRelease?: string) {
+  function openSaved(d: SavedDraft, baseRelease = d.baseRelease) {
     setMade({ ...draftOf(d), baseRelease });
     setForm(undefined);
     setId(d.jobId);
