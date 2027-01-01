@@ -51,6 +51,21 @@ DescribeKeyValueStore/GetKey/UpdateKeys. It checks account, zone and stack
 before cloud writes. For local asset checks with no stack, set
 GRIGO_PUBLISH_LOCAL=1 and GRIGO_PUBLISH_DIR to the test build.
 
+## Interrupted switch and alias maintenance
+
+Stop all publishers and drain queued writes. Use the original control database,
+stack, AWS account and region. After five minutes from reservation, run
+`python -m packages.edge_recovery SITE_ID`. The command compares all KVS keys
+with the pre-write journal, conditionally rolls the interrupted batch back,
+and clears reservations and fails the pending request after confirmation.
+Retry with a fresh key. Unexpected pointers require manual reconciliation
+with the last committed release. Preserve the DB and journal until verified.
+For a withdrawn site, use `python -m packages.edge_recovery SITE_ID --release-alias SLUG`
+to relinquish a secondary address. DNS continues to point to the shared edge.
+Verify the hostname returns no content before resuming writes.
+Accounts can own ten sites, each with five addresses including its primary.
+Static hostnames cannot accept form submissions. Keep intake on the runtime URL.
+
 ## Cutover and recovery
 
 The service verifies the shell and required files, stores checksum-verified

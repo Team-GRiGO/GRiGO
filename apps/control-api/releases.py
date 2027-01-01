@@ -241,7 +241,12 @@ def edge_switch(conn, site, slugs, operation, send):
     # Reserve the site and aliases durably, then release the global writer lock.
     # A crash after CDN acknowledgement leaves a fence for reconciliation.
     ensure_idle(conn, site)
-    put(conn, site, "edge-switch", "current", {"operation": operation, "slugs": slugs})
+    put(conn, site, "edge-switch", "current", {
+        "operation": operation,
+        "slugs": slugs,
+        "started": time.time(),
+        "stack": os.getenv("GRIGO_PUBLISH_STACK"),
+    })
     for slug in slugs:
         put(conn, "studio", "edge-reservation", slug, site)
     raw = getattr(conn, "conn", conn)
@@ -255,6 +260,10 @@ def edge_switch(conn, site, slugs, operation, send):
             conn.execute("BEGIN IMMEDIATE")
         else:
             raw.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
+        if not succeeded and "originals" in get(conn, site, "edge-switch", "current"):
+            # A timed-out conditional write may have reached CloudFront.
+            # Keep its journal until an operator verifies the live pointer.
+            raise HTTPException(503, "EDGE_RECOVERY_REQUIRED")
         put(conn, site, "edge-switch", "current", None)
         for slug in slugs:
             put(conn, "studio", "edge-reservation", slug, None)
@@ -546,7 +555,7 @@ def finish_publish(site, request_id):
         )
         # The activation transaction has rolled back before marking the request failed.
         with db() as conn:
-            if pending_request(conn, site) == request_id:
+            if not get(conn, site, "edge-switch", "current") and pending_request(conn, site) == request_id:
                 fail(conn, site, request_id, "PUBLISH_FAILED")
 
 

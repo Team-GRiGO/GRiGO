@@ -956,7 +956,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       // 개선안 적용은 초안과 상관없으니 공개본으로 기록하지 않는다.
       if (own && result.status === "live") {
         sessionStorage.removeItem(TAB.sent);
-        extras.published();
+        await extras.published();
         publication.done(result.publicUrl, result.requestId);
         editing.published(made!.jobId);
         setView((now) => (now === "check" ? "done" : now));

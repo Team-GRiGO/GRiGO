@@ -60,6 +60,10 @@ export function SitePicker({
         fail("저장하지 못한 변경이 있어요. 편집 화면에서 확인해 주세요.");
         return;
       }
+      if (!siteId && sites && sites.length >= 10) {
+        fail("계정당 사이트는 10개까지 만들 수 있어요.");
+        return;
+      }
       if (!siteId) {
         key.current ||= crypto.randomUUID();
         siteId = (await createSite(name.trim(), key.current)).siteId;
@@ -211,7 +215,24 @@ export function usePages(
     writing,
     get version() { return version.current; },
     saved: () => queue.current,
-    published: () => mark(false),
+    async published() {
+      if (!enabled || !(await queue.current)) return;
+      const saved = queue.current;
+      setWriting(true);
+      try {
+        const result = await sitePages(site);
+        if (saved !== queue.current) return;
+        version.current = result.version;
+        setPages(result.pages);
+        mark(result.changed);
+        fail("");
+      } catch {
+        ready(false);
+        fail("공개 후 페이지 목록을 확인하지 못했어요. 새로고침해 주세요.");
+      } finally {
+        setWriting(false);
+      }
+    },
     ready: !enabled || (loaded && !writing && !error),
   };
 }

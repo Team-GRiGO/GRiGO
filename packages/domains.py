@@ -36,6 +36,8 @@ def unavailable(conn, site, slug):
         return "taken"
     if resolve(conn, slug) not in (None, site):
         return "taken"
+    if slug not in addresses(conn, site) and len(addresses(conn, site)) >= 5:
+        return "limit"
     return None
 
 

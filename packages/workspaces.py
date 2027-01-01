@@ -50,6 +50,8 @@ def ensure(user):
 
 
 def create_workspace(conn, user, default, name):
+    if len(owned_ids(conn, user, default)) >= 10:
+        raise HTTPException(409, "SITE_LIMIT")
     site = "founder-" + uuid4().hex
     if default is None:
         put(conn, "studio", "personal-site", user, site)

@@ -299,6 +299,16 @@ def switch(site_id, slugs, payload):
     value = puts[0]["Value"]
     if json.loads(value)["owner"] != _owner(site_id):
         raise PublishError("Owner changed during upload")
+    # Journal the previous pointers before sending the conditional batch.
+    from packages.local import db, get, put
+
+    with db() as conn:
+        marker = get(conn, site_id, "edge-switch", "current")
+        if marker:
+            if marker["slugs"] != list(slugs) or marker["stack"] != os.getenv("GRIGO_PUBLISH_STACK"):
+                raise PublishError("Reservation changed")
+            marker.update(originals=originals, target=value)
+            put(conn, site_id, "edge-switch", "current", marker)
     # The ETag belongs to the whole store. Retry an unrelated site's write
     # only after checking every target against the original snapshot. Read
     # ETag first so any later mutation also invalidates the conditional batch.

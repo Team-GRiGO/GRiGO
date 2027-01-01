@@ -453,3 +453,68 @@ def test_only_the_approved_team_uses_the_management_api(monkeypatch):
     assert founder.get("/v1/sites/founder-a/collect").status_code == 200
     monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "outsider")
     assert open_site(outsider).json()["siteId"] == kept
+
+
+def test_interrupted_switch_rolls_back_before_retry(monkeypatch):
+    from packages import edge_recovery, publish_assets
+    from packages.local import db, get, put
+    from releases import edge_switch, pending_request, ensure_idle
+
+    site = "founder-test"
+    monkeypatch.setenv("GRIGO_PUBLISH_STACK", "test")
+    live = {"old": "before"}
+    target = publish_assets._json({"owner": publish_assets._owner(site), "data": "new"}).decode()
+
+    def store(action, **args):
+        if action == "describe-key-value-store":
+            return {"ETag": "etag"}
+        if action == "get-key":
+            return {"Value": live[args["Key"]]} if args["Key"] in live else None
+        assert action == "update-keys" and args["IfMatch"] == "etag"
+        for item in args.get("Puts", []):
+            live[item["Key"]] = item["Value"]
+        for item in args.get("Deletes", []):
+            live.pop(item["Key"])
+
+    monkeypatch.setattr(publish_assets, "_store", store)
+    names = ["old", "new"]
+    batch = ("etag", [{"Key": slug, "Value": target} for slug in names], {"old": "before", "new": None})
+    with pytest.raises(RuntimeError, match="archive"):
+        with db() as conn:
+            put(conn, site, "release-pending", "current", "job")
+            put(conn, site, "release", "job", {"status": "pending"})
+            edge_switch(conn, site, names, "job", lambda: publish_assets.switch(site, names, batch))
+            raise RuntimeError("archive")
+    assert live == dict.fromkeys(names, target)
+    with pytest.raises(RuntimeError, match="five minutes"):
+        edge_recovery.recover(site)
+    monkeypatch.setattr(edge_recovery.time, "time", lambda: 9999999999)
+    edge_recovery.recover(site)
+    edge_recovery.recover(site)
+    assert live == {"old": "before"}
+    with db() as conn:
+        ensure_idle(conn, site)
+        assert pending_request(conn, site) is None
+        assert get(conn, "studio", "edge-reservation", "new") is None
+
+
+def test_workspace_and_alias_limits(monkeypatch):
+    from packages import domains, workspaces, edge_recovery
+    from packages.local import db, put
+    from fastapi import HTTPException
+
+    monkeypatch.delenv("GRIGO_PUBLISH_STACK", raising=False)
+    with db() as conn:
+        for i in range(9):
+            workspaces.create_workspace(conn, "person", "default", str(i))
+        with pytest.raises(HTTPException, match="SITE_LIMIT"):
+            workspaces.create_workspace(conn, "person", "default", "excess")
+        for slug in ["one", "two", "three", "four", "five"]:
+            domains.bind(conn, "default", domains.requested(conn, "default", slug))
+        assert domains.unavailable(conn, "default", "six") == "limit"
+        assert domains.requested(conn, "default", "one")[0] == "one"
+        put(conn, "default", "publication", "reopenUntil", 100)
+    edge_recovery.release_alias("default", "one")
+    with db() as conn:
+        assert domains.unavailable(conn, "other", "one") is None
+        assert domains.unavailable(conn, "default", "six") is None

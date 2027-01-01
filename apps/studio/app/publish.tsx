@@ -103,7 +103,9 @@ export function PublishCheck({
                 : "사용할 수 있는 주소입니다."
               : result.reason === "taken"
                 ? "이미 사용 중인 주소입니다."
-                : "이 주소는 사용할 수 없어요.",
+                : result.reason === "limit"
+                  ? "사이트당 주소는 5개까지 사용할 수 있어요. 기존 주소를 선택해 주세요."
+                  : "이 주소는 사용할 수 없어요.",
           });
       } catch {
         if (active)
@@ -211,6 +213,7 @@ export function PublishCheck({
           {available && (
             <div className="g-pub-address">{namedAddress(slug)}</div>
           )}
+          <p>이 주소에서는 신청 폼으로 접수할 수 없어요. 신청을 받고 있다면 기존 주소를 이용해 주세요.</p>
           {current && current !== slug && (
             <p>기존 주소 {current}.grigo.site도 계속 연결됩니다.</p>
           )}
