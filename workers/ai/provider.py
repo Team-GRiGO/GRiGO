@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 # set it here once: a new server cannot forget the token log. Other loggers keep theirs.
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log.setLevel(logging.INFO)
-TIMEOUT = 120  # seconds for one generate() call, repair included
+TIMEOUT = 900  # hard ceiling for an unresponsive provider, repair included
 LIVE = ("real", "cli", "openai")  # GRIGO_AI_MODE values that call a model
 # Why a model stopped early, as the result in the token log.
 STOPS = {

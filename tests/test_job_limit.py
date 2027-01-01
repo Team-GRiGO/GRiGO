@@ -24,6 +24,7 @@ path = "/v1/sites/founder-a/generations"
 
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs, "EXECUTING", set())
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     monkeypatch.setenv("GRIGO_DELAY", "0")
     monkeypatch.delenv("GRIGO_DAILY_JOB_LIMIT", raising=False)
@@ -118,6 +119,7 @@ def test_expired_jobs_free_slots(paused):
             record = get(c, "founder-a", "job", job)
             record["startedAt"] = time.time() - 131
             put(c, "founder-a", "job", job, record)
+    jobs.EXECUTING.clear()  # Simulate the API process stopping.
     start("three")
     start("four")
 
@@ -188,7 +190,7 @@ def test_generation_does_not_block_status(monkeypatch):
 def test_every_accepted_job_starts_at_once(monkeypatch):
     full, release = Barrier(jobs.JOBS + 1), Event()
 
-    def finish(job):
+    def finish(site, job):
         full.wait(5)
         assert release.wait(5)
 
@@ -197,7 +199,7 @@ def test_every_accepted_job_starts_at_once(monkeypatch):
         for i in range(jobs.JOBS):
             with jobs.accepting(BackgroundTasks()) as (c, start_job):
                 jobs.claim(c, f"founder-{i}", str(i))
-                start_job(i)
+                start_job(f"founder-{i}", str(i))
         full.wait(5)
         with pytest.raises(HTTPException) as error, db() as c:
             jobs.claim(c, "founder-late", "late")

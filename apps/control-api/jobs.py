@@ -42,6 +42,8 @@ POOL = ThreadPoolExecutor(JOBS, "ai-job")
 # Jobs holding a thread. A cancelled job holds its thread until the model answers, so
 # stored jobs cannot tell whether POOL is full.
 WORKING: set[Future] = set()
+# shortcut: one API process owns all jobs. Use persisted leases before adding replicas.
+EXECUTING: set[tuple[str, str]] = set()
 ACCEPTING = Lock()
 # Questions wait in the default pool of 40 threads, which also serves public pages.
 QUESTIONS = 10  # questions all sites can write at once
@@ -86,7 +88,14 @@ def accepting(background):
         with db() as c:
             yield c, lambda *args: waiting.append(args)
         for args in waiting:
-            job = POOL.submit(finish, *args)
+            key = (args[0], args[1])
+            EXECUTING.add(key)
+            try:
+                job = POOL.submit(finish, *args)
+            except Exception:
+                EXECUTING.discard(key)
+                raise
+            job.add_done_callback(lambda _, key=key: EXECUTING.discard(key))
             WORKING.add(job)
             job.add_done_callback(WORKING.discard)
             background.add_task(wait, job)
@@ -231,10 +240,10 @@ def overdue(job):
 
 
 def current(c, site, job):
-    """Fail an overdue job on read, so a stopped server cannot leave it running."""
+    """Expire abandoned jobs; elapsed time alone cannot expire a live worker."""
     result = get(c, site, "job", job)
     if result and result["status"] == "running":
-        if overdue(result):
+        if (site, job) not in EXECUTING and overdue(result):
             result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
             put(c, site, "job", job, result)
         result.pop("startedAt", None)
@@ -327,7 +336,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
     except Exception:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
     with db() as c:
-        # Late results must not replace a job that timed out or was cancelled.
+        # Abandoned or cancelled jobs must not accept late results.
         if current(c, site, job)["status"] == "running":
             put(c, site, "job", job, {**result, "baseRelease": base_release})
             active = get(c, site, "active", "current")
