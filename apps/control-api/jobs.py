@@ -556,6 +556,8 @@ def save_draft(c, site, job, spec, *, submitted=None):
     draft = dict(jobId=job, spec=spec, version=old["version"] + 1, savedAt=now)
     # Keep the original strict draft record readable by a rolled-back API.
     put(c, site, "draft", "current", draft)
+    if submitted:
+        section_images.free_unused_pins(c, site)
     if base is not None:
         choice = dict(jobId=job, version=draft["version"], revision=submitted.revision, baseRelease=base)
         put(c, site, "draft", "confirmation", choice)

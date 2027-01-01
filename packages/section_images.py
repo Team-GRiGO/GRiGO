@@ -99,6 +99,43 @@ def serve(site, asset, digest, *, preview=False, if_none_match=""):
     return Response(_read(site, asset, digest), media_type="image/webp", headers=headers)
 
 
+def free_unused_pins(c, site, *, expired=None):
+    """At capacity, release only unused photos within the writer transaction.
+
+    A pin outside the temporary list can only be released on upload, where
+    files are discarded after commit. Draft writes can unpin temporary files
+    without touching the filesystem. Never collect while validating each
+    page separately: other pages in that write may still need their pins.
+    """
+    saved = pinned(c, site)
+    if len(saved) < MAX_PINNED:
+        return saved
+    temporary = set(_uploads(c, site))
+    candidates = {asset for asset in saved if UPLOAD.fullmatch(asset)}
+    if expired is None:
+        candidates.intersection_update(temporary)
+    if not candidates:
+        return saved
+    # Use only page-bearing rows under this site's lock, including work that
+    # can be recovered after a restart. A possible reference must keep the pin.
+    rows = c.execute(
+        "SELECT data FROM records WHERE site=? AND kind IN "
+        "('draft','page-drafts','page-originals','job','job-input','active','published-pages',"
+        "'release-history','release-input','proposal','proposal-pages') AND data LIKE ?",
+        (site, "%asset_upload_%"),
+    )
+    for (data,) in rows:
+        candidates.difference_update(m.group(0) for m in UPLOAD.finditer(data))
+        if not candidates:
+            return saved
+    for asset in candidates:
+        if asset not in temporary:
+            expired.append(asset.removeprefix("asset_upload_"))
+        del saved[asset]
+    put(c, site, "files", "editor", saved)
+    return saved
+
+
 def check_pin_limit(saved, additional):
     # Never evict a published, restorable or in-progress asset to admit another.
     if additional and len(saved) + additional > MAX_PINNED:

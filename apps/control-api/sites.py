@@ -156,6 +156,7 @@ def store_pages(conn, site, pages):
     put(conn, site, "page-originals", "current", originals)
     put(conn, site, "page-drafts", "current", pages)
     put(conn, site, "page-version", "current", page_version(conn, site) + 1)
+    section_images.free_unused_pins(conn, site)
 
 
 def checked_pages(conn, site, pages):

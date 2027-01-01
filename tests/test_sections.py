@@ -387,6 +387,54 @@ def test_published_image_revalidates_after_read_transaction(manual_draft, monkey
     assert public.get(url, headers=conditional).status_code == 404
 
 
+def test_draft_return_to_original_recovers_capacity(manual_draft, monkeypatch):
+    from packages import section_images
+    from packages.local import db
+
+    monkeypatch.setattr(section_images, "MAX_PINNED", 1)
+    original = deepcopy(manual_draft)
+    photo = upload_image()
+    select_photo(manual_draft, photo)
+    assert save(manual_draft).status_code == 200
+    assert save(original).status_code == 200
+    with db() as conn:
+        assert not section_images.pinned(conn, "founder-a")
+    new = upload_image(key="next")
+    select_photo(manual_draft, new)
+    assert save(manual_draft).status_code == 200
+    # A temporary attachment is not lost when a draft releases its pin.
+    assert control.get(SITE + "editor-images/" + photo, headers=AUTH).status_code == 200
+
+
+@pytest.mark.parametrize("kind", [
+    "release-history", "release-input", "published-pages", "job", "job-input", "draft", "page-drafts", "active",
+])
+def test_cleanup_keeps_history_and_unlinks_only_expired_files(kind, manual_draft, monkeypatch, tmp_path):
+    import files
+    from packages import section_images
+    from packages.local import db, put
+
+    monkeypatch.setattr(section_images, "MAX_PINNED", 1)
+    monkeypatch.setattr(files, "KEEP", 1)
+    asset = upload_image()
+    select_photo(manual_draft, asset)
+    assert save(manual_draft).status_code == 200
+    folder = tmp_path / "files" / "founder-a"
+    path = folder / asset.removeprefix("asset_upload_")
+    upload_image(key="note", text=True)
+    with db() as conn:
+        put(conn, "founder-a", "draft", "current", None)
+        put(conn, "founder-a", kind, "prior", {"spec": manual_draft["spec"]})
+        assert asset in section_images.free_unused_pins(conn, "founder-a", expired=[])
+        put(conn, "founder-a", kind, "prior", None)
+        put(conn, "founder-b", kind, "prior", {"spec": manual_draft["spec"]})
+    assert path.exists()
+    upload_image(key="fresh")
+    assert not path.exists()
+    with db() as conn:
+        assert asset not in section_images.pinned(conn, "founder-a")
+
+
 def test_editor_photo_limit_preserves_pins_and_inflight_files(manual_draft, monkeypatch, tmp_path):
     from packages import section_images
     from packages.local import db
@@ -747,6 +795,7 @@ def test_photo_protection_does_not_guess_people_or_restore_withheld_photos():
     "두 번째 카드를 삭제해줘", "두 카드 순서를 바꿔줘", "문구와 색상을 바꿔줘",
     "문구는 그대로 두고 보라로 바꿔줘", "텍스트는 유지하고 바꿔줘", "제목 건드리지 말고 고쳐줘",
     "Keep the copy and use violet", "Make the title blue",
+    "제목과 테마를 바꿔줘", "제목을 더 진하게 해줘", "제목은 연하게", "제목과 배경을 화사하게",
 ])
 def test_visual_request_can_change_appearance(prompt):
     from workers.ai.sections.appearance import copy_only

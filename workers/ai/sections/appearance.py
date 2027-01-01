@@ -24,7 +24,7 @@ def copy_only(request):
         return False
     # Mixed requests (e.g. title and background) must keep their visual edits.
     return not re.search(
-        r"사진|이미지|그림|배경|포토|색|컬러|밝|어둡|어둬|명도|채도|대비|톤|느낌|분위기|디자인|스타일|"
+        r"사진|이미지|그림|배경|포토|색|컬러|밝|어둡|어둬|명도|채도|대비|톤|느낌|분위기|디자인|스타일|테마|진하|진한|연하|연한|화사|선명|옅게|"
         r"파랗|파란|파랑|빨갛|빨간|빨강|초록|노랗|노란|노랑|보라|분홍|핑크|주황|검정|검은|검게|"
         r"하양|하얗|하얀|흰색|남색|회색|민트|베이지|네이비|#[0-9a-f]{6}|순서|삭제|제거|추가|삽입|옮겨|바꾸고|그리고|"
         r"\b(?:red|blue|green|yellow|purple|pink|orange|black|white|gr[ae]y|violet|navy)\b|"
