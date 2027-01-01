@@ -7,7 +7,7 @@ from pathlib import Path
 
 KNOWN = (
     "ai-call", "ai-call-since", "ai-task-call",
-    "active", "collect", "control", "control-key", "control-log", "customers", "daily-job-count", "draft",
+    "active", "booking", "booking-session-key", "collect", "control", "control-key", "control-log", "customers", "daily-job-count", "draft",
     "file-key", "files", "forms", "job", "job-call", "job-input", "job-key", "job-lease", "job-meta", "job-prompt", "job-run", "member",
     "personal-site", "proposal", "publication", "publication-key",
     "release", "release-generation", "release-history", "release-input",
@@ -15,7 +15,7 @@ KNOWN = (
 )
 
 
-def inventory(path: Path) -> tuple[dict[str, int], int, int, int, int]:
+def inventory(path: Path) -> tuple[dict[str, int], int, int, int, int, int]:
     if not path.is_file():
         raise ValueError("Source file does not exist")
     with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as conn:
@@ -33,7 +33,8 @@ def inventory(path: Path) -> tuple[dict[str, int], int, int, int, int]:
         logins = conn.execute("SELECT COUNT(*) FROM logins").fetchone()[0] if "logins" in tables else 0
         visits = conn.execute("SELECT COUNT(*) FROM visits").fetchone()[0] if "visits" in tables else 0
         applied = conn.execute("SELECT COUNT(*) FROM submissions").fetchone()[0] if "submissions" in tables else 0
-        return counts, unknown, logins, visits, applied
+        booked = conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0] if "bookings" in tables else 0
+        return counts, unknown, logins, visits, applied, booked
 
 
 def main() -> int:
@@ -41,7 +42,7 @@ def main() -> int:
     parser.add_argument("path", type=Path, help="Existing SQLite mock.sqlite source")
     args = parser.parse_args()
     try:
-        counts, unknown, logins, visits, applied = inventory(args.path)
+        counts, unknown, logins, visits, applied, booked = inventory(args.path)
     except (sqlite3.Error, ValueError, OSError):
         print("FAILED: cannot read expected SQLite source")
         return 1
@@ -52,6 +53,7 @@ def main() -> int:
     print(f"login/state rows: {logins}")
     print(f"visit rows: {visits}")
     print(f"submission rows: {applied}")
+    print(f"booking rows: {booked}")
     print("NOTE: counts only; no data was migrated. Do not migrate sessions without a reviewed plan.")
     return 0
 
