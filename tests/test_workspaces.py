@@ -518,3 +518,29 @@ def test_workspace_and_alias_limits(monkeypatch):
     with db() as conn:
         assert domains.unavailable(conn, "other", "one") is None
         assert domains.unavailable(conn, "default", "six") is None
+
+
+def test_rejected_switch_releases_site_but_timeout_retains_reservation(monkeypatch):
+    import subprocess
+    from packages import publish_assets
+    from packages.local import db, get
+    from releases import edge_switch
+
+    site = "founder-conditional"
+    value = publish_assets._json({"owner": publish_assets._owner(site)}).decode()
+    plan = ("etag", [{"Key": "slug", "Value": value}], {"slug": None})
+
+    def store(action, **kwargs):
+        if action == "describe-key-value-store":
+            return {"ETag": "etag"}
+        if action == "update-keys":
+            raise problem
+
+    monkeypatch.setattr(publish_assets, "_store", store)
+    for problem in [publish_assets.PublishError("rejected"), subprocess.TimeoutExpired("aws", 25)]:
+        with pytest.raises(Exception):
+            with db() as conn:
+                edge_switch(conn, site, ["slug"], "job", lambda: publish_assets.switch(site, ["slug"], plan))
+        with db() as conn:
+            reserved = get(conn, "studio", "edge-reservation", "slug")
+            assert reserved == (site if isinstance(problem, subprocess.TimeoutExpired) else None)

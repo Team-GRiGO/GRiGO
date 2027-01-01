@@ -136,3 +136,20 @@ def test_store_wide_etag_retries_only_unchanged_targets(monkeypatch, conflict):
             assets.switch("site", aliases, plan)
         assert len(batches) == (3 if conflict == "persistent" else 1)
         assert pointers[aliases[0]] == previous
+
+
+def test_reuse_existing_asset_without_upload():
+    import base64
+    from hashlib import sha256
+
+    client = Mock()
+    data = b"asset"
+    client.head_object.return_value = {
+        "ChecksumSHA256": base64.b64encode(sha256(data).digest()).decode(),
+        "ContentLength": len(data),
+    }
+    assets._verify_or_upload(client, "bucket", "page.js", data)
+    client.put_object.assert_not_called()
+    with pytest.raises(assets.PublishError):
+        assets._verify_or_upload(client, "bucket", "page.js", b"other")
+    client.put_object.assert_not_called()

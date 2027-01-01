@@ -130,6 +130,19 @@ def _verify_or_upload(s3, bucket, key, data):
     if not data:
         raise PublishError("Empty runtime file")
     checksum = base64.b64encode(sha256(data).digest()).decode()
+    def matches():
+        try:
+            meta = s3.head_object(Bucket=bucket, Key=key, ChecksumMode="ENABLED")
+        except ClientError as error:
+            if error.response["Error"]["Code"] in {"404", "NoSuchKey", "NotFound"}:
+                return False
+            raise
+        if meta.get("ChecksumSHA256") != checksum or meta["ContentLength"] != len(data):
+            raise PublishError("Stored runtime asset differs from local artifact")
+        return True
+
+    if matches():
+        return
     try:
         mime = {
             ".js": "application/javascript",
@@ -153,8 +166,7 @@ def _verify_or_upload(s3, bucket, key, data):
     except ClientError as error:
         if error.response["Error"]["Code"] != "PreconditionFailed":
             raise
-    meta = s3.head_object(Bucket=bucket, Key=key, ChecksumMode="ENABLED")
-    if meta.get("ChecksumSHA256") != checksum or meta["ContentLength"] != len(data):
+    if not matches():
         raise PublishError("Stored runtime asset differs from local artifact")
 
 
@@ -316,14 +328,21 @@ def switch(site_id, slugs, payload):
         try:
             _store("update-keys", IfMatch=etag, Puts=puts)
             return
-        except (PublishError, subprocess.TimeoutExpired):
+        except (PublishError, subprocess.TimeoutExpired) as error:
             latest = _store("describe-key-value-store")["ETag"]
             current = {slug: _pointer(slug) for slug in slugs}
             if all(pointer == value for pointer in current.values()):
                 return  # The batch succeeded but the response was lost.
             if current != originals:
                 raise PublishError("Address ownership or release changed during upload")
+            if isinstance(error, subprocess.TimeoutExpired):
+                raise
             if latest == etag or attempt == 2:
+                if marker:
+                    # The CLI rejected the batch and every pointer is unchanged.
+                    with db() as conn:
+                        marker.pop("originals")
+                        put(conn, site_id, "edge-switch", "current", marker)
                 raise
             etag = latest
 

@@ -82,7 +82,7 @@ release history and verify its hostname, title and pages. For a closed site
 the KVS entry retains ownership and drops the release pointer. Wait for edge
 propagation and verify a 404. If the process dies between the KVS switch and
 database commit, compare the public snapshot releaseId to the control history
-and republish the desired generation before reopening writes. Preserve both
+and run the interrupted switch procedure above before republishing the desired generation. Preserve both
 the Studio database and its attachment directory during recovery.
 
 Before retiring an isolated stack, inventory and remove only its confirmed

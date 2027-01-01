@@ -937,6 +937,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       const result = await publish(site, body, key);
       if (result.status === "failed") {
         writes.current.delete(hash);
+        if (result.errorCode === "DOMAIN_TAKEN") {
+          sessionStorage.removeItem(TAB.sent);
+          say("다른 사이트가 이 주소를 먼저 사용했어요. 새 주소를 선택해 다시 공개해 주세요.");
+          return;
+        }
         say(
           own
             ? "공개하지 못했어요.\n방문자에게 보이는 화면은 바뀌지 않았어요.\n접수 번호 " +
@@ -1245,13 +1250,26 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               pages={view === "a" && !!spec}
               page={page}
               pageNames={extras.enabled ? ["메인 페이지", ...extras.pages.map((item) => item.title)] : PAGES}
-              addPage={extras.enabled && spec && <AddPage spec={spec} pages={extras.pages}
+              addPage={extras.enabled && spec && <>
+                {extras.active && (
+                  <button type="button" disabled={busy || locked || !extras.ready}
+                    onClick={() => {
+                      if (!window.confirm("선택한 페이지를 삭제할까요? 다음 공개부터 주소에서 제외됩니다.")) return;
+                      extras.editor.reset();
+                      editing.clear();
+                      extras.save(extras.pages.filter((_, index) => index !== page - 1));
+                      setPage(0);
+                    }}>
+                    현재 페이지 삭제
+                  </button>
+                )}
+                <AddPage spec={spec} pages={extras.pages}
                 disabled={!extras.ready || busy || locked}
                 onAdd={(next) => {
                   extras.editor.reset();
                   extras.save([...extras.pages,next]);
                   setPage(extras.pages.length + 1);
-                }}/>}
+                }}/></>}
               onPage={(next) => {extras.editor.reset(); editing.clear(); setPage(next);}}
             />
           )}

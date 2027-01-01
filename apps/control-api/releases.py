@@ -556,7 +556,8 @@ def finish_publish(site, request_id):
         # The activation transaction has rolled back before marking the request failed.
         with db() as conn:
             if not get(conn, site, "edge-switch", "current") and pending_request(conn, site) == request_id:
-                fail(conn, site, request_id, "PUBLISH_FAILED")
+                taken = isinstance(exc, HTTPException) and exc.detail == "DOMAIN_TAKEN"
+                fail(conn, site, request_id, "DOMAIN_TAKEN" if taken else "PUBLISH_FAILED")
 
 
 @site_releases.post("/releases", status_code=202, response_model=Pending)
