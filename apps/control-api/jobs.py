@@ -302,6 +302,7 @@ class ReportDetail(Strict):
     timezone: str
     baseRelease: str
     totalVisitorDays: int
+    hourlyVisitorDays: int
     dailyVisitors: list[int]
     reach: list[Part] | None = None
     cta: Cta | None = None

@@ -2424,6 +2424,10 @@
             "title": "Hourly",
             "type": "array"
           },
+          "hourlyVisitorDays": {
+            "title": "Hourlyvisitordays",
+            "type": "integer"
+          },
           "reach": {
             "anyOf": [
               {
@@ -2460,6 +2464,7 @@
           "timezone",
           "baseRelease",
           "totalVisitorDays",
+          "hourlyVisitorDays",
           "dailyVisitors",
           "buttons",
           "hourly",

@@ -42,6 +42,7 @@ export type ReportDetail = {
   timezone: string;
   baseRelease: string;
   totalVisitorDays: number;
+  hourlyVisitorDays: number;
   dailyVisitors: number[];
   reach?: { name: string; seen: number }[];
   cta?: { seen: number; clicked: number };

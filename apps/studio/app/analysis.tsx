@@ -466,32 +466,37 @@ function Pick({
   );
 }
 
-// 시간대별 방문자 막대 (한국 시간 0~23시). 날짜별 방문자의 합이다.
+// 시간대별 방문자 막대 (한국 시간 0~23시). 시간이 기록된 날짜별 방문자의 합이다.
 function HourlyCard({
   days,
   total,
+  hourlyTotal,
   hourly,
 }: {
   days: 7 | 30;
   total: number;
+  hourlyTotal: number;
   hourly: HourStat[];
 }) {
   const max = Math.max(...hourly.map((h) => h.visitors), 0);
   const peak = max > 0 ? hourly.find((h) => h.visitors === max) : undefined;
+  const omitted = Math.max(0, total - hourlyTotal);
   const hourText = (h: number) =>
     h === 0 ? "오전 12시" : h < 12 ? `오전 ${h}시` : h === 12 ? "오후 12시" : `오후 ${h - 12}시`;
   return (
     <section className="g-stat g-detail-card">
       <h2>
-        {peak
-          ? `최근 ${days}일에는 ${hourText(peak.hour)}에 가장 많이 왔어요`
-          : `최근 ${days}일 시간대별 기록이 아직 없어요`}
+        {!peak
+          ? `최근 ${days}일 시간대별 기록이 아직 없어요`
+          : hourlyTotal < ENOUGH
+            ? `최근 ${days}일 시간대별 기록을 모으고 있어요`
+            : `최근 ${days}일에는 ${hourText(peak.hour)}에 가장 많이 왔어요`}
       </h2>
       <p className="g-detail-meta">
-        한국 시간(KST) 기준 · 최근 {days}일 날짜별 방문자를 더한 값이에요 (총{" "}
-        {num(total)}명).
-        {total > 0 && total < ENOUGH && (
-          <> 방문자가 적어 경향을 단정하기 어려워요.</>
+        한국 시간(KST) 기준 · 시간이 기록된 날짜별 방문자 {num(hourlyTotal)}명 기준이에요.
+        {omitted > 0 && <> 시간 정보가 없는 이전 기록 {num(omitted)}명은 제외됐어요.</>}
+        {hourlyTotal > 0 && hourlyTotal < ENOUGH && (
+          <> 시간이 기록된 방문자가 적어 경향을 단정하기 어려워요.</>
         )}
       </p>
       {max > 0 && (
@@ -676,9 +681,18 @@ const PART = 170;
 
 // 페이지 구간을 세로 막대로 보여준다. 가장 많이 줄어든 구간만 라임이고,
 // 그 위에 다음 구간과의 차이를 빨간 말풍선으로 단다.
-function Parts({ reach, facts }: { reach: Reach; facts: Fact[] }) {
+function Parts({
+  reach,
+  facts,
+  days,
+}: {
+  reach: Reach;
+  facts: Fact[];
+  days?: 7 | 30;
+}) {
   const stop = stopOf(reach),
     top = Math.max(...reach.map((p) => p.seen), 1);
+  const when = days ? `최근 ${days}일에는` : "이날은";
   return (
     <section className="g-stat g-funnel" aria-live="polite">
       {stop ? (
@@ -693,8 +707,8 @@ function Parts({ reach, facts }: { reach: Reach; facts: Fact[] }) {
       ) : (
         <h2>
           {reach.some((p) => p.seen)
-            ? "이날은 줄어든 구간이 없어요"
-            : "이날은 이 페이지를 본 기록이 없어요"}
+            ? `${when} 줄어든 구간이 없어요`
+            : `${when} 이 페이지를 본 기록이 없어요`}
         </h2>
       )}
       <ol className="g-cols g-cols--parts" aria-label="구간별로 본 사람">
@@ -716,16 +730,18 @@ function Parts({ reach, facts }: { reach: Reach; facts: Fact[] }) {
 function Press({
   cta,
   before,
+  days,
 }: {
   cta: NonNullable<Reaction["cta"]>;
   before?: Reaction["cta"];
+  days?: 7 | 30;
 }) {
   const exact = rateOf(cta),
     was = rateOf(before);
   if (exact === undefined)
     return (
       <section className="g-stat">
-        <h2>이날은 버튼을 본 사람이 없었어요</h2>
+        <h2>{days ? `최근 ${days}일에는` : "이날은"} 버튼을 본 사람이 없었어요</h2>
       </section>
     );
   const rate = Math.round(exact),
@@ -1010,15 +1026,16 @@ export function Analysis({
         (rangeDays && detail?.reach && detail.reach.length > 1)
       ),
     buttonChapter = !!cta || !!(rangeDays && detail?.cta);
-  const pick = !waiting && (seenChapter || buttonChapter || canRange) && (
-    <Pick
-      asOf={report.asOf}
-      period={period}
-      canYesterday={!!reaction.before}
-      canRange={canRange}
-      onPick={handlePick}
-    />
-  );
+  const pick =
+    ((!waiting && (seenChapter || buttonChapter)) || canRange) && (
+      <Pick
+        asOf={report.asOf}
+        period={period}
+        canYesterday={!!reaction.before}
+        canRange={canRange}
+        onPick={handlePick}
+      />
+    );
   const advice = (waiting || report.synthetic !== false) && (
     <Advice
       report={report}
@@ -1079,6 +1096,7 @@ export function Analysis({
             <HourlyCard
               days={rangeDays}
               total={detail.totalVisitorDays}
+              hourlyTotal={detail.hourlyVisitorDays}
               hourly={detail.hourly}
             />
           ) : (
@@ -1092,7 +1110,7 @@ export function Analysis({
       </Chapter>
       {seenChapter && (
         <Chapter title="어디까지 봤나요?" right={pick}>
-          {waiting ? (
+          {waiting && !rangeDays ? (
             <Waiting
               labels={["끝까지 본 사람", "구간 감소 인원"]}
               list="페이지 반응"
@@ -1112,6 +1130,7 @@ export function Analysis({
                 reach={now.reach}
                 // 숫자 줄은 전날과 비교할 수 있을 때만 둔다.
                 facts={factsOf(now.reach, was?.reach)}
+                days={rangeDays}
               />
             )
           )}
@@ -1120,7 +1139,7 @@ export function Analysis({
       )}
       {buttonChapter && (
         <Chapter title="버튼은 몇 명이 눌렀나요?" right={!seenChapter && pick}>
-          {waiting ? (
+          {waiting && !rangeDays ? (
             <Waiting labels={["버튼을 누른 사람"]} list="버튼 반응" />
           ) : rangeDays && !detail ? (
             <DetailNotice
@@ -1131,7 +1150,7 @@ export function Analysis({
           ) : day && !now.cta ? (
             <NoRecord />
           ) : (
-            now.cta && <Press cta={now.cta} before={was?.cta} />
+            now.cta && <Press cta={now.cta} before={was?.cta} days={rangeDays} />
           )}
           {rangeDays && detail && (
             <ButtonsCard days={rangeDays} buttons={detail.buttons} />

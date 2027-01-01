@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import StringConstraints, model_validator
 
-from packages.local import TestPostgresConnection, db, get, put
+from packages.local import db, get, put
 from packages.sitespec import B, ID, Strict
 
 KST = timezone(timedelta(hours=9))
@@ -47,26 +47,24 @@ def split():
     return os.getenv("GRIGO_SPLIT_DB_TEST") == "1"
 
 
-def _ensure_hour_column(conn):
-    if isinstance(conn, TestPostgresConnection):
-        conn.execute("ALTER TABLE visits ADD COLUMN IF NOT EXISTS hour INTEGER")
-        return
-    cols = {row[1] for row in conn.execute("PRAGMA table_info(visits)").fetchall()}
-    if "hour" not in cols:
-        conn.execute("ALTER TABLE visits ADD COLUMN hour INTEGER")
-
-
 @contextmanager
 def visit_store(scope="control"):
     with db(scope) as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS visits (
                 site TEXT, event_id TEXT, day TEXT, release_id TEXT,
-                visitor_id TEXT, type TEXT, block_id TEXT, hour INTEGER,
+                visitor_id TEXT, type TEXT, block_id TEXT,
                 PRIMARY KEY(site, event_id)
             )"""
         )
-        _ensure_hour_column(conn)
+        # Keep event hours in a separate table so older releases using positional
+        # 7-column INSERT INTO visits VALUES (...) keep working during rollback.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS visit_hours (
+                site TEXT, event_id TEXT, hour INTEGER,
+                PRIMARY KEY(site, event_id)
+            )"""
+        )
         conn.execute("CREATE INDEX IF NOT EXISTS visits_day ON visits (site, day)")
         yield conn
 
@@ -146,8 +144,8 @@ def record(conn, site, event):
     if stored >= DAILY_EVENTS:
         raise HTTPException(429, "Daily event limit reached")
     conn.execute(
-        "INSERT INTO visits (site, event_id, day, release_id, visitor_id, type, block_id, hour) "
-        "VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO visits (site, event_id, day, release_id, visitor_id, type, block_id) "
+        "VALUES (?,?,?,?,?,?,?)",
         (
             site,
             event.eventId,
@@ -156,8 +154,11 @@ def record(conn, site, event):
             event.visitorId,
             event.type,
             event.blockId,
-            now.hour,
         ),
+    )
+    conn.execute(
+        "INSERT INTO visit_hours (site, event_id, hour) VALUES (?,?,?)",
+        (site, event.eventId, now.hour),
     )
 
 
@@ -285,14 +286,17 @@ def visit_detail(conn, site, days=7):
     )
 
     hour_rows = conn.execute(
-        "SELECT DISTINCT hour, day, visitor_id FROM visits "
-        "WHERE site=? AND day>=? AND day<=? AND hour IS NOT NULL",
+        "SELECT DISTINCT h.hour, v.day, v.visitor_id FROM visits v "
+        "JOIN visit_hours h ON v.site = h.site AND v.event_id = h.event_id "
+        "WHERE v.site=? AND v.day>=? AND v.day<=? AND h.hour IS NOT NULL",
         (site, start, end),
     ).fetchall()
     by_hour = {h: 0 for h in range(24)}
-    for hour, _, _ in hour_rows:
+    hourly_people: set[tuple[str, str]] = set()
+    for hour, day, visitor in hour_rows:
         if 0 <= hour <= 23:
             by_hour[hour] += 1
+            hourly_people.add((day, visitor))
     hourly = [{"hour": h, "visitors": by_hour[h]} for h in range(24)]
 
     rel_rows = conn.execute(
@@ -333,6 +337,7 @@ def visit_detail(conn, site, days=7):
         "timezone": "Asia/Seoul",
         "baseRelease": cur_id,
         "totalVisitorDays": sum(daily),
+        "hourlyVisitorDays": len(hourly_people),
         "dailyVisitors": daily,
         "reach": reach,
         "buttons": buttons,

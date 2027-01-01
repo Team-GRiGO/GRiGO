@@ -299,6 +299,7 @@ def test_detail_aggregates_buttons_hours_and_releases(monkeypatch):
     assert d7["timezone"] == "Asia/Seoul"
     assert d7["baseRelease"] == "r2"
     assert d7["totalVisitorDays"] == 3  # v2 on 12/27 + v3,v4 on 12/29 (12/19 excluded)
+    assert d7["hourlyVisitorDays"] == 3
     assert len(d7["dailyVisitors"]) == 7
     assert d7["cta"] == {"seen": 2, "clicked": 1}
     assert d7["buttons"] == [
@@ -346,28 +347,24 @@ def test_detail_aggregates_buttons_hours_and_releases(monkeypatch):
     }
 
 
-def test_detail_migrates_legacy_visits_table_without_hour(monkeypatch):
+def test_detail_preserves_seven_column_visits_table_for_rollback(monkeypatch):
     live()
-    with db() as c:
-        c.execute(
-            """CREATE TABLE visits (
-                site TEXT, event_id TEXT, day TEXT, release_id TEXT,
-                visitor_id TEXT, type TEXT, block_id TEXT,
-                PRIMARY KEY(site, event_id)
-            )"""
-        )
+    # Trigger new schema creation first, then simulate an older release writing
+    # with positional 7-column INSERT INTO visits VALUES (...).
+    with visits.visit_store() as c:
         c.execute(
             "INSERT INTO visits VALUES (?,?,?,?,?,?,?)",
             ("founder-a", "legacy1", "2026-12-28", "r1", "v0", "visit", None),
         )
-    # New event after migration records its KST hour
+    # New event records its KST hour in visit_hours
     at(monkeypatch, "2026-12-29T11:45:00+09:00")
     assert send("new1", "v1", "visit") == 204
     body = detail(7).json()
     assert body["totalVisitorDays"] == 2
+    assert body["hourlyVisitorDays"] == 1
     hours = {h["hour"]: h["visitors"] for h in body["hourly"]}
     assert hours[11] == 1
-    assert sum(hours.values()) == 1  # legacy NULL hour is not fabricated as 0
+    assert sum(hours.values()) == 1  # legacy row without hour is not fabricated as 0
 
 
 def test_detail_guards_auth_days_and_unpublished():
