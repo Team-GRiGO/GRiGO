@@ -1,5 +1,5 @@
 "use client";
-import { Dispatch, SetStateAction, useEffect, useState } from "react";
+import { Dispatch, SetStateAction, useEffect, useMemo, useState } from "react";
 import { isSections, type Editor, type Part, type Spec } from "@grigo/renderer";
 import { Icon } from "./icons";
 import { Segment } from "./segment";
@@ -68,7 +68,8 @@ export function useEditor({
     [past, setPast] = useState<Draft[]>([]),
     [future, setFuture] = useState<Draft[]>([]);
   const spec = draft?.spec;
-  const parts = chosen.map((p) => p.name);
+  // 미리보기는 이 배열이 바뀔 때마다 선택 표시를 다시 그린다.
+  const parts = useMemo(() => chosen.map((p) => p.name), [chosen]);
   // 글이 있으면 그 글로, 사진처럼 글이 없으면 종류로 부른다. 글 없는 같은 종류가 여럿일 때만 번호를 붙인다.
   const picks = chosen.map((p, i) => {
     if (p.text)

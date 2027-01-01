@@ -1172,7 +1172,14 @@ test("섹션 페이지 · 여러 부분을 골라 입력창에 담고 한꺼번�
   await title.click();
   await frame.getByText("주말에 만나요").click({ modifiers: ["Shift"] });
   await expect(picks).toHaveCount(2);
-  await page.getByLabel("바꾸고 싶은 점").fill("더 짧게");
+  // 글자를 칠 때마다 미리보기의 편집 표시를 다시 만들지 않는다.
+  const body = frame.locator("body");
+  await body.evaluate((at) => {
+    (window as any).redraws = 0;
+    new MutationObserver(() => (window as any).redraws++).observe(at, { childList: true, subtree: true, attributes: true });
+  });
+  await page.getByLabel("바꾸고 싶은 점").pressSequentially("더 짧게");
+  expect(await body.evaluate(() => (window as any).redraws)).toBe(0);
   await page.getByLabel("바꾸고 싶은 점").press("Enter");
   await expect.poll(() => sent?.parts).toEqual(["courses/@h2.0", "courses/@p.0"]);
   // 고치지 못하면 고른 부분도 돌려놓아, 다시 보낼 때 범위가 넓어지지 않는다.

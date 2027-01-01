@@ -36,6 +36,11 @@ def _public(value, hidden, path, key=""):
         # The accent is a piece of its title, which finds it by its words.
         if ".".join([*path, "title"]) in hidden and isinstance(value.get("accent"), str):
             out["accent"] = _masked(value["accent"], "accent")
+        # A picture is hidden by the path of its asset; its description sits beside it.
+        if isinstance(value.get("alt"), str) and any(
+            isinstance(v, str) and v.startswith("asset_") and ".".join([*path, k]) in hidden for k, v in value.items()
+        ):
+            out["alt"] = _masked(value["alt"], "alt")
         if value.get("accent") and out["accent"] != value["accent"] and isinstance(out.get("title"), str):
             out["title"] = out["title"].replace(value["accent"], out["accent"])
         return out

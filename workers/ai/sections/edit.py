@@ -183,6 +183,22 @@ def usable(page, request, images=(), picked=None):
     return {**(heroes if swap else {}), **out}
 
 
+def title_parts(page, picked):
+    """제목을 바꾸라는 요청에서 바꿔도 되는 (섹션, 칸). 제목을 고르지 않았으면 고른 것이 든 카드와 섹션의 제목이다."""
+    keys = [tuple(p.split("/", 1)) for p in picked]
+    if any(not key or key.rpartition(".")[2] in ("title", "name") for _, key in keys):
+        return keys
+    props, found = {s["id"]: s["props"] for s in page["sections"]}, []
+    for ident, key in keys:
+        path = [k for k in key.partition("@")[0].split(".") if k]
+        for n in range(len(path) + 1):
+            for name in ("title", "name"):
+                title = ".".join([*path[:n], name])
+                if isinstance(value_at(props[ident], title), str):
+                    found.append((ident, title))
+    return found
+
+
 def check_scope(page, new, request, selected, hero_request, changes, picked=()):
     """명확한 단일 요청에서 바뀌어야 할 부분과 보존할 부분을 검사한다."""
     command = r"\s*(?:바꿔|변경해|수정해)(?:\s*(?:줘|주세요))?[.!]?"
@@ -200,8 +216,11 @@ def check_scope(page, new, request, selected, hero_request, changes, picked=()):
         return
     if re.fullmatch(r"(?:메인\s*|첫\s*화면\s*)?제목[을만]?" + command, request) and picked:
         expected, made = copy.deepcopy(page), {s["id"]: s for s in new["sections"]}
+        allowed = title_parts(page, picked)
+        if not allowed:
+            return
         for section in expected["sections"]:
-            for ident, key in (p.split("/", 1) for p in picked):
+            for ident, key in allowed:
                 if ident == section["id"] and ident in made:
                     copy_value(section["props"], made[ident]["props"], key)
         if new != expected:
@@ -315,6 +334,40 @@ def keep_hidden(old, new):
     return new, shown
 
 
+def seen(spec):
+    """뺀 값을 비운 블록들. 둘이 같으면 방문자가 보는 화면도 같다."""
+    blocks = copy.deepcopy(spec["blocks"])
+    for block in blocks:
+        for key in block.get("hidden", []):
+            where, _, last = key.rpartition(".")
+            holder = value_at(block["props"], where) if where else block["props"]
+            if "@" in key or value_at(block["props"], key) is None:
+                continue
+            if isinstance(holder, list):
+                holder[int(last)] = None
+                continue
+            # 강조 문구는 제목과, 사진 설명은 사진과 함께 사라진다.
+            if last == "title":
+                holder.pop("accent", None)
+            elif str(holder[last]).startswith("asset_"):
+                holder.pop("alt", None)
+            holder[last] = None
+    return blocks
+
+
+def finish(old, new, reason=None):
+    """뺀 부분을 이어 붙인 결과. 창업자가 화면에서 알 수 없는 것은 reason에 적는다."""
+    kept, shown = keep_hidden(old, new)
+    look = lambda spec: {k: v for k, v in spec.items() if k not in ("blocks", "form")}
+    unseen = kept["blocks"] != old["blocks"] and look(kept) == look(old) and seen(kept) == seen(old)
+    notes = [
+        reason,
+        f"빼 두었던 부분 {shown}개가 다시 보여요. 확인해 주세요." if shown else None,
+        "뺀 부분이라 화면에는 보이지 않아요." if unseen else None,
+    ]
+    return {"spec": kept, "reason": "\n".join(filter(None, notes)) or None}
+
+
 def value_at(props, key):
     """부분 이름이 가리키는 값. 화면이 만든 꾸밈처럼 값이 없으면 None."""
     for k in key.split("."):
@@ -340,8 +393,8 @@ def copy_value(old, new, key):
     a[int(last) if isinstance(a, list) else last] = copy.deepcopy(b[int(last) if isinstance(b, list) else last])
 
 
-def picked_parts(page, parts):
-    """창업자가 고른 부분을 AI가 알아볼 수 있게 한 줄씩 적는다."""
+def part_lines(page, parts):
+    """부분마다 위치와 지금 값을 한 줄씩 적는다."""
     sections = {s["id"]: s for s in page["sections"]}
     lines = []
     for part in parts:
@@ -350,8 +403,22 @@ def picked_parts(page, parts):
         value = value_at(section["props"], key) if key else None
         what = f"props.{key} = {json.dumps(value, ensure_ascii=False)}" if value is not None else f"꾸밈 {key}" if key else "섹션 전체"
         lines.append(f"- {ident}({section['type']}): {what}")
+    return "\n".join(lines)
+
+
+def hidden_parts(page, spec):
+    """창업자가 뺀 부분을 AI에게 알린다. 없으면 빈 글이다."""
+    names = [f"{b['id']}/{key}" for b in spec["blocks"] for key in b.get("hidden", [])]
+    return names and (
+        "<뺀부분>\n" + part_lines(page, names) + "\n창업자가 화면에서 뺀 부분이에요. <현재페이지>에 값이 남아 있어도 방문자에게는 보이지 않아요. "
+        "값은 그대로 두고, 이 내용을 다른 곳에 옮겨 쓰지 마세요. 이 부분을 고치거나 다시 넣어 달라는 요청이면 고치지 말고, 빼 둔 부분이라 화면에 보이지 않는다고 reason에 쓰세요.\n</뺀부분>"
+    )
+
+
+def picked_parts(page, parts):
+    """창업자가 고른 부분을 AI가 알아볼 수 있게 적는다."""
     return (
-        "<고른부분>\n" + "\n".join(lines) + "\n화면에서 이 부분들을 고르고 한 요청이에요. '이거', '여기', '이것들'은 이 부분들이에요. "
+        "<고른부분>\n" + part_lines(page, parts) + "\n화면에서 이 부분들을 고르고 한 요청이에요. '이거', '여기', '이것들'은 이 부분들이에요. "
         "다른 곳을 말하지 않았으면 이 부분만 고치고, 같은 섹션의 나머지 값은 글자까지 그대로 두세요.\n</고른부분>"
     )
 
@@ -363,6 +430,11 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
     page = to_page(spec)
     # The model never sees the form, so it cannot change or lose it.
     form_part = {"form": spec["form"]} if spec.get("form") else {}
+
+    def done(page, reason=None):
+        made = finish(spec, to_spec(page), reason)
+        return {**made, "spec": {**made["spec"], **form_part}}
+
     if selected is not None and selected not in {s["id"] for s in page["sections"]}:
         raise ValueError("unknown selected block")
     if request == "mock:fail":
@@ -377,12 +449,12 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
             holder = value_at(props, where) if where else props
             if isinstance(holder, dict) and isinstance(value_at(props, key), str) and not holder[last].startswith("asset_"):
                 holder[last] = request.strip()[:20]
-                return {"spec": {**keep_hidden(spec, to_spec(page))[0], **form_part}, "reason": None}
+                return done(page)
         section = next(s for s in page["sections"] if s["id"] == selected or (selected is None and "title" in s["props"]))
         if not isinstance(section["props"].get("title"), str):
             return {"spec": spec, "reason": "모의 모드에서는 이 부분을 고치지 않아요."}
         section["props"]["title"] = request.strip()[:20]
-        return {"spec": {**keep_hidden(spec, to_spec(page))[0], **form_part}, "reason": None}
+        return done(page)
     before = [s["type"] for s in page["sections"]]
     used = re.findall(r"asset_[\w-]+", " ".join(texts(page["sections"])))
     images = {**dict.fromkeys(used, "페이지에 있는 이미지"), **photos.find(f"{prompt}\n{request}")}
@@ -405,6 +477,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
         photo_list(images),
         f"<최초요청>\n{prompt or '없음'}\n</최초요청>",
         f"<현재페이지>\n{json.dumps(now, ensure_ascii=False)}\n</현재페이지>",
+        *filter(None, [hidden_parts(page, spec)]),
         f"<수정요청>\n{request}\n</수정요청>",
         *([picked_parts(page, picked)] if picked else [f"<고른부분>\n{selected}({kind}) 섹션을 고르고 한 요청이에요. '이거', '여기'는 이 섹션이고, 다른 곳을 말하지 않았으면 이 섹션만 고치세요.\n</고른부분>"] if kind else []),
     ])
@@ -430,9 +503,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
             errors.append("바뀐 내용이 없다. 요청대로 고치거나 못 하는 이유를 reason에 쓴다")
         if errors:
             raise ValueError("\n".join(errors))
-        kept, shown = keep_hidden(spec, to_spec(new))
-        notes = [data.get("reason"), f"빼 두었던 부분 {shown}개가 다시 보여요. 확인해 주세요." if shown else None]
-        made = {"spec": {**kept, **form_part}, "reason": "\n".join(filter(None, notes)) or None}
+        made = done(new, data.get("reason"))
         return {**made, "form": True} if data.get("form") is True else made
 
     rules = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8") + RULES + FORM + json.dumps(form, ensure_ascii=False)

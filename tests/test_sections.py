@@ -525,6 +525,56 @@ def test_title_request_changes_picked_title(reply):
 
 
 @components
+def test_title_request_with_other_parts_picked(reply):
+    """설명이나 꾸밈만 고르고 제목을 바꾸라고 하면 그 카드와 섹션의 제목만 바꿀 수 있다."""
+    from workers.ai.sections.edit import check_scope
+
+    cards = reply["blocks"][3]
+    page = {"sections": deepcopy(reply["blocks"])}
+    page["sections"][3]["props"].setdefault("title", "수업")
+    key = next(k for k in ("title", "name") if k in cards["props"]["cards"][0])
+
+    def run(change, *picked):
+        new = deepcopy(page)
+        change(new["sections"][3]["props"])
+        check_scope(page, new, "제목 바꿔줘", None, None, [], [f"{cards['id']}/{p}" for p in picked])
+
+    for picked in ("cards.0.description", "cards.0@site-icon.0"):
+        run(lambda p: p["cards"][0].update({key: "새 제목"}), picked)
+        run(lambda p: p.update(title="새 제목"), picked)
+        with pytest.raises(ValueError, match="고른 부분"):
+            run(lambda p: p["cards"][1].update({key: "새 제목"}), picked)
+
+
+@components
+def test_edit_of_hidden_part_says_so(reply, monkeypatch):
+    """뺀 부분을 AI에게 알리고, 그 부분만 바뀌어 화면이 그대로면 안내한다."""
+    from workers.ai import provider
+    from workers.ai.sections.edit import edit
+
+    page = {"schemaVersion": 2, "pageType": "landing", "siteName": "주말데이터", "theme": "clean-blue", "blocks": deepcopy(reply["blocks"])}
+    banner = page["blocks"][4]
+    banner["hidden"] = ["title"]
+    sent, ask = [], provider.ask
+    monkeypatch.setattr(provider, "ask", lambda rules, message, *a, **k: sent.append(message) or ask(rules, message, *a, **k))
+
+    def run(**change):
+        section = {k: deepcopy(banner[k]) for k in ("type", "variant", "props")}
+        section["props"].update(change)
+        reply["answer"] = {"changes": [{"op": "replace", "id": banner["id"], "section": section}], "reason": None}
+        return edit(deepcopy(page), "수업 수정")["reason"]
+
+    note = "뺀 부분이라 화면에는 보이지 않아요."
+    assert run(title="새 수업") == note
+    assert f"<뺀부분>\n- {banner['id']}(" in sent[0]
+    text = next(k for k, v in banner["props"].items() if k != "title" and isinstance(v, str) and " " in v)
+    assert run(title="새 수업", **{text: "수업 안내"}) is None
+    del banner["hidden"]
+    assert run(title="새 수업") is None
+    assert "<뺀부분>" not in sent[-1]
+
+
+@components
 def test_public_page_masks_hidden_words(draft):
     """뺀 글은 초안에만 남고 방문자가 읽는 응답에는 없다."""
     hero = draft["spec"]["blocks"][1]
@@ -554,6 +604,9 @@ def test_public_spec_keeps_what_code_reads():
     assert public_spec(spec)["blocks"][0]["props"] == {"title": "매일 가가 가가", "accent": "가가 가가", "price": "9,000원"}
     spec["blocks"][0]["hidden"] = ["title"]
     assert public_spec(spec)["blocks"][0]["props"] == {"title": "가가 가가 가가", "accent": "가가 가가", "price": "9,000원"}
+    logos = {"items": [{"image": "asset_logo", "alt": "가온 회사"}, {"image": "asset_logo", "alt": "나래 회사"}]}
+    spec = {"blocks": [{"id": "a", "props": logos, "hidden": ["items.0.image"]}]}
+    assert [i["alt"] for i in public_spec(spec)["blocks"][0]["props"]["items"]] == ["가가 가가", "나래 회사"]
 
 
 @components
