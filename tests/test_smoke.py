@@ -118,13 +118,15 @@ def test_expired_job_does_not_call_the_model(monkeypatch):
 
 
 def test_live_job_keeps_running_and_saves_late_result(monkeypatch):
-    from jobs import EXECUTING, current
+    from jobs import current
 
     calls = []
 
     def slow(prompt, **_):
         calls.append(prompt)
-        [(site, job)] = EXECUTING
+        site = "founder-a"
+        with db() as c:
+            [(job,)] = c.execute("SELECT id FROM records WHERE kind='job-lease'").fetchall()
         with db() as c:
             stored = get(c, site, "job", job)
             stored["startedAt"] = time.time() - 131
@@ -138,7 +140,8 @@ def test_live_job_keeps_running_and_saves_late_result(monkeypatch):
     with db() as c:
         assert get(c, "founder-a", "draft", "current")["spec"] == A["spec"]
     assert len(calls) == 1
-    assert not EXECUTING
+    with db() as c:
+        assert c.execute("SELECT COUNT(*) FROM records WHERE kind='job-lease'").fetchone() == (0,)
 
 
 def test_proposal():

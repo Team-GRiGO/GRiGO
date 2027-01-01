@@ -24,7 +24,6 @@ path = "/v1/sites/founder-a/generations"
 
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
-    monkeypatch.setattr(jobs, "EXECUTING", set())
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     monkeypatch.setenv("GRIGO_DELAY", "0")
     monkeypatch.delenv("GRIGO_DAILY_JOB_LIMIT", raising=False)
@@ -85,6 +84,8 @@ def test_requests_at_the_same_time(paused, keys, codes):
 def test_edits_share_generation_limit(paused):
     source = start("draft")
     jobs.finish("founder-a", source, A["prompt"], None, 0)
+    with db() as c:
+        jobs.release_lease(c, "founder-a", source)
     start("one", source=source)
     start("two", source=source)
     assert post("three", source=source).status_code == 429
@@ -108,6 +109,9 @@ def test_slot_reopens(paused, outcome):
     else:
         jobs.finish("founder-a", first, prompt, None, 0)
         assert control.get(f"{path}/{first}").json()["status"] == outcome
+    assert post("three").status_code == 429
+    with db() as c:
+        jobs.release_lease(c, "founder-a", first)
     start("three")
 
 
@@ -119,7 +123,9 @@ def test_expired_jobs_free_slots(paused):
             record = get(c, "founder-a", "job", job)
             record["startedAt"] = time.time() - 131
             put(c, "founder-a", "job", job, record)
-    jobs.EXECUTING.clear()  # Simulate the API process stopping.
+    with db() as c:
+        for job in ids:
+            put(c, "founder-a", "job-lease", job, time.time() - 1)
     start("three")
     start("four")
 
@@ -129,6 +135,8 @@ def test_rejection_preserves_daily_quota(paused, monkeypatch):
     first, second = start("one"), start("two")
     assert post("blocked").status_code == 429
     cancel(first)
+    with db() as c:
+        jobs.release_lease(c, "founder-a", first)
     start("three")
     cancel(second)
     assert post("four").status_code == 429
