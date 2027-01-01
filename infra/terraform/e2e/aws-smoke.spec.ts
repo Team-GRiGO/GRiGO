@@ -4,7 +4,7 @@ const origin = new URL(process.env.GRIGO_E2E_TARGET_ORIGIN ?? "");
 const sha = process.env.GRIGO_E2E_SHA;
 if (origin.protocol !== "https:" || origin.username || origin.password
   || origin.pathname !== "/" || origin.search || origin.hash
-  || ["grigo.site", "www.grigo.site"].includes(origin.hostname)
+  || ["grigo.site", "www.grigo.site", "api.grigo.site", "origin.grigo.site"].includes(origin.hostname.replace(/\.+$/, ""))
   || !sha || !/^[a-f0-9]{40}$/.test(sha)) {
   throw new Error("An isolated HTTPS deployment origin and exact commit SHA are required");
 }

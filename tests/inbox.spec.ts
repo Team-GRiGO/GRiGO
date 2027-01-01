@@ -1,0 +1,79 @@
+import { test, expect, type Page } from "@playwright/test";
+
+async function account(page: Page) {
+  await page.getByRole("button", { name: /계정 메뉴$/ }).click();
+  await page.getByRole("button", { name: "계정", exact: true }).click();
+}
+const entry = {
+  submissionId: "id-1", releaseId: "r1", receivedAt: "2026-12-30T17:00:00Z", status: "received",
+  answers: [{ id: "a", type: "text", label: "제출 당시 질문", value: "모의 답변" }],
+};
+
+test("신청 목록 · 직접 열고 이전 접수를 읽으며 재조회 권한이 없으면 답변을 지운다", async ({ page }) => {
+  await page.goto("http://127.0.0.1:8000/v1/auth/google/start");
+  let denied = false;
+  const queries: string[] = [];
+  await page.route("**/sites/founder-a/submissions*", route => {
+    const cursor = new URL(route.request().url()).searchParams.get("before");
+    queries.push(cursor || "");
+    if (cursor && queries.length === 2) return route.fulfill({ status: 503 });
+    return denied ? route.fulfill({ status: 403 }) : route.fulfill({ json: {
+      items: [cursor ? { ...entry, submissionId: "id-2" } : entry],
+      next: cursor ? null : "id-1",
+    }});
+  });
+  await account(page);
+  const panel = page.getByRole("region", { name: "신청 내역" });
+  const show = panel.getByRole("button", { name: "신청 목록 보기" });
+  await expect(show).toBeVisible();
+  expect(queries).toEqual([]);
+  await show.click();
+  await panel.locator("summary").click();
+  await expect(panel).toContainText("2026. 12. 31.");
+  await expect(panel).toContainText("공개본 · r1");
+  await expect(panel).toContainText("제출 당시 질문");
+  await expect(panel.getByText("모의 답변")).toBeVisible();
+  await panel.getByText("이전 신청 더 보기").click();
+  await expect(panel.getByRole("alert")).toContainText("이전 신청을 불러오지 못했어요");
+  await expect(panel.getByText("모의 답변")).toBeVisible();
+  await panel.getByRole("button", { name: "이전 신청 더 보기" }).click();
+  await expect(panel.locator("summary")).toHaveCount(2);
+  expect(queries).toEqual(["", "id-1", "id-1"]);
+  await page.goto("http://127.0.0.1:3000/");
+  await page.reload();
+  await account(page);
+  await expect(panel).not.toContainText("모의 답변");
+  await show.click();
+  await expect(panel).toContainText("id-1");
+  denied = true;
+  await panel.getByText("다시 확인", { exact: true }).click();
+  await expect(panel.getByRole("alert")).toContainText("권한");
+  await expect(panel).not.toContainText("모의 답변");
+});
+
+test("신청 목록 · 창을 벗어나거나 사이트를 바꾸면 기존 답변을 숨긴다", async ({ page }) => {
+  await page.goto("http://127.0.0.1:8000/v1/auth/google/start");
+  await page.route("**/v1/sites", route => route.fulfill({ json: [
+    { siteId: "founder-a", name: "꽃집" }, { siteId: "founder-two", name: "사진관" },
+  ] }));
+  await page.route("**/sites/founder-a/submissions", route =>
+    route.fulfill({ json: { items: [entry], next: null } }));
+  await page.route("**/sites/founder-two/submissions", route =>
+    route.fulfill({ json: { items: [], next: null } }));
+  await account(page);
+  const show = page.getByRole("button", { name: "신청 목록 보기" });
+  const panel = page.getByRole("region", { name: "신청 내역" });
+  await show.click();
+  await expect(panel).toContainText("모의 답변");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(panel).not.toContainText("모의 답변");
+  await panel.getByRole("button", { name: "다시 확인" }).click();
+  await expect(panel).toContainText("id-1");
+  if (process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1") {
+    await page.getByRole("button", { name: /사진관/ }).click();
+    await page.getByRole("button", { name: "Demo Founder" }).click();
+    await show.click();
+    await expect(panel).toContainText("아직 접수된 신청이 없어요");
+    await expect(panel).not.toContainText("모의 답변");
+  }
+});

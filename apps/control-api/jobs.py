@@ -531,13 +531,35 @@ def draft_version(c, site):
     return (get(c, site, "draft", "current") or dict(version=0))["version"]
 
 
-def save_draft(c, site, job, spec):
-    """Replace the site's only draft. The same content keeps its version."""
-    draft = get(c, site, "draft", "current") or dict(version=0)
-    if (draft.get("jobId"), draft.get("spec")) != (job, spec):
-        now = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
-        draft = dict(jobId=job, spec=spec, version=draft["version"] + 1, savedAt=now)
-        put(c, site, "draft", "current", draft)
+def saved_draft(c, site):
+    draft = get(c, site, "draft", "current")
+    if not draft:
+        return None
+    draft["revision"] = get(c, site, "job", draft["jobId"])["revision"]
+    # A new draft changes version. Publishing the same job changes revision.
+    choice = get(c, site, "draft", "confirmation")
+    if choice and all(choice[key] == draft[key] for key in ("jobId", "version", "revision")):
+        draft["baseRelease"] = choice["baseRelease"]
+    return draft
+
+
+def save_draft(c, site, job, spec, *, submitted=None):
+    """A confirmed change of publication base counts as a draft change."""
+    # A new AI job only needs the previous version, never the previous choice.
+    old = (saved_draft(c, site) if submitted else get(c, site, "draft", "current")) or dict(version=0)
+    base = submitted.baseRelease if submitted else None
+    if (old.get("jobId"), old.get("spec"), old.get("baseRelease")) == (job, spec, base):
+        return old
+    if submitted and submitted.version != old["version"]:
+        raise HTTPException(409, "draft changed elsewhere")
+    now = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
+    draft = dict(jobId=job, spec=spec, version=old["version"] + 1, savedAt=now)
+    # Keep the original strict draft record readable by a rolled-back API.
+    put(c, site, "draft", "current", draft)
+    if base is not None:
+        choice = dict(jobId=job, version=draft["version"], revision=submitted.revision, baseRelease=base)
+        put(c, site, "draft", "confirmation", choice)
+        draft["baseRelease"] = base
     return draft
 
 
@@ -834,7 +856,7 @@ class DraftSave(DraftFields):
     baseRelease: str | None = Field(default=None, min_length=1)
 
 
-class Draft(DraftFields):
+class Draft(DraftSave):
     savedAt: datetime
 
 
@@ -844,10 +866,10 @@ def draft(siteId: str):
     if siteId == B["siteId"]:
         raise HTTPException(403)
     with db() as c:
-        saved = get(c, siteId, "draft", "current")
+        saved = saved_draft(c, siteId)
         if not saved:
             raise HTTPException(404)
-        return {**saved, "revision": get(c, siteId, "job", saved["jobId"])["revision"]}
+        return saved
 
 
 @router.post("/draft", response_model=Draft, response_model_exclude_none=True)
@@ -870,12 +892,8 @@ def update_draft(siteId: str, body: DraftSave):
             raise HTTPException(409, "invalid job or revision")
         if not within_edits(source["spec"], page):
             raise HTTPException(422, "unexpected edit")
-        saved = get(c, siteId, "draft", "current") or dict(version=0)
-        same = (saved.get("jobId"), saved.get("spec")) == (body.jobId, page)
-        if not same and body.version != saved["version"]:
-            raise HTTPException(409, "draft changed elsewhere")
         return {
-            **save_draft(c, siteId, body.jobId, page),
+            **save_draft(c, siteId, body.jobId, page, submitted=body),
             "revision": source["revision"],
         }
 
