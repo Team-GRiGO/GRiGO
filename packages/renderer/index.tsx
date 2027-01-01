@@ -14,14 +14,29 @@ export type Spec = {
   blocks: Block[];
   schemaVersion: number;
   pageType?: string;
-  // 섹션 페이지에만 있다.
   siteName?: string;
+  // 섹션 페이지에만 있다.
   theme?: string;
   tone?: string;
   font?: string;
   fill?: string;
   space?: string;
   brandColor?: string;
+  form?: FormConfig;
+};
+// 방문자가 채우는 신청 폼. 형식은 packages/sitespec의 FormConfig다.
+export type FormConfig = {
+  title: string;
+  purpose: string;
+  submitLabel: string;
+  doneMessage: string;
+  fields: {
+    id: string;
+    type: "text" | "long" | "phone" | "email" | "choice";
+    label: string;
+    required: boolean;
+    options?: string[];
+  }[];
 };
 export { Sections };
 export const isSections = (spec: Spec) => spec.schemaVersion === 2;
@@ -30,6 +45,10 @@ export const contentOf = (s: Spec) =>
   JSON.stringify([
     [s.siteName, s.theme, s.tone, s.font, s.brandColor, s.fill, s.space],
     s.blocks.map((b) => [b.id, b.type, b.text, b.targetId, b.variant, b.props]),
+    s.form && [
+      [s.form.title, s.form.purpose, s.form.submitLabel, s.form.doneMessage],
+      s.form.fields.map((f) => [f.id, f.type, f.label, f.required, f.options]),
+    ],
   ]);
 // 요소를 부르는 글. 섹션은 제목을 쓴다.
 export function textOf(b: Block) {
@@ -170,7 +189,7 @@ function Blocks({
   // 만드는 화면에서는 버튼이 동작하지 않는다.
   function press(b: Block) {
     if (editor || fixing) return;
-    if (!b.targetId) return onApply?.();
+    if (!b.targetId || (spec.form && b.targetId === "open-apply")) return onApply?.();
     Array.from(container.current!.querySelectorAll<HTMLElement>("[data-block]"))
       .find((x) => x.dataset.block === b.targetId)
       ?.scrollIntoView({ behavior: "smooth" });
@@ -178,12 +197,8 @@ function Blocks({
   return (
     <section className="landing" ref={container}>
       <div className="poster">
-        <b>
-          WEEKEND
-          <br />
-          CLASS
-        </b>
-        <span>{label}</span>
+        {spec.siteName && <b>{spec.siteName}</b>}
+        {label && label !== spec.siteName && <span>{label}</span>}
         <div className="orbit" />
       </div>
       {spec.blocks.map((b, i) => (

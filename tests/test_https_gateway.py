@@ -21,6 +21,9 @@ def test_https_launch(tmp_path, monkeypatch):
                 "GRIGO_CONTROL_ORIGIN", "GRIGO_RUNTIME_ORIGIN", "GRIGO_PUBLIC_ORIGIN",
                 "GRIGO_STUDIO_ORIGIN"):
         monkeypatch.delenv(key, raising=False)
+    # Set first, so that the value the gateway writes is undone after the test.
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "")
+    monkeypatch.delenv("GRIGO_TEAM_USER_IDS")
     fixture = {}
     for provider in ("KAKAO", "GOOGLE"):
         for suffix in ("CLIENT_ID", "CLIENT_SECRET"):
@@ -37,6 +40,7 @@ def test_https_launch(tmp_path, monkeypatch):
         folder = tmp_path / "apps" / frontend / "out"
         folder.mkdir(parents=True)
         (folder / "index.html").write_text(frontend)
+    (tmp_path / "apps/studio/out/admin.html").write_text("studio admin")
     monkeypatch.setattr(gateway, "ROOT", tmp_path)
     with TestClient(gateway.create_app(), base_url=origin, follow_redirects=False) as c:
         legacy = c.get("https://api.grigo.site/?site=founder-b")
@@ -44,6 +48,9 @@ def test_https_launch(tmp_path, monkeypatch):
         assert legacy.headers["location"] == origin + "/?site=founder-b"
         assert c.get("/v1/auth/me").json() == {}
         assert c.get("/").text == "studio"
+        for path in ("/admin", "/admin?login=failed", "/admin?login=denied"):
+            assert c.get(path).text == "studio admin"
+        assert c.head("/admin").status_code == 200
         assert c.get("/?site=founder-b").text == "runtime-web"
         assert c.get("/docs").status_code == 404
         for prefix in ("/v1/auth", "/auth"):
@@ -68,6 +75,8 @@ def test_https_launch(tmp_path, monkeypatch):
                 assert callback.headers["location"].startswith(origin + "/")
                 assert "loginError" not in callback.headers["location"]
                 assert c.get(prefix + "/me").json()["provider"] == provider
+                if prefix == "/v1/auth":  # nobody is approved until the setting names them
+                    assert c.post("/v1/auth/site", headers={"Origin": origin}).status_code == 403
                 assert c.post(prefix + "/logout", headers={"Origin": origin}).status_code == 200
                 assert c.get(prefix + "/me").json() == {}
         assert c.get("/v1/sites/founder-a/report", headers={"Authorization": "Bearer dev-a"}).status_code in (401, 403)
@@ -82,6 +91,10 @@ def test_https_launch(tmp_path, monkeypatch):
         assert c.post("/sites/founder-b/events", json=event, headers={"Origin": origin}).status_code == 204
         assert c.post("/sites/founder-b/events", json=event, headers={"Origin": "https://bad.example"}).status_code == 403
         assert c.get("/v1/sites/founder-a/collect").status_code == 401
+        assert c.get("/v1/sites/founder-a/submissions").status_code == 401
+        apply = dict(formVersion="x", answers={}, consent=True)
+        sent = c.post("/sites/founder-b/submissions", json=apply, headers={"Origin": origin, "Idempotency-Key": "k"})
+        assert (sent.status_code, sent.json()["detail"]) == (404, "no public form")
         assert "GRIGO_DAILY_JOB_LIMIT" not in gateway.os.environ
         from jobs import consume_generation
         from packages.local import db

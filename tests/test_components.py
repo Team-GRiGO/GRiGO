@@ -238,6 +238,8 @@ def test_deploy():
     assert commands.index("uv sync") < fetch < commands.index("infra/ec2/build.sh")
     line = commands[fetch:].splitlines()[0].split("||")[0]
     assert re.search(r"(?:&>>?\s*\S+\.log|>>?\s*\S+\.log\s+2>&1)", line)
+    assert commands.index("trap rollback ERR") < commands.index("/v1/admin/cognito/start")
+    assert commands.index("Operator Cognito preflight failed") < commands.index('point_nginx "$old" "$new"')
 
 
 def test_generated_files_ignored():

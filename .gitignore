@@ -4,6 +4,7 @@
 !/LICENSE
 !/docs/
 /docs/*
+!/docs/development.md
 !/docs/public/
 /docs/public/*
 !/docs/public/README.md

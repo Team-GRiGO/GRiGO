@@ -3,6 +3,10 @@ import { useEffect, useState, useRef } from "react";
 import { contentOf, Landing, offline, Spec, textOf } from "@grigo/renderer";
 import {
   askFirst,
+  detailOf,
+  domainPublishing,
+  namedAddress,
+  domains,
   start,
   edit,
   cancel,
@@ -18,6 +22,7 @@ import {
   reopen,
   addressOf,
   me,
+  openSite,
   login,
   logout,
   statusOf,
@@ -44,7 +49,7 @@ import { Choose, Confirm } from "./confirm";
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { Login } from "./login";
-import { pitchOf } from "./proposal";
+import { nameOfSite, pitchOf, renameSite } from "./proposal";
 import { LATER, LIMIT, REVIEWS, useQuestions, withAnswers } from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
 import { reopenExpired, useRelease } from "./release";
@@ -59,6 +64,7 @@ import {
   STEPS,
   ViewBar,
 } from "./studio";
+import { AddPage, SitePicker, selectedFounder, usePages } from "./workspaces";
 import { useDraftSave } from "./save";
 import { forget, keepDraft, keepSent, keptDraft, sentDrafts, TAB } from "./tab";
 import {
@@ -170,10 +176,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [applied, setApplied] = useState<{ id: string; url: string }>();
   const [notice, say] = useState(""),
     [busy, lock] = useState(false);
-  const { published, closed, release, open, ...publication } = useRelease(
+  const extras = usePages(site, page, busy, say);
+  const { published, closed, release: mainRelease, open, ...publication } = useRelease(
     site,
     spec,
   );
+  const release = mainRelease === "live" && extras.changed ? "edited" : mainRelease;
   // 방문 기록을 모으는지
   const [collect, setCollect] = useState(true),
     [storing, setStoring] = useState(0),
@@ -435,6 +443,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     let who: Founder | null;
     try {
       who = await me();
+      if (who) who = await selectedFounder(who);
     } catch {
       // 확인하지 못한 것은 비로그인이 아니다. 이어서 볼 작업을 남겨 두고 다시 시도하게 한다.
       setSession("failed");
@@ -445,8 +454,15 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 로그인이 풀린 것이면 같은 계정으로 다시 로그인했을 때 이어 가도록 탭에 남은 것을 그대로 둔다.
     if (!who) return;
     // 탭에 남은 생성 작업은 그 작업을 보낸 계정의 것이다. 계정이 바뀌었으면 버린다.
-    if (sessionStorage.getItem(TAB.user) !== who.userId) forget();
+    const previousSite = sessionStorage.getItem("grigo-workspace");
+    if (
+      sessionStorage.getItem(TAB.user) !== who.userId ||
+      (previousSite && previousSite !== who.siteId)
+    ) forget();
+    sessionStorage.setItem("grigo-workspace", who.siteId || "");
     sessionStorage.setItem(TAB.user, who.userId);
+    // 아직 만든 적이 없는 계정은 불러올 초안도 없다.
+    if (!who.siteId) return;
     publication.readFresh();
     const last = sessionStorage.getItem(TAB.job);
     const saved = sessionStorage.getItem(TAB.fix);
@@ -655,10 +671,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }, [id, waiting, phase]);
   async function generate(text: string, fresh = false) {
     if (fresh) setMessages([]);
-    if (!site) return add({ who: "me", text }, { who: "ai", text: NO_SITE });
+    let target = site;
     const turn = ++run.current;
     // 만들던 중에 새로 시작하면 이전 작업은 쓰지 않는다.
     if (waiting) cancel(site, id);
+    // 보내기 전에 멈출 때 이전 요청의 키를 버리지 않게 한다.
+    sending.current = "";
     asked.current = text;
     sessionStorage.removeItem(TAB.fix);
     // 고르지 않고 첫 화면에서 새로 만들면 실패했을 때 이 창의 초안이 남게 한다.
@@ -676,12 +694,38 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     editing.clear();
     questions.close();
     setStep(0);
+    const bodyOf = (asked: boolean) => ({
+      prompt: text,
+      ...(asked && { asked: true as const }),
+    });
+    const hashOf = (asked: boolean) =>
+      JSON.stringify({ site: target, ...bodyOf(asked) });
+    // 접수됐는지 모르는 같은 요청이 남아 있으면 다시 묻지 않고 그때 본문 그대로 보낸다.
+    const unsure = [true, false].find((asked) =>
+      writes.current.has(hashOf(asked)),
+    );
     let answered =
-      phase === "failed" && !!told.current && text.includes(told.current);
-    if (!answered) {
+      unsure ??
+      (phase === "failed" && !!told.current && text.includes(told.current));
+    if (!answered && unsure === undefined) {
       setPhase("reading");
       add({ who: "me", text });
-      const found = await askFirst(site, text).catch(() => undefined);
+      if (!target) {
+        // 처음 만드는 계정이면 초안을 담을 비공개 작업공간부터 연다. 공개 사이트는 첫 공개 때 생긴다.
+        try {
+          const who = await openSite();
+          if (turn !== run.current) return;
+          sign(who);
+          target = who.siteId?.replace(/^founder-/, "") || "";
+        } catch (e) {
+          if (turn !== run.current) return;
+          const status = statusOf(e);
+          if (status === 401) return expire();
+          lock(false);
+          return failed(text, status === 403 ? NO_SITE : undefined);
+        }
+      }
+      const found = await askFirst(target, text).catch(() => undefined);
       if (turn !== run.current) return;
       if (found?.errorCode) {
         lock(false);
@@ -712,23 +756,25 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       add(...opening(""));
     } else add(...opening(text));
     setPhase("making");
-    const body = { prompt: text, ...(answered && { asked: true as const }) };
+    const body = bodyOf(answered);
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
-    const hash = JSON.stringify({ site, ...body });
-    const key = keyFor(hash);
-    sending.current = hash;
+    const hash = hashOf(answered);
+    let key = "";
     try {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
       const elsewhere = !choice && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE);
       editing.reset();
-      const j = await start(site, body, key);
+      // 보내지 않은 요청이 접수됐을지 모르는 요청으로 남지 않게 보내기 직전에 만든다.
+      key = keyFor(hash);
+      sending.current = hash;
+      const j = await start(target, body, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.
       dropKey(hash, key);
       // 접수되기 전에 멈췄으면 작업 번호를 받은 지금 취소한다.
       if (turn !== run.current) {
-        cancel(site, j.jobId);
+        cancel(target, j.jobId);
         return;
       }
       setId(j.jobId);
@@ -879,16 +925,24 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const own = "jobId" in body;
     lock(true);
     say("");
-    const hash = JSON.stringify(body);
+    const hash = JSON.stringify([site, body]);
     const key = keyFor(hash);
     try {
       // 남은 저장을 끝낸 뒤 지금처럼 초안을 직접 보낸다. 저장에 실패해도 공개한다.
       // 다른 탭이 먼저 저장했으면 공개하지 않고 묻는다. 고른 뒤 다시 눌러 공개한다.
-      if (own && (await saving.flush())) return;
+      if (own && (await saving.flush() || choice || saving.conflict)) {
+        say("다른 창에서 변경한 내용을 확인한 다음 공개해 주세요.");
+        return;
+      }
       if (own && made) keepSent(made);
       const result = await publish(site, body, key);
       if (result.status === "failed") {
         writes.current.delete(hash);
+        if (result.errorCode === "DOMAIN_TAKEN") {
+          sessionStorage.removeItem(TAB.sent);
+          say("다른 사이트가 이 주소를 먼저 사용했어요. 새 주소를 선택해 다시 공개해 주세요.");
+          return;
+        }
         say(
           own
             ? "공개하지 못했어요.\n방문자에게 보이는 화면은 바뀌지 않았어요.\n접수 번호 " +
@@ -908,6 +962,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       // 개선안 적용은 초안과 상관없으니 공개본으로 기록하지 않는다.
       if (own && result.status === "live") {
         sessionStorage.removeItem(TAB.sent);
+        await extras.published();
         publication.done(result.publicUrl, result.requestId);
         editing.published(made!.jobId);
         setView((now) => (now === "check" ? "done" : now));
@@ -928,7 +983,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         (await isApplied(site, p.candidate))
       )
         setApplied({ id: p.proposalId, url: addressOf(site) });
-      else if (own && status !== 401)
+      else if (own && detailOf(e) === "PAGES_CHANGED") {
+        say("다른 창에서 페이지 목록을 변경했어요. 편집 내용을 보관하고 새로고침해 주세요.");
+      } else if (own && detailOf(e) === "DOMAIN_TAKEN") {
+        dropKey(hash,key);
+        say("다른 사이트가 먼저 등록한 주소입니다. 새 주소를 입력해 주세요.");
+      } else if (own && status !== 401)
         say(
           status === 409 && made && (await canChoose(made))
             ? PUBLISH_CHOICE
@@ -946,22 +1006,26 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     }
   }
   // 다시 열면 마지막으로 공개한 내용이 보인다. 고친 내용이 있으면 다시 공개할 수 있게 남는다.
-  async function reopenSite() {
+  async function reopenSite(slug?: string) {
     lock(true);
     say("");
     try {
-      const until = await reopen(site);
+      const token = JSON.stringify(["reopen",site,closed,slug]);
+      const until = await reopen(site, slug, keyFor(token));
+      writes.current.delete(token);
       if (until) {
         publication.takeDown(until);
         if (!reopenExpired(until))
           say("게시가 진행 중이에요. 게시가 끝날 때까지 기다려 주세요.");
       } else {
-        publication.reopen();
+        if (slug && (await domains(site)).primary !== slug) throw new PublicationUnknown();
+        publication.reopen(slug ? namedAddress(slug) : undefined);
+        if (slug) go("done");
       }
     } catch (e) {
       if (statusOf(e) === 401) return expire();
       say(
-        e instanceof PublicationUnknown
+        detailOf(e) === "DOMAIN_TAKEN" ? "이미 사용 중인 주소입니다. 다른 주소를 입력해 주세요." : e instanceof PublicationUnknown
           ? e.message
           : "사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.",
       );
@@ -1026,6 +1090,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (next === "site") return go("a");
     if (next === "me") return go("me");
     go("b");
+    // 아직 만든 적이 없는 계정은 분석도 없다. 공개 전으로 보여준다.
+    if (!site) return stats(null);
     const at = visit.current;
     report(site)
       .then(stats)
@@ -1092,11 +1158,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         release={release}
         siteUrl={!shipping && open ? published?.url : undefined}
         checking={view === "check"}
-        canPublish={!!spec && !busy && !locked}
+        canPublish={!!spec && !busy && !locked && extras.ready && !choice && !saving.conflict}
         // 바로 공개하지 않고 공개할 화면을 먼저 보여준다.
         onPublish={() => go("check")}
         onTakeDown={askTakeDown}
-        onReopen={reopenSite}
+        onReopen={() => domainPublishing ? go("check") : reopenSite()}
       />
       <div className="g-studio" data-pane={pane}>
         <Chat
@@ -1109,14 +1175,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 : 0
           }
           suggest={phase === "done" && !analysis && !asking}
-          busy={busy || working}
+          busy={busy || working || !!extras.active}
           onStop={working ? stop : undefined}
           stopLabel={phase === "fixing" ? "고치기 멈추기" : "만들기 멈추기"}
           signal={signal}
           onRetry={() => setSignal("checking")}
           label={answering ? answering.label + " 답" : "바꾸고 싶은 점"}
           placeholder={
-            answering
+            extras.active ? "채팅 수정은 메인 페이지에서 할 수 있어요." : answering
               ? "여기에 답을 써주세요"
               : analysis
                 ? "궁금한 점이나 적용할 방법을 말해보세요"
@@ -1169,9 +1235,43 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               tab={tab}
               onTab={onTab}
               locked={busy}
+              siteName={spec ? nameOfSite(spec) : "내 사이트"}
+              renameLocked={busy || locked || !extras.ready}
+              onRename={(siteName) => {
+                if (!made || locked || busy || !site) return;
+                const next = { ...made, spec: renameSite(made.spec, siteName) };
+                editing.replace(next);
+                saving.sync(next);
+                if (extras.pages.length) {
+                  extras.save(extras.pages.map((item) => ({
+                    ...item, spec: renameSite(item.spec, siteName),
+                  })));
+                }
+              }}
               pages={view === "a" && !!spec}
               page={page}
-              onPage={setPage}
+              pageNames={extras.enabled ? ["메인 페이지", ...extras.pages.map((item) => item.title)] : PAGES}
+              addPage={extras.enabled && spec && <>
+                {extras.active && (
+                  <button type="button" disabled={busy || locked || !extras.ready}
+                    onClick={() => {
+                      if (!window.confirm("선택한 페이지를 삭제할까요? 다음 공개부터 주소에서 제외됩니다.")) return;
+                      extras.editor.reset();
+                      editing.clear();
+                      extras.save(extras.pages.filter((_, index) => index !== page - 1));
+                      setPage(0);
+                    }}>
+                    현재 페이지 삭제
+                  </button>
+                )}
+                <AddPage spec={spec} pages={extras.pages}
+                disabled={!extras.ready || busy || locked}
+                onAdd={(next) => {
+                  extras.editor.reset();
+                  extras.save([...extras.pages,next]);
+                  setPage(extras.pages.length + 1);
+                }}/></>}
+              onPage={(next) => {extras.editor.reset(); editing.clear(); setPage(next);}}
             />
           )}
           <main>
@@ -1191,14 +1291,17 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   (device === "phone" ? " g-sheet--phone" : "") +
                   (phase === "fixing" ? " g-sheet--fixing" : "")
                 }
-                data-tool={editing.tool}
+                data-tool={extras.active ? extras.editor.tool : editing.tool}
                 onClick={(e) => {
                   if (!(e.target as HTMLElement).closest("[data-block]"))
-                    editing.clear();
+                    (extras.active ? extras.editor : editing).clear();
                 }}
               >
-                {spec && page > 0 ? (
-                  // 하위 페이지는 아직 생성하지 않는다. 이동만 확인하는 자리다.
+                {extras.active ? (
+                  <Landing key={extras.active.path} spec={extras.active.spec}
+                    editor={locked || busy ? undefined : extras.editor.editor}
+                    label={extras.active.title}/>
+                ) : spec && page > 0 && !extras.enabled ? (
                   <div className="g-page-empty">
                     <h1>{PAGES[page]}</h1>
                     <p>이 페이지의 내용은 아직 없어요.</p>
@@ -1208,7 +1311,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                     spec={spec}
                     editor={locked ? undefined : editing.editor}
                     fixing={phase === "fixing" ? { id: fix?.id } : undefined}
-                    label="A / 편집 중"
+                    label="편집 중"
                   />
                 ) : (
                   <div className="hero">
@@ -1221,10 +1324,15 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 )}
               </div>
             ) : view === "me" ? (
-              <Account founder={founder} onLogout={signOut} />
+              <Account founder={founder} onLogout={signOut}>
+                {domainPublishing && <SitePicker founder={founder}
+                  flush={async () => !locked && !busy && !choice && !saving.trouble && !(await saving.flush()) && saving.isSaved() && await extras.saved()}/>}
+              </Account>
             ) : view === "check" ? (
-              spec && (
+              (spec || release === "closed") && (
                 <PublishCheck
+                  site={site}
+                  pages={extras.pages}
                   spec={spec}
                   address={addressOf(site, published?.url)}
                   release={release}
@@ -1233,7 +1341,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   collect={collect}
                   onCollect={record}
                   saving={!!storing}
-                  onPublish={() => made && send(site, made)}
+                  onPublish={(slug) => {
+                    if (release === "closed") return reopenSite(slug);
+                    if (!made || !extras.ready || busy) return;
+                    return send(site, slug ? {...made, slug, pages:extras.pages, pagesVersion:extras.version} : made);
+                  }}
                   onBack={() => go("a")}
                   onTakeDown={askTakeDown}
                 />
@@ -1292,6 +1404,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 />
               )
             )}
+            {extras.error && <div className="notice" role="alert">{extras.error}
+              {extras.changed && <button type="button" onClick={() => extras.save(extras.pages)}>다시 저장</button>}
+            </div>}
             {(notice || saving.trouble) &&
               view !== "check" &&
               view !== "review" && (
@@ -1302,8 +1417,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           </main>
           {view === "a" && spec && (
             <EditBar
-              on={editing}
-              tools={page === 0 && !locked}
+              on={extras.active ? extras.editor : editing}
+              tools={(page === 0 || !!extras.active) && !locked && !busy}
               device={device}
               onDevice={setDevice}
             />

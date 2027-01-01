@@ -8,6 +8,7 @@ import { DOWN, Icon, RETRY } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
 import type { Release } from "./release";
+import { SupportRequests } from "./support-requests";
 import {
   LATER,
   lines,
@@ -118,7 +119,7 @@ export function StudioNav({
     release === "live"
       ? (["공개 내리기", onTakeDown, locked] as const)
       : release === "closed"
-        ? (["다시 열기", onReopen, locked] as const)
+        ? (["다시 열기", onReopen, locked || checking] as const)
         : ([
             checking && locked
               ? "공개 중…"
@@ -258,17 +259,27 @@ export function SessionCheck({
   );
 }
 
-// 모의 사이트 이름과 페이지. 생성 결과에 페이지 목록이 생기면 응답 값으로 바꾼다.
-const SITE = "weekend";
+// 오프라인 시연의 페이지 목록
 export const PAGES = ["메인 페이지", "상세페이지 1", "상세페이지 2"];
 
 // 미리보기 위의 바. 860px 이하에서는 상단 바에 자리가 없어 사이트·분석 탭도 여기에 둔다.
 export function ViewBar({
+  siteName,
+  renameLocked,
+  onRename,
   pages,
   page,
   onPage,
+  pageNames,
+  addPage,
   ...tabs
 }: TabProps & {
+  pageNames: string[];
+  addPage?: ReactNode;
+  siteName: string;
+  // 만들거나 고치는 중에는 탭은 옮길 수 있어도 이름은 바꿀 수 없다.
+  renameLocked: boolean;
+  onRename: (name: string) => void;
   pages: boolean;
   page: number;
   onPage: (page: number) => void;
@@ -278,16 +289,22 @@ export function ViewBar({
       <div className="g-tabs">
         <Tabs {...tabs} />
       </div>
-      {pages && <PagePicker page={page} onPage={onPage} />}
+      {pages && <PagePicker pageNames={pageNames} siteName={siteName} page={page} onPage={onPage} />}
+      {pages && <RenameSite key={siteName} name={siteName} onRename={onRename} locked={renameLocked} />}
+      {pages && addPage}
     </div>
   );
 }
 
 // 사이트 이름을 눌러 볼 페이지를 고른다.
 function PagePicker({
+  pageNames,
+  siteName,
   page,
   onPage,
 }: {
+  pageNames: string[];
+  siteName: string;
   page: number;
   onPage: (page: number) => void;
 }) {
@@ -306,14 +323,14 @@ function PagePicker({
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <b>{SITE}</b>
-        {page > 0 && <span>{PAGES[page]}</span>}
+        <b title={siteName}>{siteName}</b>
+        {page > 0 && <span>{pageNames[page]}</span>}
         <Icon d={DOWN} />
       </button>
       {open && (
         <ul className="g-pages-list">
-          {PAGES.map((name, i) => (
-            <li key={name}>
+          {pageNames.map((name, i) => (
+            <li key={i}>
               <button
                 type="button"
                 aria-current={page === i ? "page" : undefined}
@@ -343,11 +360,13 @@ const LEAVE_READY = false;
 
 // 프로필 탭의 계정 페이지. 로그인 정보와 로그아웃, 회원탈퇴를 둔다.
 export function Account({
+  children,
   founder,
   onLogout,
 }: {
   founder: Founder;
   onLogout: () => Promise<void>;
+  children?: ReactNode;
 }) {
   const [failed, fail] = useState(false),
     [agreed, agree] = useState(false);
@@ -355,7 +374,7 @@ export function Account({
   const via = PROVIDERS[founder.provider];
   // 사이트 ID(founder-a)를 화면 이름(창업자 A)으로 바꾼다. 등록되지 않은 계정은 null이다.
   const site = founder.siteId
-    ? "창업자 " + founder.siteId.replace(/^founder-/, "").toUpperCase()
+    ? /^founder-[ab]$/.test(founder.siteId) ? "창업자 " + founder.siteId.slice(-1).toUpperCase() : "내 사이트"
     : "아직 없어요";
   return (
     <div className="g-account-page">
@@ -382,6 +401,7 @@ export function Account({
           {LOGOUT_FAILED}
         </p>
       )}
+      {children}
       <h2>로그인 정보</h2>
       <dl className="g-account-list">
         <div>
@@ -393,6 +413,7 @@ export function Account({
           <dd>{site}</dd>
         </div>
       </dl>
+      <SupportRequests key={founder.userId} />
       {/* 회원탈퇴는 로그아웃과 떨어뜨려 잘못 누르지 않게 한다. */}
       <div className="g-account-acts">
         <button
@@ -655,5 +676,34 @@ export function Chat({
         stopLabel={stopLabel}
       />
     </section>
+  );
+}
+
+function RenameSite({name, onRename, locked}: {name:string;onRename:(name:string)=>void;locked:boolean}) {
+  const [value, setValue] = useState(name);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const next = value.trim();
+  const valid = !!next && !/[<>\x00-\x1f\x7f]/.test(next) && Array.from(next).length <= 20;
+  return (
+    <>
+      <button type="button" className="site-pencil" aria-label="사이트 이름 변경" title="사이트 이름 변경" disabled={locked}
+        onClick={() => { setValue(name);dialog.current?.showModal(); }}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <path d="M4 16 16 4a3 3 0 0 1 4 4L8 20l-5 1zM14 6l4 4" />
+        </svg>
+      </button>
+      <dialog className="site-rename" ref={dialog} aria-label="사이트 이름 변경">
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          if (!valid || locked) return;
+          onRename(next);
+          dialog.current?.close();
+        }}>
+          <label>사이트 이름<input autoFocus value={value} onChange={event=>setValue(event.target.value)} /></label>
+          <p>{!valid ? "꺾쇠와 제어 문자를 제외하고 1~20자로 입력하세요." : "다시 공개하면 새 이름이 표시됩니다. 주소는 유지됩니다."}</p>
+          <footer><button type="button" onClick={()=>dialog.current?.close()}>취소</button><button type="submit" disabled={!valid || locked}>저장</button></footer>
+        </form>
+      </dialog>
+    </>
   );
 }

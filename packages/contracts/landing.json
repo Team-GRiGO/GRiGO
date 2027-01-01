@@ -45,6 +45,118 @@
       ],
       "title": "Block",
       "type": "object"
+    },
+    "FormConfig": {
+      "additionalProperties": false,
+      "description": "What visitors fill in to ask, get advice, request a quote or join. packages/forms.py takes the answers.",
+      "properties": {
+        "doneMessage": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+          "title": "Donemessage",
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/FormField"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "title": "Fields",
+          "type": "array"
+        },
+        "purpose": {
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+          "title": "Purpose",
+          "type": "string"
+        },
+        "submitLabel": {
+          "maxLength": 20,
+          "minLength": 1,
+          "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+          "title": "Submitlabel",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 40,
+          "minLength": 1,
+          "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "purpose",
+        "submitLabel",
+        "doneMessage",
+        "fields"
+      ],
+      "title": "FormConfig",
+      "type": "object"
+    },
+    "FormField": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 40,
+          "minLength": 1,
+          "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+          "title": "Label",
+          "type": "string"
+        },
+        "options": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 40,
+                "minLength": 1,
+                "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              "maxItems": 10,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Options"
+        },
+        "required": {
+          "title": "Required",
+          "type": "boolean"
+        },
+        "type": {
+          "enum": [
+            "text",
+            "long",
+            "phone",
+            "email",
+            "choice"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "label",
+        "required"
+      ],
+      "title": "FormField",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -58,6 +170,17 @@
       "title": "Blocks",
       "type": "array"
     },
+    "form": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FormConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "pageType": {
       "const": "landing",
       "title": "Pagetype",
@@ -67,6 +190,21 @@
       "const": 1,
       "title": "Schemaversion",
       "type": "integer"
+    },
+    "siteName": {
+      "anyOf": [
+        {
+          "maxLength": 20,
+          "minLength": 1,
+          "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sitename"
     }
   },
   "required": [

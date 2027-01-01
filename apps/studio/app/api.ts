@@ -103,6 +103,18 @@ export function login(provider: Provider) {
   }
   location.href = control() + "/v1/auth/" + provider + "/start";
 }
+// 이 계정의 비공개 작업공간을 연다. 없으면 만들고, 다시 불러도 같은 것을 돌려준다.
+export async function openSite(): Promise<Founder> {
+  const res = await fetch(control() + "/v1/auth/site", {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    signal: patience(),
+  });
+  if (!res.ok) throw new ApiError(res.status);
+  return res.json();
+}
+
 // 로그인하지 않았으면 null이다.
 export async function me(): Promise<Founder | null> {
   if (offline) {
@@ -155,7 +167,7 @@ export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
 // 응답이 없으면 계속 기다리지 않는다.
 const patience = () => AbortSignal.timeout(10_000);
 async function call(
-  site: string,
+  site: string | null,
   path: string,
   body?: unknown,
   key?: string,
@@ -163,13 +175,13 @@ async function call(
 ) {
   const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
   const res = await fetch(
-    control() + "/v1/sites/founder-" + site + "/" + path,
+    control() + "/v1/sites" + (site ? "/founder-" + site + "/" + path : ""),
     {
       method: body ? "POST" : "GET",
       credentials: "include",
       cache: "no-store",
       headers: {
-        ...(useSession ? {} : { Authorization: "Bearer dev-" + site }),
+        ...(useSession || !site || !["a","b"].includes(site) ? {} : { Authorization: "Bearer dev-" + site }),
         ...(body
           ? {
               "Content-Type": "application/json",
@@ -327,16 +339,17 @@ export async function publish(site: string, body: object, key: string) {
             encodeURIComponent(JSON.stringify((body as { spec: Spec }).spec))
           : ""),
     };
-  let result = await call(site, "releases", body, key, patience());
-  const deadline = Date.now() + 35_000;
+  const timeout = () => "slug" in body ? AbortSignal.timeout(240_000) : patience();
+  let result = await call(site, "releases", body, key, timeout());
+  const deadline = Date.now() + ("slug" in body ? 240_000 : 35_000);
   while (result.status === "pending" && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, "slug" in body ? 1200 : 300));
     result = await call(
       site,
       "releases/" + result.requestId,
       undefined,
       undefined,
-      patience(),
+      timeout(),
     );
   }
   return result;
@@ -344,18 +357,18 @@ export async function publish(site: string, body: object, key: string) {
 // 지금 공개된 내용의 해시. 공개한 적이 없으면 undefined다. 이력은 최신순이라 첫 항목이 현재 공개본이다.
 async function latestHash(site: string): Promise<string | undefined> {
   if (offline) return;
-  const history: { specHash: string }[] = await call(
+  const history: { specHash: string; mainSpecHash?: string }[] = await call(
     site,
     "releases",
     undefined,
     undefined,
     patience(),
   );
-  return history[0]?.specHash;
+  return history[0]?.mainSpecHash ?? history[0]?.specHash;
 }
 // 공개한 초안의 해시. 창업자 B의 이력은 개선안 적용 기록이고 초안 공개와 상관없어 조회하지 않는다.
 export const publishedHash = async (site: string) =>
-  site === "a" ? latestHash(site) : undefined;
+  site === "b" ? undefined : latestHash(site);
 // 지금 공개된 내용이 개선 시안과 같으면 이미 적용한 것이다. 확인하지 못하면 적용하지 않은 것으로 본다.
 export const isApplied = (site: string, candidate: Spec) =>
   Promise.all([latestHash(site), hashOf(candidate)]).then(
@@ -422,7 +435,7 @@ type Publication = {
   reopenUntil: string | null;
 };
 async function publication(site: string): Promise<Publication> {
-  return call(site, "publication", undefined, undefined, patience());
+  return call(site, "publication", undefined, undefined, AbortSignal.timeout(60_000));
 }
 // 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각. 아니면 빈 값이다.
 export async function closedUntil(site: string): Promise<string> {
@@ -436,9 +449,9 @@ export class PublicationUnknown extends Error {
   }
 }
 
-async function changePublication(site: string, action: "unpublish" | "reopen") {
+async function changePublication(site: string, action: "unpublish" | "reopen", slug?: string, key?: string) {
   try {
-    return (await call(site, action, {}, undefined, patience())) as Publication;
+    return (await call(site, action, slug ? { slug } : {}, key, AbortSignal.timeout(240_000))) as Publication;
   } catch (error) {
     const status = statusOf(error);
     if (status && status < 500) throw error;
@@ -470,17 +483,17 @@ export async function unpublish(site: string): Promise<string> {
   return now.reopenUntil;
 }
 // 마지막으로 공개한 내용을 그대로 다시 연다. 그 뒤에 고친 내용은 반영하지 않는다.
-export async function reopen(site: string) {
+export async function reopen(site: string, slug?: string, key?: string) {
   if (offline) {
     await mocked();
     return "";
   }
   try {
-    const now = await changePublication(site, "reopen");
+    const now = await changePublication(site, "reopen", slug, key);
     if (now.status !== "live") throw Error("사이트를 다시 열지 못했습니다.");
     return "";
   } catch (error) {
-    if (statusOf(error) !== 409) throw error;
+    if (statusOf(error) !== 409 || detailOf(error) === "DOMAIN_TAKEN") throw error;
     // 기한 만료와 게시 진행 중 모두 409다. 다른 탭에서 이미 열었을 수도 있다.
     const now = await checkPublication(site);
     if (now.status === "live") return "";
@@ -488,3 +501,23 @@ export async function reopen(site: string) {
     throw new PublicationUnknown();
   }
 }
+
+export const domainPublishing =
+  !offline && process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1";
+export const namedAddress = (slug: string) => "https://" + slug + ".grigo.site/";
+export const validSlug = (slug: string) =>
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) && !slug.startsWith("xn--");
+export type Workspace = { siteId: string; name: string };
+export type ExtraPage = { title: string; path: string; spec: Spec };
+type PageList = { version: number; pages: ExtraPage[]; changed: boolean };
+
+export const ownedSites = (): Promise<Workspace[]> =>
+  call(null, "", undefined, undefined, patience());
+export const createSite = (name: string, key: string): Promise<Workspace> =>
+  call(null, "", { name }, key, patience());
+export const domains = (site: string): Promise<{ primary: string | null; slugs: string[] }> =>
+  call(site, "domains", undefined, undefined, AbortSignal.timeout(60_000));
+export const checkDomain = (site: string, slug: string): Promise<{available: boolean; reason?: string}> =>
+  call(site, "domains/" + encodeURIComponent(slug), undefined, undefined, AbortSignal.timeout(60_000));
+export const sitePages = (site: string, pages?: ExtraPage[], version?: number): Promise<PageList> =>
+  call(site, "pages", pages ? { pages, version } : undefined, undefined, patience());

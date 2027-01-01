@@ -1,6 +1,124 @@
 {
   "components": {
     "schemas": {
+      "AdditionalPage": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
+            "title": "Path",
+            "type": "string"
+          },
+          "spec": {
+            "discriminator": {
+              "mapping": {
+                "1": "#/components/schemas/Landing",
+                "2": "#/components/schemas/Sections"
+              },
+              "propertyName": "schemaVersion"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Landing"
+              },
+              {
+                "$ref": "#/components/schemas/Sections"
+              }
+            ],
+            "title": "Spec"
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "title",
+          "spec"
+        ],
+        "title": "AdditionalPage",
+        "type": "object"
+      },
+      "AddressRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          }
+        },
+        "title": "AddressRequest",
+        "type": "object"
+      },
+      "Addresses": {
+        "additionalProperties": false,
+        "properties": {
+          "primary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary"
+          },
+          "slugs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Slugs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "primary",
+          "slugs"
+        ],
+        "title": "Addresses",
+        "type": "object"
+      },
+      "Answer": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "type",
+          "value"
+        ],
+        "title": "Answer",
+        "type": "object"
+      },
       "Approved": {
         "additionalProperties": false,
         "properties": {
@@ -52,6 +170,31 @@
           "questions"
         ],
         "title": "Asked",
+        "type": "object"
+      },
+      "Availability": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "Availability",
         "type": "object"
       },
       "Block": {
@@ -172,10 +315,7 @@
           "siteId": {
             "anyOf": [
               {
-                "enum": [
-                  "founder-a",
-                  "founder-b"
-                ],
+                "pattern": "^founder-([ab]|[0-9a-f]{32})$",
                 "type": "string"
               },
               {
@@ -226,10 +366,7 @@
           "siteId": {
             "anyOf": [
               {
-                "enum": [
-                  "founder-a",
-                  "founder-b"
-                ],
+                "pattern": "^founder-([ab]|[0-9a-f]{32})$",
                 "type": "string"
               },
               {
@@ -434,6 +571,35 @@
         "title": "Draft",
         "type": "object"
       },
+      "DraftPages": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/AdditionalPage"
+            },
+            "maxItems": 12,
+            "title": "Pages",
+            "type": "array"
+          },
+          "version": {
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pages",
+          "version",
+          "changed"
+        ],
+        "title": "DraftPages",
+        "type": "object"
+      },
       "DraftSave": {
         "additionalProperties": false,
         "properties": {
@@ -591,10 +757,47 @@
             "title": "Jobid",
             "type": "string"
           },
+          "pages": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AdditionalPage"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages"
+          },
+          "pagesVersion": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pagesversion"
+          },
           "revision": {
             "minimum": 1.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
           },
           "spec": {
             "discriminator": {
@@ -646,6 +849,131 @@
           "blocks"
         ],
         "title": "ExistingPage",
+        "type": "object"
+      },
+      "FormConfig": {
+        "additionalProperties": false,
+        "description": "What visitors fill in to ask, get advice, request a quote or join. packages/forms.py takes the answers.",
+        "properties": {
+          "doneMessage": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Donemessage",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FormField"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Fields",
+            "type": "array"
+          },
+          "purpose": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Purpose",
+            "type": "string"
+          },
+          "submitLabel": {
+            "maxLength": 20,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Submitlabel",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 40,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "purpose",
+          "submitLabel",
+          "doneMessage",
+          "fields"
+        ],
+        "title": "FormConfig",
+        "type": "object"
+      },
+      "FormField": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "long",
+              "phone",
+              "email",
+              "choice"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "label",
+          "required"
+        ],
+        "title": "FormField",
+        "type": "object"
+      },
+      "FormSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open"
+        ],
+        "title": "FormSwitch",
         "type": "object"
       },
       "Founder": {
@@ -705,6 +1033,49 @@
           "profileImageUrl"
         ],
         "title": "Founder",
+        "type": "object"
+      },
+      "FounderSupportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "replies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Replies",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "in_progress",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "message",
+          "replies",
+          "status",
+          "createdAt"
+        ],
+        "title": "FounderSupportRequest",
         "type": "object"
       },
       "Generate": {
@@ -781,6 +1152,17 @@
             ],
             "title": "Jobid"
           },
+          "mainSpecHash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mainspechash"
+          },
           "releaseId": {
             "title": "Releaseid",
             "type": "string"
@@ -834,6 +1216,16 @@
             "title": "Blocks",
             "type": "array"
           },
+          "form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pageType": {
             "const": "landing",
             "title": "Pagetype",
@@ -843,6 +1235,20 @@
             "const": 1,
             "title": "Schemaversion",
             "type": "integer"
+          },
+          "siteName": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 1,
+                "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sitename"
           }
         },
         "required": [
@@ -881,6 +1287,23 @@
           "publicUrl"
         ],
         "title": "Live",
+        "type": "object"
+      },
+      "NewSite": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 20,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "NewSite",
         "type": "object"
       },
       "Operator": {
@@ -940,6 +1363,30 @@
           "sites"
         ],
         "title": "Overview",
+        "type": "object"
+      },
+      "PageSave": {
+        "additionalProperties": false,
+        "properties": {
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/AdditionalPage"
+            },
+            "maxItems": 12,
+            "title": "Pages",
+            "type": "array"
+          },
+          "version": {
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pages",
+          "version"
+        ],
+        "title": "PageSave",
         "type": "object"
       },
       "Part": {
@@ -1224,6 +1671,74 @@
         "title": "Reaction",
         "type": "object"
       },
+      "Received": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/Answer"
+            },
+            "title": "Answers",
+            "type": "array"
+          },
+          "receivedAt": {
+            "format": "date-time",
+            "title": "Receivedat",
+            "type": "string"
+          },
+          "releaseId": {
+            "title": "Releaseid",
+            "type": "string"
+          },
+          "status": {
+            "const": "received",
+            "title": "Status",
+            "type": "string"
+          },
+          "submissionId": {
+            "title": "Submissionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submissionId",
+          "receivedAt",
+          "releaseId",
+          "status",
+          "answers"
+        ],
+        "title": "Received",
+        "type": "object"
+      },
+      "ReceivedList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Received"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "title": "ReceivedList",
+        "type": "object"
+      },
       "Report": {
         "additionalProperties": false,
         "properties": {
@@ -1475,6 +1990,16 @@
             ],
             "title": "Font"
           },
+          "form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pageType": {
             "const": "landing",
             "title": "Pagetype",
@@ -1488,6 +2013,7 @@
           "siteName": {
             "maxLength": 20,
             "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
             "title": "Sitename",
             "type": "string"
           },
@@ -1542,6 +2068,28 @@
         "title": "Sections",
         "type": "object"
       },
+      "Site": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 20,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "siteId": {
+            "title": "Siteid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "siteId"
+        ],
+        "title": "Site",
+        "type": "object"
+      },
       "SiteOverview": {
         "additionalProperties": false,
         "properties": {
@@ -1576,6 +2124,9 @@
             "title": "Releases",
             "type": "object"
           },
+          "siteBlocked": {
+            "$ref": "#/components/schemas/Blocks"
+          },
           "siteId": {
             "title": "Siteid",
             "type": "string"
@@ -1586,10 +2137,66 @@
           "publication",
           "releaseId",
           "blocked",
+          "siteBlocked",
           "jobs",
           "releases"
         ],
         "title": "SiteOverview",
+        "type": "object"
+      },
+      "SupportChange": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "assign",
+              "unassign",
+              "reply",
+              "status"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "reply": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "in_progress",
+                  "resolved"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "action"
+        ],
+        "title": "SupportChange",
         "type": "object"
       },
       "SupportChatRequest": {
@@ -1635,6 +2242,202 @@
           "source"
         ],
         "title": "SupportChatResponse",
+        "type": "object"
+      },
+      "SupportDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "assigned": {
+            "title": "Assigned",
+            "type": "boolean"
+          },
+          "assignee": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/SupportHistoryEntry"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "replies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Replies",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "in_progress",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "assigned",
+          "version",
+          "createdAt",
+          "updatedAt",
+          "message",
+          "replies",
+          "assignee",
+          "history"
+        ],
+        "title": "SupportDetail",
+        "type": "object"
+      },
+      "SupportHistoryEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "created",
+              "assigned",
+              "unassigned",
+              "replied",
+              "status"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "in_progress",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "at",
+          "actor",
+          "status"
+        ],
+        "title": "SupportHistoryEntry",
+        "type": "object"
+      },
+      "SupportSubmission": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "requestId": {
+            "format": "uuid",
+            "title": "Requestid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "requestId"
+        ],
+        "title": "SupportSubmission",
+        "type": "object"
+      },
+      "SupportSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "assigned": {
+            "title": "Assigned",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "in_progress",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "assigned",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "SupportSummary",
         "type": "object"
       },
       "Task": {
@@ -1871,6 +2674,38 @@
         "summary": "Health"
       }
     },
+    "/v1/admin/cognito/callback": {
+      "get": {
+        "operationId": "cognito_callback_v1_admin_cognito_callback_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Cognito Callback"
+      }
+    },
+    "/v1/admin/cognito/start": {
+      "get": {
+        "operationId": "cognito_start_v1_admin_cognito_start_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Cognito Start"
+      }
+    },
     "/v1/admin/controls": {
       "get": {
         "description": "Who stopped or resumed what, newest first.",
@@ -2062,6 +2897,114 @@
         "summary": "Overview"
       }
     },
+    "/v1/admin/support/requests": {
+      "get": {
+        "operationId": "admin_support_requests_v1_admin_support_requests_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SupportSummary"
+                  },
+                  "title": "Response Admin Support Requests V1 Admin Support Requests Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Admin Support Requests"
+      }
+    },
+    "/v1/admin/support/requests/{id}": {
+      "get": {
+        "operationId": "admin_support_request_v1_admin_support_requests__id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Support Request"
+      },
+      "post": {
+        "operationId": "change_support_request_v1_admin_support_requests__id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change Support Request"
+      }
+    },
     "/v1/admin/tasks": {
       "get": {
         "description": "AI jobs and releases, newest first.",
@@ -2074,10 +3017,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "enum": [
-                    "founder-a",
-                    "founder-b"
-                  ],
+                  "pattern": "^founder-([ab]|[0-9a-f]{32})$",
                   "type": "string"
                 },
                 {
@@ -2211,6 +3151,25 @@
           }
         },
         "summary": "Me"
+      }
+    },
+    "/v1/auth/site": {
+      "post": {
+        "description": "Return the caller's private workspace, creating it on first use.\n\nNothing is public until the first release. Repeating the call is safe.",
+        "operationId": "ensure_site_v1_auth_site_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Founder"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ensure Site"
       }
     },
     "/v1/auth/{provider}/callback": {
@@ -2358,6 +3317,83 @@
         "summary": "Start"
       }
     },
+    "/v1/sites": {
+      "get": {
+        "operationId": "list_sites_v1_sites_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Site"
+                  },
+                  "title": "Response List Sites V1 Sites Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Sites"
+      },
+      "post": {
+        "operationId": "create_site_v1_sites_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Site"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Site"
+      }
+    },
     "/v1/sites/{siteId}/collect": {
       "get": {
         "operationId": "collect_v1_sites__siteId__collect_get",
@@ -2456,6 +3492,103 @@
           }
         ],
         "summary": "Update Collect"
+      }
+    },
+    "/v1/sites/{siteId}/domains": {
+      "get": {
+        "operationId": "domains_for_site_v1_sites__siteId__domains_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Addresses"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Domains For Site"
+      }
+    },
+    "/v1/sites/{siteId}/domains/{slug}": {
+      "get": {
+        "operationId": "available_v1_sites__siteId__domains__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Availability"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Available"
       }
     },
     "/v1/sites/{siteId}/draft": {
@@ -2631,6 +3764,109 @@
           }
         ],
         "summary": "Upload"
+      }
+    },
+    "/v1/sites/{siteId}/forms": {
+      "get": {
+        "operationId": "forms_v1_sites__siteId__forms_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormSwitch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Forms"
+      },
+      "post": {
+        "description": "Open or close the form at once. Closing keeps the submissions already stored.",
+        "operationId": "update_forms_v1_sites__siteId__forms_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormSwitch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Forms unavailable in split DB test mode"
+          },
+          "503": {
+            "description": "This server may not take submissions yet"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Forms"
       }
     },
     "/v1/sites/{siteId}/generations": {
@@ -2825,7 +4061,7 @@
     },
     "/v1/sites/{siteId}/generations/{jobId}/edits": {
       "post": {
-        "description": "Edit an A draft from a request in words. The result is a new job.",
+        "description": "Edit the owner's draft from a request in words. The result is a new job.",
         "operationId": "edit_v1_sites__siteId__generations__jobId__edits_post",
         "parameters": [
           {
@@ -2895,6 +4131,102 @@
           }
         ],
         "summary": "Edit"
+      }
+    },
+    "/v1/sites/{siteId}/pages": {
+      "get": {
+        "operationId": "load_pages_v1_sites__siteId__pages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftPages"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Load Pages"
+      },
+      "post": {
+        "operationId": "save_pages_v1_sites__siteId__pages_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftPages"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Pages"
       }
     },
     "/v1/sites/{siteId}/publication": {
@@ -3205,6 +4537,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AddressRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -3338,6 +4687,72 @@
         "summary": "Proposal"
       }
     },
+    "/v1/sites/{siteId}/submissions": {
+      "get": {
+        "operationId": "submissions_v1_sites__siteId__submissions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivedList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown before"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Forms unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Submissions"
+      }
+    },
     "/v1/sites/{siteId}/unpublish": {
       "post": {
         "operationId": "unpublish_v1_sites__siteId__unpublish_post",
@@ -3434,6 +4849,64 @@
         "tags": [
           "support"
         ]
+      }
+    },
+    "/v1/support/requests": {
+      "get": {
+        "operationId": "founder_support_requests_v1_support_requests_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FounderSupportRequest"
+                  },
+                  "title": "Response Founder Support Requests V1 Support Requests Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Founder Support Requests"
+      },
+      "post": {
+        "operationId": "submit_support_request_v1_support_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportSubmission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FounderSupportRequest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Support Request"
       }
     }
   }

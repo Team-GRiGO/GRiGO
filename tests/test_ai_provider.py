@@ -327,6 +327,27 @@ def test_price(real, given, shown):
     assert len(calls) == 1
 
 
+def test_new_page_rejects_form(real):
+    # 신청을 켜 둔 사이트의 접수 항목과 수집 목적을 모델이 바꾸면 안 된다.
+    form = {
+        "title": "신청",
+        "purpose": "안내",
+        "submitLabel": "보내기",
+        "doneMessage": "연락드려요",
+        "fields": [{"id": "phone", "type": "phone", "label": "연락처", "required": True}],
+    }
+    with_form = {**PAGE, "form": form}
+    assert Landing.model_validate(with_form).form  # 저장한 페이지에는 그대로 쓸 수 있다
+    calls, replies = real
+    bad = json.dumps(with_form, ensure_ascii=False)
+    replies.extend([bad, VALID])
+    assert provider.generate(PROMPT) == PAGE
+    assert "form" in check_retry(calls)[1]
+    calls.clear()
+    replies.extend([bad, bad])
+    check_error("invalid provider response")
+
+
 def test_repair_feedback(real):
     # C8 두 오류에 같은 안내를 반복하면 통과할 수 없다.
     calls, replies = real
@@ -1256,6 +1277,21 @@ def test_edit_target_feedback(real, draft, target, reason):
     assert all(word in line for word in reason)
     assert "b-" not in hint
     assert all(key in hint for key in ("title", "course", "note", "lilyPanel"))
+
+
+def test_edit_target_feedback_keeps_the_form_button(real, draft):
+    # 신청 폼을 여는 버튼은 정상이므로 고치라고 하지 않는다.
+    calls, replies = real
+    phone = {"id": "phone", "type": "phone", "label": "연락처", "required": True}
+    form = {"title": "신청", "purpose": "안내", "submitLabel": "보내기", "doneMessage": "받았어요", "fields": [phone]}
+    apply = {"id": "applyGo", "type": "button", "text": "신청", "targetId": "open-apply"}
+    page = {**draft, "form": form, "blocks": [*draft["blocks"], apply]}
+    replies.extend([reply(add({**LINK, "targetId": "lostGarden"})), reply(TEXT)])
+    spec = editing.edit(page, PROMPT)["spec"]
+    assert spec["blocks"][-1] == apply and spec["form"] == form
+    hint = retry_hint(calls)
+    assert "irisLink" in hint and "applyGo" not in hint
+    assert "open-apply" in hint
 
 
 @pytest.mark.parametrize(

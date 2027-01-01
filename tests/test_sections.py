@@ -10,7 +10,7 @@ from main import app
 from pydantic import ValidationError
 from runtime import app as runtime
 
-from packages.sitespec import PAGE, A, NotPageRequest, within_edits
+from packages.sitespec import PAGE, A, NotPageRequest, site_name, within_edits
 from workers.ai import provider
 
 COMPONENTS = Path(__file__).resolve().parents[1] / "workers/ai/sections/components"
@@ -79,6 +79,15 @@ def test_section_style(page, fill, space):
     assert not within_edits(styled, dict(styled, space="wide" if space == "normal" else "normal"))
 
 
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [("동네 빵집\n대표 메뉴 세 가지", "동네 빵집 대표 메뉴 세 가지"), ("<b>꽃집</b>", "b 꽃집 /b"), ("<>\n", "내 사이트"), ("가" * 19 + "\n나", "가" * 19)],
+)
+def test_site_name_from_free_text(page, text, name):
+    assert site_name(text) == name
+    assert PAGE.validate_python({**page, "siteName": site_name(text)})
+
+
 @components
 def test_shape(page, monkeypatch):
     from workers.ai.sections import colors
@@ -143,9 +152,10 @@ def test_hand_edits(page):
     props["title"] = "새 수업"
     cards[0]["description"] = "가" * 400
     button["label"] = "신청"
+    edited["siteName"] = "학교"
     assert within_edits(page, edited)
     for obj, key, value in (
-        (edited, "siteName", "학교"),
+        (edited, "siteName", "<학교>"),
         (edited, "brandColor", "#112233"),
         (section, "type", "OtherCards"),
         (section, "variant", "wide"),
@@ -444,6 +454,7 @@ def test_brand_preserves_hand_edited_footer(reply, page, prompt):
     page["blocks"] = reply["blocks"]
     page["blocks"][-1]["props"]["copyright"] = "© 공방"
     reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": "#123ABC"}]}
+    page["form"] = {"title": "신청"}  # the model never sees it, and it stays
     result = edit(deepcopy(page), prompt)
     assert result["spec"] == dict(page, brandColor="#123ABC")
 
@@ -557,3 +568,23 @@ def test_edit_keeps_current_hero_variant():
     assert "HeroStats" not in usable(current, "후기를 넣어줘", photos)
     assert "AboutSection" in usable(current, "아래에 섹션을 추가해줘", photos, "HeroScreen")
     assert "AboutSection" not in usable(current, "다른 섹션으로 바꿔줘", photos, "HeroScreen")
+
+
+def test_extra_page_undo_after_main_changed(page, tmp_path, monkeypatch):
+    from packages.local import db, put
+    from sites import AdditionalPage, checked_pages, store_pages
+
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    site = "founder-a"
+    with db() as conn:
+        def save(spec):
+            item = AdditionalPage(path="about", title="About", spec=spec)
+            store_pages(conn, site, checked_pages(conn, site, [item]))
+
+        put(conn, site, "draft", "current", {"spec": page})
+        save(page)
+        put(conn, site, "draft", "current", {"spec": A["spec"]})
+        shortened = deepcopy(page)
+        del shortened["blocks"][3]
+        save(shortened)
+        save(page)

@@ -4,11 +4,14 @@ import logging
 import os
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from threading import Lock
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
+from packages.login import Founder
+from packages.workspaces import owned_ids
 from packages.local import blocked, db, get, put, once, owner
 from releases import current_generation, proposal_pages, spec_hash
 from packages.sitespec import (
@@ -33,17 +36,32 @@ PROPOSAL_SECONDS = 25
 # shortcut: one server process, so two first opens pay for one call. Move to a job
 # row when several processes serve one site.
 PROPOSING: dict[str, Future] = {}
-SITE_JOBS = 2  # generations and edits one site can run at once
+SITE_JOBS = 2  # generations and edits one owner can run at once
+Caller = Annotated[Founder | None, Depends(owner)]
 # AI jobs wait on the model for seconds. In the default pool they would take the threads
 # that answer every other request, public pages included.
-POOL = ThreadPoolExecutor(20, "ai-job")
+JOBS = 20  # generations and edits all sites can run at once
+POOL = ThreadPoolExecutor(JOBS, "ai-job")
+# Jobs holding a thread. A cancelled job holds its thread until the model answers, so
+# stored jobs cannot tell whether POOL is full.
+WORKING: set[Future] = set()
+ACCEPTING = Lock()
+# Questions wait in the default pool of 40 threads, which also serves public pages.
+QUESTIONS = 10  # questions all sites can write at once
 # Sites whose questions are being written now, once per request.
 # shortcut: counted in this process only. Store it when the API runs in several.
 ASKING: list[str] = []
 ASKING_LOCK = Lock()
 
 
-def consume_generation(c, site, counter=""):
+def quota_sites(c, site, caller):
+    # Keep counters on each site so jobs started before this change count too.
+    if caller is None:  # Local dev-* bearer tokens have one fixed site.
+        return [site]
+    return owned_ids(c, caller.userId, caller.siteId)
+
+
+def consume_generation(c, site, counter="", *, sites=None):
     """Limit new model jobs in the same transaction as the idempotency key.
 
     This local SQLite implementation is not a distributed production quota.
@@ -61,23 +79,52 @@ def consume_generation(c, site, counter=""):
         raise HTTPException(503, "Invalid generation limit") from None
     day = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
     day += counter
-    used = get(c, site, "daily-job-count", day) or 0
-    if used >= limit:
+    counts = {
+        owned: get(c, owned, "daily-job-count", day) or 0
+        for owned in sites or [site]
+    }
+    if sum(counts.values()) >= limit:
         raise HTTPException(429, "Daily generation limit reached")
-    put(c, site, "daily-job-count", day, used + 1)
+    put(c, site, "daily-job-count", day, counts[site] + 1)
 
 
-def claim(c, site, job):
-    """Take one of the site's job slots in the transaction that stores the job.
+@contextmanager
+def accepting(background):
+    """db() and start(*args), which runs finish(*args) in POOL once the job is stored.
+
+    The job does not depend on the request, which may fail or be dropped while answering.
+    """
+    waiting = []
+    with ACCEPTING:
+        with db() as c:
+            yield c, lambda *args: waiting.append(args)
+        for args in waiting:
+            job = POOL.submit(finish, *args)
+            WORKING.add(job)
+            job.add_done_callback(WORKING.discard)
+            background.add_task(wait, job)
+
+
+def claim(c, site, job, sites=None):
+    """Take one of the owner's job slots in the transaction that stores the job.
 
     Only the ids are kept. Reading each job again frees the slot of one that finished,
     was cancelled or timed out, so nothing has to give a slot back.
     """
-    ids = get(c, site, "running-jobs", "current") or []
-    ids = [i for i in ids if (current(c, site, i) or {}).get("status") == "running"]
-    if len(ids) >= SITE_JOBS:
-        raise HTTPException(429, "Too many running jobs")
-    put(c, site, "running-jobs", "current", [*ids, job])
+    # A job waiting for a thread would use up its time limit before it starts.
+    if len(WORKING) >= JOBS:
+        raise HTTPException(429, "Too many running jobs on the service")
+    running = 0
+    local_ids = []
+    for owned in sites or [site]:
+        ids = get(c, owned, "running-jobs", "current") or []
+        active = [i for i in ids if (current(c, owned, i) or {}).get("status") == "running"]
+        running += len(active)
+        if running >= SITE_JOBS:
+            raise HTTPException(429, "Too many running jobs")
+        if owned == site:
+            local_ids = active
+    put(c, site, "running-jobs", "current", [*local_ids, job])
 
 
 class Running(Strict):
@@ -313,20 +360,20 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 save_draft(c, site, job, result["spec"])
 
 
-async def run(*args):
-    """finish() in POOL. The request awaits it, so a stopping server still waits for it."""
-    await asyncio.get_running_loop().run_in_executor(POOL, finish, *args)
+async def wait(job):
+    """The request awaits its job, so a stopping server still waits for it."""
+    await asyncio.shield(asyncio.wrap_future(job))
 
 
 @router.post(
     "/questions", response_model=Asked, response_model_exclude_none=True
 )
-def ask_first(siteId: str, body: Prompt):
+def ask_first(siteId: str, body: Prompt, caller: Caller):
     """What to ask before a page is made. Nothing is stored.
 
     On any error the caller can go straight to POST /generations.
     """
-    if siteId != A["siteId"]:
+    if siteId == B["siteId"]:
         raise HTTPException(403)
     if os.getenv("GRIGO_ROLE") == "be1":
         return dict(questions=[])
@@ -337,13 +384,14 @@ def ask_first(siteId: str, body: Prompt):
     if os.getenv("GRIGO_AI_MODE") not in LIVE:
         return dict(questions=[])
     with ASKING_LOCK:
-        if ASKING.count(siteId) >= SITE_JOBS:
-            raise HTTPException(429, "Too many running questions")
+        with db() as c:
+            sites = quota_sites(c, siteId, caller)
+            if len(ASKING) >= QUESTIONS or sum(active in sites for active in ASKING) >= SITE_JOBS:
+                raise HTTPException(429, "Too many running questions")
+            # Questions have their own daily counter across the same sites.
+            consume_generation(c, siteId, "-questions", sites=sites)
         ASKING.append(siteId)
     try:
-        with db() as c:
-            # Counted apart, so asking never uses up the pages left for today.
-            consume_generation(c, siteId, "-questions")
         return dict(questions=ask(body.prompt))
     except NotPageRequest:
         return dict(questions=[], errorCode="NOT_PAGE_REQUEST")
@@ -362,15 +410,17 @@ def generate(
     siteId: str,
     body: Generate,
     background: BackgroundTasks,
+    caller: Caller,
     idempotency_key: str = Header(min_length=1),
 ):
-    if siteId != A["siteId"]:
+    if siteId == B["siteId"]:
         raise HTTPException(403)
 
     def create(job):
         files = attached(c, siteId, body.fileIds or [])
-        claim(c, siteId, job)
-        consume_generation(c, siteId)
+        sites = quota_sites(c, siteId, caller)
+        claim(c, siteId, job, sites)
+        consume_generation(c, siteId, sites=sites)
         result = dict(jobId=job, status="running")
         put(c, siteId, "job", job, dict(result, startedAt=time.time()))
         # Edits need the first request. Kept apart: job rows are API responses.
@@ -379,12 +429,10 @@ def generate(
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
         draft_base = draft_version(c, siteId)
-        background.add_task(
-            run, siteId, job, body.prompt, base_release, draft_base, None, files, body.asked
-        )
+        start(siteId, job, body.prompt, base_release, draft_base, None, files, body.asked)
         return result
 
-    with db() as c:
+    with accepting(background) as (c, start):
         # Preserve the idempotency digest of clients predating fileIds and asked.
         fields = body.model_dump(exclude_defaults=True)
         return once(c, siteId, "job", idempotency_key, fields, create)
@@ -396,10 +444,11 @@ def edit(
     jobId: str,
     body: Edit,
     background: BackgroundTasks,
+    caller: Caller,
     idempotency_key: str = Header(min_length=1),
 ):
-    """Edit an A draft from a request in words. The result is a new job."""
-    if siteId != A["siteId"]:
+    """Edit the owner's draft from a request in words. The result is a new job."""
+    if siteId == B["siteId"]:
         raise HTTPException(403)
     page = body.spec.model_dump(exclude_none=True)
 
@@ -420,8 +469,9 @@ def edit(
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
         files = attached(c, siteId, body.fileIds or [])
-        claim(c, siteId, new)
-        consume_generation(c, siteId)
+        sites = quota_sites(c, siteId, caller)
+        claim(c, siteId, new, sites)
+        consume_generation(c, siteId, sites=sites)
         result = dict(jobId=new, status="running")
         put(c, siteId, "job", new, dict(result, startedAt=time.time()))
         # Drafts saved before this API have no prompt.
@@ -430,12 +480,10 @@ def edit(
         put(c, siteId, "job-meta", new, dict(type="edit", createdAt=time.time()))
         change = dict(spec=page, request=body.request, selected=body.selected)
         draft_base = draft_version(c, siteId)
-        background.add_task(
-            run, siteId, new, prompt, base_release, draft_base, change, files
-        )
+        start(siteId, new, prompt, base_release, draft_base, change, files)
         return result
 
-    with db() as c:
+    with accepting(background) as (c, start):
         # Preserve the idempotency digest of clients predating baseRelease.
         fields = body.model_dump()
         if body.baseRelease is None:
@@ -511,7 +559,7 @@ class Draft(DraftFields):
 @router.get("/draft", response_model=Draft, response_model_exclude_none=True)
 def draft(siteId: str):
     """The site's draft, with the revision to publish it with now."""
-    if siteId != A["siteId"]:
+    if siteId == B["siteId"]:
         raise HTTPException(403)
     with db() as c:
         saved = get(c, siteId, "draft", "current")
@@ -523,7 +571,7 @@ def draft(siteId: str):
 @router.post("/draft", response_model=Draft, response_model_exclude_none=True)
 def update_draft(siteId: str, body: DraftSave):
     """Save edits made on the screen. Sending the same content again is safe."""
-    if siteId != A["siteId"]:
+    if siteId == B["siteId"]:
         raise HTTPException(403)
     page = body.spec.model_dump(exclude_none=True)
     with db() as c:
@@ -602,7 +650,7 @@ def report(siteId: str):
     response_model=Proposal,
     response_model_exclude_none=True,
 )
-def proposal(siteId: str, reportId: str):
+def proposal(siteId: str, reportId: str, caller: Caller):
     if (siteId, reportId) != (B["siteId"], B["reportId"]):
         raise HTTPException(404)
     from workers.ai.provider import LIVE
@@ -622,7 +670,7 @@ def proposal(siteId: str, reportId: str):
         # Also shares a failure: a second call would pass the response time limit.
         return first.result()
     try:
-        mine.set_result(choose(siteId, reportId, ready))
+        mine.set_result(choose(siteId, reportId, ready, caller))
     except Exception as error:
         mine.set_exception(error)
     finally:
@@ -659,12 +707,12 @@ def shown(c, site: str, report_id: str, ready: dict) -> dict | None:
     return None
 
 
-def choose(site: str, report_id: str, ready: dict) -> dict:
+def choose(site: str, report_id: str, ready: dict, caller: Founder | None) -> dict:
     with db() as c:
         if found := shown(c, site, report_id, ready):
             return found
         try:
-            consume_generation(c, site)
+            consume_generation(c, site, sites=quota_sites(c, site, caller))
         except HTTPException:
             return ready
     try:

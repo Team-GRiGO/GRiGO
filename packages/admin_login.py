@@ -21,6 +21,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import Field
 
+from packages import admin_cognito
 from packages.login import SESSION_TTL, digest, login_store
 from packages.oauth import real_login
 from packages.sitespec import Strict
@@ -85,6 +86,15 @@ def accounts():
 def operator(request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
     sid = request.cookies.get(COOKIE)
+    if admin_cognito.enabled():
+        if not sid:
+            raise HTTPException(401, "Login required")
+        user = admin_cognito.session_subject(
+            sid or "", active=request.headers.get("X-GRIGO-Background") != "1"
+        )
+        return Operator(userId=user, role="admin")
+    if real_login(True) or getenv("GRIGO_ADMIN_AUTH_MODE"):
+        raise HTTPException(401, "Login required")
     row = None
     if sid:
         with login_store() as conn:
@@ -124,6 +134,8 @@ def limits(request, user):
     },
 )
 async def login(body: Credentials, request: Request, response: Response):
+    if real_login(True) or getenv("GRIGO_ADMIN_AUTH_MODE"):
+        raise HTTPException(401, "Use operator single sign-on")
     # Hashing is slow on purpose. Wait here, not in the threads other requests share.
     async with CHECKS:
         return await run_in_threadpool(check, body, request, response)
@@ -189,18 +201,28 @@ def check(body, request, response):
     return Operator(userId=body.id, role=account[2])
 
 
+@router.get("/cognito/start")
+def cognito_start():
+    return admin_cognito.start()
+
+
+@router.get("/cognito/callback")
+def cognito_callback(request: Request):
+    return admin_cognito.finish(request, COOKIE, COOKIE_PATH)
+
+
 @router.post("/logout", response_model=dict[str, bool])
 def logout(request: Request, response: Response):
     with login_store() as conn:
         conn.execute(
-            "DELETE FROM logins WHERE site='admin' AND kind='session' AND id=?",
+            "DELETE FROM logins WHERE site='admin' AND kind IN ('session', 'cognito-session') AND id=?",
             (digest(request.cookies.get(COOKIE, "")),),
         )
     response.delete_cookie(
         COOKIE,
         path=COOKIE_PATH,
         httponly=True,
-        secure=real_login(True),
+        secure=admin_cognito.enabled() or real_login(True),
         samesite="strict",
     )
     return {"ok": True}
