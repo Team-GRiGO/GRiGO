@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { control } from "../api";
+import { photoRestoreIssue } from "../held-photos";
 import styles from "./page.module.css";
 import { Card, Grid, Note, Pair, Pill, Shielded, Table, Top } from "./ui";
 
@@ -62,7 +63,14 @@ export async function adminRequest<T>(path: string, options?: RequestInit): Prom
     cache: "no-store",
     ...options,
   });
-  if (!response.ok) throw response.status;
+  if (!response.ok) {
+    if (/^incidents\/[^/]+\/restore$/.test(path) && [409, 503].includes(response.status)) {
+      const body = await response.json?.().catch(() => undefined);
+      const photo = photoRestoreIssue(response.status, body?.detail);
+      if (photo) throw photo;
+    }
+    throw response.status;
+  }
   return response.json();
 }
 

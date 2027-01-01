@@ -1,5 +1,6 @@
 import { type FormConfig, offline, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
+import { heldLocation } from "./held-photos";
 import { ANSWERS, Note, Question } from "./questions";
 import { NOTES, QUESTIONS } from "./sample";
 // 하루 동안의 페이지 반응. cta는 버튼을 본 사람과 그중 누른 사람,
@@ -198,12 +199,8 @@ export const statusOf = (e: unknown) =>
   e instanceof ApiError ? e.status : undefined;
 export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
 
-// 경로와 섹션 번호만 안내에 사용한다. 응답 본문이나 외부 주소를 화면에 옮기지 않는다.
 export function heldPhotoPage(error: unknown) {
-  if (statusOf(error) !== 409) return;
-  const match = /^STOCK_PHOTO_UNAVAILABLE:([^:]{1,63}):([1-9]\d?(?:,[1-9]\d?){0,19})$/.exec(detailOf(error));
-  if (!match || !validSlug(match[1])) return;
-  return { path: match[1], sections: match[2].split(",").join(", ") };
+  if (statusOf(error) === 409) return heldLocation(detailOf(error));
 }
 
 // A photo rejected before saving or publishing isn't a version conflict.
