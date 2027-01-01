@@ -42,7 +42,12 @@ def test_https_launch(tmp_path, monkeypatch):
         (folder / "index.html").write_text(frontend)
     (tmp_path / "apps/studio/out/admin.html").write_text("studio admin")
     monkeypatch.setattr(gateway, "ROOT", tmp_path)
+    from packages import usage
+
+    started = []
+    monkeypatch.setattr(usage, "start", lambda: started.append(1))
     with TestClient(gateway.create_app(), base_url=origin, follow_redirects=False) as c:
+        assert started == [1]
         legacy = c.get("https://api.grigo.site/?site=founder-b")
         assert legacy.status_code == 307
         assert legacy.headers["location"] == origin + "/?site=founder-b"
