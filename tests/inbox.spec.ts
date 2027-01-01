@@ -56,8 +56,10 @@ test("신청 목록 · 창을 벗어나거나 사이트를 바꾸면 기존 답�
   await page.route("**/v1/sites", route => route.fulfill({ json: [
     { siteId: "founder-a", name: "꽃집" }, { siteId: "founder-two", name: "사진관" },
   ] }));
-  await page.route("**/sites/founder-a/submissions", route =>
-    route.fulfill({ json: { items: [entry], next: null } }));
+  await page.route("**/sites/founder-a/submissions*", route =>
+    new URL(route.request().url()).searchParams.has("before")
+      ? route.fulfill({ status: 503 })
+      : route.fulfill({ json: { items: [entry], next: "id-1" } }));
   await page.route("**/sites/founder-two/submissions", route =>
     route.fulfill({ json: { items: [], next: null } }));
   await account(page);
@@ -67,6 +69,18 @@ test("신청 목록 · 창을 벗어나거나 사이트를 바꾸면 기존 답�
   await expect(panel).toContainText("모의 답변");
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await expect(panel).not.toContainText("모의 답변");
+  await panel.getByRole("button", { name: "다시 확인" }).click();
+  await expect(panel).toContainText("id-1");
+  // 이전 접수 조회에 실패한 뒤 창을 벗어나면 재시도 버튼과 안내가 함께 사라진다.
+  const older = panel.getByRole("button", { name: "이전 신청 더 보기" });
+  await older.click();
+  await expect(panel.getByRole("alert")).toContainText("이전 신청을 불러오지 못했어요");
+  await expect(older).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(panel).not.toContainText("모의 답변");
+  await expect(older).toHaveCount(0);
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(panel).toContainText("개인정보 보호를 위해 내용을 숨겼어요");
   await panel.getByRole("button", { name: "다시 확인" }).click();
   await expect(panel).toContainText("id-1");
   if (process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1") {
