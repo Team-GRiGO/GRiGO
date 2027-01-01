@@ -597,6 +597,8 @@ def test_dashboard_isolation_and_collection_after_restart(monkeypatch):
     monkeypatch.setenv("GRIGO_STORAGE", "sqlite")
     monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "0")
     monkeypatch.setenv("GRIGO_PUBLISH_STACK", "")
+    # Child imports may reload a local .env after pytest has cleared the variable.
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "dashboard-0,dashboard-1")
     owners = [signed(f"dashboard-{i}") for i in range(2)]
     sites = [open_site(owner).json()["siteId"] for owner in owners]
     private = owners[0].post("/v1/sites", json={"name": "저장 중"}).json()["siteId"]
