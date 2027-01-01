@@ -1,5 +1,6 @@
 """Site trial credits. All writes share the job/result database transaction."""
 
+import json
 import time
 from contextvars import ContextVar
 from fastapi import HTTPException
@@ -51,6 +52,33 @@ def grant(c, site, grant_id, action, amount):
     put(c, site, "credit-grant", grant_id, entry)
 
 
+# Recommendations run synchronously without a running-jobs row. Allow for
+# the model deadline plus DB contention before treating a reservation as lost.
+RECOMMEND_TIMEOUT = 60
+
+
+def pending_recommendations(c, site):
+    pending = get(c, site, "credits", "pending-recommendations")
+    if pending is None:
+        # Rebuild once for sites with reservations from before the index.
+        pending = {}
+        for (data,) in c.execute(
+            "SELECT data FROM records WHERE site=? AND kind=?", (site, "credit-job")
+        ):
+            entry = json.loads(data)
+            if entry["action"] == "recommend" and "saved" not in entry:
+                pending[entry["jobId"]] = entry["at"]
+        put(c, site, "credits", "pending-recommendations", pending)
+    return pending
+
+
+def recover_recommendations(c, site):
+    cutoff = time.time() - RECOMMEND_TIMEOUT
+    for job, started in pending_recommendations(c, site).items():
+        if started <= cutoff:
+            settle(c, site, job, False)
+
+
 def reserve(c, site, job, action):
     if get(c, site, "credit-job", job):
         raise HTTPException(409, "job already reserved")
@@ -61,7 +89,12 @@ def reserve(c, site, job, action):
             raise HTTPException(429, "Trial credits exhausted")
         remaining[action] -= 1
         put(c, site, "credits", "balance", remaining)
-    put(c, site, "credit-job", job, dict(jobId=job, action=action, trial=trial, at=time.time()))
+    started = time.time()
+    if action == "recommend":
+        pending = pending_recommendations(c, site)
+        pending[job] = started
+        put(c, site, "credits", "pending-recommendations", pending)
+    put(c, site, "credit-job", job, dict(jobId=job, action=action, trial=trial, at=started))
 
 
 def settle(c, site, job, saved, calls=()):
@@ -82,6 +115,10 @@ def settle(c, site, job, saved, calls=()):
         return
     entry["calls"] = list(calls)
     action = entry["action"]
+    if action == "recommend":
+        pending = pending_recommendations(c, site)
+        pending.pop(job, None)
+        put(c, site, "credits", "pending-recommendations", pending)
     if entry["trial"] and not saved:
         remaining = balance(c, site)
         remaining[action] += 1

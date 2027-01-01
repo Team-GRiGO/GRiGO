@@ -64,6 +64,7 @@ def credit_summary(siteId: str):
     with db() as c:
         for job in get(c, siteId, "running-jobs", "current") or []:
             current(c, siteId, job)
+        credits.recover_recommendations(c, siteId)
         return credits.summary(c, siteId)
 
 
@@ -771,6 +772,7 @@ def choose(site: str, report_id: str, ready: dict) -> dict:
         with db() as c:
             if found := shown(c, site, report_id, ready):
                 return found
+            credits.recover_recommendations(c, site)
             consume_generation(c, site)
             credits.reserve(c, site, job, "recommend")
     except HTTPException:
@@ -790,6 +792,11 @@ def choose(site: str, report_id: str, ready: dict) -> dict:
         if found := shown(c, site, report_id, ready):
             credits.settle(c, site, job, False, calls)
             return found
+        credits.recover_recommendations(c, site)
+        if job not in credits.pending_recommendations(c, site):
+            # A timeout already refunded this call. Keep late usage only.
+            credits.settle(c, site, job, False, calls)
+            return ready
         put(c, site, "proposal", report_id, made)
         credits.settle(c, site, job, True, calls)
     return {**made, "baseRelease": ready["baseRelease"]}
