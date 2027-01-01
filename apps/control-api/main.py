@@ -41,7 +41,7 @@ if role in ("all", "be2"):
 
     app.include_router(login_router(founder=True))
 
-    if os.getenv("GRIGO_TRIAL_DOMAINS") == "1":
+    if trial_available("GRIGO_TRIAL_DOMAINS", "trial_domains"):
         from trial_domains import router as trial_domains
 
         app.include_router(trial_domains)
