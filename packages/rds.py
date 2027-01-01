@@ -1,12 +1,15 @@
 """Single-instance RDS backend. Migrations run before activating the service."""
+import atexit
 import os
 import re
 from contextlib import contextmanager
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 
-import psycopg
+from psycopg_pool import ConnectionPool
 
 _ORIGIN_SLOTS = BoundedSemaphore(4)
+_POOLS = {}
+_POOL_LOCK = Lock()
 SEOUL_CA = "/etc/pki/grigo/seoul.pem"
 
 
@@ -43,16 +46,60 @@ def connection_settings(scope):
     }
 
 
+def close_pools():
+    with _POOL_LOCK:
+        current = list(_POOLS.values())
+        _POOLS.clear()
+    for _, pool in current:
+        pool.close()
+
+
+atexit.register(close_pools)
+
+
+def _reset(conn):
+    # Roles have their own pools. Clear request-specific session settings and
+    # temporary objects too. DISCARD ALL must run outside a transaction.
+    conn.autocommit = True
+    try:
+        conn.execute("DISCARD ALL")
+    finally:
+        conn.autocommit = False
+
+
+def _borrow(lane, **settings):
+    # No sockets before a worker first needs the given role. A distinct pool
+    # keeps public reads and preflights out of the writer queue.
+    with _POOL_LOCK:
+        old, pool = _POOLS.get(lane, (None, None))
+        if settings != old:
+            if pool is not None:
+                pool.close()
+            pool = ConnectionPool(
+                name="grigo-" + lane,
+                kwargs={**settings, "prepare_threshold": None},
+                min_size=0, max_size=4, max_waiting=24, max_idle=60,
+                max_lifetime=600, reconnect_timeout=10, num_workers=2,
+                reset=_reset, check=ConnectionPool.check_connection, open=False,
+            )
+            pool.open()
+            _POOLS[lane] = settings, pool
+    return pool.connection(timeout=2.5 if lane == "origin" else 6)
+
+
 @contextmanager
 def transaction(scope, wait=None, *, read_only=False):
-    with psycopg.connect(
-        **connection_settings(scope),
+    lane = scope + ("-reader" if read_only else "")
+    with _borrow(
+        lane, **connection_settings(scope),
         connect_timeout=5, options="-c search_path=pg_catalog,grigo -c lock_timeout=6000 -c statement_timeout=12000",
     ) as conn:
         if read_only:
-            # Admin lists use one consistent snapshot without queuing behind
-            # publication. Let PostgreSQL reject writes on this connection.
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        elif wait == 30:
+            # Starting a publication and recording a failure need the same
+            # bounded lock wait as finalization. Queries retain normal limits.
+            reacquire_after_switch(conn)
         else:
             lock(conn, wait)
         yield conn
@@ -61,11 +108,11 @@ def transaction(scope, wait=None, *, read_only=False):
 @contextmanager
 def origin_reader():
     """Bound unauthenticated CORS lookups without joining the writer queue."""
-    if not _ORIGIN_SLOTS.acquire(blocking=False):
+    if not _ORIGIN_SLOTS.acquire(timeout=0.5):
         raise TimeoutError("Origin lookup capacity reached")
     try:
-        with psycopg.connect(
-            **connection_settings("runtime"), connect_timeout=2,
+        with _borrow(
+            "origin", **connection_settings("runtime"), connect_timeout=2,
             options=("-c search_path=pg_catalog,grigo -c default_transaction_read_only=on "
                      "-c lock_timeout=250 -c statement_timeout=750"),
         ) as conn:

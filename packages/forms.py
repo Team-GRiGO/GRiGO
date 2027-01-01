@@ -6,10 +6,13 @@ restored with the page. Answers stay here: never send them to logs, visits or AI
 
 import hashlib
 import json
+import logging
 import os
 import re
+from concurrent.futures import Future
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from threading import Lock
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -57,6 +60,51 @@ def submission_site_id(path: str) -> str | None:
     return match.group(1) if match else None
 
 
+_ORIGIN_CHECKS = {}
+_ORIGIN_GUARD = Lock()
+_LOG = logging.getLogger(__name__)
+
+
+def _rds_origin_allowed(site_id, slug):
+    """Share only concurrent reads. Never cache a permission after an address changes."""
+    import psycopg
+
+    from packages import domains
+    from packages.local import PostgresConnection
+    from packages.rds import origin_reader
+
+    key = (site_id, slug)
+    with _ORIGIN_GUARD:
+        pending = _ORIGIN_CHECKS.get(key)
+        if pending is None:
+            if len(_ORIGIN_CHECKS) >= 64:
+                _LOG.warning("Static Origin lookup capacity reached")
+                return False
+            _ORIGIN_CHECKS[key] = result = Future()
+    if pending is not None:
+        try:
+            return pending.result(timeout=4)
+        except TimeoutError:
+            _LOG.warning("Static Origin shared lookup timed out")
+            return False
+
+    allowed = False
+    try:
+        with origin_reader() as conn:
+            found = slug in domains.addresses(PostgresConnection(conn), site_id)
+        allowed = found
+    except TimeoutError:
+        _LOG.warning("Static Origin lookup capacity reached")
+    except (psycopg.Error, OSError, ValueError, RuntimeError, KeyError):
+        # Do not expose connection parameters, submitted origins, or account data.
+        _LOG.warning("Static Origin database lookup failed")
+    finally:
+        with _ORIGIN_GUARD:
+            _ORIGIN_CHECKS.pop(key)
+        result.set_result(allowed)
+    return allowed
+
+
 def static_origin_allowed(site_id: str, origin: str | None) -> bool:
     """Allow credential-free cross-origin submissions only from registered *.grigo.site hosts of site_id."""
     if not origin:
@@ -90,11 +138,7 @@ def static_origin_allowed(site_id: str, origin: str | None) -> bool:
             finally:
                 conn.close()
         if os.getenv("GRIGO_STORAGE") == "rds":
-            from packages.local import PostgresConnection
-            from packages.rds import origin_reader
-
-            with origin_reader() as conn:
-                return slug in domains.addresses(PostgresConnection(conn), site_id)
+            return _rds_origin_allowed(site_id, slug)
         with db("runtime") as conn:
             return slug in domains.addresses(conn, site_id)
     except Exception:

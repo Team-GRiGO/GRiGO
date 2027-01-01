@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 
+import psycopg
 import pytest
 
 from packages import forms, local, rds
@@ -40,7 +41,8 @@ def test_wait_applies_before_advisory_lock(monkeypatch, wait, timeout):
             calls.append((query, params))
 
     @contextmanager
-    def record_connection(**settings):
+    def record_connection(lane, **settings):
+        assert lane == "control"
         assert settings["sslmode"] == "verify-full"
         assert "lock_timeout=6000" in settings["options"]
         yield Recorder()
@@ -49,7 +51,7 @@ def test_wait_applies_before_advisory_lock(monkeypatch, wait, timeout):
     monkeypatch.delenv("GRIGO_SPLIT_DB_TEST", raising=False)
     monkeypatch.setenv("GRIGO_RDS_HOST", "example.example.ap-northeast-2.rds.amazonaws.com")
     monkeypatch.setenv("GRIGO_RDS_CONTROL_PASSWORD", "fixture")
-    monkeypatch.setattr(rds.psycopg, "connect", record_connection)
+    monkeypatch.setattr(rds, "_borrow", record_connection)
     with local.db(wait=wait):
         pass
     assert "pg_advisory_xact_lock" in calls.pop()[0]
@@ -74,7 +76,8 @@ def test_static_origin_lookup_has_separate_short_read_only_limits(monkeypatch):
             return ('["shop"]',)
 
     @contextmanager
-    def connect(**settings):
+    def connect(lane, **settings):
+        assert lane == "origin"
         assert settings["sslmode"] == "verify-full" and settings["user"] == "grigo_web_runtime"
         assert settings["connect_timeout"] == 2
         for option in ("default_transaction_read_only=on", "statement_timeout=750", "lock_timeout=250"):
@@ -85,13 +88,75 @@ def test_static_origin_lookup_has_separate_short_read_only_limits(monkeypatch):
     monkeypatch.delenv("GRIGO_SPLIT_DB_TEST", raising=False)
     monkeypatch.setenv("GRIGO_RDS_HOST", "example.example.ap-northeast-2.rds.amazonaws.com")
     monkeypatch.setenv("GRIGO_RDS_RUNTIME_PASSWORD", "fixture")
-    monkeypatch.setattr(rds.psycopg, "connect", connect)
+    monkeypatch.setattr(rds, "_borrow", connect)
     slot = BoundedSemaphore(1)
     monkeypatch.setattr(rds, "_ORIGIN_SLOTS", slot)
     with slot:
         assert not forms.static_origin_allowed("sample", "https://shop.grigo.site")
     assert forms.static_origin_allowed("sample", "https://shop.grigo.site")
     assert calls == ["SELECT data FROM records WHERE site=%s AND kind=%s AND id=%s"]
+
+
+def test_waiting_origin_request_is_admitted_after_slot_release(monkeypatch, caplog):
+    from threading import BoundedSemaphore, Event, Thread
+
+    slot = BoundedSemaphore(1)
+    waiting = Event()
+
+    class Gate:
+        def acquire(self, timeout):
+            assert timeout == 0.5
+            waiting.set()
+            return slot.acquire(timeout=timeout)
+
+        def release(self):
+            slot.release()
+
+    @contextmanager
+    def connect(*args, **kwargs):
+        yield object()
+
+    monkeypatch.setattr(rds, "_ORIGIN_SLOTS", Gate())
+    monkeypatch.setattr(rds, "_borrow", connect)
+    monkeypatch.setattr(rds, "connection_settings", lambda role: {})
+    slot.acquire()
+    thread = Thread(target=lambda: (waiting.wait(timeout=2), slot.release()))
+    thread.start()
+    try:
+        with rds.origin_reader() as conn:
+            assert conn is not None
+    finally:
+        thread.join(timeout=3)
+    assert not caplog.messages
+
+
+def test_origin_refusals_distinguish_capacity_and_query_errors_without_request_data(monkeypatch, caplog):
+    def queue_full():
+        raise TimeoutError("private")
+
+    def disconnected():
+        raise psycopg.OperationalError("private")
+
+    monkeypatch.setenv("GRIGO_STORAGE", "rds")
+    monkeypatch.delenv("GRIGO_SPLIT_DB_TEST", raising=False)
+    for failure in (queue_full, disconnected):
+        monkeypatch.setattr(rds, "origin_reader", failure)
+        assert not forms.static_origin_allowed("private", "https://private.grigo.site")
+    assert "capacity" in caplog.messages[-2]
+    assert "database" in caplog.messages[-1]
+    assert "private" not in caplog.text
+    assert not forms._ORIGIN_CHECKS
+
+
+def test_publication_static_lock_covers_acceptance_and_failure(monkeypatch):
+    import releases
+
+    monkeypatch.setenv("GRIGO_STORAGE", "rds")
+    monkeypatch.setenv("GRIGO_PUBLISH_STACK", "isolated")
+    monkeypatch.setattr(releases, "db", lambda wait=None: wait)
+    assert releases.publication_db() == 30
+    monkeypatch.delenv("GRIGO_PUBLISH_STACK")
+    assert releases.publication_db() is None
 
 
 def test_publication_reacquisition_extends_only_the_lock_statement():
@@ -133,7 +198,7 @@ def test_migration_and_web_role_share_public_ca(monkeypatch):
     from infra.postgres.migrate_web import connect
 
     monkeypatch.setenv("GRIGO_RDS_HOST", "example.example.ap-northeast-2.rds.amazonaws.com")
-    monkeypatch.setattr(rds.psycopg, "connect", lambda **settings: settings)
+    monkeypatch.setattr(psycopg, "connect", lambda **settings: settings)
     for role in ("control", "runtime"):
         monkeypatch.setenv("GRIGO_RDS_" + role.upper() + "_PASSWORD", "fixture")
         for settings in (connect(role), rds.connection_settings(role)):

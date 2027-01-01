@@ -48,6 +48,7 @@ def cluster(monkeypatch):
                 owner.execute((ROOT / "web.sql").read_text(encoding="utf8"))
             yield open_db, connect
         finally:
+            rds.close_pools()
             admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
 
 

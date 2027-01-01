@@ -16,7 +16,7 @@ from test_rds_oauth import pytestmark as pytestmark
 
 from infra.postgres.migrate_web import migrate
 from packages import booking, customers, domains, forms, incidents, modules, rds, visits
-from packages.local import db, get, put
+from packages.local import PostgresConnection, db, get, put
 from packages.login import login_store
 from packages.sitespec import A
 
@@ -84,6 +84,64 @@ def test_static_origin_does_not_join_writer_queue(web):
                 conn.execute("UPDATE records SET data='null' WHERE false")
     assert forms.static_origin_allowed(SITE, "https://pending.grigo.site")
     assert not forms.static_origin_allowed(SITE, "https://sample.grigo.site")
+
+
+def test_committed_public_snapshot_while_another_connection_is_publishing(web):
+    from fastapi import Response
+    from runtime import public, published_page
+
+    setup_site()
+    with db() as conn:
+        put(conn, SITE, "published-pages", "current", [])
+    with web("control") as writer:
+        rds.lock(writer)
+        control = PostgresConnection(writer)
+        put(control, SITE, "publication", "reopenUntil", "next")
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            reads = [pool.submit(public, SITE, Response()) for _ in range(4)]
+            reads += [pool.submit(published_page, "sample", Response()) for _ in range(4)]
+            for result in reads:
+                page = result.result(timeout=5)
+                assert (page["releaseId"] if isinstance(page, dict) else page.releaseId) == "r1"
+    assert public(SITE, Response()).status_code == 503
+    assert published_page("sample", Response()).status_code == 503
+
+
+def test_origin_burst_and_pool_session_cleanup(web):
+    from threading import Barrier
+
+    setup_site()
+    ready = Barrier(12)
+
+    def read(i):
+        ready.wait(timeout=5)
+        host = "sample" if i < 8 else f"unregistered-{i}"
+        return forms.static_origin_allowed(SITE, f"https://{host}.grigo.site")
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        assert list(pool.map(read, range(12))) == [True] * 8 + [False] * 4
+    assert not forms._ORIGIN_CHECKS
+    assert rds._POOLS["origin"][1].get_stats()["pool_size"] <= 4
+    with db("runtime") as conn:
+        conn.execute("SET application_name='must_not_escape'")
+        conn.execute("SET lock_timeout='7ms'")
+    with db("runtime") as conn:
+        assert conn.execute("SHOW application_name").fetchone() != ("must_not_escape",)
+        assert conn.execute("SHOW lock_timeout").fetchone() == ("6s",)
+        assert conn.execute("SELECT current_user").fetchone() == ("grigo_web_runtime",)
+    with db() as conn:
+        assert conn.execute("SELECT current_user").fetchone() == ("grigo_web_control",)
+
+
+def test_static_publication_gets_longer_lock_wait_but_not_longer_query_timeout(web, monkeypatch):
+    from releases import publication_db
+
+    monkeypatch.setenv("GRIGO_PUBLISH_STACK", "isolated-test")
+    with publication_db() as conn:
+        assert conn.execute("SHOW lock_timeout").fetchone() == ("6s",)
+        assert conn.execute("SHOW statement_timeout").fetchone() == ("12s",)
+    with db() as conn:
+        assert conn.execute("SHOW statement_timeout").fetchone() == ("12s",)
 
 
 def test_edge_finalization_waits_for_a_concurrent_writer_after_success(web):
