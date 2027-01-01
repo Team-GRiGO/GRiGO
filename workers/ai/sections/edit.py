@@ -10,6 +10,7 @@ from workers.ai.edit import FORM_WORDS
 from packages.sitespec import section_limit
 
 from . import compose, parts, photos
+from .appearance import copy_only, retain_photos
 from .components.build import FOOTERS, HEADERS
 from .generate import (
     COPY_RULES,
@@ -461,11 +462,18 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
     if not request.strip():
         raise ValueError("empty request")
     page = to_page(spec)
+    # Background is a renderer setting, outside the component catalog and the model's schema.
+    backgrounds = {s["id"]: s.pop("background") for s in page["sections"] if s.get("background")}
+
     # The model never sees the form, so it cannot change or lose it.
     form_part = {"form": spec["form"]} if spec.get("form") else {}
 
     def done(page, reason=None):
-        made = finish(spec, to_spec(page), reason)
+        result = to_spec(page)
+        for block in result["blocks"]:
+            if block["id"] in backgrounds:
+                block["background"] = backgrounds[block["id"]]
+        made = finish(spec, result, reason)
         return {**made, "spec": {**made["spec"], **form_part}}
 
     if selected is not None and selected not in {s["id"] for s in page["sections"]}:
@@ -522,6 +530,19 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
     def check(raw):
         data = answer(raw)
         new = apply(page, data["changes"])
+        if copy_only(request):
+            if new.get("brandColor") != page.get("brandColor"):
+                notice = "문구 수정으로 이해해 대표 색은 유지했어요. 색을 바꾸려면 ‘대표 색을 오렌지로’처럼 요청해 주세요."
+                data["reason"] = " ".join(filter(None, (data.get("reason"), notice)))
+            if "brandColor" in page:
+                new["brandColor"] = page["brandColor"]
+            else:
+                new.pop("brandColor", None)
+            previous = {s["id"]: s for s in page["sections"]}
+            for block in new["sections"]:
+                old = previous.get(block["id"])
+                if old and old["type"] == block["type"]:
+                    retain_photos(old["props"], block["props"], images)
         check_scope(page, new, request.strip(), selected, hero_request, data["changes"], picked)
         for section in new["sections"]:
             name = section["type"]

@@ -771,6 +771,18 @@
         "additionalProperties": false,
         "description": "One section of a component page. The component catalog defines its props.",
         "properties": {
+          "background": {
+            "anyOf": [
+              {
+                "pattern": "^(?:white|gray|tint|#[0-9A-F]{6})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background"
+          },
           "hidden": {
             "anyOf": [
               {
@@ -1753,6 +1765,88 @@
           }
         },
         "summary": "Events"
+      }
+    },
+    "/sites/{siteId}/images/{assetId}": {
+      "get": {
+        "description": "Only photos referenced by the current public generation are visible.",
+        "operationId": "published_image_sites__siteId__images__assetId__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "title": "Assetid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-none-match",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "If-None-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Quoted WebP digest",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Public image unchanged",
+            "headers": {
+              "ETag": {
+                "description": "Quoted WebP digest",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Image not in the current public release or unavailable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Published Image"
       }
     },
     "/sites/{siteId}/submissions": {

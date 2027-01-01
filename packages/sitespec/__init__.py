@@ -127,6 +127,10 @@ class Landing(Strict):
 PartKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]*(@[A-Za-z0-9_-]+\.[0-9]+)?$", min_length=1, max_length=120)]
 # A part picked for an edit request, with its section: "el_001/cards.0.title". "el_001/" is the whole section.
 PickedPart = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}/[A-Za-z0-9_.-]*(@[A-Za-z0-9_-]+\.[0-9]+)?$", max_length=190)]
+BRAND_COLOR = r"^#[0-9A-F]{6}$"
+BACKGROUND = r"^(?:white|gray|tint|#[0-9A-F]{6})$"
+IMAGE_KEYS = {"image", "images", "backgroundImage", "photo", "avatar", "avatars", "logo"}
+IMAGE_ID = re.compile(r"asset_[A-Za-z0-9_-]+")
 
 
 class Section(Strict):
@@ -138,6 +142,10 @@ class Section(Strict):
     props: dict[str, Any]
     # Left out when unset, so that request hashes from before it existed still match.
     hidden: list[PartKey] | None = Field(default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None)
+    # Keep old request digests unchanged, including model_dump() in edit/publish.
+    background: Annotated[str, StringConstraints(pattern=BACKGROUND)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 STANDARD_SECTION_LIMIT = 9
@@ -157,7 +165,7 @@ class Sections(Strict):
     theme: Literal["clean-blue", "warm-paper", "bold-mono"]
     tone: Literal["haeyo", "hapnida"] | None = None
     font: Literal["jua", "paperlogy", "wanted-sans", "maru-buri", "pretendard"] | None = None
-    brandColor: Annotated[str, StringConstraints(pattern=r"^#[0-9A-F]{6}$")] | None = None
+    brandColor: Annotated[str, StringConstraints(pattern=BRAND_COLOR)] | None = None
     fill: Literal["gradient", "solid"] | None = None
     space: Literal["narrow", "normal", "wide"] | None = None
     # Keep legacy request hashes unchanged when a set was not selected.
@@ -182,40 +190,55 @@ class Sections(Strict):
 
 Page = Annotated[Landing | Sections, Field(discriminator="schemaVersion")]
 PAGE = TypeAdapter(Page)
-# Props that people read. The rest (targets, images, icons, links) stay as generated.
+# Only words and approved replacements in existing photo slots are editable.
 WORDS = set(
     "accent alt amount body business copyright description eyebrow field hours items"
     " kicker label line line1 line2 meta name note notice original phone quote role"
     " round source tab tag text title value who".split()
 )
-
-
 PHOTO_WORDS = WORDS | {"answer", "question", "period", "monthly", "monthlyLabel", "until"}
 
 
-def reworded(old, new, key="", *, words=WORDS):
-    """Whether new is old with only its words changed."""
+def reworded(old, new, key="", *, words=WORDS, allow_image=None, hero=False, personal=False):
+    """Preserve shape and navigation, even inside nested cards and arrays."""
     if type(old) is not type(new):
         return False
     if isinstance(old, dict):
-        return old.keys() == new.keys() and all(reworded(old[k], new[k], k, words=words) for k in old)
+        return old.keys() == new.keys() and all(
+            reworded(old[k], new[k], k, words=words, allow_image=allow_image, hero=hero,
+                     personal=personal or k in {"logo", "avatar", "avatars", "instructor"})
+            for k in old
+        )
     if isinstance(old, list):
-        return len(old) == len(new) and all(reworded(a, b, key, words=words) for a, b in zip(old, new))
+        return len(old) == len(new) and all(
+            reworded(a, b, key, words=words, allow_image=allow_image, hero=hero, personal=personal)
+            for a, b in zip(old, new)
+        )
+    if isinstance(old, str) and key in IMAGE_KEYS and old != new:
+        return bool(
+            allow_image and IMAGE_ID.fullmatch(old) and IMAGE_ID.fullmatch(new)
+            and allow_image(new, hero=hero or key == "backgroundImage", personal=personal)
+        )
     if isinstance(old, str) and key in words and old.strip():
         return bool(new.strip()) and len(new) <= 400 and not set("<>") & (set(new) - set(old))
     return old == new
 
 
-def section_edits(original: dict, spec: dict) -> bool:
+def section_edits(original: dict, spec: dict, *, allow_image=None) -> bool:
     """The header and hero stay on top and the footer at the bottom. Any part may be hidden or shown again."""
     old, new = original["blocks"], spec["blocks"]
     top = [b["id"] for b in old if b["type"].startswith(("SiteHeader", "Hero", "SlideHero"))]
     end = [b["id"] for b in old if b["type"].startswith("SiteFooter")]
     ids = [b["id"] for b in new]
     known = {b["id"]: b for b in old}
-    look = lambda page: {k: v for k, v in page.items() if k not in {"blocks", "siteName", "form"}}
+    look = lambda page: {k: v for k, v in page.items() if k not in {"blocks", "siteName", "form", "brandColor"}}
+
+    def valid(value, pattern):
+        return value is None or (isinstance(value, str) and re.fullmatch(pattern, value) is not None)
+
     return (
         look(original) == look(spec)
+        and valid(spec.get("brandColor"), BRAND_COLOR)
         and ids[: len(top)] == top
         and ids[len(ids) - len(end) :] == end
         and len(ids) > len(top) + len(end)
@@ -223,8 +246,11 @@ def section_edits(original: dict, spec: dict) -> bool:
         and all(
             b["id"] in known
             and (b["type"], b["variant"]) == (known[b["id"]]["type"], known[b["id"]]["variant"])
+            and valid(b.get("background"), BACKGROUND)
             and reworded(
-                known[b["id"]]["props"], b["props"],
+                known[b["id"]]["props"], b["props"], allow_image=allow_image,
+                hero=b["type"].startswith(("Hero", "SlideHero")),
+                personal=b["type"] in {"LogoMarquee", "CaseCards"},
                 words=PHOTO_WORDS if original.get("set") == "photo" else WORDS,
             )
             for b in new
@@ -232,7 +258,7 @@ def section_edits(original: dict, spec: dict) -> bool:
     )
 
 
-def within_edits(original: dict, spec: dict) -> bool:
+def within_edits(original: dict, spec: dict, *, allow_image=None) -> bool:
     """Whether spec only moves, removes, rewords or hides parts of blocks of original."""
     if "siteName" in spec:
         name = spec["siteName"]
@@ -242,7 +268,7 @@ def within_edits(original: dict, spec: dict) -> bool:
     if original["schemaVersion"] != spec["schemaVersion"]:
         return False
     if spec["schemaVersion"] == 2:
-        return section_edits(original, spec)
+        return section_edits(original, spec, allow_image=allow_image)
     allowed = {b["id"]: (b["type"], b.get("targetId")) for b in original["blocks"]}
     # The founder may also add the button that opens the form, or point one at it.
     return all(

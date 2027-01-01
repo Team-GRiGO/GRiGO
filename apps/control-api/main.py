@@ -1,9 +1,9 @@
 import os
 
 from fastapi import APIRouter
+from support_chat import router as support_chat
 
 from packages.local import app_for, trial_available
-from support_chat import router as support_chat
 
 app = app_for("control")
 app.include_router(support_chat)
@@ -49,6 +49,11 @@ if role in ("all", "be2"):
         from trial_domains import router as trial_domains
 
         app.include_router(trial_domains)
+
+    if trial_available("GRIGO_TRIAL_HOSTING", "trial_hosting"):
+        from trial_hosting import router as trial_hosting
+
+        app.include_router(trial_hosting)
 
     app.include_router(releases)
     app.include_router(admin)

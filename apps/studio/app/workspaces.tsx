@@ -6,6 +6,7 @@ import {
   ownedSites,
   publication,
   sitePages,
+  siteImageIssue,
   detailOf,
   statusOf,
   validSlug,
@@ -199,6 +200,11 @@ export function usePages(
       } catch (error) {
         const status = statusOf(error);
         if (status && status >= 400 && status < 500 && status !== 408) unconfirmed.current = undefined;
+        const image = siteImageIssue(error);
+        if (image) {
+          fail("추가 페이지를 저장하지 못했어요. " + image);
+          return false;
+        }
         if (detailOf(error) === "PAGES_CHANGED") {
           fail("다른 창에서 페이지를 변경했어요. 현재 편집 내용을 따로 보관하고 새로고침해 주세요.");
           return false;

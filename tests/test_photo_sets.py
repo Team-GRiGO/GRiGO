@@ -321,12 +321,34 @@ def test_proposal_rejects_overlong_heading_and_removed_accent(proposal_headings)
     block = proposal_headings["blocks"][0]
     block["props"].update(title="Keep this", accent="Keep")
     source = PAGE.validate_python(proposal_headings)
+    assert analyze.section_titles(source)[0]["keep"] == "Keep"
     with pytest.raises(ValueError, match="강조"):
         analyze.apply(source, [Text(op="text", id="b0", text="Lose this")])
     assert analyze.apply(source, [Text(op="text", id="b0", text="Keep it")]).blocks[0].props["accent"] == "Keep"
     block.update(type="ClassCards", props={"heading": {"title": "Title"}})
     with pytest.raises(ValueError, match="1~7"):
         analyze.apply(PAGE.validate_python(proposal_headings), [Text(op="text", id="b0", text="x" * 8)])
+
+
+def test_proposal_leaves_stale_hero_accent_out_of_title(proposal_headings, monkeypatch):
+    from workers.ai.edit import Text
+
+    page = proposal_headings
+    page["blocks"][0]["props"].update(title="Today", accent="Past")
+    source = PAGE.validate_python(page)
+    assert "keep" not in analyze.section_titles(source)[0]
+    monkeypatch.setenv("GRIGO_AI_MODE", "mock")
+    candidate = analyze.analyze(B, page)["spec"]
+    expected = deepcopy(page)
+    expected["blocks"][0]["props"]["title"] = "(모의) Today"
+    assert candidate == expected
+    # The original title governs all changes, including two edits of the same block.
+    result = analyze.apply(source, [
+        Text(op="text", id="b0", text="Past and now"),
+        Text(op="text", id="b0", text="Now"),
+    ])
+    assert result.blocks[0].props == dict(page["blocks"][0]["props"], title="Now")
+    assert source.model_dump(exclude_none=True) == page
 
 
 def test_proposal_stops_before_model_if_title_limits_are_unknown(monkeypatch):

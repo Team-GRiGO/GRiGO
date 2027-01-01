@@ -106,7 +106,8 @@ export function tag(roots, type, props, shapes = new Map()) {
   const photo = matcher();
   const photos = all.filter((v) => v.text.startsWith("asset_"));
   for (const e of own.filter((x) => x.matches("img"))) {
-    const file = e.getAttribute("src").split("/").pop().replace(/\.\w+$/, "");
+    // 올린 사진은 인증이 필요해 주소 대신 data-upload만 있다.
+    const file = e.dataset.upload?.slice(6) ?? (e.getAttribute("src") ?? "").split("/").pop().replace(/\.\w+$/, "");
     const list = photos.filter((v) => v.text.slice(6) === file);
     if (list.length) add(photo(list).path.join("."), box(e, rootOf(e)));
     else loose.push(e);
