@@ -98,6 +98,9 @@ def test_https_launch(tmp_path, monkeypatch):
         assert c.get("/v1/sites/founder-a/collect").status_code == 401
         assert c.get("/v1/sites/founder-a/submissions").status_code == 401
         assert c.get("/v1/sites/founder-a/customers").status_code == 401
+        assert c.get("/v1/sites/founder-a/bookings").status_code == 401
+        assert c.get("/sites/founder-b/booking").json() == {"open": False, "sessions": []}
+        assert c.get("/sites/founder-b/bookings").status_code == 401
         moved = c.get(origin + "/auth/google/start?site=founder-a")
         assert parse_qs(urlsplit(moved.headers["location"]).query)["site"] == ["founder-a"]
         apply = dict(formVersion="x", answers={}, consent=True)
