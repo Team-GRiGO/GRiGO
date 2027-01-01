@@ -229,6 +229,7 @@ export function TrialBriefing({ site }: { site: string }) {
   const act = (noticeId: string, action: Action) =>
     update("/actions", { noticeId, action });
   const active = data?.cards.filter((c) => c.choice === "show") ?? [];
+  const primary = active.find((c) => c.question || !c.preview)?.id;
   const hidden = data?.cards.filter((c) => c.choice !== "show") ?? [];
   const source = (id: string) => data!.sources.find((n) => n.id === id)!;
 
@@ -337,7 +338,7 @@ export function TrialBriefing({ site }: { site: string }) {
                         {card.question ? (
                           <button
                             type="button"
-                            className={styles.primary}
+                            className={card.id === primary ? styles.primary : undefined}
                             onClick={() => edit(true)}
                           >
                             조건 보완
@@ -346,7 +347,7 @@ export function TrialBriefing({ site }: { site: string }) {
                           !card.preview && (
                             <button
                               type="button"
-                              className={styles.primary}
+                              className={card.id === primary ? styles.primary : undefined}
                               onClick={() => act(card.id, "preview")}
                             >
                               시안 만들기
@@ -390,7 +391,7 @@ export function TrialBriefing({ site }: { site: string }) {
                   <summary>시험 공고 변경과 이력</summary>
                   <p>
                     이 사이트의 시험 공고만 바뀌어요. 조건이나 근거가 바뀌면
-                    이전 시안은 사라져요.
+                    이전 시안은 사라져요. 알림 주기만 바꾸면 시안은 그대로예요.
                   </p>
                   {data.sources.map((notice) => (
                     <article key={notice.id}>

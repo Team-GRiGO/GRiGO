@@ -12,20 +12,31 @@ from packages.sitespec import ROOT, Strict
 from packages.trial_environment import local_only
 from packages.visits import KST, collecting, live_page, visit_report, visit_store
 
-router = APIRouter(
-    prefix="/v1/sites/{siteId}/trial/briefing",
-    dependencies=[Depends(local_only("GRIGO_TRIAL_BRIEFING")), Depends(owner)],
-    include_in_schema=False,
-)
 KIND = "trial-briefing"
 # The only inputs are locally reviewed, fictional fixtures. Never fetch a URL.
-CATALOG = {
-    item["id"]: item for item in json.loads((ROOT / "fixtures/trial-briefing.json").read_text("utf8"))
-}
+try:
+    CATALOG = {
+        item["id"]: item for item in json.loads((ROOT / "fixtures/trial-briefing.json").read_text("utf8"))
+    }
+except FileNotFoundError:
+    # The local catalog is deliberately absent from release builds.
+    CATALOG = {}
 OPTIONS = {
     field: sorted({n[field] for n in CATALOG.values() if n[field]})
     for field in ("industry", "region", "topic")
 }
+
+
+def require_catalog():
+    if not CATALOG:
+        raise HTTPException(404)
+
+
+router = APIRouter(
+    prefix="/v1/sites/{siteId}/trial/briefing",
+    dependencies=[Depends(local_only("GRIGO_TRIAL_BRIEFING")), Depends(require_catalog), Depends(owner)],
+    include_in_schema=False,
+)
 
 
 class Profile(Strict):
@@ -202,7 +213,9 @@ def save(siteId: str, body: Save):
                 "sources": {k: initial_source(v, at.date()) for k, v in CATALOG.items()},
             }
         profile, metrics = body.profile.model_dump(), traffic(conn, siteId)
-        if state.get("profile") != profile:
+        # Notification frequency isn't a qualification or part of the preview.
+        previous = state.get("profile")
+        if not previous or {**previous, "frequency": profile["frequency"]} != profile:
             state["cards"] = {}
         elif state["metrics"] != metrics:
             for card in state["cards"].values():

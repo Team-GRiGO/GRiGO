@@ -1,4 +1,5 @@
 import runpy
+import sys
 from concurrent.futures import ProcessPoolExecutor
 from datetime import timedelta
 from multiprocessing import get_context
@@ -69,6 +70,24 @@ def test_guards_and_owner_scope(client, monkeypatch):
     monkeypatch.setenv("GRIGO_TRIAL_BRIEFING", "1")
     monkeypatch.setenv("GRIGO_FOUNDER_AUTH_MODE", "oauth")
     assert client.get(PATH).status_code == 404
+
+
+def test_missing_local_catalog_disables_briefing_only(client, monkeypatch, tmp_path):
+    monkeypatch.setattr("packages.sitespec.ROOT", tmp_path)
+    monkeypatch.delitem(sys.modules, "trial_briefing")
+    empty = browser()
+    assert empty.get(PATH).status_code == 404
+    assert empty.post(PATH + "/profile", json={"version": 0, "profile": PROFILE}).status_code == 404
+    assert client.get(PATH).json()["version"] == 0
+
+
+def test_frequency_alone_does_not_remove_a_preview(client):
+    preview = act(client, save(client), "preview")
+    saved = save(client, preview["version"], frequency="weekly")
+    assert saved["profile"]["frequency"] == "weekly"
+    assert saved["cards"] == preview["cards"] == client.get(PATH).json()["cards"]
+    changed = save(client, saved["version"], frequency="weekly", staff=3)
+    assert changed["cards"][0]["preview"] is None
 
 
 def test_missing_qualification_preview_and_restart(client, monkeypatch):
