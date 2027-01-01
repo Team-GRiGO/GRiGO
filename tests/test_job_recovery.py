@@ -400,6 +400,19 @@ def test_recovery_reads_attachment_data_only_for_claimable_jobs(monkeypatch):
     ]
 
 
+def test_status_checks_input_existence_without_loading_attachments(monkeypatch):
+    job = stored(files=[("large.webp", b"x" * 1_000_000)])
+    original = jobs.get
+
+    def get_without_input(c, site, kind, key):
+        assert kind != "job-input", "status must not deserialize attachments"
+        return original(c, site, kind, key)
+
+    monkeypatch.setattr(jobs, "get", get_without_input)
+    with db() as c:
+        assert jobs.current(c, SITE, job)["status"] == "running"
+
+
 def test_lifespan_recovers_job_after_process_exit(monkeypatch):
     root = Path.cwd()
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, (

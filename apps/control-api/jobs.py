@@ -467,7 +467,7 @@ def overdue(job):
 
 
 def expired(c, site, job, item):
-    if get(c, site, "job-input", job) is not None:
+    if c.execute("SELECT 1 FROM records WHERE site=? AND kind='job-input' AND id=?", (site, job)).fetchone():
         return False  # The recovery worker owns expiration for persisted inputs.
     until = get(c, site, "job-lease", job)
     return until <= time.time() if until is not None else overdue(item)
