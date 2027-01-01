@@ -135,3 +135,76 @@ it("이전 공고에서 누른 동작이 거절되면 저장본을 다시 읽고
   await screen.findByText(/새 공고가 없어요/);
   expect(screen.queryByRole("button", { name: "관심 없음" })).toBeNull();
 });
+
+const review = {
+  price: { before: "기존 가격", after: "새 가격" },
+  refund: { before: "기존 환불", after: "새 환불" },
+  terms: { before: "기존 약관", after: "새 약관" },
+};
+const originalCopy = {
+  price: review.price.before,
+  refund: review.refund.before,
+  terms: review.terms.before,
+};
+function withCopy(version: number, trialCopy = originalCopy) {
+  return reply({
+    ...saved,
+    version,
+    cards: [{ ...card, preview: "가상 시안", trialCopy, review }],
+  });
+}
+
+it.each([
+  ["price", "가격"],
+  ["refund", "환불"],
+  ["terms", "약관"],
+] as const)("%s 문구를 따로 승인하고 시험 사본에서 되돌린다", async (field, title) => {
+  const pair = review[field];
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(withCopy(3))
+    .mockResolvedValueOnce(withCopy(4, { ...originalCopy, [field]: pair.after }))
+    .mockResolvedValueOnce(withCopy(5));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<TrialBriefing site="founder-a" />);
+  const open = title + " 문구 · 검토하기";
+  fireEvent.click(await screen.findByText(open));
+  expect(screen.getByText(pair.before)).toBeDefined();
+  expect(screen.getByText(pair.after)).toBeDefined();
+  const approve = screen.getByRole("button", { name: "시험 사본의 " + title + " 변경 승인" });
+  fireEvent.click(approve);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByLabelText(title + " 문구의 변경 전후를 확인했어요"));
+  fireEvent.click(approve);
+  fireEvent.click(await screen.findByText(title + " 문구 · 사본에 반영됨"));
+  expect(screen.getByText("현재 시험 사본 · " + pair.after)).toBeDefined();
+  const payload = { noticeId: card.id, field, ...pair, confirmed: true };
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+    ...payload, version: 3, action: "approve",
+  });
+  fireEvent.click(screen.getByRole("button", { name: title + " 문구 되돌리기" }));
+  fireEvent.click(await screen.findByText(open));
+  expect(screen.getByText("현재 시험 사본 · " + pair.before)).toBeDefined();
+  expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({
+    ...payload, version: 4, action: "undo",
+  });
+  expect(fetchMock.mock.calls.slice(1).every(([url]) =>
+    url.endsWith("/v1/sites/founder-a/trial/briefing/copy"),
+  )).toBe(true);
+});
+
+it("확인 중 근거가 바뀌면 승인 버튼을 숨기고 저장본을 다시 불러온다", async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(withCopy(3))
+    .mockResolvedValueOnce({ ok: false, status: 409 })
+    .mockResolvedValueOnce(reply({ ...saved, version: 4, cards: [] }));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<TrialBriefing site="founder-a" />);
+  fireEvent.click(await screen.findByText("가격 문구 · 검토하기"));
+  fireEvent.click(screen.getByLabelText("가격 문구의 변경 전후를 확인했어요"));
+  fireEvent.click(screen.getByRole("button", { name: "시험 사본의 가격 변경 승인" }));
+  await screen.findByRole("alert");
+  expect(screen.queryByText("새 가격")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "다시 불러오기" }));
+  await screen.findByText(/새 공고가 없어요/);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});
