@@ -221,10 +221,137 @@ def test_ai_limit_retries_before_returning_a_spec(photo_editor, limit):
     assert f"섹션은 최대 {limit}개" in calls[1][1][-1]
 
 
-def test_candidate_only_changes_the_title(monkeypatch):
+@pytest.fixture
+def proposal_headings(monkeypatch):
+    """Small synthetic schemas, also used when CI has no private component checkout."""
+    def string(limit):
+        return {"type": "string", "maxLength": limit}
+
+    def obj(**fields):
+        return {"properties": fields}
+
+    split = obj(line1=string(8), line2=string(6))
+    definitions = {
+        "HeroStats": obj(props=obj(title=string(14))),
+        "HeroFull": obj(props=obj(title=split)),
+        "ClassCards": obj(props=obj(heading={"$ref": "#/$defs/Heading"})),
+        "Heading": obj(title=string(7)),
+        "FeatureCards": obj(props=obj(heading=obj(title=split))),
+        "ServiceGrid": obj(props={"anyOf": [obj(), obj(lead=obj(title=string(6)))]}),
+    }
+    monkeypatch.setattr(analyze, "_section_definitions", lambda: definitions)
+    page = example()
+    page["blocks"][0]["type"] = "HeroStats"
+    return page
+
+
+@pytest.mark.parametrize(("kind", "path", "value", "text", "expected"), [
+    ("HeroFull", None, {"line1": "Come", "line2": "Today"}, "Visit\nUs", {"line1": "Visit", "line2": "Us"}),
+    ("FeatureCards", "heading", {"line1": "One", "line2": "Two"}, "One\nMore", {"line1": "One", "line2": "More"}),
+    ("ClassCards", "heading", "Old", "Welcome", "Welcome"),
+    ("ServiceGrid", "lead", "Today", "Now", "Now"),
+])
+def test_proposal_rewrites_only_the_original_title_slot(proposal_headings, kind, path, value, text, expected):
+    from workers.ai.edit import Text
+
+    page = proposal_headings
+    block = page["blocks"][0]
+    block["type"] = kind
+    props = {"title": value, "image": "asset_private", "button": {"target": "secret"}}
+    block["props"] = {path: props} if path else props
+    source = PAGE.validate_python(page)
+    [heading] = analyze.section_titles(source)
+    assert heading["text"] == ("\n".join(value.values()) if isinstance(value, dict) else value)
+    assert "asset_private" not in str(heading) and "secret" not in str(heading)
+    original = deepcopy(page)
+    result = analyze.apply(source, [Text(op="text", id="b0", text=text)])
+    wanted = deepcopy(page)
+    owned = wanted["blocks"][0]["props"]
+    (owned[path] if path else owned)["title"] = expected
+    assert result.model_dump(exclude_none=True) == wanted
+    assert source.model_dump(exclude_none=True) == original == page
+
+
+@pytest.mark.parametrize(("bad", "valid", "message"), [
+    ("한 줄", "두 줄\n제목", "줄 수"),
+    ("아주아주아주아주긴 제목\n제목", "짧은\n제목", "1~8"),
+    ("제목\n아주아주긴두번째줄", "첫 줄\n둘째 줄", "1~6"),
+])
+def test_proposal_retries_invalid_two_line_title(proposal_headings, monkeypatch, bad, valid, message):
+    from workers.ai import provider
+
+    page = proposal_headings
+    block = page["blocks"][0]
+    block["type"] = "HeroFull"
+    block["props"]["title"] = {"line1": "새로운", "line2": "제목"}
+    calls = []
+
+    def respond(_call, rules, messages, *args, **kwargs):
+        assert "400자 이하" not in rules and "lineLimits" in rules
+        assert "asset_private" not in str(messages) and "contact" not in str(messages)
+        value = valid if calls else bad
+        calls.append(messages)
+        result = {"title": "제목 개선", "about": "글을 줄여 보세요", "evidence": "f1",
+                  "changes": [{"op": "text", "id": "b0", "text": value}]}
+        content = [{"text": json.dumps(result)}]
+        return json.dumps({"stopReason": "end_turn", "output": {"message": {"content": content}}}).encode()
+
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    monkeypatch.setattr(provider, "openai", lambda _: None)
+    monkeypatch.setattr(provider, "model_call", respond)
+    proposal = analyze.analyze(B, page)["spec"]
+    assert len(calls) == 2 and message in calls[-1][-1]
+    assert proposal["blocks"][0]["props"]["title"] == dict(zip(("line1", "line2"), valid.split("\n")))
+    assert within_edits(page, proposal)
+
+
+def test_proposal_rejects_overlong_heading_and_removed_accent(proposal_headings):
+    from workers.ai.edit import Text
+
+    block = proposal_headings["blocks"][0]
+    block["props"].update(title="Keep this", accent="Keep")
+    source = PAGE.validate_python(proposal_headings)
+    with pytest.raises(ValueError, match="강조"):
+        analyze.apply(source, [Text(op="text", id="b0", text="Lose this")])
+    assert analyze.apply(source, [Text(op="text", id="b0", text="Keep it")]).blocks[0].props["accent"] == "Keep"
+    block.update(type="ClassCards", props={"heading": {"title": "Title"}})
+    with pytest.raises(ValueError, match="1~7"):
+        analyze.apply(PAGE.validate_python(proposal_headings), [Text(op="text", id="b0", text="x" * 8)])
+
+
+def test_proposal_stops_before_model_if_title_limits_are_unknown(monkeypatch):
+    import sys
+
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    monkeypatch.setattr(analyze, "ask", lambda *a, **kw: pytest.fail("unexpected model call"))
+    monkeypatch.setitem(sys.modules, "workers.ai.sections.parts", None)
+    with pytest.raises(ValueError, match="컴포넌트"):
+        analyze.analyze(B, example())
+    monkeypatch.setattr(analyze, "_section_definitions", lambda: {})
+    with pytest.raises(ValueError, match="no editable headings"):
+        analyze.analyze(B, example())
+
+
+def test_proposal_uses_installed_limits_for_saved_photo_page(photo_editor):
+    from workers.ai.edit import Text
+
+    source = PAGE.validate_python(photo_editor[0])
+    headings = analyze.section_titles(source)
+    hero = next(item for item in headings if len(item["lineLimits"]) == 2)
+    first, second = hero["lineLimits"]
+    with pytest.raises(ValueError, match="제목"):
+        analyze.apply(source, [Text(op="text", id=hero["id"], text="x" * (first + 1) + "\ny")])
+    updated = analyze.apply(source, [Text(op="text", id=hero["id"], text="x" * first + "\n" + "y" * second)])
+    assert updated.set == "photo" and len(updated.blocks) == 12
+    assert {b.id for b in source.blocks if "heading" in b.props and b.props["heading"].get("title")} <= {
+        item["id"] for item in headings
+    }
+
+
+def test_candidate_only_changes_the_title(monkeypatch, proposal_headings):
     from jobs import Proposal
 
-    original = example()
+    original = proposal_headings
     snapshot = deepcopy(original)
     monkeypatch.setenv("GRIGO_AI_MODE", "mock")
     candidate = analyze.analyze(B, original)["spec"]
@@ -238,8 +365,8 @@ def test_candidate_only_changes_the_title(monkeypatch):
     assert result["current"] == original and result["candidate"] == candidate
 
 
-def test_proposer_cannot_see_media_or_modify_routes(monkeypatch):
-    original = example()
+def test_proposer_cannot_see_media_or_modify_routes(monkeypatch, proposal_headings):
+    original = proposal_headings
     monkeypatch.setenv("GRIGO_AI_MODE", next(iter(analyze.LIVE)))
 
     def ask(rules, message, check, *args, **kwargs):

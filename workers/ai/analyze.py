@@ -54,14 +54,71 @@ class Reply(Strict):
     )
 
 
+def _section_definitions():
+    # The v1 proposer also runs in installations without the private catalog.
+    try:
+        from workers.ai.sections.parts import catalog
+
+        return catalog()["$defs"]
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        raise ValueError("제목 길이를 확인할 컴포넌트 정보가 없어요.") from None
+
+
+def _title_limits(definitions, node, path):
+    """Only inspect the title field, including shared headings and variant schemas."""
+    if "$ref" in node:
+        yield from _title_limits(definitions, definitions[node["$ref"].split("/")[-1]], path)
+    elif "anyOf" in node:
+        for option in node["anyOf"]:
+            yield from _title_limits(definitions, option, path)
+    elif path:
+        child = node.get("properties", {}).get(path[0])
+        if child:
+            yield from _title_limits(definitions, child, path[1:])
+    elif node.get("type") == "string" and isinstance(node.get("maxLength"), int):
+        yield min(400, node["maxLength"])
+
+
+def _title_slots(definitions, kind, props):
+    """Return existing, bounded title slots in the same order as the visit report."""
+    for group in (None, "heading", "lead"):
+        owner = props if group is None else props.get(group)
+        if not isinstance(owner, dict) or not owner.get("title"):
+            continue
+        path = ("props", group) if group else ("props",)
+        keys = ("title",)
+        if isinstance(owner["title"], dict):
+            owner = owner["title"]
+            path = (*path, "title")
+            keys = ("line1", "line2")
+        slots = []
+        for key in keys:
+            if not isinstance(owner.get(key), str) or not owner[key].strip():
+                continue
+            limits = _title_limits(definitions, definitions.get(kind, {}), (*path, key))
+            limit = min(limits, default=0)
+            if not limit:
+                return []  # No generic 400-character fallback for an unknown component.
+            slots.append((owner, key, limit))
+        return slots
+    return []
+
+
 def section_titles(page):
-    # Give the proposer ordinary text blocks, never private section props,
-    # media, form definitions or links. Reapply words to the original page.
-    return [
-        {"id": block.id, "type": "heading", "text": block.props["title"]}
-        for block in page.blocks
-        if isinstance(block.props.get("title"), str) and block.props["title"].strip()
-    ]
+    # Never send full props, media, forms, links or component schemas to the proposer.
+    definitions = _section_definitions()
+    titles = []
+    for block in page.blocks:
+        slots = _title_slots(definitions, block.type, block.props)
+        if slots:
+            text = "\n".join(owner[key] for owner, key, _ in slots)
+            item = {"id": block.id, "type": "heading", "text": text,
+                    "lineLimits": [limit for _, _, limit in slots]}
+            accent = block.props.get("accent")
+            if block.type == "HeroStats" and isinstance(accent, str) and accent and accent in text:
+                item["keep"] = accent
+            titles.append(item)
+    return titles
 
 
 def analyze(
@@ -85,7 +142,15 @@ def analyze(
         raise ValueError("no editable headings")
     if os.getenv("GRIGO_AI_MODE") not in LIVE:
         first = blocks[0]
-        change = Text(op="text", id=first["id"], text=("(모의) " + first["text"])[:400])
+        if sections:
+            first = next((item for item in blocks if len(item["text"].split("\n")[0]) < item["lineLimits"][0]), None)
+            if first is None:
+                raise ValueError("no room for a mock heading")
+            room = first["lineLimits"][0] - len(first["text"].split("\n")[0])
+            text = ("(모의) " if room >= 5 else "·") + first["text"]
+        else:
+            text = ("(모의) " + first["text"])[:400]
+        change = Text(op="text", id=first["id"], text=text)
         return dict(
             title="모의 제안이에요",
             reason=facts["f1"],
@@ -124,7 +189,13 @@ def analyze(
         )
 
     text = json.dumps(message, ensure_ascii=False)
-    rules = RULES + ("\n이 페이지는 제목 글자만 고칠 수 있습니다. move는 쓰지 마세요." if sections else "")
+    rules = RULES
+    if sections:
+        rules = RULES.replace("400자 이하", "각 줄마다 lineLimits에 적힌 글자 수 이하")
+        rules += (
+            "\n제목 글자만 바꾸고 move는 쓰지 마세요. 원래 줄 수를 지키고 두 줄 제목은 text 안에서 "
+            "줄바꿈(\\n)으로 구분하세요. keep이 있으면 강조 문구를 제목 안에 그대로 두세요."
+        )
     return ask(rules, text, check, stopped, "analyze", seconds=seconds)
 
 
@@ -157,12 +228,24 @@ def apply(page: Landing | ExistingPage | Sections, changes: list) -> Landing | E
     if isinstance(page, Sections):
         original = page.model_dump(exclude_none=True)
         updated = page.model_dump(exclude_none=True)
-        allowed = {item["id"] for item in section_titles(page)}
+        definitions = _section_definitions()
         by_id = {item["id"]: item for item in updated["blocks"]}
         for change in changes:
-            if change.op != "text" or change.id not in allowed:
+            if change.op != "text" or change.id not in by_id:
                 raise ValueError("목록에 있는 제목 글자만 바꿀 수 있어요.")
-            by_id[change.id]["props"]["title"] = change.text
+            block = by_id[change.id]
+            props = block["props"]
+            slots = _title_slots(definitions, block["type"], props)
+            lines = change.text.split("\n")
+            if not slots or len(lines) != len(slots):
+                raise ValueError("제목의 원래 줄 수를 지켜 주세요.")
+            for (owner, key, limit), line in zip(slots, lines):
+                if not line.strip() or not line.isprintable() or len(line) > limit:
+                    raise ValueError(f"제목은 빈칸을 포함해 한 줄에 1~{limit}자로 써 주세요.")
+                owner[key] = line
+            accent = props.get("accent")
+            if block["type"] == "HeroStats" and accent and (not isinstance(accent, str) or accent not in change.text):
+                raise ValueError("제목에 기존 강조 문구를 그대로 남겨 주세요.")
         if not within_edits(original, updated):
             raise ValueError("invalid section change")
         return Sections.model_validate(updated)
