@@ -7,6 +7,7 @@ import { LOGOUT_FAILED, addressOf, domains, me, namedAddress, ownerUrl, publicat
 import { Confirm } from "./confirm";
 import { Ask, Find } from "./find";
 import { DOWN, Icon, RETRY } from "./icons";
+import { TrialConnections } from "./trial-connections";
 import { usePopup } from "./popup";
 import { TrialDomains } from "./trial-domains";
 import { PromptBox } from "./prompt";
@@ -569,6 +570,10 @@ export function Account({
           {LOGOUT_FAILED}
         </p>
       )}
+      {process.env.NEXT_PUBLIC_TRIAL_CONNECTIONS === "1" &&
+        process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE !== "oauth" && founder.siteId && (
+          <TrialConnections key={founder.userId + "/" + founder.siteId} site={founder.siteId} />
+        )}
       {children}
       {!mockStudio && founder.siteId && (
         <Inbox key={JSON.stringify([founder.userId, founder.siteId])} founder={founder} />

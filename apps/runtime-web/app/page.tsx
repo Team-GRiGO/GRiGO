@@ -9,6 +9,7 @@ import { TrialCheckout } from "./trial-checkout";
 import { markOwner, useCollect } from "./collect";
 import { Login } from "./login";
 import { Broken, Loading, Missing } from "./status";
+import { TrialAddress } from "./trial-address";
 const api = (
   process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001"
 ).replace(/\/$/, "");
@@ -258,6 +259,10 @@ export default function Runtime() {
       renew={renew}
     />
   );
+  const directions = process.env.NEXT_PUBLIC_TRIAL_CONNECTIONS === "1" &&
+    !realLogin && !staticPublish && !offline && site && (
+      <TrialAddress key={site.siteId} site={site.siteId} api={api} color={site.spec.brandColor} />
+    );
   const login = site?.login && (
     <>
       <Login
@@ -297,6 +302,7 @@ export default function Runtime() {
         <PageMenu site={site} />
         {checkout}
         {login}
+        {directions}
         <Sections spec={site.spec} full onApply={apply} onReady={ready} />
         {dialog}
         {message && (
@@ -320,6 +326,7 @@ export default function Runtime() {
               onApply={apply}
             />
           )}
+          {directions}
           {dialog}
           {message && (
             <p role="status" style={{ whiteSpace: "pre-line" }}>

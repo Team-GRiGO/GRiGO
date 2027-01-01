@@ -48,3 +48,8 @@ if role in ("all", "be2"):
 
     app.include_router(releases)
     app.include_router(admin)
+
+    if trial_available("GRIGO_TRIAL_CONNECTIONS", "packages.trial_integration_api"):
+        from packages.trial_integration_api import management as connections
+
+        app.include_router(connections)
