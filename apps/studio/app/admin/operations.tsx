@@ -89,6 +89,10 @@ export function localTime(value: string, timeStyle: "short" | "medium" = "short"
   }).format(new Date(value));
 }
 
+export function kstDay(value: string | number) {
+  return new Date(value).toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" });
+}
+
 // 표는 폭이 좁아 월·일과 24시간 시각만 쓴다.
 export function shortTime(value: string) {
   return new Intl.DateTimeFormat("ko-KR", {

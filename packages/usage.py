@@ -1,5 +1,7 @@
 import json
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 
 from packages.local import db, get, put
 
@@ -9,6 +11,8 @@ INSERT = "INSERT INTO records VALUES(?,?,?,?) ON CONFLICT (site,kind,id) DO NOTH
 TOKENS = ("input", "cacheRead", "cacheWrite", "output")
 UNFINISHED = dict.fromkeys(("result", *TOKENS, "latencyMs")) | {"usage_status": "unknown"}
 started = None  # when this server started, if it is one
+waiting = {}  # records not stored yet, by key: lost if the server is killed
+lock = Lock()  # guards waiting; never held while waiting for the database
 
 
 def now():
@@ -35,15 +39,47 @@ def since(conn, at=None):
 def save(record):
     # The id starts with the time, so a period is a range of the primary key.
     key = record["startedAt"] + "-" + record["attemptId"]
-    with db(wait=WAIT) as conn:
-        since(conn, datetime.fromisoformat(record["startedAt"]))
-        if "result" in record:
-            put(conn, "*", "ai-call", key, record)
-        else:  # insert only: a late start must not erase a result
-            conn.execute(INSERT, ("*", "ai-call", key, json.dumps(UNFINISHED | record)))
-        # This link finds the calls of one task without scanning every call.
-        link = (record["jobId"] or record["taskId"], "ai-task-call", key)
-        conn.execute(INSERT, (*link, json.dumps(None)))
+    with lock:
+        if "result" in record or key not in waiting:  # a late start must not replace a result
+            waiting[key] = dict(record)  # a copy: the caller changes its record later
+    with flushed(WAIT):
+        pass
+
+
+def stop():
+    if waiting:
+        with flushed(WAIT):
+            pass
+
+
+@contextmanager
+def flushed(wait=None):
+    """Open the database with the waiting records stored. They wait on if this fails."""
+    with db(wait=wait) as conn:
+        with lock:  # read inside the transaction, so an older value never lands on a newer one
+            rows = dict(waiting)
+        first = min((record["startedAt"] for record in rows.values()), default=None)
+        counting = since(conn, first and datetime.fromisoformat(first))
+        for key, record in rows.items():
+            data = UNFINISHED | record
+            if "result" in record:
+                put(conn, "*", "ai-call", key, data)
+            else:  # insert only: a late start must not erase a result
+                conn.execute(INSERT, ("*", "ai-call", key, json.dumps(data)))
+            # This link finds the calls of one task without scanning every call.
+            link = (record["jobId"] or record["taskId"], "ai-task-call", key)
+            conn.execute(INSERT, (*link, json.dumps(None)))
+        yield conn, counting
+    with lock:
+        for key, record in rows.items():
+            if waiting.get(key) is record:  # not a newer value saved meanwhile
+                del waiting[key]
+
+
+def sent(rows):
+    """Leave out the calls cancelled before they were sent."""
+    calls = (json.loads(data) for (data,) in rows)
+    return [call for call in calls if call["result"] != "stopped"]
 
 
 def status(record, at):
@@ -54,18 +90,16 @@ def status(record, at):
 
 
 def period(start, end):
-    with db() as conn:
-        counting = since(conn)
+    with flushed() as (conn, counting):
         rows = conn.execute(PERIOD, (stamp(start), stamp(end))).fetchall()
-    return counting, [json.loads(data) for (data,) in rows]
+    return counting, sent(rows)
 
 
 def task(task_id):
-    with db() as conn:
-        counting = since(conn)
+    with flushed() as (conn, counting):
         rows = conn.execute(
             "SELECT call.data FROM records AS link JOIN records AS call ON "
             "call.site='*' AND call.kind='ai-call' AND call.id=link.id "
             "WHERE link.site=? AND link.kind='ai-task-call'", (task_id,)
         ).fetchall()
-    return counting, sorted((json.loads(data) for (data,) in rows), key=lambda row: row["order"])
+    return counting, sorted(sent(rows), key=lambda row: row["order"])
