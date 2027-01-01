@@ -113,7 +113,8 @@ function whose(kept: Draft | null, job: Built) {
   return same(kept.spec, job.spec) ? "server" : "ask";
 }
 
-const draftOf = ({ spec, jobId, revision }: SavedDraft): Draft => ({
+const draftOf = ({ spec, jobId, revision, baseRelease }: SavedDraft): Draft => ({
+  baseRelease,
   spec,
   jobId,
   revision,
