@@ -89,6 +89,32 @@ def test_pool_overflow_has_retry_guidance_on_both_apis(monkeypatch, error):
         assert response.json() == {"detail": "DATABASE_BUSY"}
 
 
+@pytest.mark.parametrize("wait", [None, 0.5, 30])
+def test_only_the_initial_lock_failure_gets_a_generic_retry_response(monkeypatch, wait):
+    from fastapi import HTTPException
+
+    @contextmanager
+    def lease(*args, **kwargs):
+        yield SimpleNamespace(execute=lambda *args: None)
+
+    def blocked(*args, **kwargs):
+        raise psycopg.errors.LockNotAvailable("private host, site and SQL")
+
+    monkeypatch.setenv("GRIGO_STORAGE", "rds")
+    monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "0")
+    monkeypatch.setattr(rds, "connection_settings", lambda role: {})
+    monkeypatch.setattr(rds, "_borrow", lease)
+    with monkeypatch.context() as initial:
+        initial.setattr(rds, "lock", blocked)
+        with pytest.raises(HTTPException) as caught, local.db(wait=wait):
+            pytest.fail("the request must not run")
+    assert caught.value.status_code == 503 and caught.value.detail == "DATABASE_BUSY"
+    assert caught.value.headers == {"Retry-After": "1"}
+    assert caught.value.__suppress_context__
+    with pytest.raises(psycopg.errors.LockNotAvailable), local.db(wait=wait):
+        blocked()
+
+
 def test_pool_wait_is_subtracted_before_taking_the_writer_lock(monkeypatch):
     calls = []
     clock = [10.0]

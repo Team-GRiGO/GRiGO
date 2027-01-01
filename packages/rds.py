@@ -7,12 +7,17 @@ from contextlib import contextmanager
 from threading import BoundedSemaphore, Lock
 from time import monotonic
 
+from psycopg.errors import LockNotAvailable
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 _ORIGIN_SLOTS = BoundedSemaphore(4)
 _POOLS = {}
 _POOL_LOCK = Lock()
 SEOUL_CA = "/etc/pki/grigo/seoul.pem"
+
+
+class InitialLockTimeout(TimeoutError):
+    """The caller has not run any statements or triggered an external change."""
 
 
 def lock(conn, wait=None):
@@ -119,12 +124,16 @@ def transaction(scope, wait=None, *, read_only=False, publish_lane=None):
         remaining = None if deadline is None else _remaining(deadline)
         if read_only:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        elif wait == 30:
-            # Starting a publication and recording a failure need the same
-            # bounded lock wait as finalization. Queries retain normal limits.
-            reacquire_after_switch(conn, remaining)
         else:
-            lock(conn, remaining)
+            try:
+                if wait == 30:
+                    reacquire_after_switch(conn, remaining)
+                else:
+                    lock(conn, remaining)
+            except LockNotAvailable:
+                # Never catch this across yield. A subsequent lock failure may
+                # follow a committed reservation or an acknowledged CDN switch.
+                raise InitialLockTimeout("Writer unavailable") from None
         yield conn
 
 

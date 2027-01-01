@@ -279,11 +279,76 @@ def test_transient_cleanup_and_lock_budget(web):
         # Warm the spare connection first. Cold checkout has its own budget test.
         with rds._POOLS["control"][1].connection(timeout=5):
             pass
-        with pytest.raises(psycopg.errors.LockNotAvailable), db(wait=0.05):
+        with pytest.raises(HTTPException) as error, db(wait=0.05):
             pytest.fail("a competing writer acquired the lock")
+        assert error.value.status_code == 503 and error.value.detail == "DATABASE_BUSY"
+        assert error.value.headers == {"Retry-After": "1"}
     with web("runtime") as conn:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("DELETE FROM records")
+
+
+def test_first_writer_timeout_is_safe_to_retry_on_the_same_connections(web, monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app as control
+    from runtime import app as runtime
+
+    setup_site()
+    # Drop the fixture's pool before measuring a single physical connection.
+    # Resizing an already populated pool can leave spare backends until idle.
+    rds.close_pools()
+    pids = {}
+    for role in ("control", "runtime"):
+        with db(role) as conn:
+            pool = rds._POOLS[role][1]
+            pool.resize(0, 1)
+            assert pool.get_stats()["pool_size"] == 1
+            pids[role] = conn.execute("SELECT pg_backend_pid()").fetchone()
+    founder, visitor = TestClient(control, follow_redirects=False), TestClient(runtime)
+
+    def submit():
+        return visitor.post(
+            f"/sites/{SITE}/submissions",
+            json={"formVersion": forms.form_version(FORM), "answers": ANSWER, "consent": True},
+            headers={"Idempotency-Key": "private-test-request"},
+        )
+
+    with web("control") as holder, monkeypatch.context() as shorter:
+        rds.lock(holder)
+        take_lock = rds.lock
+        shorter.setattr(rds, "lock", lambda conn, wait=None: take_lock(conn, 0.05))
+        for response in (founder.get("/v1/auth/google/start"), submit()):
+            assert response.status_code == 503
+            assert response.headers["Retry-After"] == "1"
+            assert response.json() == {"detail": "DATABASE_BUSY"}
+            assert not response.cookies
+        assert holder.execute("SELECT count(*) FROM logins").fetchone() == (0,)
+        assert holder.execute("SELECT count(*) FROM submissions").fetchone() == (0,)
+    for role, pid in pids.items():
+        with db(role) as conn:
+            assert conn.execute("SELECT pg_backend_pid()").fetchone() == pid
+            assert conn.execute("SHOW lock_timeout").fetchone() == ("6s",)
+    assert founder.get("/v1/auth/google/start").status_code == 307
+    saved = submit()
+    assert saved.status_code == 201 and submit().json() == saved.json()
+    with db(read_only=True) as conn:
+        assert conn.execute("SELECT count(*) FROM submissions").fetchone() == (1,)
+
+
+def test_lock_loss_after_switch_preserves_the_reservation_instead_of_retry(web, monkeypatch):
+    sent = []
+    with web("control") as holder:
+        def switch():
+            sent.append("acknowledged")
+            rds.lock(holder)
+
+        monkeypatch.setattr(rds, "reacquire_after_switch", lambda conn: rds.lock(conn, 0.05))
+        with pytest.raises(psycopg.errors.LockNotAvailable), db() as conn:
+            edge_switch(conn, SITE, ["sample"], "publish", switch)
+    assert sent == ["acknowledged"]
+    with db(read_only=True) as conn:
+        assert get(conn, SITE, "edge-switch", "current")["operation"] == "publish"
+        assert get(conn, "studio", "edge-reservation", "sample") == SITE
 
 
 def test_existing_operator_flow_keeps_login_boundary(web):

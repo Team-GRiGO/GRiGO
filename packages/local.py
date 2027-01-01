@@ -97,13 +97,13 @@ def db(scope="control", wait=None, *, read_only=False, publish_lane=None):
     if storage == "rds":
         from psycopg_pool import PoolTimeout, TooManyRequests
 
-        from packages.rds import transaction
+        from packages.rds import InitialLockTimeout, transaction
 
         options = {"publish_lane": publish_lane} if publish_lane else {}
         try:
             with transaction(scope, wait, read_only=read_only, **options) as raw:
                 yield PostgresConnection(raw)
-        except (PoolTimeout, TooManyRequests):
+        except (PoolTimeout, TooManyRequests, InitialLockTimeout):
             raise HTTPException(503, "DATABASE_BUSY", headers={"Retry-After": "1"}) from None
         return
     if storage != "sqlite":
