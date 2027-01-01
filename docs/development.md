@@ -86,12 +86,20 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET collect, POST collect | 방문 기록을 모을지. 처음에는 true. collect 예제를 보내면 다시 공개하지 않아도 바로 적용되고 이미 모은 기록은 남는다. 같은 값을 다시 보내도 같아 Idempotency-Key가 없다 |
 | GET forms, POST forms | 신청을 받을지. 처음에는 false. 본문은 {"open": true}이고 다시 공개하지 않아도 바로 적용된다. 실제 로그인을 쓰는 서버는 GRIGO_FORMS=1과 GRIGO_FORWARDED_HOPS가 모두 없으면 켤 때 503이다. Idempotency-Key가 없다 |
 | GET customers, POST customers | 방문자 로그인을 받을지. 본문은 {"open": true}이고 바로 적용된다. 처음에는 false다. B는 배포 점검에 쓰여 항상 true이고 바꾸면 403이다. 끄면 새 로그인은 403이고 이미 로그인한 방문자도 로그아웃 상태로 본다. 회원 번호는 남는다. 실제 로그인을 쓰는 서버는 GRIGO_CUSTOMERS=1과 GRIGO_FORWARDED_HOPS가 모두 없을 때 켜기가 503이다. Idempotency-Key가 없다 |
+| GET booking, POST booking | 예약을 받을지. 처음에는 false다. 방문자 로그인이 꺼져 있으면 켤 때 409(LOGIN_CLOSED)다. 예약이 켜져 있거나 앞으로의 회차에 예약이 있으면 거꾸로 POST customers로 로그인을 끌 수 없다(409 BOOKING_NEEDS_LOGIN). 실제 로그인을 쓰는 서버는 GRIGO_BOOKING=1과 GRIGO_FORWARDED_HOPS가 모두 없으면 켤 때 503이다 |
+| GET booking/sessions, POST booking/sessions, POST booking/sessions/{sessionId} | 시작 전인 회차 목록, 만들기, 고치기. 본문은 {title, startsAt, endsAt, capacity}이고 closesAt(예약 마감), cancelUntil(취소 기한), open은 선택이다. 시각에는 시간대가 있어야 한다. 만들 때만 Idempotency-Key를 보낸다. 고칠 때는 모든 값을 보낸다. 예약자가 있으면 정원을 예약 수보다 줄이거나 제목·시각·취소 기한을 바꿀 수 없다(409) |
+| GET bookings | 받은 예약을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 회차 내용은 예약할 때 그대로다 |
 | GET submissions | 받은 신청을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 항목 이름은 신청할 때의 폼 그대로다. 폼을 바꾸거나 페이지를 되돌려도 남는다 |
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 이력이 없는 구버전 B도 기존 공개본이 fixtures/legacy-b.json의 v2와 일치하면 해당 예시의 신청 코드 안내 시안을 사용한다. V1 내용을 V3로 복원하면 시안을 다시 조회해 새 baseRelease(v3)와 새 Idempotency-Key로 V4를 적용한다. 이전 V1 기준 요청은 새 키로 보내면 409다. 202 pending 후 live 또는 failed까지 조회 |
-| GET /sites/{siteId} | 8001 공개 API에서 B의 최신 releaseId와 내용을 확인한다. 복원도 새 번호를 발급한다. A는 첫 게시 전 404. collect가 true일 때만 공개 페이지가 방문 기록을 보낸다 |
+| GET /sites/{siteId} | 8001 공개 API에서 B의 최신 releaseId와 내용을 확인한다. 복원도 새 번호를 발급한다. A는 첫 게시 전 404. collect가 true일 때만 공개 페이지가 방문 기록을 보낸다. login은 방문자 로그인을 받을 때만 true로 오고, 그때만 공개 페이지 위에 로그인 버튼이 나온다 |
 | POST /sites/{siteId}/events | 8001에서 event 예제 → 204. 로그인과 Idempotency-Key는 없고 같은 eventId는 한 번만 저장한다. 방문 기록을 끔 403, 공개본 없음 404, 예전 releaseId 409, 없는 blockId나 형식 오류 422, 사이트별 하루 5만 건 초과 429 |
 | POST /sites/{siteId}/submissions | 8001에서 {formVersion, answers: {항목 id: 값}, consent: true}와 Idempotency-Key → 201 submissionId. formVersion은 GET /sites/{siteId}가 신청을 받을 때만 준다. 같은 키와 내용은 처음 결과를 돌려준다. 끔 403, 폼 없음 404, 폼이 바뀌었거나 같은 키로 다른 내용 409, 틀린 답 422(detail.fields에 항목별 안내), 한 사람이 10분에 5건이나 사이트가 하루 300건을 넘으면 429 |
-| GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료. 세 주소 모두 ?site={siteId}로 사이트를 고르고 없으면 founder-b다. 로그인은 사이트마다 따로다. 공개본이 없는 사이트는 404, 로그인을 끈 사이트는 403, 형식이 틀린 siteId는 422 |
+| GET /sites/{siteId}/booking | 8001에서 지금 예약할 수 있는 회차와 남은 자리. 예약을 받지 않으면 open이 false다 |
+| POST /sites/{siteId}/bookings | 8001에서 로그인한 뒤 {sessionId, sessionVersion, answers: {name, phone}, consent: true}와 Idempotency-Key → 201. 한 사람이 회차마다 한 자리다. 로그인 안 함 401, 끔 403, 회차 없음 404, 409는 SESSION_FULL·SESSION_CLOSED·SESSION_CHANGED·ALREADY_BOOKED, 틀린 답 422, 10분에 5건 초과 429 |
+| GET /sites/{siteId}/bookings, POST /sites/{siteId}/bookings/{bookingId}/cancel | 8001에서 본인 예약 목록과 취소. 예약이나 공개를 끈 뒤에도 취소할 수 있다. 여러 번 취소해도 결과가 같다. 취소 기한이 지나면 409(CANCEL_CLOSED) |
+| GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료. 세 주소 모두 ?site={siteId}로 사이트를 고르고 없으면 founder-b다. 로그인은 사이트마다 따로다. 공개본이 없는 사이트는 404, 로그인을 끈 사이트는 403, 형식이 틀린 siteId는 422. 브라우저로 연 404와 403은 그 사이트의 ?loginError=1로 돌아간다 |
+
+화면에서는 Studio 편집 화면의 `예약 받기`(좁은 화면은 채팅의 같은 이름 칩)에서 방문자 로그인과 예약 접수를 켜고, 회차와 예약한 사람을 관리한다. 예약을 켠 사이트의 공개 페이지에는 맨 위 줄에 `예약하기`가 나온다. 신청 폼이 없으면 페이지의 신청 버튼도 예약 창을 연다. 날짜와 시간은 보는 기기와 상관없이 한국 시간이다. 방문자가 본인 예약을 보고 취소하는 화면은 #205에서 만든다.
 
 생성과 수정은 합쳐서 한 사이트가 동시에 2건, 서비스 전체가 동시에 20건까지 한다. 넘으면 접수하지 않고 429이며 하루 횟수도 쓰지 않는다. 취소한 작업은 AI 응답이 올 때까지 전체 20건에 든다. 앞 작업이 끝나거나 취소되면 다시 보낼 수 있다.
 
@@ -171,6 +179,8 @@ AI 사용량은 한국 시간 기준으로 오늘, 이번 달, 직접 지정한 
 지원 요청은 창업자별 UUID `requestId`로 중복 접수를 막는다. 같은 식별자와 내용으로 재시도하면 기존 요청을 반환하며 같은 식별자로 내용을 바꾸면 409다. 관리자 변경에는 조회한 `version`이 필요하며 다른 변경이 먼저 적용되면 409다. 상태는 `open`, `in_progress`, `resolved`다. 관리자는 누구나 요청을 자신에게 배정하거나 다른 관리자에게서 넘겨받고, 배정을 해제할 수 있다. 누가 바꿨는지는 `history`에 남는다. 새 접수는 창업자마다 한국 시간 기준 하루 10건까지이고 넘으면 429다. 같은 요청의 재시도는 세지 않는다.
 
 관리자 상세와 창업자 본인의 요청 목록에서 원문과 답변을 확인할 수 있다. 처리 이력에는 조치, 시각, 내부 운영자 ID, 변경 후 상태만 기록한다. 현황과 작업 목록은 페이지 내용, 생성 요청 문장, 회원 정보를 제외한다.
+
+초안을 공개할 때 서버는 메인 페이지와 추가 페이지의 버튼이 여는 기능을 검사한다. 등록되지 않은 기능이 있으면 422 `UNKNOWN_FEATURE`로 거절하고 기존 공개본은 그대로 둔다. 이전 버전 복원과 다시 열기는 검사하지 않는다. 신청 버튼이 있는데 신청 폼이 없는 것은 막지 않고 Studio의 공개 확인 화면에서 알린다.
 
 새로 공개하거나 다시 연 페이지는 점검 프로그램이 실제 공개 주소를 브라우저로 열어 버전, 각 부분의 표시, 신청 버튼을 확인한다. 자체 주소가 있는 사이트는 추가 페이지도 모두 확인하고 복원할 때 함께 되돌린다. 로컬에서는 서버와 공개 화면을 켠 뒤 `.venv` Python으로 `python -m workers.checks.main --loop`를 실행한다. `--loop`를 빼면 지금 점검할 것만 한 번 확인한다. 설치된 Chrome을 쓰려면 `BROWSER_CHANNEL=chrome`을 설정한다. 점검은 읽기 요청만 보내므로 방문이나 신청으로 기록되지 않는다. 점검 프로그램은 실행 중 약 30초마다 작동 시각(`checkedAt`)을 남기며, 운영자 화면은 이 시각이 없거나 5분 넘게 지나면 정상 대신 `점검 기록 없음`이나 `점검 중단`을 표시한다. 페이지를 열지 못했거나 점검이 5분 넘게 밀린 사이트는 `uncheckedSites`로 세고, 있으면 정상 대신 `N곳 점검 못 함`을 표시한다.
 

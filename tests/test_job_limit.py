@@ -115,11 +115,13 @@ def test_slot_reopens(paused, outcome):
     start("three")
 
 
-def test_expired_jobs_free_slots(paused):
+def test_legacy_expired_jobs_free_slots(paused):
     ids = start("one"), start("two")
     assert post("three").status_code == 429
     with db() as c:
         for job in ids:
+            # Jobs from before durable inputs keep their former timeout behavior.
+            jobs.discard_input(c, "founder-a", job)
             record = get(c, "founder-a", "job", job)
             record["startedAt"] = time.time() - 131
             put(c, "founder-a", "job", job, record)

@@ -275,6 +275,8 @@ def test_delivery_role_permissions(isolated_databases):
         owner_live.execute((PROTOTYPE / "runtime.sql").read_text(encoding="utf8"))
         owner_live.execute("INSERT INTO grigo_delivery.environment(target) VALUES ('live')")
         owner_live.execute(grants("runtime-grants.sql"))
+        owner_live.execute("INSERT INTO grigo_booking.booking_sessions VALUES "
+                           "('site-a','c1','t','1','2','1','1',1,1), ('site-b','c1','t','1','2','1','1',1,1)")
     event = ReleaseEvent(request_id="priv-1", site_id="founder-a", target="live", expected_generation=0,
                          generation=1, release_id="v1", spec=A["spec"])
     with connect_as(base, dbs["control"], roles["control"], passwords["control"]) as api:
@@ -294,7 +296,18 @@ def test_delivery_role_permissions(isolated_databases):
         public.execute(add, ("site-a", "0" * 64))
         assert public.execute("SELECT id FROM grigo_forms.submissions WHERE request_key='k1'").fetchone() == ("s1",)
         public.execute("INSERT INTO grigo_modules.module_notices VALUES ('site-a','forms','s1','2027-01-01','waiting',0)")
+        book = ("INSERT INTO grigo_booking.bookings VALUES "
+                "(%s,%s,%s,%s,'2027-01-01','c1','m1','{}','{}','confirmed',NULL)")
+        public.execute(book, ("site-a", "b1", "k1", "0" * 64))
+        with pytest.raises(psycopg.errors.UniqueViolation), public.transaction():
+            public.execute(book, ("site-a", "b2", "k2", "0" * 64))
+        public.execute("UPDATE grigo_booking.bookings SET status='cancelled', cancelled='2027-01-02' WHERE id='b1'")
+        public.execute(book, ("site-a", "b2", "k2", "0" * 64))
         for denied, values in (("SELECT answers FROM grigo_forms.submissions", ()),
+                               ("UPDATE grigo_booking.booking_sessions SET capacity=9", ()),
+                               ("UPDATE grigo_booking.bookings SET answers='{}'", ()),
+                               ("DELETE FROM grigo_booking.bookings", ()),
+                               (book, ("site-b", "b3", "k3", "0" * 64)),
                                ("UPDATE grigo_modules.module_notices SET state='sent'", ()),
                                ("DELETE FROM grigo_forms.submissions", ()),
                                (add, ("site-b", "0" * 64))):
@@ -302,6 +315,7 @@ def test_delivery_role_permissions(isolated_databases):
                 public.execute(denied, values)
         public.execute("SELECT set_config('grigo.tenant_id', 'site-b', false)")
         assert public.execute("SELECT count(id) FROM grigo_forms.submissions").fetchone()[0] == 0
+        assert public.execute("SELECT count(*) FROM grigo_booking.bookings").fetchone()[0] == 0
 
 
 def test_split_app_publishes_only_after_worker_delivery(isolated_databases, monkeypatch):

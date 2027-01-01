@@ -98,14 +98,45 @@ def test_https_launch(tmp_path, monkeypatch):
         assert c.get("/v1/sites/founder-a/collect").status_code == 401
         assert c.get("/v1/sites/founder-a/submissions").status_code == 401
         assert c.get("/v1/sites/founder-a/customers").status_code == 401
+        assert c.get("/v1/sites/founder-a/bookings").status_code == 401
+        assert c.get("/sites/founder-b/booking").json() == {"open": False, "sessions": []}
+        assert c.get("/sites/founder-b/bookings").status_code == 401
         moved = c.get(origin + "/auth/google/start?site=founder-a")
         assert parse_qs(urlsplit(moved.headers["location"]).query)["site"] == ["founder-a"]
         apply = dict(formVersion="x", answers={}, consent=True)
         sent = c.post("/sites/founder-b/submissions", json=apply, headers={"Origin": origin, "Idempotency-Key": "k"})
         assert (sent.status_code, sent.json()["detail"]) == (404, "no public form")
+        from packages import domains
+        from packages.local import db
+        with db() as conn:
+            domains.bind(conn, "founder-b", ["demo-shop"])
+        static_origin = "https://demo-shop.grigo.site"
+        pre = c.options(
+            "/sites/founder-b/submissions",
+            headers={"Origin": static_origin, "Access-Control-Request-Method": "POST"},
+        )
+        assert pre.status_code == 204
+        assert pre.headers["access-control-allow-origin"] == static_origin
+        assert "access-control-allow-credentials" not in pre.headers
+        cross = c.post(
+            "/sites/founder-b/submissions",
+            json=apply,
+            headers={"Origin": static_origin, "Idempotency-Key": "k-static"},
+        )
+        assert (cross.status_code, cross.json()["detail"]) == (404, "no public form")
+        assert cross.headers["access-control-allow-origin"] == static_origin
+        assert c.post(
+            "/sites/founder-b/submissions",
+            json=apply,
+            headers={"Origin": "https://other-shop.grigo.site", "Idempotency-Key": "k-other"},
+        ).status_code == 403
+        assert c.post(
+            "/sites/founder-b/events",
+            json=event,
+            headers={"Origin": static_origin},
+        ).status_code == 403
         assert "GRIGO_DAILY_JOB_LIMIT" not in gateway.os.environ
         from jobs import consume_generation
-        from packages.local import db
         with db() as conn:
             for _ in range(6):
                 consume_generation(conn, "founder-a")

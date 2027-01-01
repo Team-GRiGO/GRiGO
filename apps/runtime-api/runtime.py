@@ -1,20 +1,48 @@
-from typing import Literal
+from typing import Annotated, Literal
 from datetime import datetime
 import os
 
-from fastapi import APIRouter, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from packages.forms import Submission, accepting, form_store, form_version, receive
+from packages import booking, customers
+from packages.forms import (
+    Submission,
+    accepting,
+    form_store,
+    form_version,
+    receive,
+    static_cors_headers,
+    static_origin_allowed,
+    submission_site_id,
+)
 from packages.hidden import public_spec
 from packages.local import app_for, db, get
-from packages.login import login_router
+from packages.login import login_router, member_session
 from packages.modules import sender_of
 from packages.sitespec import B, ExistingPage, Page, Strict
 from packages.visits import Event, collecting, live_page, record, split, visit_store
 
 app = app_for("runtime")
 app.include_router(login_router(founder=False))
+
+
+@app.middleware("http")
+async def static_submissions_cors(request: Request, call_next):
+    from starlette.concurrency import run_in_threadpool
+
+    origin = request.headers.get("origin")
+    sub_site = submission_site_id(request.url.path)
+    if sub_site and origin and await run_in_threadpool(static_origin_allowed, sub_site, origin):
+        if request.method == "OPTIONS":
+            return Response(status_code=204, headers=static_cors_headers(origin, preflight=True))
+        response = await call_next(request)
+        for k, v in static_cors_headers(origin).items():
+            response.headers[k] = v
+        if "access-control-allow-credentials" in response.headers:
+            del response.headers["access-control-allow-credentials"]
+        return response
+    return await call_next(request)
 
 
 class Public(Strict):
@@ -25,6 +53,8 @@ class Public(Strict):
     collect: bool | None = None
     # Send it back with the answers. Left out while the site takes none.
     formVersion: str | None = None
+    # Whether visitors can sign in here. Left out while they cannot.
+    login: Literal[True] | None = None
 
 
 class Accepted(Strict):
@@ -119,11 +149,12 @@ def public(siteId: str, response: Response):
                 form = active["spec"].get("form")
                 if form and accepting(c, siteId):
                     active["formVersion"] = form_version(form)
+        login = customers.accepting(c, siteId) or None
     if active:
-        return {**active, "spec": public_spec(active["spec"])}
+        return {**active, "spec": public_spec(active["spec"]), "login": login}
     if siteId != B["siteId"]:
         raise HTTPException(404)
-    return {"siteId": siteId, "releaseId": "v1", "spec": B["current"]}
+    return {"siteId": siteId, "releaseId": "v1", "spec": B["current"], "login": login}
 
 
 @app.post(
@@ -169,3 +200,122 @@ def submit(
         raise HTTPException(501, "Forms are unavailable in split DB test mode")
     with form_store("runtime") as c:
         return receive(c, siteId, idempotency_key, body, sender_of(request))
+
+
+class OfferedSession(Strict):
+    sessionId: str
+    sessionVersion: str
+    title: str
+    startsAt: datetime
+    endsAt: datetime
+    closesAt: datetime
+    cancelUntil: datetime
+    left: int
+
+
+class Offered(Strict):
+    open: bool
+    sessions: list[OfferedSession]
+
+
+class Booked(Strict):
+    bookingId: str
+    bookedAt: datetime
+    status: Literal["confirmed", "cancelled"]
+    cancelledAt: datetime | None
+    sessionId: str
+    # As it was when booked.
+    title: str
+    startsAt: datetime
+    endsAt: datetime
+    cancelUntil: datetime
+    name: str
+    phone: str
+
+
+class BookedList(Strict):
+    items: list[Booked]
+    # Send it as before to get the older ones. Null on the last page.
+    next: str | None
+
+
+def booking_ready():
+    if split():
+        raise HTTPException(501, "Booking is unavailable in split DB test mode")
+
+
+def signed_in(siteId: str, request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    member = member_session(request, siteId)
+    if not member:
+        raise HTTPException(401, "Login required")
+    return member.memberId
+
+
+MemberId = Annotated[str, Depends(signed_in)]
+LOGIN = {401: {"description": "Not signed in to this site"}}
+booking_router = APIRouter(
+    prefix="/sites/{siteId}",
+    dependencies=[Depends(booking_ready)],
+    responses={501: {"description": "Booking unavailable in split DB test mode"}},
+)
+
+
+@booking_router.get("/booking", response_model=Offered, responses={404: {"description": "No public page"}})
+def offered(siteId: str, response: Response):
+    """The sessions a visitor can choose from, with the seats left."""
+    response.headers["Cache-Control"] = "no-store"
+    with booking.booking_store("runtime") as c:
+        return booking.offered(c, siteId)
+
+
+@booking_router.post(
+    "/bookings",
+    status_code=201,
+    response_model=Booked,
+    responses={
+        **LOGIN,
+        403: {"description": "The founder closed booking"},
+        404: {"description": "No public page or no such session"},
+        409: {"description": "SESSION_FULL, SESSION_CLOSED, SESSION_CHANGED, ALREADY_BOOKED, "
+                             "or the key was used for another booking"},
+        422: {"description": "Invalid request, or detail.fields with a message for each wrong answer"},
+        429: {"description": "Too many bookings from this member"},
+    },
+)
+def reserve(
+    siteId: str,
+    body: booking.Reservation,
+    member: MemberId,
+    idempotency_key: str = Header(min_length=1, max_length=100),
+):
+    """Take one seat. Sending the same key and answers again returns the first booking."""
+    with booking.booking_store("runtime") as c:
+        return booking.reserve(c, siteId, member, idempotency_key, body)
+
+
+@booking_router.get(
+    "/bookings", response_model=BookedList, responses={**LOGIN, 404: {"description": "Unknown before"}}
+)
+def my_bookings(siteId: str, member: MemberId, before: str | None = None):
+    """The member's own bookings, the newest first. Its name and phone can fill in the next one."""
+    with booking.booking_store("runtime") as c:
+        return booking.listing(c, siteId, before, member)
+
+
+@booking_router.post(
+    "/bookings/{bookingId}/cancel",
+    response_model=Booked,
+    responses={
+        **LOGIN,
+        404: {"description": "Not a booking of this member"},
+        409: {"description": "CANCEL_CLOSED: past the time it could be cancelled"},
+    },
+)
+def cancel(siteId: str, bookingId: str, member: MemberId):
+    """Give the seat back. Repeating it returns the same cancelled booking."""
+    with booking.booking_store("runtime") as c:
+        return booking.cancel(c, siteId, member, bookingId)
+
+
+app.include_router(booking_router)

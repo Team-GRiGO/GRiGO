@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Apply, isSections, type FormConfig, type Spec } from "@grigo/renderer";
-import { proposeForm, setTakesForms, statusOf, takesForms, tryForm } from "./api";
+import { detailOf, proposeForm, setTakesForms, statusOf, takesForms, tryForm } from "./api";
 import { useTitle } from "./publish";
 
 type Field = FormConfig["fields"][number];
@@ -66,7 +66,9 @@ function problemOf({ fields, ...words }: FormConfig) {
 // 블록은 20개까지라 신청 버튼을 더 넣을 수 없는 페이지.
 const full = (spec: Spec) =>
   !isSections(spec) && spec.blocks.length >= 20 && !opens(spec);
-const opens = (spec: Spec) => JSON.stringify(spec.blocks).includes(`"${APPLY}"`);
+// 글에 같은 말이 있어도 버튼으로 보지 않게 버튼이 가리키는 칸만 본다.
+export const opens = (spec: Spec) =>
+  new RegExp(`"(action|target|targetId)":"${APPLY}"`).test(JSON.stringify(spec.blocks));
 
 // 폼을 넣거나 뺀 페이지. 글 블록 페이지에는 폼을 여는 버튼도 함께 넣고 뺀다.
 export function withForm(spec: Spec, form?: FormConfig): Spec {
@@ -191,11 +193,18 @@ export function FormSetup({
     try {
       setOpen(await setTakesForms(site, on));
     } catch (e) {
+      const code = statusOf(e), detail = detailOf(e);
       failed(
         e,
-        statusOf(e) === 503
-          ? "아직 이 서비스에서 신청 받기를 켤 수 없어요. 폼은 페이지에 넣어 둘 수 있어요."
-          : "설정을 바꾸지 못했어요. 지금 설정을 확인해 주세요.",
+        code === 503 && detail === "FORMS_PUBLISH_FAILED"
+          ? "공개 주소를 업데이트하지 못했어요. 잠시 후 다시 시도해 주세요."
+          : code === 503 && detail === "EDGE_RECOVERY_REQUIRED"
+            ? on
+              ? "공개 주소 상태를 확인하지 못했어요. 잠시 후 다시 확인해 주세요."
+              : "신청 받기는 껐지만 공개 주소 확인이 필요해요. 잠시 후 다시 확인해 주세요."
+            : code === 503
+              ? "아직 이 서비스에서 신청 받기를 켤 수 없어요. 폼은 페이지에 넣어 둘 수 있어요."
+              : "설정을 바꾸지 못했어요. 지금 설정을 확인해 주세요.",
       );
       // 저장된 뒤 응답만 끊겼을 수 있어 서버의 지금 값을 보여준다.
       await takesForms(site).then(setOpen, () => setOpen(undefined));
@@ -436,5 +445,5 @@ export function FormSetup({
 }
 
 // 서버가 받지 않는 꺾쇠를 빼고, 표에서 붙여 넣은 탭 같은 제어문자는 빈칸으로 바꾼다. 줄바꿈은 보기를 나눈다.
-const plain = (text: string) =>
+export const plain = (text: string) =>
   text.replace(/[<>]/g, "").replace(/[\x00-\x09\x0b-\x1f\x7f]/g, " ");

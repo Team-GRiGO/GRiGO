@@ -1,16 +1,21 @@
 from typing import Annotated, Literal
 import asyncio
+import base64
+import json
 import logging
 import os
+import random
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from threading import Event, Lock, Thread
+from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
 from packages.generation import Notes, checked as checked_notes
+from packages.job_runs import active as execution_active, execution, owns, running
 from packages.login import Founder
 from packages.workspaces import owned_ids
 from packages.local import blocked, db, get, put, once, owner
@@ -29,9 +34,30 @@ from packages.sitespec import (
     Strict,
     within_edits,
 )
-from packages.visits import collecting, set_collecting, split, visit_report, visit_store
+from packages.visits import (
+    collecting,
+    set_collecting,
+    split,
+    visit_detail,
+    visit_report,
+    visit_store,
+)
 
-router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
+@asynccontextmanager
+async def lifespan(_):
+    stopped = Event()
+    worker = Thread(target=recover_loop, args=(stopped,), name="ai-recovery", daemon=True)
+    worker.start()
+    try:
+        yield
+    finally:
+        stopped.set()
+        await asyncio.to_thread(worker.join)
+        # Recovered work has no HTTP request for the server to drain.
+        await asyncio.gather(*(asyncio.wrap_future(job) for job in set(WORKING)), return_exceptions=True)
+
+
+router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)], lifespan=lifespan)
 FileIds = Annotated[list[str], Field(min_length=1, max_length=5)]
 # The request waits for the AI proposal, and CloudFront gives up after 30 seconds by default.
 PROPOSAL_SECONDS = 25
@@ -48,6 +74,7 @@ POOL = ThreadPoolExecutor(JOBS, "ai-job")
 # stored jobs cannot tell whether POOL is full.
 WORKING: set[Future] = set()
 LEASE_SECONDS = 45
+RECOVERIES = 3  # Bound work that repeatedly kills a worker before it can finish.
 ACCEPTING = Lock()
 # Questions wait in the default pool of 40 threads, which also serves public pages.
 QUESTIONS = 10  # questions all sites can write at once
@@ -98,40 +125,49 @@ def accepting(background):
     The job does not depend on the request, which may fail or be dropped while answering.
     """
     waiting = []
+    dispatch = []
     with ACCEPTING:
         with db() as c:
             yield c, lambda *args: waiting.append(args)
-            for site, job, *_ in waiting:
+            for site, job, *args in waiting:
+                if args:
+                    save_input(c, site, job, *args)
+                token = uuid4().hex
+                put(c, site, "job-run", job, token)
                 put(c, site, "job-lease", job, time.time() + LEASE_SECONDS)
-        for args in waiting:
+                dispatch.append((token, site, job, *args))
+        for token, *args in dispatch:
             try:
-                job = POOL.submit(run_job, *args)
+                job = POOL.submit(run_owned, token, *args)
             except Exception:
                 with db() as c:
-                    release_lease(c, args[0], args[1])
+                    release_lease(c, args[0], args[1], token)
                 raise
             WORKING.add(job)
             job.add_done_callback(WORKING.discard)
             background.add_task(wait, job)
 
 
-def release_lease(c, site, job):
-    c.execute("DELETE FROM records WHERE site=? AND kind='job-lease' AND id=?", (site, job))
+def release_lease(c, site, job, token=None):
+    if owns(c, site, job, token):
+        c.execute("DELETE FROM records WHERE site=? AND kind='job-lease' AND id=?", (site, job))
+        if (get(c, site, "job", job) or {}).get("status") in ("succeeded", "failed"):
+            c.execute("DELETE FROM records WHERE site=? AND kind='job-run' AND id=?", (site, job))
 
 
-def renew_lease(c, site, job):
+def renew_lease(c, site, job, token=None):
     until = get(c, site, "job-lease", job)
-    if until is None or until <= time.time():
+    if not owns(c, site, job, token) or until is None or until <= time.time():
         return False  # An expired worker must not resurrect its lease.
     put(c, site, "job-lease", job, time.time() + LEASE_SECONDS)
     return True
 
 
-def heartbeat(site, job, stopped):
+def heartbeat(site, job, stopped, token=None):
     while not stopped.wait(LEASE_SECONDS / 3):
         try:
             with db() as c:
-                if not renew_lease(c, site, job):
+                if not renew_lease(c, site, job, token):
                     return
         except Exception:
             logging.getLogger(__name__).exception("job lease renewal failed")
@@ -139,7 +175,9 @@ def heartbeat(site, job, stopped):
 
 def run_job(site, job, *args):
     stopped = Event()
-    pulse = Thread(target=heartbeat, args=(site, job, stopped), daemon=True)
+    run = execution.get()
+    token = run[2] if run else None
+    pulse = Thread(target=heartbeat, args=(site, job, stopped, token), daemon=True)
     try:
         pulse.start()
         finish(site, job, *args)
@@ -148,7 +186,102 @@ def run_job(site, job, *args):
         if pulse.ident is not None:
             pulse.join()
         with db() as c:
-            release_lease(c, site, job)
+            release_lease(c, site, job, token)
+
+
+def run_owned(token, site, job, *args):
+    with running(site, job, token):
+        run_job(site, job, *args)
+
+
+def job_settings():
+    return {name: os.getenv(name) for name in
+            ("GRIGO_AI_MODE", "GRIGO_AI_MODEL", "GRIGO_AI_REGION", "GRIGO_SECTIONS", "GRIGO_ROLE")}
+
+
+def save_input(c, site, job, prompt, base, draft, edit=None, files=(), asked=False):
+    attachments = [dict(name=name, **({"image": base64.b64encode(value).decode()}
+                   if isinstance(value, bytes) else {"text": value})) for name, value in files]
+    put(c, site, "job-input", job, dict(prompt=prompt, base=base, draft=draft, edit=edit,
+                                      files=attachments, asked=asked, settings=job_settings()))
+
+
+def discard_input(c, site, job):
+    c.execute("DELETE FROM records WHERE site=? AND kind='job-input' AND id=?", (site, job))
+    c.execute("DELETE FROM records WHERE site=? AND kind='job-call' AND id>=? AND id<?",
+              (site, job + ":", job + ";"))
+
+
+def fail_recovery(c, site, job, reason):
+    put(c, site, "job", job, dict(jobId=job, status="failed", errorCode="GENERATION_FAILED"))
+    meta = get(c, site, "job-meta", job) or {}
+    put(c, site, "job-meta", job, {**meta, "recovery": reason})
+    discard_input(c, site, job)
+    release_lease(c, site, job)
+
+
+def recover_jobs():
+    """Claim abandoned snapshots atomically, without charging the daily counter again."""
+    with ACCEPTING:
+        waiting = []
+        with db() as c:
+            leases = c.execute("SELECT data FROM records WHERE kind='job-lease'").fetchall()
+            available = min(JOBS - len(WORKING), JOBS - sum(json.loads(row[0]) > time.time() for row in leases))
+            rows = c.execute("SELECT site,id FROM records WHERE kind='job-input' ORDER BY site,id").fetchall()
+            for site, job in rows:
+                c.execute("SAVEPOINT recover_job")
+                try:
+                    item = get(c, site, "job", job)
+                    if not item or item["status"] != "running":
+                        discard_input(c, site, job)
+                        if (get(c, site, "job-lease", job) or 0) <= time.time():
+                            release_lease(c, site, job)
+                        continue
+                    if available <= 0 or (get(c, site, "job-lease", job) or 0) > time.time():
+                        continue
+                    snapshot = get(c, site, "job-input", job)
+                    if snapshot["settings"] != job_settings():
+                        fail_recovery(c, site, job, "SETTINGS_CHANGED")
+                        continue
+                    if snapshot.get("recoveries", 0) >= RECOVERIES:
+                        fail_recovery(c, site, job, "RECOVERY_LIMIT")
+                        continue
+                    files = [(f["name"], base64.b64decode(f["image"], validate=True) if "image" in f else f["text"])
+                             for f in snapshot["files"]]
+                    snapshot["recoveries"] = snapshot.get("recoveries", 0) + 1
+                    put(c, site, "job-input", job, snapshot)
+                    token = uuid4().hex
+                    put(c, site, "job-run", job, token)
+                    put(c, site, "job-lease", job, time.time() + LEASE_SECONDS)
+                    args = (token, site, job, snapshot["prompt"], snapshot["base"], snapshot["draft"],
+                            snapshot["edit"], files, snapshot["asked"])
+                except Exception as error:
+                    c.execute("ROLLBACK TO SAVEPOINT recover_job")
+                    logging.getLogger(__name__).warning("invalid recovery input: %s", type(error).__name__)
+                    fail_recovery(c, site, job, "INVALID_RECOVERY_INPUT")
+                    continue
+                finally:
+                    c.execute("RELEASE SAVEPOINT recover_job")
+                waiting.append(args)
+                available -= 1
+        for token, site, job, *args in waiting:
+            try:
+                future = POOL.submit(run_owned, token, site, job, *args)
+            except Exception:
+                with db() as c:
+                    release_lease(c, site, job, token)
+                raise
+            WORKING.add(future)
+            future.add_done_callback(WORKING.discard)
+
+
+def recover_loop(stopped):
+    while not stopped.is_set():
+        try:
+            recover_jobs()
+        except Exception:
+            logging.getLogger(__name__).exception("AI job recovery failed")
+        stopped.wait(5)
 
 
 def holding_slot(c, site, job):
@@ -159,13 +292,26 @@ def holding_slot(c, site, job):
     )
 
 
+def reserved_slots(c):
+    leases = c.execute("SELECT site,id,data FROM records WHERE kind='job-lease'").fetchall()
+    reserved = {(site, job) for site, job, data in leases if json.loads(data) > time.time()}
+    rows = c.execute(
+        "SELECT snapshot.site,snapshot.id,job.data FROM records AS snapshot "
+        "JOIN records AS job ON job.site=snapshot.site AND job.id=snapshot.id AND job.kind='job' "
+        "WHERE snapshot.kind='job-input'"
+    ).fetchall()
+    # New traffic must not take the places of accepted jobs waiting for recovery.
+    reserved.update((site, job) for site, job, data in rows if json.loads(data)["status"] == "running")
+    return len(reserved)
+
+
 def claim(c, site, job, sites=None):
     """Take one of the owner's job slots in the transaction that stores the job.
 
     A cancelled job still holds its slot until the worker releases its lease.
     """
     # A job waiting for a thread would use up its time limit before it starts.
-    if len(WORKING) >= JOBS:
+    if len(WORKING) >= JOBS or reserved_slots(c) >= JOBS:
         raise HTTPException(429, "Too many running jobs on the service")
     running = 0
     draining = False
@@ -269,6 +415,42 @@ class Report(Reaction):
     before: Reaction | None = None
 
 
+class ButtonStat(Strict):
+    blockId: str
+    name: str
+    seen: int
+    clicked: int
+
+
+class HourStat(Strict):
+    hour: int
+    visitors: int
+
+
+class ReleaseStat(Strict):
+    releaseId: str
+    current: bool
+    visitors: int
+    clicked: int
+    firstDay: str | None = None
+    lastDay: str | None = None
+
+
+class ReportDetail(Strict):
+    days: Literal[7, 30]
+    asOf: str
+    timezone: str
+    baseRelease: str
+    totalVisitorDays: int
+    hourlyVisitorDays: int
+    dailyVisitors: list[int]
+    reach: list[Part] | None = None
+    cta: Cta | None = None
+    buttons: list[ButtonStat]
+    hourly: list[HourStat]
+    releases: list[ReleaseStat]
+
+
 class Collect(Strict):
     collect: bool
 
@@ -313,6 +495,8 @@ def overdue(job):
 
 
 def expired(c, site, job, item):
+    if c.execute("SELECT 1 FROM records WHERE site=? AND kind='job-input' AND id=?", (site, job)).fetchone():
+        return False  # The recovery worker owns expiration for persisted inputs.
     until = get(c, site, "job-lease", job)
     return until <= time.time() if until is not None else overdue(item)
 
@@ -363,6 +547,8 @@ def save_draft(c, site, job, spec):
 def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), asked=False):
     def stopped():
         with db() as c:
+            if not execution_active(c):
+                return True
             result = current(c, site, job)
             # A job accepted before the block must not start another model call.
             if result["status"] == "running" and blocked(c, site, "ai"):
@@ -402,7 +588,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 from workers.ai.sections.generate import generate as generate_sections
 
                 with usage_task(job, site):
-                    made = generate_sections(prompt, stopped=stopped, files=files)
+                    made = generate_sections(prompt, stopped=stopped, rng=random.Random(job), files=files)
                 raw, reason = made["spec"], made["reason"]
                 notices = checked_notes(made.get("notes", []))
             else:
@@ -433,8 +619,9 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
     with db() as c:
         # Abandoned or cancelled jobs must not accept late results.
-        if current(c, site, job)["status"] == "running":
+        if execution_active(c) and current(c, site, job)["status"] == "running":
             put(c, site, "job", job, {**result, "baseRelease": base_release})
+            discard_input(c, site, job)
             if result["status"] == "succeeded" and notices:
                 meta = get(c, site, "job-meta", job) or {}
                 put(c, site, "job-meta", job, {**meta, "notes": [note.model_dump() for note in notices]})
@@ -640,6 +827,7 @@ def cancel(siteId: str, jobId: str):
             # dropped. Abort it if real calls show that this lowers the cost.
             job = dict(jobId=jobId, status="failed", errorCode="CANCELLED")
             put(c, siteId, "job", jobId, job)
+            discard_input(c, siteId, jobId)
         return view(c, siteId, job)
 
 
@@ -746,6 +934,17 @@ def report(siteId: str):
             )
         },
     )
+
+
+@router.get("/report/detail", response_model=ReportDetail, response_model_exclude_none=True)
+def report_detail(siteId: str, days: int = 7):
+    if days not in (7, 30):
+        raise HTTPException(422, "days must be 7 or 30")
+    with visit_store() as c:
+        result = visit_detail(c, siteId, days)
+    if not result:
+        raise HTTPException(404, "no public page")
+    return result
 
 
 @router.get(

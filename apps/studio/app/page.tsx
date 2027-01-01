@@ -12,6 +12,7 @@ import {
   cancel,
   poll,
   report,
+  reportDetail,
   proposal,
   publish,
   collects,
@@ -48,6 +49,7 @@ import { Compare } from "./compare";
 import { Choose, Confirm } from "./confirm";
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
+import { BookingSetup } from "./booking";
 import { FormSetup } from "./forms";
 import { Login } from "./login";
 import { nameOfSite, pitchOf, renameSite } from "./proposal";
@@ -83,6 +85,7 @@ import {
   objectOf,
   opening,
   PUBLISH_CHOICE,
+  PUBLISH_BLOCKS,
   PUBLISH_REASONS,
   PUBLISH_UNSURE,
   ready,
@@ -150,7 +153,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
   // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
   const site = founder?.siteId?.replace(/^founder-/, "") || "";
-  // a: 내 사이트, form: 신청 받기, me: 계정, b·review: 분석, check·done: 공개 확인·완료
+  // a: 내 사이트, form: 신청 받기, booking: 예약 받기, me: 계정, b·review: 분석, check·done: 공개 확인·완료
   const [view, setView] = useState("a"),
     [device, setDevice] = useState<Device>("pc"),
     [page, setPage] = useState(0);
@@ -379,6 +382,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     extras.editor.reset();
     setPage(0);
     go("form");
+    openView();
+  }
+  function openBooking() {
+    go("booking");
     openView();
   }
   function fixed(from: Fix, next: Draft, reason?: string, wantsForm?: boolean) {
@@ -1030,6 +1037,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       } else if (own && detailOf(e) === "DOMAIN_TAKEN") {
         dropKey(hash,key);
         say("다른 사이트가 먼저 등록한 주소입니다. 새 주소를 입력해 주세요.");
+      } else if (own && PUBLISH_BLOCKS[detailOf(e)]) {
+        say(PUBLISH_BLOCKS[detailOf(e)]);
       } else if (own && status !== 401)
         say(
           status === 409 && made && (await canChoose(made))
@@ -1122,7 +1131,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     return <SessionCheck failed={session === "failed"} onRetry={verify} />;
   const tab = shipping
     ? undefined
-    : view === "a" || view === "form"
+    : view === "a" || view === "form" || view === "booking"
       ? "site"
       : view === "me"
         ? "me"
@@ -1273,6 +1282,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           }}
           onProposal={openProposal}
           onForm={() => openForm()}
+          onBooking={openBooking}
         />
         <section ref={viewBox} className="g-view" aria-label="미리보기">
           {!shipping && (
@@ -1297,6 +1307,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               page={page}
               formLocked={busy || locked}
               onForm={() => openForm()}
+              onBooking={openBooking}
               pageNames={extras.enabled ? ["메인 페이지", ...extras.pages.map((item) => item.title)] : PAGES}
               addPage={extras.enabled && spec && <>
                 {extras.active && (
@@ -1385,6 +1396,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   onExpired={expire}
                 />
               )
+            ) : view === "booking" ? (
+              <BookingSetup site={site} onBack={() => go("a")} onExpired={expire} />
             ) : view === "me" ? (
               <Account founder={founder} onLogout={signOut}>
                 {domainPublishing && <SitePicker founder={founder}
@@ -1408,6 +1421,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                     if (!made || !extras.ready || busy) return;
                     return send(site, slug ? {...made, slug, pages:extras.pages, pagesVersion:extras.version} : made);
                   }}
+                  onForm={() => openForm()}
                   onBack={() => go("a")}
                   onTakeDown={askTakeDown}
                 />
@@ -1431,6 +1445,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   url={open ? published?.url : undefined}
                   proposing={busy}
                   onProposal={openProposal}
+                  onDetail={
+                    !offline && r.synthetic === false && site
+                      ? (days) => reportDetail(site, days)
+                      : undefined
+                  }
                   onStop={open ? () => record(false) : undefined}
                 />
               ) : (
