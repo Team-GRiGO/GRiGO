@@ -8,6 +8,7 @@ import { DOWN, Icon, RETRY } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
 import type { Release } from "./release";
+import { SupportRequests } from "./support-requests";
 import {
   LATER,
   lines,
@@ -118,7 +119,7 @@ export function StudioNav({
     release === "live"
       ? (["공개 내리기", onTakeDown, locked] as const)
       : release === "closed"
-        ? (["다시 열기", onReopen, locked] as const)
+        ? (["다시 열기", onReopen, locked || checking] as const)
         : ([
             checking && locked
               ? "공개 중…"
@@ -273,7 +274,7 @@ export function SessionCheck({
   );
 }
 
-// 생성 결과에 페이지 목록이 생기면 응답 값으로 바꾼다.
+// 오프라인 시연의 페이지 목록
 export const PAGES = ["메인 페이지", "상세페이지 1", "상세페이지 2"];
 
 // 미리보기 위의 바. 860px 이하에서는 상단 바에 자리가 없어 사이트·분석 탭도 여기에 둔다.
@@ -284,8 +285,12 @@ export function ViewBar({
   pages,
   page,
   onPage,
+  pageNames,
+  addPage,
   ...tabs
 }: TabProps & {
+  pageNames: string[];
+  addPage?: ReactNode;
   siteName: string;
   // 만들거나 고치는 중에는 탭은 옮길 수 있어도 이름은 바꿀 수 없다.
   renameLocked: boolean;
@@ -299,18 +304,21 @@ export function ViewBar({
       <div className="g-tabs">
         <Tabs {...tabs} />
       </div>
-      {pages && <PagePicker siteName={siteName} page={page} onPage={onPage} />}
+      {pages && <PagePicker pageNames={pageNames} siteName={siteName} page={page} onPage={onPage} />}
       {pages && <RenameSite key={siteName} name={siteName} onRename={onRename} locked={renameLocked} />}
+      {pages && addPage}
     </div>
   );
 }
 
 // 사이트 이름을 눌러 볼 페이지를 고른다.
 function PagePicker({
+  pageNames,
   siteName,
   page,
   onPage,
 }: {
+  pageNames: string[];
   siteName: string;
   page: number;
   onPage: (page: number) => void;
@@ -331,13 +339,13 @@ function PagePicker({
         onClick={() => setOpen(!open)}
       >
         <b title={siteName}>{siteName}</b>
-        {page > 0 && <span>{PAGES[page]}</span>}
+        {page > 0 && <span>{pageNames[page]}</span>}
         <Icon d={DOWN} />
       </button>
       {open && (
         <ul className="g-pages-list">
-          {PAGES.map((name, i) => (
-            <li key={name}>
+          {pageNames.map((name, i) => (
+            <li key={i}>
               <button
                 type="button"
                 aria-current={page === i ? "page" : undefined}
@@ -367,11 +375,13 @@ const LEAVE_READY = false;
 
 // 프로필 탭의 계정 페이지. 로그인 정보와 로그아웃, 회원탈퇴를 둔다.
 export function Account({
+  children,
   founder,
   onLogout,
 }: {
   founder: Founder;
   onLogout: () => Promise<void>;
+  children?: ReactNode;
 }) {
   const [failed, fail] = useState(false),
     [agreed, agree] = useState(false);
@@ -406,6 +416,7 @@ export function Account({
           {LOGOUT_FAILED}
         </p>
       )}
+      {children}
       <h2>로그인 정보</h2>
       <dl className="g-account-list">
         <div>
@@ -417,6 +428,7 @@ export function Account({
           <dd>{site}</dd>
         </div>
       </dl>
+      <SupportRequests key={founder.userId} />
       {/* 회원탈퇴는 로그아웃과 떨어뜨려 잘못 누르지 않게 한다. */}
       <div className="g-account-acts">
         <button
