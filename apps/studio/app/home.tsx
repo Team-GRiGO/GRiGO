@@ -6,6 +6,7 @@ import { Confirm } from "./confirm";
 import { DOWN, Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
+import { PolicyLinks } from "./policy-links";
 import { lines } from "./questions";
 import { RetryButton } from "./studio";
 
@@ -272,11 +273,14 @@ export function Home({
           </button>
         ))}
       </PromptBox>
-      {trouble && (
-        <p className="g-home-error g-lines" role="alert">
-          {lines(trouble)}
-        </p>
-      )}
+      <div className="g-home-info">
+        {trouble && (
+          <p className="g-home-error g-lines" role="alert">
+            {lines(trouble)}
+          </p>
+        )}
+        <PolicyLinks />
+      </div>
       <Confirm
         pop={ask}
         title="새로 만들까요?"

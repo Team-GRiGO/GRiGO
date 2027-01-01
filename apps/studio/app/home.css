@@ -54,8 +54,34 @@
   color: var(--g-mute);
 }
 /* 로그아웃이나 로그인 확인에 실패했을 때. 아래 빈 줄에 두어 제목과 입력창이 움직이지 않는다. */
-.g-home .g-home-error {
+.g-home-info {
   grid-row: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.g-home-info > nav {
+  margin-block: auto 16px;
+}
+@media (max-width: 480px) {
+  .g-home {
+    height: auto;
+    min-height: max(560px, 100svh);
+  }
+  .g-home-info {
+    min-height: 92px;
+  }
+  .g-home-info > nav {
+    margin-right: 72px;
+  }
+}
+@media (max-width: 350px) {
+  .g-home { padding-inline: 12px; }
+  .g-home-intro { padding-bottom: 22px; }
+  .g-home-intro .g-home-sub { margin-top: 12px; font-size: 15px; }
+  .g-home-info > nav { margin-right: 78px; column-gap: 8px; }
+}
+.g-home .g-home-error {
   margin: 14px 0 0;
   font-size: 13px;
   color: var(--g-error-text);
