@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 
@@ -7,5 +9,7 @@ def mock_modes(monkeypatch, tmp_path_factory):
     for name in ("GRIGO_AI_MODE", "GRIGO_AUTH_MODE", "GRIGO_FOUNDER_AUTH_MODE"):
         monkeypatch.setenv(name, "mock")
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path_factory.mktemp("data")))
+    if usage := sys.modules.get("packages.usage"):  # importing it here would load .env
+        monkeypatch.setattr(usage, "started", None)
     monkeypatch.delenv("GRIGO_TIMEOUT", raising=False)
     monkeypatch.delenv("GRIGO_SECTIONS", raising=False)

@@ -201,7 +201,7 @@ def ask(
             "attemptId": attempt_id, "startedAt": started_at.isoformat(timespec="microseconds"),
         }
         # The call fills this in, so a refused reply still leaves its tokens.
-        used = {"record": record, "order": order}
+        used = {"record": record, "order": order, "saving": 0}
         try:
             raw = call(rules, parts, deadline - start, used)
             try:
@@ -255,27 +255,31 @@ def ask(
                     zip(("input", "cacheRead", "cacheWrite", "output"), counts),
                     result=result, latencyMs=latency, usage_status=usage_status,
                 )
-                save_usage(record)
+                save_usage(used)
+                deadline += used["saving"]  # a slow DB must not shorten the retry
     raise InvalidOutput(f"invalid provider response: {reason}")
 
 
 def sending(used: dict, model: str) -> None:
     """Call just before a request is sent: the call counts from here, even without a result."""
-    used["model"] = model
+    # An inference profile ARN holds the AWS account number: keep only its last part.
+    used["model"] = model = model.rpartition("/")[2]
     if record := used.get("record"):
         record.update(model=model, order=next(used["order"]))
-        save_usage(record)
+        save_usage(used)
     used["sent_at"] = monotonic()
 
 
-def save_usage(record: dict) -> None:
+def save_usage(used: dict) -> None:
     """A failed save must not stop the AI work."""
+    start = monotonic()
     try:
         from packages import usage  # here, not above: it loads .env
 
-        usage.save(record)
+        usage.save(used["record"])
     except Exception as error:  # noqa: BLE001
         log.warning("token usage not saved: %s", type(error).__name__)
+    used["saving"] += monotonic() - start
 
 
 def tally(used: dict, usage: dict, names: tuple[str, str, str, str]) -> None:
@@ -449,8 +453,7 @@ def bedrock(tokens: int = 4096) -> Callable[[str, list[str | bytes], float, dict
             "messages": [{"role": "user", "content": content}],
             "inferenceConfig": {"maxTokens": tokens},
         }
-        # An inference profile ARN holds the AWS account number: log only its last part.
-        sending(used, model.rpartition("/")[2])
+        sending(used, model)
         if auth == "iam":
             raw = send_iam(model, region, body, seconds)
         else:

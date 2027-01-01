@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 
@@ -6,7 +7,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from packages import usage
 from packages.admin_login import operator
-from packages.local import db
 from packages.sitespec import Strict
 
 KST = timezone(timedelta(hours=9))
@@ -14,15 +14,17 @@ Day = Annotated[str | None, Query(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
 Status = Literal["running", "confirmed", "partial", "unknown"]
 
 
-def startup():
+# A lifespan, not on_startup: FastAPI runs on_startup again for every router around this one.
+@asynccontextmanager
+async def lifespan(_):
     try:
-        with db(wait=usage.WAIT) as conn:
-            usage.since(conn)
+        usage.start()
     except Exception as error:  # noqa: BLE001
         logging.getLogger(__name__).warning("token usage not saved: %s", type(error).__name__)
+    yield
 
 
-router = APIRouter(prefix="/v1/admin/usage", dependencies=[Depends(operator)], on_startup=[startup])
+router = APIRouter(prefix="/v1/admin/usage", dependencies=[Depends(operator)], lifespan=lifespan)
 
 
 class Tokens(Strict):

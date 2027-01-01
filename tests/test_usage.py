@@ -1,6 +1,8 @@
 import json
 import sqlite3
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 from time import monotonic
 from urllib.error import URLError
@@ -32,13 +34,18 @@ fake_model = test_ai_provider.real
 URL = "/v1/admin/usage"
 JOB = "a" * 32
 AT = datetime(2026, 12, 31, 15, tzinfo=UTC)
+CALLED = AT + timedelta(seconds=3)  # not AT: a time taken again elsewhere must show
 TICK = timedelta(microseconds=1)
+FIELDS = {
+    "siteId", "taskId", "jobId", "kind", "model", "startedAt", "attemptId", "order", "result",
+    "input", "cacheRead", "cacheWrite", "output", "latencyMs", "usage_status",
+}
 
 
 class Clock:
     @staticmethod
     def now(tz):
-        return AT.astimezone(tz)
+        return CALLED.astimezone(tz)
 
 
 @pytest.fixture(autouse=True)
@@ -88,14 +95,22 @@ def test_attempts(api, fake_model, caplog):
     assert [call["latencyMs"] for call in calls] == [int(log["latency_ms"]) for log in logs]
     assert [datetime.fromisoformat(call["startedAt"]) for call in calls] == [
         datetime.fromisoformat(log["started_at"]) for log in logs
-    ]
-    _, rows = usage.task(JOB)
-    for value in (KEY, PROMPT, BLOCK["text"], LEAK, "provider call failed"):
-        assert value not in json.dumps(rows, ensure_ascii=False)
-    assert all(row.keys() == record().keys() | usage.UNFINISHED.keys() for row in rows)
-    assert all(row["siteId"] == "founder-a" and row["jobId"] == JOB for row in rows)
+    ] == [CALLED] * 3
     with local.db() as conn:
-        assert conn.execute("SELECT COUNT(*) FROM records WHERE data IS NULL").fetchone() == (0,)
+        stored = conn.execute("SELECT site, kind, id, data FROM records").fetchall()
+    # Stored JSON escapes Korean, so search the decoded text.
+    readable = str([(*key, json.loads(data)) for *key, data in stored])
+    for value in (KEY, PROMPT, BLOCK["text"], LEAK, "provider call failed"):
+        assert value not in readable
+    rows = [json.loads(data) for _, kind, _, data in stored if kind == "ai-call"]
+    keys = [usage.stamp(CALLED) + "-" + row["attemptId"] for row in rows]
+    assert sorted(stored) == sorted([
+        ("*", "ai-call-since", "current", json.dumps(usage.stamp(AT))),
+        *(("*", "ai-call", key, json.dumps(row)) for key, row in zip(keys, rows, strict=True)),
+        *((JOB, "ai-task-call", key, "null") for key in keys),
+    ])
+    assert all(row.keys() == FIELDS for row in rows)
+    assert all(row["siteId"] == "founder-a" and row["jobId"] == JOB for row in rows)
     usage.save(rows[0])
     usage.save({name: rows[0][name] for name in record()})  # a late start
     payload = api.get(URL).json()
@@ -148,7 +163,7 @@ def test_korean_boundaries(api):
     assert december.status_code == 200 and december.json()["total"]["calls"] == 1
     with local.db() as conn:
         plan = conn.execute("EXPLAIN QUERY PLAN " + usage.PERIOD, (usage.stamp(AT), "z")).fetchall()
-    assert "SEARCH" in plan[0][-1] and "SCAN" not in plan[0][-1]
+    assert "SEARCH" in plan[0][-1] and "id>? AND id<?" in plan[0][-1]
 
 
 @pytest.mark.parametrize("query", [
@@ -211,7 +226,7 @@ def test_save_failure(api, fake_model, monkeypatch, caplog, fail):
     states = {"both": [], "start": ["partial"], "result": ["running"]}[fail]
     assert [call["status"] for call in detail(api)] == states
     if fail == "result":
-        monkeypatch.setattr(usage, "now", lambda: AT + timedelta(minutes=10))
+        monkeypatch.setattr(usage, "now", lambda: CALLED + timedelta(minutes=10))
         assert [call["status"] for call in detail(api)] == ["unknown"]
         assert api.get(URL).json()["total"]["unconfirmed"] == 1
 
@@ -221,8 +236,90 @@ def test_locked_database(fake_model, caplog):
     with local.db():
         start = monotonic()
         assert provider.generate(PROMPT) == PAGE
-        assert monotonic() - start < 4
+        assert monotonic() - start < 3
     assert caplog.text.count("token usage not saved: OperationalError") == 2
+
+
+@pytest.mark.parametrize("failure, error, message", [
+    (URLError(LEAK), RuntimeError, "provider call failed"),
+    (TimeoutError(LEAK), provider.GenerationTimeout, "provider timeout"),
+])
+def test_save_failure_keeps_provider_error(fake_model, monkeypatch, caplog, failure, error, message):
+    def broken(row):
+        raise OSError(LEAK)
+
+    monkeypatch.setattr(usage, "save", broken)
+    fake_model[1].append(failure)
+    with pytest.raises(error, match=message):
+        provider.generate(PROMPT)
+    assert caplog.text.count("token usage not saved: OSError") == 2
+
+
+def test_slow_save_leaves_retry_time(fake_model, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    clock = [0]
+    monkeypatch.setattr(provider, "monotonic", lambda: clock[0])
+
+    def spend(seconds, text=""):
+        clock[0] += seconds
+        return BytesIO(text.encode())
+
+    monkeypatch.setattr(usage, "save", lambda row: spend(10))
+    fake_model[1].extend([lambda: spend(2, "no"), lambda: spend(2, "{}")])
+    assert provider.ask("", PROMPT, json.loads, lambda: False, "other", seconds=5) == {}
+    assert [timeout for _, timeout in fake_model[0]] == [5, 3]  # only the model's 2 s are gone
+    assert [log["latency_ms"] for log in token_lines(caplog)] == ["2000", "2000"]
+    fake_model[1].append(lambda: spend(6, "no"))  # the model itself still runs out of time
+    with pytest.raises(provider.GenerationTimeout):
+        provider.ask("", PROMPT, json.loads, lambda: False, "other", seconds=5)
+
+
+def test_start_runs_once(monkeypatch):
+    start, calls = usage.start, []
+    monkeypatch.setattr(usage, "start", lambda: (calls.append(1), start()))
+    with TestClient(app):
+        assert calls == [1]
+
+
+def test_since_after_locked_start(fake_model, monkeypatch, caplog):
+    """Startup and the start of a call are not saved; an operator reads before the result is."""
+    save, seen = usage.save, []
+
+    def no_start(row):
+        if "result" not in row:
+            raise OSError
+        save(row)
+
+    def reply():
+        seen.append(usage.period(AT, AT + timedelta(days=1)))
+        return response(VALID)
+
+    with ExitStack() as server:
+        with local.db():
+            server.enter_context(TestClient(app))
+        assert "token usage not saved: OperationalError" in caplog.text
+        monkeypatch.setattr(usage, "now", lambda: AT + timedelta(minutes=5))
+        monkeypatch.setattr(usage, "save", no_start)
+        fake_model[1].append(reply)
+        assert provider.generate(PROMPT) == PAGE
+        counting, [row] = usage.period(AT, AT + timedelta(days=1))
+    assert seen == [(AT, [])] and counting == AT
+    assert row["startedAt"] == usage.stamp(CALLED)
+
+
+def test_openai_model_arn(api, fake_model, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    monkeypatch.delenv("GRIGO_OPENAI_SECRET_ARN", raising=False)
+    monkeypatch.setenv(
+        "GRIGO_AI_MODEL", "arn:aws:bedrock:ap-northeast-2:123456789012:application-inference-profile/p1"
+    )
+    fake_model[1].append(URLError(LEAK))
+    with provider.usage_task(JOB), pytest.raises(RuntimeError):
+        provider.generate(PROMPT)
+    assert [call["model"] for call in detail(api)] == ["p1"]
+    assert "123456789012" not in caplog.text
 
 
 def test_default_wait(monkeypatch):
@@ -241,7 +338,7 @@ def test_default_wait(monkeypatch):
     usage.save(record())
     usage.period(AT, AT + TICK)
     usage.task(JOB)
-    assert timeouts == [5, 1, 30, 30]  # reading waits like everything else
+    assert timeouts == [5, 0.5, 30, 30]  # reading waits like everything else
 
 
 def test_unsent_and_mock(api, fake_model, monkeypatch):

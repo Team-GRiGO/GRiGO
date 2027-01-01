@@ -3,11 +3,12 @@ from datetime import UTC, datetime, timedelta
 
 from packages.local import db, get, put
 
-WAIT = 1  # seconds a save may wait for the database
+WAIT = 0.5  # seconds a save may wait for the database
 PERIOD = "SELECT data FROM records WHERE site='*' AND kind='ai-call' AND id>=? AND id<?"
 INSERT = "INSERT INTO records VALUES(?,?,?,?) ON CONFLICT (site,kind,id) DO NOTHING"
 TOKENS = ("input", "cacheRead", "cacheWrite", "output")
 UNFINISHED = dict.fromkeys(("result", *TOKENS, "latencyMs")) | {"usage_status": "unknown"}
+started = None  # when this server started, if it is one
 
 
 def now():
@@ -18,9 +19,16 @@ def stamp(at):
     return at.astimezone(UTC).isoformat(timespec="microseconds")
 
 
+def start():
+    global started
+    started = now()  # kept first: the save below can fail
+    with db(wait=WAIT) as conn:
+        since(conn)
+
+
 def since(conn, at=None):
     key = ("*", "ai-call-since", "current")
-    conn.execute(INSERT, (*key, json.dumps(stamp(at or now()))))
+    conn.execute(INSERT, (*key, json.dumps(stamp(started or at or now()))))
     return datetime.fromisoformat(get(conn, *key))
 
 
