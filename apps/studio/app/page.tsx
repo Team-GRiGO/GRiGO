@@ -342,7 +342,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 화면을 옮긴 횟수. 늦게 온 실패를 이미 떠난 화면의 것으로 가려낸다.
   const visit = useRef(0);
+  // A restore owns the preview until the server confirms its result.
+  const restoring = useRef(false);
   function go(next: string) {
+    if (restoring.current) return;
     visit.current++;
     setView(next);
     say("");
@@ -462,7 +465,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [loginFailed, setLoginFailed] = useState(false);
   // 주소의 #login, #make, #view로 첫 화면과 로그인, 제작 화면을 나눠 브라우저 뒤로 가기가 동작하게 한다.
   useEffect(() => {
-    const route = () => show(location.hash);
+    const route = () => {
+      if (restoring.current) {
+        history.replaceState(null, "", "#view");
+        show("#view");
+        return;
+      }
+      show(location.hash);
+    };
     route();
     addEventListener("hashchange", route);
     return () => removeEventListener("hashchange", route);
@@ -902,6 +912,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     chat.current?.focus();
   }
   function ask(text: string, attached: number) {
+    if (restoring.current) return false;
     if (answering ? questions.over(text) : text.length > LIMIT) {
       setDraft(text);
       add({ who: "ai", text: TOO_LONG });
@@ -1398,7 +1409,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 site={site}
                 onBack={() => onTab("data")}
                 onExpired={expire}
-                onBusy={lock}
+                onBusy={(active) => {
+                  restoring.current = active;
+                  lock(active);
+                }}
                 locked={locked || waiting}
                 prepareDraft={async () => {
                   if (locked || waiting) return false;

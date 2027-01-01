@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Landing } from "@grigo/renderer";
 import {
-  ownerUrl, publication, publish, releaseHistory, releasePreview, statusOf,
+  DRAFT_CHANGED, detailOf, ownerUrl, publication, publish, releaseHistory, releasePreview, statusOf,
   type HistoryEntry,
 } from "./api";
 import "./release-history.css";
@@ -127,6 +127,10 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
         setError("초안을 확인하지 못했어요. 다시 확인해 주세요.");
         return;
       }
+      if (status === 503 && detailOf(e) === "Publishing is paused by operators")
+        return load("게시가 일시 중지되어 복원하지 못했어요. 게시가 재개된 뒤 다시 시도해 주세요.");
+      if (status === 409 && detailOf(e) === DRAFT_CHANGED)
+        return load("다른 창에서 초안을 변경했어요. 새로고침하고 초안을 확인해 주세요.");
       if (status === 409) return load("공개 상태가 바뀌어 복원하지 못했어요. 최신 이력을 확인해 주세요.");
       if (status && status < 500) return load("복원할 수 없어요. 권한과 공개 상태를 확인해 주세요.");
       uncertain = true;

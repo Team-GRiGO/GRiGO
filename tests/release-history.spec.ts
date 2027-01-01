@@ -60,7 +60,11 @@ test("공개 이력 · 오래된 승인 거절 후 유실된 응답은 같은 �
     keys.push(request.headers()["idempotency-key"]);
     if (request.postDataJSON().expectedGeneration !== latest)
       return route.fulfill({ status: 409, json: { detail: "stale generation" } });
-    if (keys.length === 2) return route.abort();
+    if (keys.length === 2)
+      return route.fulfill({ status: 503, json: { detail: "Publishing is paused by operators" } });
+    if (keys.length === 3)
+      return route.fulfill({ status: 409, json: { detail: "draft changed elsewhere" } });
+    if (keys.length === 4) return route.abort();
     return route.fulfill({ json: { status: "live", requestId: "retry", publicUrl: url } });
   });
   await page.route("**/releases/1/preview?*", route => route.fulfill({
@@ -79,11 +83,17 @@ test("공개 이력 · 오래된 승인 거절 후 유실된 응답은 같은 �
   await expect(alert).toContainText("공개 상태가 바뀌어");
   await expect(page.getByText("3번 버전", {exact: true})).toBeVisible();
   await approve();
+  await expect(alert).toContainText("게시가 일시 중지");
+  await approve();
+  await expect(alert).toContainText("다른 창에서 초안을 변경");
+  await approve();
   await expect(alert).toContainText("결과를 확인하지 못했어요");
   await expect(page.getByRole("button", { name: "목록으로" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "취소", exact: true })).toBeDisabled();
+  await page.goto("http://127.0.0.1:3000/#");
+  await expect(page).toHaveURL(/#view$/);
   await page.getByRole("button", { name: "같은 요청 다시 확인" }).click();
   await expect(page.getByRole("link", { name: "공개 사이트 보기" })).toBeVisible();
-  expect(keys[1]).toBeTruthy();
-  expect(keys[2]).toBe(keys[1]);
+  expect(keys[3]).toBeTruthy();
+  expect(keys[4]).toBe(keys[3]);
 });
