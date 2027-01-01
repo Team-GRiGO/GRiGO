@@ -206,6 +206,58 @@ def test_item_lookup_is_site_owned_and_release_bound(clients, monkeypatch):
     assert publish(owner, "closed", pages, links, version).json()["detail"] == "ITEM_NOT_FOUND"
 
 
+def test_regenerated_footer_avoids_child_ids_and_preserves_each_button(clients):
+    owner, visitor = clients
+
+    def generated(count):
+        kinds = ["SiteHeader", *(["Cards"] * (count - 2)), "SiteFooter"]
+        return dict(
+            schemaVersion=2, pageType="landing", theme="clean-blue", siteName="Studio",
+            blocks=[dict(id=f"el_{i:03}", type=kind, variant="basic", props={"title": f"{count}-{i}"})
+                    for i, kind in enumerate(kinds, 1)],
+        )
+
+    home = generated(7)
+    links = [button("body", kind="section", sectionId="el_005"),
+             button("bottom", kind="section", sectionId="el_007")]
+    extra = article(spec=dict(home, links=links))
+    assert publish(owner, "initial", [extra], [], home=home).status_code == 202
+    shorter = generated(5)
+    current = owner.get(ROOT + "pages").json()
+    result = publish(owner, "shorter", current["pages"], [], current["version"], shorter)
+    assert result.status_code == 202, result.text
+    visible = visitor.get("/sites/" + SITE).json()["pages"][0]["spec"]
+    assert visible["blocks"][4] == home["blocks"][4]
+    assert visible["blocks"][-1] == dict(shorter["blocks"][-1], id="shared_1")
+    assert [link["target"]["sectionId"] for link in visible["links"]] == ["el_005", "shared_1"]
+    assert owner.get(ROOT + "pages").json()["pages"][0]["spec"] == visible
+    assert shorter["blocks"][-1]["id"] == "el_005"
+
+    # Removing the collision later frees the original footer ID. The next
+    # edit must still be validated against the server's trusted original.
+    current = owner.get(ROOT + "pages").json()
+    spec = current["pages"][0]["spec"]
+    spec["blocks"].pop(4)
+    spec["links"].pop(0)
+    result = publish(owner, "removed", current["pages"], [], current["version"], shorter)
+    assert result.status_code == 202, result.text
+    current = owner.get(ROOT + "pages").json()
+    spec = current["pages"][0]["spec"]
+    assert spec["blocks"][-1]["id"] == spec["links"][0]["target"]["sectionId"] == "el_005"
+    spec["blocks"][1]["props"]["title"] = "Next"
+    result = owner.post(ROOT + "pages", json={"pages": current["pages"], "version": current["version"]})
+    assert result.status_code == 200, result.text
+
+
+def test_shared_frame_skips_already_used_aliases():
+    home = {"blocks": [
+        {"type": "SiteHeader", "id": "a"}, {"type": "SiteHeader", "id": "shared_2"},
+        {"type": "SiteFooter", "id": "c"},
+    ]}
+    body = [{"id": "a"}, {"id": "c"}, {"id": "shared_1"}]
+    assert [b["id"] for b in page_links.shared_frame(home, body)] == ["shared_3", "shared_2", "shared_4"]
+
+
 def test_scene_stores_frame_once_and_checks_inherited_section_ids(clients):
     def section(key, name):
         return dict(id=key, type=name, variant="basic", props={"title": key})

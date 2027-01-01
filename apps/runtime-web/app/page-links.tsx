@@ -71,8 +71,9 @@ export function homeApplyHref(site: PublicRoutes, published: boolean) {
 }
 
 // 기존 문구나 폼을 보내는 버튼을 바꾸지 않고 신청 경로만 보충한다.
-export function needsApplyLink(site: PublicRoutes, drawn?: Document) {
-  if (!isSections(site.spec) ||
+export function needsApplyLink(site: PublicRoutes, drawn?: Document | null) {
+  // 준비 중에 잠깐 보였다 사라지지 않도록 성공·실패가 확정된 뒤에만 판단한다.
+  if (drawn === undefined || !isSections(site.spec) ||
     !(site.current ? site.homeAcceptsForms : site.formVersion && site.spec.form)) return false;
   if (site.spec.links?.some(({ target }) => target.kind === "feature" && target.feature === "apply"))
     return false;
@@ -89,7 +90,7 @@ function imagePath(asset?: string) {
     : "/sections/assets/" + name + ".svg";
 }
 
-function jump(doc: Document | undefined, id: string) {
+function jump(doc: Document | null | undefined, id: string) {
   const block = [...(doc ?? document).querySelectorAll<HTMLElement>("[data-block]")]
     .find((node) => node.dataset.block === id);
   if (!block) return;
@@ -101,7 +102,7 @@ function jump(doc: Document | undefined, id: string) {
 export function PageMenu({ site, published, drawn, feature }: {
   site?: PublicRoutes;
   published: boolean;
-  drawn?: Document;
+  drawn?: Document | null;
   feature: (name: "apply" | "booking") => void;
 }) {
   if (!site) return null;

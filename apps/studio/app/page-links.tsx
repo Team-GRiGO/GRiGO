@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { textOf, type LinkTarget, type PageKind, type SiteLink, type Spec } from "@grigo/renderer";
 import { validSlug, type ExtraPage } from "./api";
+import { sharedFrame } from "./shared-frame";
 import styles from "./page-links.module.css";
 
 const kinds: Record<PageKind, string> = {
@@ -42,9 +43,9 @@ export function missingTarget(spec: Spec, pages: ExtraPage[]) {
 }
 
 export function linkWarning(home: Spec, pages: ExtraPage[]) {
-  for (const { title, spec } of [{ title: "메인 페이지", spec: home }, ...pages]) {
-    const name = missingTarget(spec, pages);
-    if (name) return title + "의 ‘" + name + "’ 버튼이 갈 곳을 페이지 설정에서 다시 골라 주세요.";
+  for (const page of [{ title: "메인 페이지", path: "", spec: home }, ...pages]) {
+    const name = missingTarget(sharedFrame(home, page), pages);
+    if (name) return page.title + "의 ‘" + name + "’ 버튼이 갈 곳을 페이지 설정에서 다시 골라 주세요.";
   }
   return "";
 }

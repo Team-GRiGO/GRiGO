@@ -147,10 +147,11 @@ it("추가 페이지는 홈 방문을 기록하지 않고 신청 버튼과 복�
   expect(readPage(site, "", null)?.collect).toBe(true);
   expect(homeApplyHref(child, false)).toBe("/?site=founder-a&feature=apply");
   expect(homeApplyHref(child, true)).toBe("/?feature=apply");
-  const { rerender } = render(<PageMenu site={child} published={false} feature={vi.fn()} />);
+  const drawn = document.implementation.createHTMLDocument();
+  const { rerender } = render(<PageMenu site={child} published={false} drawn={drawn} feature={vi.fn()} />);
   const target = () => screen.getByRole("link", { name: "신청하기" }).getAttribute("href");
   expect(target()).toBe(homeApplyHref(child, false));
-  rerender(<PageMenu site={child} published feature={vi.fn()} />);
+  rerender(<PageMenu site={child} published drawn={drawn} feature={vi.fn()} />);
   expect(target()).toBe(homeApplyHref(child, true));
 });
 
@@ -177,4 +178,19 @@ it("접수 중인 섹션 홈에만 폼 전송 글과 다른 신청 버튼을 보
   doc.body.querySelector("a")!.textContent = "신청하기";
   rerender(menu(sections, "v1"));
   expect(screen.queryByText("신청하기")).toBeNull();
+});
+
+it("섹션을 불러오는 동안은 신청 막대를 숨기고 기존 신청 버튼이 있으면 그대로 둔다", () => {
+  const feature = vi.fn();
+  const site = { siteId: "founder-a", spec: sections, formVersion: "v1" };
+  const menu = (drawn?: Document | null) => <PageMenu site={site} published drawn={drawn} feature={feature} />;
+  const { rerender } = render(menu());
+  expect(screen.queryByRole("navigation")).toBeNull();
+  const doc = document.implementation.createHTMLDocument();
+  doc.body.innerHTML = '<a data-action="open-apply">수업 신청</a>';
+  rerender(menu(doc));
+  expect(screen.queryByRole("navigation")).toBeNull();
+  rerender(menu(null));
+  click("신청하기");
+  expect(feature).toHaveBeenCalledWith("apply");
 });

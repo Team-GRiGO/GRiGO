@@ -58,9 +58,9 @@ export default function Runtime() {
     // 사이트 대신 보여줄 화면
     [instead, show] = useState<"" | "closed" | "missing" | "broken">("");
   // 섹션 페이지가 다 그려진 iframe의 문서
-  const [drawn, ready] = useState<Document>();
+  const [drawn, ready] = useState<Document | null>();
   const sections = !!site && isSections(site.spec);
-  useCollect(api, site, sections ? drawn : site && document);
+  useCollect(api, site, sections ? drawn ?? undefined : site && document);
   useEffect(() => {
     if (!site) return;
     const page = site.pages?.find((item) => item.path === site.current);

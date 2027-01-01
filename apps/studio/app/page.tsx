@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { contentOf, type FormConfig, Landing, offline, Spec, textOf } from "@grigo/renderer";
 import {
   askFirst,
@@ -71,6 +71,7 @@ import {
 } from "./studio";
 import { AddPage, SitePicker, selectedFounder, usePages } from "./workspaces";
 import { linkWarning, PageSettings } from "./page-links";
+import { sharedFrame } from "./shared-frame";
 import { useDraftSave } from "./save";
 import { forget, keepDraft, keepSent, keptDraft, sentDrafts, TAB } from "./tab";
 import {
@@ -192,6 +193,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [finding, setFinding] = useState<"" | "checking" | "failed">("");
   const looking = useRef(0); // 로그아웃하거나 다시 확인하면 올려 늦은 응답을 버린다.
   const extras = usePages(site, page, busy, say);
+  const visibleExtra = useMemo(() => spec && extras.active
+    ? sharedFrame(spec, extras.active) : extras.active?.spec, [spec, extras.active]);
+  const shared = visibleExtra !== extras.active?.spec;
   const localPages = localPageLinks && extras.enabled && !!(extras.pages.length || spec?.links?.length);
   function removePage() {
     extras.editor.reset();
@@ -1376,6 +1380,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 다시 열기 기한이 지났어요. ‘공개하기’로 현재 초안을 공개해 주세요.
               </div>
             )}
+            {view === "a" && shared && (
+              <div className="g-closed" role="status">
+                상단 메뉴와 하단 정보는 모든 페이지가 함께 써요. 메인 페이지에서 수정해 주세요.
+              </div>
+            )}
             {/* 오른쪽 내용은 AI 생성 화면이 정해질 때까지 기존 것을 그대로 쓴다. */}
             {view === "a" ? (
               <div
@@ -1390,9 +1399,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                     (extras.active ? extras.editor : editing).clear();
                 }}
               >
-                {extras.active ? (
-                  <Landing key={extras.active.pageId ?? extras.active.path} spec={extras.active.spec}
-                    editor={locked || busy || extras.readOnly ? undefined : extras.editor.editor}
+                {extras.active && visibleExtra ? (
+                  <Landing key={extras.active.pageId ?? extras.active.path} spec={visibleExtra}
+                    editor={locked || busy || extras.readOnly ? undefined :
+                      { ...extras.editor.editor, sharedFrame: shared }}
                     label={extras.active.title}/>
                 ) : spec ? (
                   <Landing

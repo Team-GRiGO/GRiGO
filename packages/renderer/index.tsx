@@ -84,6 +84,8 @@ export function textOf(b: Block) {
 export const offline = process.env.NEXT_PUBLIC_OFFLINE === "1";
 // 제작 화면에서만 넘긴다. 없으면 공개 화면처럼 보여주기만 한다.
 export type Editor = {
+  // 메인 페이지의 메뉴와 하단 정보를 이어받은 페이지에서는 본문만 편집한다.
+  sharedFrame?: boolean;
   selected: string;
   editing: string;
   change: (spec: Spec) => void;

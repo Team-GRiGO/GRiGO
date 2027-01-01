@@ -174,6 +174,13 @@ def store_pages(conn, site, pages, *, published_home=None):
             key = page_links.key(item)
             baseline = {**item, "spec": originals[key]}
             packed = page_links.compact(published_home, baseline)
+            if packed.get("inheritsHome"):
+                # Deleted body IDs must not force a different frame ID in the
+                # trusted baseline. Preserve the original props of survivors.
+                remaining = {b["id"] for b in item["spec"]["blocks"] if not page_links.framing(b)}
+                packed["spec"]["blocks"] = [
+                    b for b in packed["spec"]["blocks"] if b["id"] in remaining
+                ]
             originals[key] = page_links.expand(published_home, packed)["spec"]
     put(conn, site, "page-originals", "current", originals)
     put(conn, site, "page-drafts", "current", pages)

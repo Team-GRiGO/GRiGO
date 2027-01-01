@@ -109,6 +109,22 @@ def framing(block):
     return block["type"].startswith(("SiteHeader", "SiteFooter"))
 
 
+def shared_frame(home, body):
+    """Keep body IDs stable across home regeneration. Match sharedFrame in Studio."""
+    taken = {b["id"] for b in body}
+    frame = [b for b in home["blocks"] if framing(b)]
+    reserved = taken | {b["id"] for b in frame}
+    number = 0
+    for index, block in enumerate(frame):
+        if block["id"] not in taken:
+            continue
+        number += 1
+        while f"shared_{number}" in reserved:
+            number += 1
+        frame[index] = {**block, "id": f"shared_{number}"}
+    return frame
+
+
 def compact(home, page):
     if not page.get("pageId") or page.get("inheritsHome"):
         return page
@@ -117,6 +133,22 @@ def compact(home, page):
         return page
     content = {k: v for k, v in spec.items() if k not in APPEARANCE}
     content["blocks"] = [b for b in spec["blocks"] if not framing(b)]
+    if content.get("links"):
+        # A shortcut to the old footer follows the new footer. A shortcut to a
+        # body section with the same number as the new footer stays on the body.
+        frame = shared_frame(home, content["blocks"])
+        moves = {}
+        for prefix in ("SiteHeader", "SiteFooter"):
+            old = (b["id"] for b in spec["blocks"] if b["type"].startswith(prefix))
+            new = (b["id"] for b in frame if b["type"].startswith(prefix))
+            moves.update(zip(old, new))
+        links = []
+        for link in content["links"]:
+            target = link["target"]
+            if target["kind"] == "section" and target["sectionId"] in moves:
+                link = {**link, "target": {**target, "sectionId": moves[target["sectionId"]]}}
+            links.append(link)
+        content["links"] = links
     return {**page, "spec": content, "inheritsHome": True}
 
 
@@ -124,9 +156,10 @@ def expand(home, page):
     result = {k: v for k, v in page.items() if k not in ("inheritsHome", "entries")}
     if not page.get("inheritsHome"):
         return result
-    header = [b for b in home["blocks"] if b["type"].startswith("SiteHeader")]
-    footer = [b for b in home["blocks"] if b["type"].startswith("SiteFooter")]
     body = result["spec"]
+    frame = shared_frame(home, body["blocks"])
+    header = [b for b in frame if b["type"].startswith("SiteHeader")]
+    footer = [b for b in frame if b["type"].startswith("SiteFooter")]
     result["spec"] = {
         **body, **{k: home[k] for k in APPEARANCE if k in home},
         "blocks": [*header, *body["blocks"], *footer],

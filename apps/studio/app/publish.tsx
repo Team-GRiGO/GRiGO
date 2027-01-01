@@ -1,4 +1,4 @@
-import { RefObject, useEffect, useRef, useState } from "react";
+import { RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { Landing, Spec } from "@grigo/renderer";
 import {
   ownerUrl,
@@ -16,6 +16,7 @@ import { opens } from "./forms";
 import { nameOfSite } from "./proposal";
 import { Confirm } from "./confirm";
 import type { Release } from "./release";
+import { sharedFrame } from "./shared-frame";
 import styles from "./page-links.module.css";
 
 const staticPublish = process.env.NEXT_PUBLIC_STATIC_PUBLISH === "1";
@@ -66,6 +67,7 @@ export function PublishCheck({
   const [checked, check] = useState(false);
   const [preview, selectPreview] = useState("");
   const selected = pages.find((page) => page.path === preview);
+  const visible = useMemo(() => selected && spec ? sharedFrame(spec, selected) : spec, [selected, spec]);
   const [input, setInput] = useState<string>();
   const [attempt, retry] = useState(0);
   const [current, setCurrent] = useState<string>();
@@ -173,7 +175,7 @@ export function PublishCheck({
               : "공개하면 주소를 아는 누구나 볼 수 있어요."}
       </p>
       <h2>{spec ? nameOfSite(spec) : "내 사이트"}</h2>
-      {!reopening && spec && (
+      {!reopening && visible && (
         <>
           {pages.some((page) => page.pageId) ? (
             <div className={styles.preview}>
@@ -187,7 +189,7 @@ export function PublishCheck({
             </div>
           ) : <p>{["메인 페이지", ...pages.map((item) => item.title)].join(" · ")}</p>}
           <div className="g-pub-shot" inert>
-            <Landing key={preview} spec={selected?.spec ?? spec} label="공개할 화면" />
+            <Landing key={preview} spec={visible} label="공개할 화면" />
           </div>
         </>
       )}
