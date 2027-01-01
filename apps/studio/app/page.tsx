@@ -1323,7 +1323,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               formLocked={busy || locked}
               onForm={() => openForm()}
               onBooking={openBooking}
-              pageNames={extras.enabled ? ["메인 페이지", ...extras.pages.map((item) => item.title)] : PAGES}
+              pageNames={[...PAGES, ...extras.pages.map((item) => item.title)]}
               addPage={extras.enabled && spec && <>
                 {extras.active && (
                   <button type="button" disabled={busy || locked || !extras.ready}
@@ -1374,11 +1374,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   <Landing key={extras.active.path} spec={extras.active.spec}
                     editor={locked || busy ? undefined : extras.editor.editor}
                     label={extras.active.title}/>
-                ) : spec && page > 0 && !extras.enabled ? (
-                  <div className="g-page-empty">
-                    <h1>{PAGES[page]}</h1>
-                    <p>이 페이지의 내용은 아직 없어요.</p>
-                  </div>
                 ) : spec ? (
                   <Landing
                     spec={spec}
