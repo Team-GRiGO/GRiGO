@@ -1,7 +1,8 @@
 "use client";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
-import { LOGOUT_FAILED, ownerUrl, type Founder } from "./api";
+import { selectedFounder } from "./workspaces";
+import { LOGOUT_FAILED, me, ownerUrl, publication, type Founder } from "./api";
 import { Confirm } from "./confirm";
 import { Ask, Find } from "./find";
 import { DOWN, Icon, RETRY } from "./icons";
@@ -374,13 +375,79 @@ const PROVIDERS: Record<Founder["provider"], string> = {
 // 관리 API에 회원탈퇴가 생기면 true로 바꾸고 탈퇴 요청을 연결한다. 그 전에는 탈퇴하기 버튼을 막아 둔다.
 const LEAVE_READY = false;
 
+function SiteCard({ founder, name, onTab }: {
+  founder: Founder;
+  name: string;
+  onTab: (tab: Tab) => void;
+}) {
+  const [revision, refresh] = useState(0);
+  const [state, setState] = useState<"loading" | "failed" | "empty" | "live" | "unpublished" | "never">("loading");
+  useEffect(() => {
+    let current = true;
+    async function load() {
+      setState("loading");
+      const signedIn = await me();
+      const account = signedIn && await selectedFounder(signedIn);
+      if (!current) return;
+      if (!account || account.userId !== founder.userId || account.siteId !== founder.siteId) {
+        window.location.reload();
+        return;
+      }
+      if (!account.siteId) return setState("empty");
+      const result = await publication(account.siteId.replace(/^founder-/, ""));
+      if (current) setState(result.status);
+    }
+    load().catch(() => { if (current) setState("failed"); });
+    const update = () => refresh(value => value + 1);
+    window.addEventListener("focus", update);
+    return () => {
+      current = false;
+      window.removeEventListener("focus", update);
+    };
+  }, [founder.userId, founder.siteId, revision]);
+
+  return (
+    <section className="g-owned-site" aria-label="사이트 관리">
+      {state === "loading" ? <p role="status">사이트를 확인하고 있어요.</p>
+        : state === "failed" ? (
+          <>
+            <p role="alert">사이트 공개 상태를 확인하지 못했어요.</p>
+            <button className="g-btn" onClick={() => refresh(value => value + 1)}>다시 확인</button>
+          </>
+        ) : state === "empty" ? (
+          <>
+            <p>아직 만든 사이트가 없어요.</p>
+            <button className="g-btn g-btn--primary" onClick={() => onTab("site")}>첫 사이트 만들기</button>
+          </>
+        ) : (
+          <>
+            <div>
+              <small>{state === "live" ? "공개 중" : state === "never" ? "공개 전" : "공개 중지"}</small>
+              <h2>{name}</h2>
+            </div>
+            <div className="g-owned-actions">
+              <button className="g-btn" onClick={() => onTab("site")}>사이트 편집</button>
+              {state === "live" && (
+                <button className="g-btn g-btn--primary" onClick={() => onTab("data")}>방문 분석</button>
+              )}
+            </div>
+          </>
+        )}
+    </section>
+  );
+}
+
 // 프로필 탭의 계정 페이지. 로그인 정보와 로그아웃, 회원탈퇴를 둔다.
 export function Account({
   children,
   founder,
+  siteName,
+  onTab,
   onLogout,
 }: {
   founder: Founder;
+  siteName: string;
+  onTab: (tab: Tab) => void;
   onLogout: () => Promise<void>;
   children?: ReactNode;
 }) {
@@ -417,6 +484,7 @@ export function Account({
           {LOGOUT_FAILED}
         </p>
       )}
+      <SiteCard founder={founder} name={siteName} onTab={onTab} />
       {children}
       <h2>로그인 정보</h2>
       <dl className="g-account-list">

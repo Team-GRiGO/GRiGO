@@ -470,7 +470,7 @@ type Publication = {
   status: "never" | "live" | "unpublished";
   reopenUntil: string | null;
 };
-async function publication(site: string): Promise<Publication> {
+export async function publication(site: string): Promise<Publication> {
   return call(site, "publication", undefined, undefined, AbortSignal.timeout(60_000));
 }
 // 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각. 아니면 빈 값이다.

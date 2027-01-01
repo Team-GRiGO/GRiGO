@@ -1093,7 +1093,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         onAccount={() => {
           go("me");
           // 좁은 화면에서는 계정 페이지가 화면 쪽에 열린다.
-          location.hash = narrow ? "view" : "make";
+          location.hash = "view";
         }}
         onStart={(text, attached) => {
           setView("a");
@@ -1371,7 +1371,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 />
               )
             ) : view === "me" ? (
-              <Account founder={founder} onLogout={signOut}>
+              <Account
+                key={JSON.stringify([founder.userId, founder.siteId])}
+                founder={founder}
+                onLogout={signOut}
+                siteName={spec ? nameOfSite(spec) : "내 사이트"}
+                onTab={onTab}
+              >
                 {domainPublishing && <SitePicker founder={founder}
                   flush={async () => !locked && !busy && !choice && !saving.trouble && !(await saving.flush()) && saving.isSaved() && await extras.saved()}/>}
               </Account>

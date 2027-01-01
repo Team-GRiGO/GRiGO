@@ -1228,6 +1228,45 @@ test("모바일 · 채팅과 화면 따로 보기", async ({ page }) => {
   await expect(chat).toBeVisible();
 });
 
+test("마이페이지 · 소유 사이트별 공개 상태를 각각 표시한다", async ({ page }) => {
+  test.skip(process.env.NEXT_PUBLIC_DOMAIN_PUBLISH !== "1", "다중 사이트 빌드에서 실행");
+  await signIn(page);
+  await page.route("**/v1/sites", route => route.fulfill(answer([
+    { siteId: "founder-a", name: "꽃집" },
+    { siteId: "founder-two", name: "사진관" },
+    { siteId: "founder-three", name: "공방" },
+  ])));
+  await page.route("**/sites/founder-two/publication", route =>
+    route.fulfill(answer({ status: "unpublished", reopenUntil: null })));
+  await page.route("**/sites/founder-three/publication", route =>
+    route.fulfill(answer({ status: "live", reopenUntil: null })));
+  await page.getByRole("button", { name: /계정 메뉴$/ }).click();
+  await page.getByRole("button", { name: "계정", exact: true }).click();
+  await expect(page.getByRole("button", { name: /꽃집.*편집 중/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /사진관.*공개 중지/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /공방.*공개 중/ })).toBeVisible();
+});
+
+test("마이페이지 · 공개 상태 조회를 재시도하고 방문 분석으로 들어간다", async ({ page }) => {
+  await signIn(page);
+  let failed = true;
+  await page.route("**/sites/founder-a/publication", route =>
+    failed ? route.abort() : route.fulfill(answer({ status: "live", reopenUntil: null })),
+  );
+  await page.getByRole("button", { name: /계정 메뉴$/ }).click();
+  await page.getByRole("button", { name: "계정", exact: true }).click();
+  const card = page.getByRole("region", { name: "사이트 관리" });
+  await expect(card.getByRole("alert")).toBeVisible();
+  failed = false;
+  await card.getByRole("button", { name: "다시 확인" }).click();
+  await expect(card.getByText("공개 중", { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 800 });
+  await expect(card.getByRole("button", { name: "사이트 편집" })).toBeVisible();
+  await card.getByRole("button", { name: "방문 분석" }).click();
+  await expect(card).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^(분석|대시보드)$/ })).toHaveAttribute("aria-current", "page");
+});
+
 test("로그인 · 새로고침 유지와 동의 취소", async ({ page }) => {
   const avatar = page.getByAltText("내 프로필");
   // 동의를 취소하고 돌아오면 로그인 전 상태이고 주소의 ?denied=1은 지운다.
