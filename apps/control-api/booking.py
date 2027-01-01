@@ -4,20 +4,18 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from packages import booking
-from packages.local import once, owner
+from packages.local import owner
 from packages.sitespec import Strict
-from packages.visits import split
 
 
 def ready():
-    if split():
-        raise HTTPException(501, "Booking is unavailable in split DB test mode")
+    booking.ready(owner=True)
 
 
 router = APIRouter(
     prefix="/v1/sites/{siteId}",
     dependencies=[Depends(owner), Depends(ready)],
-    responses={501: {"description": "Booking unavailable in split DB test mode"}},
+    responses={501: {"description": "Booking storage not configured in split DB test mode"}},
 )
 
 
@@ -61,7 +59,7 @@ class BookingList(Strict):
 
 @router.get("/booking", response_model=BookingSwitch)
 def switch(siteId: str):
-    with booking.booking_store() as conn:
+    with booking.booking_store(site=siteId) as conn:
         return {"open": booking.accepting(conn, siteId)}
 
 
@@ -77,7 +75,7 @@ def update_switch(siteId: str, body: BookingSwitch):
     """Open or close booking at once. Closing keeps the bookings, and visitors can still cancel."""
     if body.open and not booking.enabled():
         raise HTTPException(503, "Booking is not ready on this server")
-    with booking.booking_store() as conn:
+    with booking.booking_store(site=siteId) as conn:
         booking.set_open(conn, siteId, body.open)
     return body
 
@@ -85,7 +83,7 @@ def update_switch(siteId: str, body: BookingSwitch):
 @router.get("/booking/sessions", response_model=list[Session])
 def sessions(siteId: str):
     """The sessions that have not started, the nearest first."""
-    with booking.booking_store() as conn:
+    with booking.booking_store(site=siteId) as conn:
         return booking.sessions(conn, siteId)
 
 
@@ -98,9 +96,8 @@ def sessions(siteId: str):
 def create_session(
     siteId: str, body: booking.SessionInput, idempotency_key: str = Header(min_length=1, max_length=100)
 ):
-    with booking.booking_store() as conn:
-        return once(conn, siteId, "booking-session", idempotency_key, body.model_dump(mode="json"),
-                    lambda _: booking.save(conn, siteId, body))
+    with booking.booking_store(site=siteId) as conn:
+        return booking.create(conn, siteId, body, idempotency_key)
 
 
 @router.post(
@@ -114,11 +111,11 @@ def create_session(
 )
 def update_session(siteId: str, sessionId: str, body: booking.SessionInput):
     """Replace every value of the session."""
-    with booking.booking_store() as conn:
+    with booking.booking_store(site=siteId) as conn:
         return booking.save(conn, siteId, body, sessionId)
 
 
 @router.get("/bookings", response_model=BookingList, responses={404: {"description": "Unknown before"}})
 def bookings(siteId: str, before: str | None = None):
-    with booking.booking_store() as conn:
+    with booking.booking_store(site=siteId) as conn:
         return booking.listing(conn, siteId, before)

@@ -5385,7 +5385,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           }
         },
         "security": [
@@ -5444,7 +5444,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           },
           "503": {
             "description": "This server may not take bookings yet"
@@ -5499,7 +5499,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           }
         },
         "security": [
@@ -5568,7 +5568,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           }
         },
         "security": [
@@ -5641,7 +5641,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           }
         },
         "security": [
@@ -5707,7 +5707,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           }
         },
         "security": [
