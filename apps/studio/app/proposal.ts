@@ -40,7 +40,7 @@ export const versionsOf = (p: Proposal) => {
 
 export type Change = { name: string; from: string; to: string };
 
-// v2 섹션의 제목은 props.title 또는 props.heading.title에 들어 있다.
+// 섹션은 같은 화면에 표시하는 제목으로 비교한다.
 const label = (block: Block) => block.props ? "섹션 제목" : KIND[block.type] ?? "내용";
 const wording = (block: Block) => textOf(block) || "제목 없음";
 

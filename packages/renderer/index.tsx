@@ -53,11 +53,19 @@ export const contentOf = (s: Spec) =>
       s.form.fields.map((f) => [f.id, f.type, f.label, f.required, f.options]),
     ],
   ]);
-// 요소를 부르는 글. 섹션은 제목을 쓴다.
+// 방문 집계와 같은 순서로 섹션 제목을 찾고 두 줄은 공백으로 잇는다.
 export function textOf(b: Block) {
   if (!b.props) return b.text;
-  const { title, heading } = b.props as { title?: unknown; heading?: { title?: string } };
-  return typeof title === "string" ? title : (heading?.title ?? "");
+  for (const group of [b.props, b.props.heading, b.props.lead]) {
+    if (!group || typeof group !== "object" || !("title" in group)) continue;
+    const { title } = group;
+    if (typeof title === "string" && title.trim()) return title;
+    if (!title || typeof title !== "object") continue;
+    const { line1, line2 } = title as Record<string, unknown>;
+    const words = [line1, line2].filter((part) => typeof part === "string" && part.trim());
+    if (words.length) return words.join(" ");
+  }
+  return "";
 }
 export const offline = process.env.NEXT_PUBLIC_OFFLINE === "1";
 // 제작 화면에서만 넘긴다. 없으면 공개 화면처럼 보여주기만 한다.

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { Block, Spec } from "@grigo/renderer";
+import { textOf, type Block, type Spec } from "@grigo/renderer";
 import { changesOf } from "./proposal";
 
 const section = (id: string, props: Block["props"]): Block =>
@@ -20,6 +20,32 @@ it("사진형 시안에서 직접 제목과 중첩된 제목을 ID별로 비교�
     { name: "섹션 제목", from: "안내", to: "참여 안내" },
   ]);
   expect(changesOf(current, current)).toEqual([]);
+});
+
+it("첫 화면과 본문의 두 줄 제목은 방문 집계와 같은 공백으로 이어 비교한다", () => {
+  const current = page(
+    section("hero", { title: { line1: "내가 고른", line2: "이번 달 책" } }),
+    section("time", { heading: { title: { line1: "여는", line2: "시간" } } }),
+    section("visit", { lead: { title: "방문 안내" } }),
+  );
+  const candidate = page(
+    section("hero", { title: { line1: "우리가 고른", line2: "이번 달 책" } }),
+    section("time", { heading: { title: { line1: "여는", line2: "요일" } } }),
+    section("visit", { lead: { title: { line1: "예약", line2: "안내" } } }),
+  );
+  expect(changesOf(current, candidate)).toEqual([
+    { name: "섹션 제목", from: "내가 고른 이번 달 책", to: "우리가 고른 이번 달 책" },
+    { name: "섹션 제목", from: "여는 시간", to: "여는 요일" },
+    { name: "섹션 제목", from: "방문 안내", to: "예약 안내" },
+  ]);
+});
+
+it("직접 제목, heading, lead 순으로 읽고 문자열이 아닌 값은 화면에 넘기지 않는다", () => {
+  const nested = { heading: { title: "신청 안내" }, lead: { title: "안내" } };
+  expect(textOf(section("a", { ...nested, title: { line2: "접수" } }))).toBe("접수");
+  expect(textOf(section("a", { ...nested, title: "" }))).toBe("신청 안내");
+  expect(textOf(section("a", { ...nested, heading: null }))).toBe("안내");
+  expect(textOf(section("a", { heading: { title: { line1: {}, line2: false } } }))).toBe("");
 });
 
 it("섹션이 추가, 이동, 삭제되면 위치와 제목이 비지 않는다", () => {
