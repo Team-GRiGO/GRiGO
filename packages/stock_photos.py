@@ -12,7 +12,7 @@ STOCK = re.compile(
     r"assets/(stock_[\w-]+)\.svg|(?:asset_)?(stock_[\w-]+)|/?sections/photos/(stock_[\w-]+)\.webp"
 )
 # Shared by the API preflight and AI edit scope without importing the private catalog.
-HERO_SCOPE = re.compile(r"첫\s*(?:화면|섹션)|히어로|hero|메인|맨\s*위", re.I)
+HERO_SCOPE = re.compile(r"첫\s*(?:화면|섹션)|히어로|hero|메인(?!\s*페이지)|맨\s*위", re.I)
 
 
 def references(value, *, section=False):

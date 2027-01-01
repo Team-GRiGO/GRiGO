@@ -149,11 +149,11 @@ def header_change(sections, hero_type):
         raise ValueError("이 첫 화면의 상단바에는 기존 하위 메뉴를 유지할 수 없어요.")
     limits = parts.menu_limits(wanted)
     targets = {m["target"] for m in menu}
-    spare = [t for t in dict.fromkeys(s["type"] for s in sections) if t in parts.MENU and t not in targets]
+    spare = [t for t in dict.fromkeys(s["type"] for s in sections) if parts.menu_label(t) and t not in targets]
     needed = max(0, limits["minItems"] - len(menu))
     if len(spare) < needed or len(menu) > limits["maxItems"]:
         raise ValueError(f"이 첫 화면은 상단 메뉴가 {limits['minItems']}~{limits['maxItems']}개 필요해요.")
-    return wanted, menu + [{"label": parts.MENU[t], "target": t} for t in spare[:needed]]
+    return wanted, menu + [{"label": parts.menu_label(t), "target": t} for t in spare[:needed]]
 
 
 def match_header(page):
@@ -193,6 +193,8 @@ def usable(page, request, images=(), picked=None):
     if not names and re.search(more, request):
         names = list(compose.FREE)
     defs = parts.catalog()["$defs"]
+    if any(s["type"] in parts.LEGACY_SECTIONS and s["type"] not in defs for s in page["sections"]):
+        raise ValueError("이전 섹션이 남아 있어요. 저장된 페이지를 먼저 변환한 뒤 수정해 주세요.")
     out = {name: list(defs[name]["properties"]["variant"]["enum"]) for name in names}
     out |= {s["type"]: list(defs[s["type"]]["properties"]["variant"]["enum"]) for s in page["sections"]}
     for s in page["sections"]:

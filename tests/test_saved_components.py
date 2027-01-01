@@ -51,8 +51,9 @@ def insert(database, kind, value):
 
 
 def test_ec2_module_command_uses_release_packages(release, tmp_path):
-    for name in ("scripts/check_saved_components.py", "packages/__init__.py", "packages/stock_photos.py"):
-        (tmp_path / name).parent.mkdir(exist_ok=True)
+    for name in ("scripts/check_saved_components.py", "packages/__init__.py", "packages/stock_photos.py",
+                 "workers/ai/sections/legacy.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         copyfile(Path(__file__).resolve().parents[1] / name, tmp_path / name)
     insert(release, "job", {"spec": {"image": "assets/stock_held.svg"}})
     result = subprocess.run(
@@ -60,6 +61,26 @@ def test_ec2_module_command_uses_release_packages(release, tmp_path):
         cwd=tmp_path, capture_output=True, text=True, check=True, timeout=10,
     )
     assert "job=1" in result.stdout and "stock_held" not in result.stdout
+
+
+@pytest.mark.parametrize("kind", saved.PAGE_KINDS + saved.HISTORICAL)
+@pytest.mark.parametrize("ref", [
+    {"type": "ToolCards"}, {"type": "ServiceTiles"},
+    {"props": {"links": [{"target": "OverviewBand"}]}},
+])
+def test_retired_sections_block_even_restore_inputs_before_switch(release, kind, ref):
+    insert(release, kind, {"pages": [{"spec": {"schemaVersion": 2, "blocks": [ref]}}]})
+    original = release.read_bytes()
+    with pytest.raises(SystemExit, match="Migrate retired sections") as exc:
+        saved.main()
+    assert f"{kind}=1" in str(exc.value) and "private" not in str(exc.value)
+    assert release.read_bytes() == original
+
+
+def test_retired_names_in_text_and_other_tables_do_not_block(release):
+    insert(release, "draft", {"blocks": [{"type": "Text", "text": "ToolCards"}]})
+    insert(release, "visit", {"blocks": [{"type": "ServiceTiles"}]})
+    saved.main()
 
 
 @pytest.mark.parametrize("kind", saved.PAGE_KINDS)
@@ -232,8 +253,13 @@ def test_two_withheld_pages_can_be_renamed_then_removed_separately(release, tmp_
         assert client.post(url, json=dict(pages=[], version=2), headers=auth).status_code == 200
 
 
+def test_main_page_request_can_replace_all_held_photos(release):
+    stock_photos.check_photo_edit(section("stock_held"), "메인 페이지 사진을 모두 바꿔줘", None)
+
+
 @pytest.mark.parametrize(("request_text", "selected"), [
     ("제목만 바꿔줘", None), ("대표 색상을 바꿔줘", None), ("첫 화면 사진을 바꿔줘", None),
+    ("메인 사진을 바꿔줘", None), ("메인 페이지의 첫 화면 사진을 바꿔줘", None),
     ("맨 위 사진을 바꿔줘", None), ("첫 섹션 이미지를 바꿔줘", None),
     ("사진을 바꿔줘", "cards"),
 ])

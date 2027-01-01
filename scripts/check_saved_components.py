@@ -1,4 +1,4 @@
-"""Read-only EC2 preflight for pages that still reference a removed stock image."""
+"""Read-only EC2 preflight for retired blocks and unavailable stock images."""
 
 import json
 import os
@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 
 from packages.stock_photos import approved, matches, references
+from workers.ai.sections.legacy import SECTIONS
 
 ROOT = Path(__file__).resolve().parents[1]
 # Page state and restorable inputs only. Never inspect logins, form answers or visits.
@@ -16,6 +17,17 @@ HISTORICAL = (
     "draft", "page-drafts", "release-history", "release-input", "page-originals",
     "job", "job-input", "proposal",
 )
+
+
+def has_retired(value, blocks=False):
+    """Only inspect structured references. Text can mention a retired design."""
+    if isinstance(value, list):
+        return any(has_retired(item, blocks) for item in value)
+    if not isinstance(value, dict):
+        return False
+    if blocks and any(isinstance(value.get(k), str) and value[k] in SECTIONS for k in ("type", "target")):
+        return True
+    return any(has_retired(v, blocks or k == "blocks") for k, v in value.items())
 
 
 def check_saved(root, database, publish_dir=None):
@@ -29,7 +41,7 @@ def check_saved(root, database, publish_dir=None):
             if not matches(file, files.get(file.name)):
                 raise SystemExit("Unapproved or different photo in the static publisher")
 
-    blocked, warnings = Counter(), Counter()
+    blocked, warnings, retired = Counter(), Counter(), Counter()
     required = set()
     kinds = PAGE_KINDS + HISTORICAL
     marks = ",".join("?" for _ in kinds)
@@ -44,13 +56,19 @@ def check_saved(root, database, publish_dir=None):
                         AND s.kind='publication' AND s.id='reopenUntil'
                     WHERE p.kind IN ({marks})"""
         for kind, data, state in conn.execute(query, kinds):
-            names = set(references(json.loads(data)))
+            row = json.loads(data)
+            if has_retired(row):
+                retired[kind] += 1
+            names = set(references(row))
             deadline = json.loads(state) if state is not None else None
             archive = kind in HISTORICAL or type(deadline) in (int, float)
             if names - files.keys():
                 (warnings if archive else blocked)[kind] += 1
             if not archive:
                 required.update(names)
+    if retired:
+        counts = ", ".join(f"{key}={retired[key]}" for key in sorted(retired))
+        raise SystemExit("Migrate retired sections on a verified copy before deployment. Affected rows by kind: " + counts)
     if warnings:
         counts = ", ".join(f"{key}={warnings[key]}" for key in sorted(warnings))
         print("Warning: draft, offline or historical photos cannot be reused until reviewed. Affected rows by kind: " + counts)
