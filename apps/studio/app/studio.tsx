@@ -1,6 +1,7 @@
 "use client";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
+import { TrialDomains } from "./trial-domains";
 import { LOGOUT_FAILED, ownerUrl, type Founder } from "./api";
 import { Confirm } from "./confirm";
 import { Ask, Find } from "./find";
@@ -432,6 +433,10 @@ export function Account({
         </p>
       )}
       {children}
+      {process.env.NEXT_PUBLIC_TRIAL_DOMAINS === "1" &&
+        process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE !== "oauth" && founder.siteId && (
+          <TrialDomains key={founder.userId + "/" + founder.siteId} siteId={founder.siteId} />
+        )}
       <h2>로그인 정보</h2>
       <dl className="g-account-list">
         <div>
