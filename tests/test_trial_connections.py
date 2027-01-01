@@ -88,6 +88,7 @@ def test_opt_in_and_dispatch_recovery(client, kind):
     assert send(client, "2", "lost").json()["outbox"]["unknown"] == 3
     assert send(client, "2", "lost").json()["outbox"]["unknown"] == 3
     assert send(client, "2", "ok").status_code == 409
+    assert send(client, "no-provider", "offline").json()["outbox"]["unknown"] == 3
     assert send(browser(client.app), "3").json()["outbox"]["sent"] == 3
     assert send(client, "4").json()["outbox"]["sent"] == 3
     assert send(client, "4", path=B, auth=SECOND).json()["outbox"]["sent"] == 1
@@ -161,6 +162,22 @@ def publish(release="v1"):
         )
 
 
+def test_replacing_an_old_payment_notice_cannot_opt_it_in(client):
+    with db() as c:
+        put(c, "founder-a", "trial-outbox", "prior:approve", {"delivery": "pending"})
+    connect(client)
+    with db() as c:
+        put(c, "founder-a", "trial-outbox", "later:approve", {"delivery": "pending"})
+        put(c, "founder-a", "trial-outbox", "prior:approve", {"delivery": "pending"})
+        put(c, "founder-a", "trial-outbox", "other:approve", {"delivery": "done"})
+    assert send(client).json()["outbox"]["sent"] == 1
+    with db() as c:
+        keys = c.execute(
+            "SELECT id FROM records WHERE kind='trial-notice-provider'"
+        ).fetchall()
+        assert keys == [("order:later:approve",)]
+
+
 def test_map_falls_back_only_for_published_site(client):
     def save(state):
         return client.post(
@@ -229,6 +246,11 @@ def test_sitemap_and_submission_are_bound_to_published_metadata(client):
     assert all(row["state"] == "off" for row in updated["providers"].values())
     assert change("google", "submit").status_code == 409
     publish("v2")
+    again = client.get(A, headers=AUTH).json()["search"]
+    assert again["revision"] != updated["revision"]
+    assert again["pages"][1]["head"] == updated["pages"][1]["head"]
+    assert again["sitemap"] == updated["sitemap"]
+    assert again["pages"][1]["releaseId"] == "v2"
     assert client.post(A + "/metadata", headers=AUTH, json=body).status_code == 409
     assert change("google", "verify", revision=updated["revision"]).status_code == 409
     assert (

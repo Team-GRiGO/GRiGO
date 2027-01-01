@@ -233,10 +233,6 @@ export default function Runtime() {
     return !!found.formVersion;
   }
   const submitOrigin = formsOrigin(site?.formsApi);
-  const directions = process.env.NEXT_PUBLIC_TRIAL_CONNECTIONS === "1" &&
-    !realLogin && !staticPublish && !offline && site && (
-      <TrialAddress key={site.siteId} site={site.siteId} api={api} />
-    );
   const dialog = site?.formVersion && site.spec.form && (
     <Apply
       pop={form}
@@ -253,6 +249,10 @@ export default function Runtime() {
       renew={renew}
     />
   );
+  const directions = process.env.NEXT_PUBLIC_TRIAL_CONNECTIONS === "1" &&
+    !realLogin && !staticPublish && !offline && site && (
+      <TrialAddress key={site.siteId} site={site.siteId} api={api} />
+    );
   const login = site?.login && (
     <>
       <Login

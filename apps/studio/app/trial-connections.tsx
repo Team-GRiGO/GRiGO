@@ -181,12 +181,13 @@ function Delivery({
   const [consent, agree] = useState(false);
   const [code, type] = useState("");
   const [scenario, scenarioOf] = useState("ok");
-  const key = useRef<string | null>(null);
+  const key = useRef<{ body: string; id: string } | null>(null);
   const { connection: cfg, outbox: q } = info;
   const verified = cfg.state === "verified";
   const trial = async (sample: boolean) => {
-    const k = key.current || crypto.randomUUID();
-    key.current = k;
+    const body = JSON.stringify({ sample, scenario });
+    const k = key.current?.body === body ? key.current.id : crypto.randomUUID();
+    key.current = { body, id: k };
     if (
       await request(
         "/deliver",

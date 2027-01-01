@@ -120,10 +120,9 @@ def approve(c, site, proof):
     cursor = c.execute(
         "SELECT coalesce(max(rowid),0) FROM module_notices WHERE site=?", (site,)
     ).fetchone()[0]
-    pay = c.execute(
-        "SELECT coalesce(max(rowid),0) FROM records WHERE site=? AND kind='trial-outbox'",
-        (site,),
-    ).fetchone()[0]
+    # Replacing a record changes its SQLite rowid. A previously accepted
+    # order must not become eligible when its delivery status is updated.
+    existing = [key for key, _ in _records(c, site, "trial-outbox")]
     put(
         c,
         site,
@@ -134,7 +133,7 @@ def approve(c, site, proof):
             "channel": challenge["channel"],
             "generation": uuid4().hex,
             "after": cursor,
-            "paymentAfter": pay,
+            "priorOrders": existing,
         },
     )
 
@@ -152,11 +151,11 @@ def _notices(c, site, cfg):
         (site, cfg["after"]),
     ):
         yield module + ":" + record
-    for (record,) in c.execute(
-        "SELECT id FROM records WHERE site=? AND kind='trial-outbox' AND rowid>? ORDER BY rowid",
-        (site, cfg["paymentAfter"]),
-    ):
-        yield "order:" + record
+    prior = set(cfg.get("priorOrders", ()))
+    if "priorOrders" in cfg:
+        for record, event in _records(c, site, "trial-outbox"):
+            if record not in prior and event.get("delivery") == "pending":
+                yield "order:" + record
     for record, generation in _records(c, site, "trial-notice-example"):
         if generation == cfg["generation"]:
             yield "sample:" + record
@@ -179,13 +178,15 @@ def dispatch(c, site, body, key):
     def run(request_id):
         if body.sample:
             put(c, site, "trial-notice-example", request_id, cfg["generation"])
-        for record in list(_notices(c, site, cfg)):
+        if body.scenario == "offline":
+            return request_id
+        for record in _notices(c, site, cfg):
             if get(c, site, "trial-delivered", record) == "sent":
                 continue
             # An ambiguous response is queried before retry, even after restart.
             if get(c, site, "trial-notice-provider", record):
                 put(c, site, "trial-delivered", record, "sent")
-            elif body.scenario != "offline":
+            else:
                 put(
                     c,
                     site,
@@ -235,7 +236,9 @@ def pages(c, site):
         ):
             continue
         meta = get(c, site, "trial-seo", path)
-        if not meta or meta["releaseId"] != active["releaseId"]:
+        # Search opt-out and editable content belong to the page path.
+        # Only the proof of submission belongs to a particular release.
+        if not meta:
             meta = {
                 "title": entry["title"],
                 "path": path,
@@ -243,6 +246,7 @@ def pages(c, site):
                 "releaseId": active["releaseId"],
                 "listed": True,
             }
+        meta["releaseId"] = active["releaseId"]
         if entry.get("noindex"):
             meta = {**meta, "listed": False}
         result.append({**meta, "canonical": "https://" + hostname + "/" + path})
