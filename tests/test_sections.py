@@ -547,6 +547,52 @@ def test_title_request_with_other_parts_picked(reply):
 
 
 @components
+@pytest.mark.parametrize("picked", [["el_001/title"], ["el_001/description"], []])
+def test_title_request_may_drop_its_accent(picked):
+    """새 제목에 없는 강조 문구만 제목과 함께 바뀔 수 있다. 다른 자리와 아직 쓰는 강조 문구는 그대로 둔다."""
+    from workers.ai.sections import edit
+
+    props = {"title": "매일 줄여 봐요", "accent": "줄여", "description": "소개"}
+    page = {"sections": [{"id": f"el_00{i}", "type": "HeroStats", "variant": "stats", "props": dict(props)} for i in (1, 2)]}
+
+    def run(at=0, **change):
+        new = deepcopy(page)
+        new["sections"][at]["props"].update(change)
+        edit.check_scope(page, new, "제목만 바꿔줘", None if picked else "el_001", None, [], picked)
+
+    run(title="새로운 시작", accent="")
+    run(title="새로운 시작", accent="시작")
+    run(title="조금씩 줄여 봐요")
+    for wrong in (
+        {"accent": ""},  # 제목은 그대로
+        {"title": "조금씩 줄여 봐요", "accent": ""},  # 아직 제목에 있는 말
+        {"title": "새로운 시작", "accent": "없는 말"},
+        {"title": "새로운 시작", "accent": "", "description": "다른 소개"},
+        {"at": 1, "title": "새로운 시작", "accent": ""},  # 고르지 않은 섹션
+    ):
+        with pytest.raises(ValueError, match="바꾸세요"):
+            run(**wrong)
+
+
+@components
+def test_new_title_without_accent_is_saved(reply):
+    """AI가 강조 문구를 그대로 보내도 서버가 비우고, 제목만 바꾼 것으로 받아들인다."""
+    from workers.ai.sections.edit import edit, to_spec
+    from workers.ai.sections.parts import fill
+
+    made = json.loads((COMPONENTS / "examples/site-stats-hero.json").read_text("utf8"))
+    spec = to_spec(fill(made))
+    hero = next(b for b in spec["blocks"] if b["type"] == "HeroStats")
+    assert hero["props"]["accent"]
+    section = {k: deepcopy(hero[k]) for k in ("type", "variant", "props")}
+    section["props"]["title"] = "새로운 시작"
+    reply["answer"] = {"changes": [{"op": "replace", "id": hero["id"], "section": section}], "reason": None}
+    out = edit(deepcopy(spec), "제목만 바꿔줘", selected=hero["id"], picked=[f"{hero['id']}/title"])["spec"]
+    props = next(b for b in out["blocks"] if b["id"] == hero["id"])["props"]
+    assert props == {**hero["props"], "title": "새로운 시작", "accent": ""}
+
+
+@components
 def test_edit_of_hidden_part_says_so(reply, monkeypatch):
     """뺀 부분을 AI에게 알리고, 그 부분만 바뀌어 화면이 그대로면 안내한다."""
     from workers.ai import provider

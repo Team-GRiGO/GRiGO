@@ -223,6 +223,7 @@ def check_scope(page, new, request, selected, hero_request, changes, picked=()):
             for ident, key in allowed:
                 if ident == section["id"] and ident in made:
                     copy_value(section["props"], made[ident]["props"], key)
+                    copy_accent(section["props"], made[ident]["props"], key)
         if new != expected:
             raise ValueError("고른 부분만 바꾸세요.")
         return
@@ -233,6 +234,7 @@ def check_scope(page, new, request, selected, hero_request, changes, picked=()):
                 expected = copy.deepcopy(page)
                 if i < len(new["sections"]):
                     expected["sections"][i]["props"]["title"] = new["sections"][i]["props"].get("title")
+                    copy_accent(expected["sections"][i]["props"], new["sections"][i]["props"], "title")
                 if new != expected:
                     raise ValueError(f"{section['id']}의 title만 바꾸세요.")
                 return
@@ -391,6 +393,17 @@ def copy_value(old, new, key):
     if value_at(old, key) is None or value_at(new, key) is None:
         return
     a[int(last) if isinstance(a, list) else last] = copy.deepcopy(b[int(last) if isinstance(b, list) else last])
+
+
+def copy_accent(old, new, key):
+    """제목을 옮긴 뒤, 강조하던 말이 새 제목에 없을 때만 강조 문구도 옮긴다. 새 문구는 비었거나 새 제목에 있어야 한다."""
+    where, _, last = key.rpartition(".")
+    a, b = (value_at(x, where) if where else x for x in (old, new))
+    if last != "title" or not isinstance(a, dict) or not isinstance(b, dict):
+        return
+    title, was, now = a.get("title"), a.get("accent"), b.get("accent")
+    if all(isinstance(x, str) for x in (title, was, now)) and was not in title and now in title:
+        a["accent"] = now
 
 
 def part_lines(page, parts):
