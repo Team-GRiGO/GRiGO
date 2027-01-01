@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from pydantic import model_validator
 
-from packages import incidents
+from packages import edge_recovery, incidents
 from packages.local import db
 from packages.sitespec import APPLY, ROOT, Strict
 from packages.visits import has_button
@@ -91,6 +91,15 @@ def check_page(site, check, views):
 
 
 def run_once():
+    with db() as conn:
+        stopped = incidents.interrupted(conn)
+    for site in stopped:
+        try:
+            edge_recovery.recover(site, automatic=True)
+        except Exception as exc:  # noqa: BLE001 - one site must not stop the others
+            LOG.error("RECOVERY_FAILED site=%s error_type=%s", site, type(exc).__name__)
+        with db() as conn:
+            incidents.flag_interrupted(conn, site)
     with db() as conn:
         incidents.settle(conn)
         found = incidents.due(conn)
