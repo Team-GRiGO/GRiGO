@@ -297,7 +297,7 @@ def _routes(home, published):
             )
 
 
-def _saved_metadata(c, site, active, published):
+def _saved_metadata(c, site, active, published, *, migrate=False):
     saved = {
         key: row for key, row in _records(c, site, "trial-seo") if isinstance(row, dict)
     }
@@ -310,8 +310,19 @@ def _saved_metadata(c, site, active, published):
     if not previous:
         return saved
     source = {active["releaseId"]: published}
-    wanted = {saved[key]["releaseId"] for key in previous if saved[key].get("releaseId")}
-    if not wanted.issubset(source):
+    missing = {saved[key]["releaseId"] for key in previous if saved[key].get("releaseId")} - source.keys()
+    # Release history is append-only. For an unresolvable old key, retry
+    # once the archive grows, without loading every snapshot on each visit.
+    size = None
+    if missing:
+        size = c.execute(
+            "SELECT count(*) FROM records WHERE site=? AND kind='release-history'", (site,)
+        ).fetchone()[0]
+    wanted = {
+        saved[key]["releaseId"] for key in previous
+        if saved[key].get("releaseId") in missing and saved[key].get("checkedHistorySize") != size
+    }
+    if wanted and size:
         for _, snapshot in _records(c, site, "release-history"):
             if isinstance(snapshot, dict) and snapshot.get("releaseId") in wanted:
                 source.setdefault(snapshot["releaseId"], snapshot.get("pages") or [])
@@ -335,7 +346,15 @@ def _saved_metadata(c, site, active, published):
             saved.pop(key)
             if row.get("decision", 0) > saved.get(stable, {}).get("decision", -1):
                 saved[stable] = row
+            if migrate:
+                # Only the newest decision for this exact owner survives.
+                # The metadata POST and migration share one transaction.
+                put(c, site, "trial-seo", stable, saved[stable])
+                put(c, site, "trial-seo", key, None)
             break
+        else:
+            if migrate and row.get("releaseId") in missing and row.get("checkedHistorySize") != size:
+                put(c, site, "trial-seo", key, {**row, "checkedHistorySize": size})
     return saved
 
 
@@ -365,22 +384,37 @@ def _exclusion(rows, target=""):
     )
 
 
-def _metadata(c, site):
+def _metadata(c, site, *, migrate=False, remember=False):
     active = live_page(c, site)
     if not active:
         return [], {}
     # No arbitrary host or unpublished page can be injected by the browser.
     hostname = "preview-" + hashlib.sha256(site.encode()).hexdigest()[:16] + ".test"
     published = domains.published_pages(c, site)
-    saved = _saved_metadata(c, site, active, published)
-    path_exclusions = _legacy_exclusions(saved)
-    legacy = _exclusion(path_exclusions.values())
+    saved = _saved_metadata(c, site, active, published, migrate=migrate)
+    routes = list(_routes(active["spec"], published))
     # A published ID (including its detail items) cannot also be the legacy
     # page next to it. Only absent IDs can represent a rollback to old data.
     present = {
         "id:" + p["pageId"] for p in published
-        if isinstance(p, dict) and isinstance(p.get("pageId"), str)
+        if isinstance(p, dict) and isinstance(p.get("pageId"), str) and LINK_ID.fullmatch(p["pageId"])
+        and p["pageId"] != "home"
     }
+    # A page added after an opt-out may have been absent when the owner
+    # saved it. Coexistence proves these exact identities are distinct, even
+    # after one disappears. Never extend that proof to an unknown ID.
+    old = {key for key, *_ in routes if key.startswith("legacy:")}
+    if old and present:
+        for key, row in saved.items():
+            if row.get("listed") is not False or _page_key(key) not in old | present:
+                continue
+            peers = present if key in old else old
+            known = set(row.get("separate", ()))
+            if not peers.issubset(known):
+                row["separate"] = sorted(known | peers)
+                if remember:
+                    put(c, site, "trial-seo", key, row)
+    path_exclusions = _legacy_exclusions(saved)
     identified = [
         row for key, row in saved.items()
         if key.startswith("id:") and _page_key(key) not in present
@@ -390,10 +424,12 @@ def _metadata(c, site):
     # A later exclusion takes precedence over a stale opt-in in the other
     # format. Text is never copied between different identities.
     current = []
-    for key, path, title, excluded in _routes(active["spec"], published):
+    for key, path, title, excluded in routes:
         meta = saved.get(key, {})
         if key.startswith("id:"):
-            cutoff = _exclusion(path_exclusions.values(), key) if meta or reviewed != legacy else -1
+            cutoff = _exclusion(path_exclusions.values(), key)
+            if not meta and reviewed is not None and reviewed >= cutoff:
+                cutoff = -1
         elif key:
             cutoff = _exclusion(identified, key)
             if path in path_exclusions:
@@ -419,13 +455,13 @@ def _metadata(c, site):
     return current, saved
 
 
-def pages(c, site):
-    current, _ = _metadata(c, site)
+def pages(c, site, *, remember=False):
+    current, _ = _metadata(c, site, remember=remember)
     return [page for _, page in current]
 
 
 def save_metadata(c, site, body):
-    current, saved = _metadata(c, site)
+    current, saved = _metadata(c, site, migrate=True)
     matches = [
         key
         for key, page in current
@@ -439,7 +475,7 @@ def save_metadata(c, site, body):
     if key and not body.listed:
         # Preserve proof that these pages were distinct, even after a restore
         # removes one of them from the current publication.
-        row["separate"] = sorted({
+        row["separate"] = sorted(set(saved.get(key, {}).get("separate", ())) | {
             _page_key(other) for other, _ in current
             if other and other.startswith("id:") != key.startswith("id:")
         })
@@ -451,7 +487,9 @@ def save_metadata(c, site, body):
     ):
         # The owner reviewed the transition. Future pages and items start with
         # normal defaults. Restoring the legacy page still honors its own row.
-        put(c, site, "trial-seo-review", "ids", legacy)
+        reviewed = get(c, site, "trial-seo-review", "ids")
+        if reviewed is None or reviewed < legacy:
+            put(c, site, "trial-seo-review", "ids", legacy)
 
 
 def html_head(page):
@@ -477,8 +515,8 @@ def sitemap(public):
     )
 
 
-def search(c, site):
-    public = pages(c, site)
+def search(c, site, *, remember=False):
+    public = pages(c, site, remember=remember)
     revision = hashlib.sha256(json.dumps(public, sort_keys=True).encode()).hexdigest()
     providers = {}
     for provider, method in ENGINES.items():
@@ -534,5 +572,5 @@ def dashboard(c, site):
         "connection": current,
         "outbox": outbox(c, site),
         "address": address(c, site),
-        "search": search(c, site),
+        "search": search(c, site, remember=True),
     }

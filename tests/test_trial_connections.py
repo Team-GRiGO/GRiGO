@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from packages import modules
-from packages.local import db, put
+from packages.local import db, get, put
 from packages.trial_integration_api import management, visitor
 
 A = "/v1/sites/founder-a/trial-connections"
@@ -339,8 +339,11 @@ def test_legacy_opt_out_requires_review_without_transferring_text(client):
     assert_search_urls(review, [""])
     for page in review["pages"][1:]:
         assert page["title"] == page["description"] in {"프로그램", "소개"}
-    old_address = {"path": "open", "title": "일정"}
+    old_address = {"path": "open", "title": "다른 일정"}
     assert_search_urls(published_catalog(client, "v2b", moved, old_address), [""])
+    # Only the original identity in the same publication proves coexistence.
+    same = published_catalog(client, "v2b2", moved, {"path": "open", "title": "일정"})
+    assert_search_urls(same, ["", "program"])
     published_catalog(client, "v2c", moved, reused)
     confirmed = save_search(client, "v2c", "program", listed=True).json()["search"]
     assert_search_urls(confirmed, ["", "program"])
@@ -426,6 +429,58 @@ def legacy_page(text):
     }
 
 
+@pytest.mark.parametrize("restore", [True, False])
+def test_completed_review_does_not_move_back_after_a_partial_restore_or_edit(client, restore):
+    first = legacy_page("A")
+    second = {"path": "archive", "title": "자료"}
+    known = {"pageId": "p_known", "path": "news", "title": "소식"}
+    added = {"pageId": "p_new", "path": "events", "title": "행사"}
+    default = {"pageId": "p_two", "path": "extra", "title": "안내"}
+    detail = {"pageId": "p_more", "path": "details", "title": "상세", "kind": "detail",
+              "entries": [{"id": "one", "name": "예약"}]}
+    published_catalog(client, "a", first)
+    assert save_search(client, "a", "about").status_code == 200
+    published_catalog(client, "b", second, *([] if restore else [known]))
+    assert save_search(client, "b", "archive").status_code == 200
+    pending = published_catalog(client, "ids", known, added)
+    assert_search_urls(pending, [""])
+    assert save_search(client, "ids", "news", listed=True).status_code == 200
+    assert save_search(client, "ids", "events", listed=True).status_code == 200
+    expected = ["", "news", "events", "extra", "details?item=one"]
+    assert_search_urls(published_catalog(client, "later", known, added, default, detail), expected)
+    if restore:
+        published_catalog(client, "back", first, second)
+        assert save_search(client, "back", "archive", listed=True).status_code == 200
+    else:
+        assert save_search(client, "later", "news", listed=True, title="수정한 소식").status_code == 200
+    final = published_catalog(client, "again", known, added, default, detail)
+    assert_search_urls(final, expected)
+    assert not any(p.get("reviewRequired") for p in final["pages"])
+    with db() as c:
+        assert get(c, "founder-a", "trial-seo-review", "ids") == 2
+
+
+def test_later_coexistence_distinguishes_new_ids_without_reviewing_unknown_pages(client):
+    old = legacy_page("원본")
+    known = {"pageId": "p_new", "path": "news", "title": "소식"}
+    detail = {"pageId": "p_detail", "path": "details", "title": "상세", "kind": "detail",
+              "entries": [{"id": "one", "name": "예약"}]}
+    published_catalog(client, "first", old)
+    assert save_search(client, "first", "about", title="기존 소개").status_code == 200
+    mixed = published_catalog(client, "mixed", legacy_page("본문 수정"), known, detail)
+    assert_search_urls(mixed, ["", "news", "details?item=one"])
+    assert mixed["pages"][1]["title"] == "기존 소개"
+    assert mixed["pages"][2]["description"] == "소식"
+    # Removing the legacy page must not revert the proof of coexistence.
+    detail["entries"].append({"id": "two", "name": "항목"})
+    unknown = {"pageId": "p_other", "path": "about", "title": "다른 페이지"}
+    later = published_catalog(client, "later", known | {"path": "new"}, detail, unknown)
+    assert_search_urls(later, ["", "new", "details?item=one", "details?item=two"])
+    assert later["pages"][-1]["reviewRequired"]
+    assert later["pages"][-1]["description"] == "다른 페이지"
+    assert_search_urls(published_catalog(client, "back", old, known), ["", "news"])
+
+
 def test_legacy_body_edits_keep_text_and_the_latest_search_decision(client, monkeypatch):
     from main import app
 
@@ -477,6 +532,7 @@ def test_legacy_body_edits_keep_text_and_the_latest_search_decision(client, monk
 
 @pytest.mark.parametrize("old_format", ["path", "snapshot"])
 def test_legacy_metadata_migrates_only_matching_publications(client, old_format):
+    keys = []
     with db() as c:
         for decision, text in [(2, "두 번째"), (1, "첫 번째")]:
             if old_format == "path" and decision == 1:
@@ -487,6 +543,7 @@ def test_legacy_metadata_migrates_only_matching_publications(client, old_format)
                 digest = hashlib.sha256(json.dumps(page, sort_keys=True).encode()).hexdigest()
                 key = f"legacy:about:{digest}"
             release = f"old-{decision}"
+            keys.append(key)
             put(c, "founder-a", "release-history", str(decision), {"releaseId": release, "pages": [page]})
             put(c, "founder-a", "trial-seo", key, {
                 "path": "about", "title": text, "description": "당시 설정", "releaseId": release,
@@ -501,10 +558,51 @@ def test_legacy_metadata_migrates_only_matching_publications(client, old_format)
     assert_search_urls(replacement, ["", "about"])
     assert replacement["pages"][1]["description"] == "다른 안내"
     assert save_search(client, "different", "about", title="새 안내").status_code == 200
+    with db() as c:
+        assert all(get(c, "founder-a", "trial-seo", key) is None for key in keys)
     restored = published_catalog(client, "previous", legacy_page("재공개"))
     assert_search_urls(restored, [""])
     assert restored["pages"][1]["title"] == "두 번째"
     assert restored["pages"][1]["reviewRequired"]
+
+
+def test_metadata_save_caches_unmatched_history_until_a_new_archive_entry(client, monkeypatch):
+    from packages import trial_connections
+
+    about = legacy_page("본문")
+    with db() as c:
+        put(c, "founder-a", "trial-seo", "about", {
+            "path": "about", "releaseId": "lost", "title": "보관한 설정",
+            "description": "기존 정보", "listed": False,
+        })
+        put(c, "founder-a", "release-history", "1", {"releaseId": "different", "pages": [about]})
+    initial = published_catalog(client, "current", about)
+    assert_search_urls(initial, [""])
+    assert initial["pages"][1]["title"] == "소개"
+    assert save_search(client, "stale", "", listed=True).status_code == 409
+    with db() as c:
+        assert "checkedHistorySize" not in get(c, "founder-a", "trial-seo", "about")
+    assert save_search(client, "current", "", listed=True).status_code == 200
+
+    reads = []
+    records = trial_connections._records
+
+    def track(c, site, kind):
+        if kind == "release-history":
+            reads.append(site)
+        return records(c, site, kind)
+
+    monkeypatch.setattr(trial_connections, "_records", track)
+    current = client.get(A, headers=AUTH).json()["search"]
+    assert_search_urls(current, [""])
+    assert reads == []
+    with db() as c:
+        put(c, "founder-a", "release-history", "2", {"releaseId": "lost", "pages": [about]})
+    restored = save_search(client, "current", "", listed=True).json()["search"]
+    assert_search_urls(restored, [""])
+    assert restored["pages"][1]["title"] == "보관한 설정"
+    assert client.get(A, headers=AUTH).json()["search"] == restored
+    assert reads == ["founder-a"]
 
 
 def test_mixed_search_exclusions_do_not_change_unrelated_legacy_pages(client):
