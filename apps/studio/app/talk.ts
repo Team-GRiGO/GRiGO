@@ -1,4 +1,5 @@
 import { LIMIT } from "./questions";
+import { imageMessages } from "./api";
 import { Message, STEPS } from "./studio";
 
 // 만들고 고치는 동안 채팅에 남기는 말
@@ -99,9 +100,9 @@ export const FIX_FAILED =
 export const TOO_LONG = `글이 너무 길어요. ${LIMIT}자 안으로 줄여서 다시 보내주세요.`;
 export const NO_SITE =
   "이 계정의 사이트를 확인하지 못했어요. 다른 계정으로 로그인하거나 담당자에게 문의해주세요.";
-// 파일을 보내는 API가 아직 없다. 생기면 onSend의 개수 대신 파일을 넘기고 지운다.
+// 채팅에 첨부한 파일은 자동으로 업로드하지 않는다.
 export const FILES_UNSENT =
-  "첨부한 파일은 아직 전달되지 않아요. 필요한 내용은 글로 적어주세요.";
+  "첨부한 파일은 아직 전달되지 않아요. 필요한 내용은 글로 적어주세요. 섹션 사진은 편집기의 ‘색과 사진 바꾸기’에서 올릴 수 있어요.";
 // 공개하지 못한 이유. 서버의 상태 코드로 찾는다.
 export const PUBLISH_REASONS: Record<string, string> = {
   403: "로그인한 계정이 바뀌어서 공개하지 못했어요.\n새로고침한 뒤 계정을 확인해주세요.",
@@ -110,6 +111,7 @@ export const PUBLISH_REASONS: Record<string, string> = {
 };
 // 서버가 공개 전에 기능을 검사해 막은 이유(apps/control-api/releases.py의 publish).
 export const PUBLISH_BLOCKS: Record<string, string> = {
+  ...imageMessages,
   UNKNOWN_FEATURE: "아직 지원하지 않는 기능으로 가는 버튼이 있어 공개하지 못했어요.\n채팅으로 그 버튼을 바꿔 달라고 하거나 페이지를 새로 만들어주세요.",
 };
 export const PUBLISH_CHOICE =

@@ -11,6 +11,7 @@ from workers.ai.edit import FORM_WORDS
 from packages.sitespec import section_limit
 
 from . import compose, legacy, parts, photos
+from .appearance import copy_only, retain_photos
 from .components.build import FOOTERS, HEADERS
 from .generate import (
     COPY_RULES,
@@ -260,6 +261,16 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
     if not request.strip():
         raise ValueError("empty request")
     page = to_page(spec)
+    # Background is a renderer setting, outside the component catalog and the model's schema.
+    backgrounds = {s["id"]: s.pop("background") for s in page["sections"] if s.get("background")}
+
+    def result_spec(updated):
+        result = to_spec(updated)
+        for block in result["blocks"]:
+            if block["id"] in backgrounds:
+                block["background"] = backgrounds[block["id"]]
+        return {**result, **form_part}
+
     # The model never sees the form, so it cannot change or lose it.
     form_part = {"form": spec["form"]} if spec.get("form") else {}
     if selected is not None and selected not in {s["id"] for s in page["sections"]}:
@@ -273,7 +284,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
         if not isinstance(section["props"].get("title"), str):
             return {"spec": spec, "reason": "모의 모드에서는 이 부분을 고치지 않아요."}
         section["props"]["title"] = request.strip()[:20]
-        return {"spec": {**to_spec(page), **form_part}, "reason": None}
+        return {"spec": result_spec(page), "reason": None}
     before = [s["type"] for s in page["sections"]]
     limit = section_limit(page.get("set"))
     used = re.findall(r"asset_[\w-]+", " ".join(texts(page["sections"])))
@@ -318,6 +329,19 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
     def check(raw):
         data = answer(raw)
         new = apply(page, data["changes"])
+        if copy_only(request):
+            if new.get("brandColor") != page.get("brandColor"):
+                notice = "문구 수정으로 이해해 대표 색은 유지했어요. 색을 바꾸려면 ‘대표 색을 오렌지로’처럼 요청해 주세요."
+                data["reason"] = " ".join(filter(None, (data.get("reason"), notice)))
+            if "brandColor" in page:
+                new["brandColor"] = page["brandColor"]
+            else:
+                new.pop("brandColor", None)
+            previous = {s["id"]: s for s in page["sections"]}
+            for block in new["sections"]:
+                old = previous.get(block["id"])
+                if old and old["type"] == block["type"]:
+                    retain_photos(old["props"], block["props"], images)
         check_scope(page, new, request.strip(), selected, hero_request, data["changes"])
         for section in new["sections"]:
             name = section["type"]
@@ -337,7 +361,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
             errors.append("바뀐 내용이 없다. 요청대로 고치거나 못 하는 이유를 reason에 쓴다")
         if errors:
             raise ValueError("\n".join(errors))
-        made = {"spec": {**to_spec(new), **form_part}, "reason": data.get("reason")}
+        made = {"spec": result_spec(new), "reason": data.get("reason")}
         return {**made, "form": True} if data.get("form") is True else made
 
     rules = edit_rules(limit) + FORM + json.dumps(form, ensure_ascii=False)
