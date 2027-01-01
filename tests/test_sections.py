@@ -243,6 +243,32 @@ def test_edit_job(draft):
     assert done["spec"]["schemaVersion"] == 2
 
 
+@components
+@pytest.mark.parametrize("candidates", [{}, {"asset_stock_reviewed": "배경"}])
+def test_repair_withheld_full_hero_without_eligible_background(reply, page, monkeypatch, candidates):
+    from workers.ai.sections import edit
+
+    monkeypatch.setattr(edit.photos, "find", lambda _: candidates)
+    monkeypatch.setattr(edit.compose, "can_be_hero_background", lambda _: False)
+    monkeypatch.setattr(edit, "edit_choices", lambda _: candidates)
+    page["blocks"] = reply["blocks"]
+    held = page["blocks"][1]
+    held.update(type="HeroFull", variant="background",
+                props={"backgroundImage": "asset_stock_held", "title": {"line1": "주말 데이터 수업"}})
+    alternative = {
+        "type": "HeroStats", "variant": "stats",
+        "props": {
+            "title": "주말 데이터 수업", "accent": "", "description": "직접 해 봐요.",
+            "button": {"label": "자세히 보기", "action": "open-apply"},
+            "visual": {"kind": "color"}, "stats": [],
+        },
+    }
+    reply["answer"] = {"changes": [{"op": "replace", "id": held["id"], "section": alternative}]}
+    fixed = edit.edit(deepcopy(page), "공용 사진을 모두 바꿔줘")["spec"]
+    assert fixed["blocks"][1]["type"] == "HeroStats"
+    assert "asset_stock_held" not in json.dumps(fixed)
+
+
 def test_default_tokens():
     assert signature(provider.ask).parameters["tokens"].default == 4096
 

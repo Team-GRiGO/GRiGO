@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 from collections import Counter
 from pathlib import Path
@@ -121,7 +122,12 @@ def require_available(*pages):
         studio = ROOT / "apps/studio"
         # Local development serves public directly. A built release must match
         # its actual export, even if a different file remains in public.
-        base = "out" if (studio / "out").exists() else "public"
+        dev = (
+            os.getenv("GRIGO_DEV_STUDIO_PUBLIC") == "1"
+            and not os.getenv("GRIGO_CONTROL_ORIGIN", "").startswith("https://")
+            and not os.getenv("GRIGO_PUBLISH_STACK")
+        )
+        base = "out" if not dev and (studio / "out").exists() else "public"
         folder = studio / base / "sections/photos"
         if any(not matches(folder / name, files.get(name)) for name in required):
             raise HTTPException(409, "STOCK_PHOTO_UNAVAILABLE")

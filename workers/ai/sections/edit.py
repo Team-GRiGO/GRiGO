@@ -273,6 +273,11 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
     # 예전 페이지의 배경도 이번에 승인된 후보로만 제시한다.
     current = next((s["props"].get("backgroundImage") for s in page["sections"] if s["type"] == "HeroFull"), None)
     if current and current not in images:
+        if held.intersection(references(current)) and "HeroFull" not in compose.heroes(images):
+            # No approved background fits. Let the owner repair this header
+            # without forcing an out-of-scope edit to any other section.
+            choices = usable(page, request, images, "HeroFull")
+            choices.pop("HeroFull", None)
         current = None
     form = change_schema(choices, images, set(choices), [s["id"] for s in page["sections"]], current)
     now = {k: v for k, v in page.items() if k not in ("siteId", "courseId", "baseVersion")}

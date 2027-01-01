@@ -342,6 +342,19 @@ def test_approved_history_remains_available_and_no_database_is_created(release, 
     assert not (tmp_path / "missing").exists()
 
 
+def test_dev_reads_current_public_but_release_verifies_compiled_export(release, tmp_path, monkeypatch):
+    public = tmp_path / "apps/studio/public/sections/photos"
+    public.mkdir(parents=True)
+    (public / PHOTO).write_bytes(b"approved")
+    (tmp_path / "apps/studio/out/sections/photos" / PHOTO).write_bytes(b"old")
+    monkeypatch.setenv("GRIGO_DEV_STUDIO_PUBLIC", "1")
+    monkeypatch.setenv("GRIGO_CONTROL_ORIGIN", "http://127.0.0.1:8000")
+    stock_photos.require_available(section("stock_class__01"))
+    monkeypatch.setenv("GRIGO_CONTROL_ORIGIN", "https://studio.example.test")
+    with pytest.raises(HTTPException, match="STOCK_PHOTO_UNAVAILABLE"):
+        stock_photos.require_available(section("stock_class__01"))
+
+
 def test_static_and_live_exports_must_both_match(release, tmp_path, monkeypatch):
     insert(release, "published-pages", {"logo": "asset_stock_class__01"})
     monkeypatch.setenv("GRIGO_PUBLISH_DIR", str(tmp_path / "static"))
