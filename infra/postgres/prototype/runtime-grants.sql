@@ -9,7 +9,7 @@ CREATE POLICY deliver ON grigo_delivery.active TO grigo_delivery_worker USING (t
 GRANT SELECT ON grigo_delivery.environment, grigo_delivery.active, grigo_delivery.receipts
     TO grigo_delivery_worker;
 GRANT INSERT ON grigo_delivery.active, grigo_delivery.receipts TO grigo_delivery_worker;
-GRANT UPDATE (generation, release_id, spec, digest, reopen_until) ON grigo_delivery.active TO grigo_delivery_worker;
+GRANT UPDATE (generation, release_id, spec, digest, reopen_until, images) ON grigo_delivery.active TO grigo_delivery_worker;
 -- The public API adds submissions and finds retries. It can never read the answers back.
 REVOKE ALL ON SCHEMA grigo_forms FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA grigo_forms FROM PUBLIC;

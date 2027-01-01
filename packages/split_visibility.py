@@ -1,6 +1,7 @@
 """Immediate publish switch for a disposable target with a delivered generation."""
 
 import hashlib
+import os
 import time
 from datetime import UTC, datetime
 
@@ -54,6 +55,10 @@ def change(site, key, action, *, generation, version, pending):
         elif action == "reopen" and state["status"] != "live":
             if deadline is None or time.time() >= deadline:
                 raise HTTPException(409, "publish required")
+            from packages.split_images import verify
+
+            images = raw.execute("SELECT images FROM grigo_delivery.active WHERE site_id=%s", (site,)).fetchone()[0]
+            verify(site, images, os.getenv("GRIGO_DELIVERY_TARGET", "live"))
             deadline = None
         if row and row[2] != deadline:
             if raw.execute(

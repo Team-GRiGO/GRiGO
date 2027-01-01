@@ -142,7 +142,9 @@ def published_image(siteId: str, assetId: str, if_none_match: str = Header(defau
     from packages.domains import published_pages
 
     if split():
-        raise HTTPException(501, "Image delivery requires shared storage")
+        from packages.split_images import serve
+
+        return serve(siteId, assetId, if_none_match)
     with db("runtime", read_only=True) as conn:
         active = live_page(conn, siteId)
         if not active:

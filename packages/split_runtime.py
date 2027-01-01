@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 
 def _target(purpose, owner):
-    if purpose not in {"forms", "visits", "booking", "customers", "visibility"}:
+    if purpose not in {"forms", "visits", "booking", "customers", "visibility", "images"}:
         raise ValueError("Unknown split feature")
     env = "GRIGO_DELIVERY_TARGET" if owner else "GRIGO_RUNTIME_TARGET"
     target = os.getenv(env, "live")

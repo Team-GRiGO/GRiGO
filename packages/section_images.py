@@ -185,7 +185,9 @@ def require_uploads(c, site, spec, pages=(), *, pin=False, keep=()):
     if not assets:
         return
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
-        raise HTTPException(501, "Image delivery requires shared storage")
+        from packages.split_images import store
+
+        store()
     saved = pinned(c, site)
     current = _uploads(c, site) if pin else {}
     additional = assets.difference(saved)

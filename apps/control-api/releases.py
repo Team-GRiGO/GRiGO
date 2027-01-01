@@ -605,7 +605,8 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     if release_hash(spec, pages) != snapshot["specHash"]:
         fail(conn, site, request_id, "HASH_MISMATCH")
         return
-    section_images.require_uploads(conn, site, spec, pages)
+    if not delivered:  # The worker already verified and activated its own immutable objects.
+        section_images.require_uploads(conn, site, spec, pages)
     generation = current_generation(conn, site)
     if active_version(conn, site) != snapshot[
         "baseRelease"
@@ -614,6 +615,7 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
         return
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and not delivered:
         from packages.release_delivery import ReleaseEvent, enqueue
+        from packages.split_images import stage
 
         target = os.getenv("GRIGO_DELIVERY_TARGET", "live")
         if target != os.getenv("GRIGO_RUNTIME_TARGET", "live"):
@@ -621,7 +623,7 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
         event = ReleaseEvent(request_id=request_id, site_id=site,
                              target=target,
                              expected_generation=generation, generation=generation + 1,
-                             release_id=version, spec=spec)
+                             release_id=version, spec=spec, images=stage(conn, site, spec, pages, target))
         enqueue(conn.conn, event)
         return
     # Only the draft confirmed by this founder can continue from the new base.

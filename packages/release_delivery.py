@@ -24,6 +24,7 @@ class ReleaseEvent(Strict):
     generation: int = Field(strict=True, ge=1)
     release_id: str = Field(min_length=1, max_length=128)
     spec: Page | ExistingPage
+    images: dict[str, str] | None = Field(default=None, max_length=50)
 
 
 def checksum(event: ReleaseEvent) -> str:
@@ -72,8 +73,13 @@ def apply(conn: psycopg.Connection, event: ReleaseEvent, digest: str, *, target:
             return
         if current != event.expected_generation:
             raise ValueError("stale generation")
-        conn.execute("UPDATE grigo_delivery.active SET generation=%s,release_id=%s,spec=%s,digest=%s,reopen_until=NULL WHERE site_id=%s",
-                     (event.generation, event.release_id, Jsonb(event.spec.model_dump(exclude_none=True)), digest, event.site_id))
+        from packages.split_images import verify_event
+
+        verify_event(event)
+        conn.execute("UPDATE grigo_delivery.active SET generation=%s,release_id=%s,spec=%s,digest=%s,"
+                     "reopen_until=NULL,images=%s WHERE site_id=%s",
+                     (event.generation, event.release_id, Jsonb(event.spec.model_dump(exclude_none=True)),
+                      digest, Jsonb(event.images or {}), event.site_id))
         conn.execute("INSERT INTO grigo_delivery.receipts(request_id,digest) VALUES (%s,%s)", (event.request_id, digest))
 
 

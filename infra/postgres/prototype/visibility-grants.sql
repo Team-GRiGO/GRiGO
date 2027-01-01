@@ -13,6 +13,6 @@ CREATE POLICY site_scope ON grigo_delivery.visibility_receipts
     WITH CHECK (site = NULLIF(current_setting('grigo.tenant_id', true), ''));
 GRANT USAGE ON SCHEMA grigo_delivery TO grigo_visibility_owner;
 GRANT SELECT ON grigo_delivery.environment TO grigo_visibility_owner;
-GRANT SELECT (site_id, generation, release_id, reopen_until), UPDATE (reopen_until)
+GRANT SELECT (site_id, generation, release_id, reopen_until, images), UPDATE (reopen_until)
     ON grigo_delivery.active TO grigo_visibility_owner;
 GRANT SELECT, INSERT ON grigo_delivery.visibility_receipts TO grigo_visibility_owner;

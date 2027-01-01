@@ -11,6 +11,7 @@ CREATE TABLE grigo_delivery.active (
     spec jsonb,
     digest text,
     reopen_until double precision,
+    images jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(images) = 'object'),
     CHECK ((generation = 0 AND release_id IS NULL AND spec IS NULL AND digest IS NULL)
         OR (generation > 0 AND release_id IS NOT NULL AND spec IS NOT NULL AND digest IS NOT NULL))
 );
