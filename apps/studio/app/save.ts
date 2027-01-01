@@ -301,7 +301,9 @@ export function useDraftSave({
       if (!paused) void flush();
     }
     function hide() {
-      if (document.hidden && !paused && unsaved()) void flush();
+      if (!document.hidden || paused) return;
+      finishWriting();
+      if (unsaved()) void flush();
     }
     addEventListener("beforeunload", ask);
     document.addEventListener("visibilitychange", hide);

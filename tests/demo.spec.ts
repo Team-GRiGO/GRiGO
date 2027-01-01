@@ -3568,6 +3568,79 @@ test("초안 저장 · 글을 쓰던 중에 닫아도 묻는다", async ({ page 
   await done;
 });
 
+// 휴대폰에서 다른 앱으로 넘어간 것처럼 화면만 가린다. 입력칸의 포커스는 그대로 남는다.
+// 가려진 뒤에는 타이머가 멈출 수 있어, 1초 뒤의 자동 저장에 기대지 않는지 본다.
+const hideScreen = (page: Page) =>
+  page.evaluate(() => {
+    const later = window.setTimeout;
+    window.setTimeout = ((run: TimerHandler, ms?: number, ...rest: unknown[]) =>
+      ms === 1000 ? 0 : later(run, ms, ...rest)) as typeof window.setTimeout;
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+
+test("초안 저장 · 글을 쓰던 중에 화면이 가려지면 쓰던 글까지 저장한다", async ({ page }) => {
+  const { saved, title, open } = await savedDraft(page);
+  await title.dblclick();
+  const field = page.getByLabel("제목", { exact: true });
+  await field.fill("쓰던 제목");
+  await expect(field).toBeFocused();
+  const done = saved("쓰던 제목");
+  await hideScreen(page);
+  await done;
+  await expect(title).toContainText("쓰던 제목");
+  const other = await open();
+  await expect(other.locator('[data-block="title"]')).toContainText("쓰던 제목");
+});
+
+test("초안 저장 · 섹션 글을 쓰던 중에 화면이 가려지면 쓰던 글까지 저장한다", async ({ page }) => {
+  await signIn(page);
+  // 섹션 화면 코드는 비공개라 시험에 없다. 글을 마치는 방식만 같은 작은 화면으로 대신한다.
+  await page.route(/\/sections\/site\.css$/, (route) =>
+    route.fulfill({ contentType: "text/css", body: "" }),
+  );
+  await page.route(/\/sections\/page\.js$/, (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `window.show = (spec, view, on) => {
+        const b = spec.blocks[0];
+        document.body.innerHTML = '<h1 contenteditable="plaintext-only"></h1>';
+        const e = document.querySelector("h1");
+        e.textContent = b.props.title;
+        e.onblur = () => on.text(b.id, e.textContent, ["title"]);
+      };
+      window.frameElement.dispatchEvent(new Event("ready"));`,
+    }),
+  );
+  const draft = {
+    jobId: "sections",
+    revision: 1,
+    version: 1,
+    spec: {
+      schemaVersion: 2,
+      siteName: "공방",
+      blocks: [{ id: "intro", type: "TextSection", props: { title: "처음 제목" } }],
+    },
+  };
+  const sent: string[] = [];
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() === "GET") return route.fulfill(answer(draft));
+    if (route.request().method() !== "POST") return route.fallback();
+    const body = route.request().postDataJSON();
+    sent.push(body.spec.blocks[0].props.title);
+    return route.fulfill(answer({ ...body, version: body.version + 1 }));
+  });
+  await page.route(POLL, (route) => route.fulfill(answer({ ...draft, status: "succeeded" })));
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.reload();
+  const words = page.frameLocator("iframe.section-page").locator("h1");
+  await words.fill("쓰던 섹션 제목");
+  await expect(words).toBeFocused();
+  expect(sent).toEqual([]);
+  await hideScreen(page);
+  await expect.poll(() => sent).toEqual(["쓰던 섹션 제목"]);
+});
+
 test("초안 저장 · 이름을 바꾼 직후 닫으면 묻고 앞서 고친 내용까지 저장한다", async ({ page }) => {
   const { retitle, saved } = await savedDraft(page);
   let release = () => {};
