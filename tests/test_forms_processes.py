@@ -23,18 +23,38 @@ FORM = {
 }
 
 
+def audited_runtime():
+    """Uvicorn factory in the child. Even a swallowed outbound call fails the test."""
+    log = Path(os.environ["GRIGO_DATA"]) / "runtime-attempts"
+    log.touch()
+
+    def deny_network(event, args):
+        if event in ("socket.connect", "socket.sendto") and args[0].family in (socket.AF_INET, socket.AF_INET6):
+            with log.open("a", encoding="ascii") as stream:
+                stream.write(event + "\n")
+            raise OSError("outbound connections disabled in runtime test")
+
+    sys.addaudithook(deny_network)
+    sys.path.insert(0, str(ROOT / "apps/runtime-api"))
+    from runtime import app
+
+    return app
+
+
 @contextmanager
-def server(kind, folder):
+def server(kind, folder, *, publish_delay=0):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GRIGO_")}
-    env |= {"GRIGO_DATA": str(folder), "GRIGO_DELAY": "0", "GRIGO_PUBLISH_DELAY": "0", "GRIGO_AI_MODE": "mock",
-            "GRIGO_AUTH_MODE": "mock", "GRIGO_FOUNDER_AUTH_MODE": "mock"}
-    app = ("main:app", "apps/control-api") if kind == "control" else ("runtime:app", "apps/runtime-api")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GRIGO_", "AWS_", "OPENAI_"))}
+    env |= {"GRIGO_DATA": str(folder), "GRIGO_DELAY": "0", "GRIGO_PUBLISH_DELAY": str(publish_delay),
+            "GRIGO_AI_MODE": "mock", "GRIGO_AUTH_MODE": "mock", "GRIGO_FOUNDER_AUTH_MODE": "mock",
+            "PYTHON_DOTENV_DISABLED": "1", "AWS_EC2_METADATA_DISABLED": "true", "NO_PROXY": "127.0.0.1"}
+    app = (["main:app", "--app-dir", "apps/control-api"] if kind == "control"
+           else ["test_forms_processes:audited_runtime", "--factory", "--app-dir", "tests"])
     process = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", app[0], "--app-dir", app[1], "--port", str(port), "--log-level", "error"],
-        cwd=ROOT, env=env)
+        [sys.executable, "-m", "uvicorn", *app, "--host", "127.0.0.1", "--port", str(port), "--log-level", "error"],
+        cwd=ROOT, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     url = f"http://127.0.0.1:{port}"
     try:
         for _ in range(150):
@@ -50,6 +70,8 @@ def server(kind, folder):
     finally:
         process.kill()
         process.wait(10)
+    if kind == "runtime":
+        assert (folder / "runtime-attempts").read_bytes() == b""
 
 
 def call(url, body=None, key="k"):
@@ -99,7 +121,8 @@ def test_public_server_takes_submissions_while_management_is_down(tmp_path):
         assert len({body["submissionId"] for _, body in replies}) == 1
         with server("control", tmp_path) as control:
             site = control + "/v1/sites/founder-a/"
-            listed = lambda: [i["submissionId"] for i in call(site + "submissions")[1]["items"]]
+            def listed():
+                return [i["submissionId"] for i in call(site + "submissions")[1]["items"]]
             assert listed() == [replies[0][1]["submissionId"]]
             # A tab opened before the founder closed the form.
             call(site + "forms", {"open": False})

@@ -65,11 +65,77 @@ def control(browser, target, blocked, key, site=None):
 
 
 def assert_operator_required(browser, credential):
-    for path in ("me", "overview", "tasks", "controls"):
+    for path in ("me", "overview", "overview?limit=2", "tasks", "controls"):
         status = browser.get(URL + path).status_code
         assert status == 401, f"{credential}: GET {URL}{path}"
     status = control(browser, "ai", True, "denied-access").status_code
     assert status == 401, f"{credential}: POST {URL}controls"
+
+
+def test_overview_pages_include_global_status_and_preserve_legacy_results(admin):
+    personal = [f"founder-{i:032x}" for i in range(3)]
+    with db() as conn:
+        for i, site in enumerate(personal):
+            if i < 2:
+                put(conn, "studio", "personal-site", f"account-{i}", site)
+            else:
+                put(conn, "account-0", "owned-site", site, "private-title")
+            put(conn, site, "job", "done", {"status": "succeeded", "spec": "private-spec"})
+        put(conn, personal[1], "control", "publish", True)
+        put(conn, personal[2], "control", "ai", True)
+        put(conn, "*", "control", "ai", True)
+    assert enter(admin, "eyes").status_code == 200
+    path = URL + "overview"
+    original = admin.get(path).json()
+    assert "page" not in original and len(original["sites"]) == 5
+    seen = []
+    for offset in (0, 2, 4):
+        response = admin.get(path, params={"limit": 2, "offset": offset})
+        assert response.status_code == 200
+        assert not any(value in response.text for value in ("private-title", "private-spec", "account-"))
+        payload = response.json()
+        assert payload["role"] == "viewer" and payload["blocked"] == {"ai": True, "publish": False}
+        assert payload["page"] == {
+            "offset": offset, "limit": 2, "total": 5, "nextOffset": offset + 2 if offset < 4 else None,
+            "blockedCounts": {"ai": 1, "publish": 1},
+        }
+        seen.extend(payload["sites"])
+    assert seen == original["sites"]
+    last = admin.get(path, params={"limit": 2, "siteId": personal[-1]}).json()
+    assert last["page"]["offset"] == 4 and last["sites"] == seen[-1:]
+    assert last["sites"][0]["jobs"] == {"succeeded": 1}
+    assert last["sites"][0]["siteBlocked"] == {"ai": True, "publish": False}
+    empty = admin.get(path + "?limit=2&offset=5").json()
+    assert not empty["sites"] and empty["page"]["nextOffset"] is None
+    assert admin.get(path + "?limit=2&siteId=founder-" + "f" * 32).status_code == 404
+    for query in ("limit=0", "limit=201", "limit=2&offset=-1", "offset=1", "siteId=founder-b"):
+        assert admin.get(path + "?" + query).status_code == 422
+
+
+def test_overview_reads_selected_tasks_once_without_reserving_the_writer(admin, monkeypatch):
+    import admin as operations
+
+    with db() as conn:
+        for site in ("founder-a", "founder-b"):
+            put(conn, site, "job", "ok", {"status": "succeeded"})
+            put(conn, site, "job", "no", {"status": "failed", "errorCode": "CANCELLED"})
+    scan, reads = operations.outcomes, []
+
+    def observe(conn, sites=None, **kwargs):
+        assert conn.execute("PRAGMA query_only").fetchone()[0] == 1
+        # BEGIN IMMEDIATE must succeed while the overview is being read.
+        # A SQLite rollback journal still waits for readers at COMMIT.
+        with db(wait=0) as writer:
+            assert writer.in_transaction
+            writer.rollback()
+        for row in scan(conn, sites, **kwargs):
+            reads.append(row[0])
+            yield row
+
+    monkeypatch.setattr(operations, "outcomes", observe)
+    response = admin.get(URL + "overview?limit=1&offset=1")
+    assert response.json()["sites"][0]["jobs"] == {"succeeded": 1, "CANCELLED": 1}
+    assert reads == ["founder-b", "founder-b"]
 
 
 @pytest.fixture(params=[{}, COGNITO_SETTINGS], ids=["local", "cognito"])
@@ -90,7 +156,7 @@ def test_access_without_operator(auth_mode):
     ("auth_app", "prefix", "cookie", "member_key"),
     [
         pytest.param(app, "/v1/auth", "grigo_founder", "userId", id="founder"),
-        pytest.param(runtime, "/auth", "grigo_student", "memberId", id="visitor"),
+        pytest.param(runtime, "/auth", "grigo_student_founder-b", "memberId", id="visitor"),
     ],
 )
 def test_non_operator_session_cannot_access_admin(

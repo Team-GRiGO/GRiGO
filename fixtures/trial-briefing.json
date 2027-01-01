@@ -1,0 +1,44 @@
+[
+  {
+    "id": "class",
+    "industry": "교육",
+    "region": "가온시",
+    "topic": "예약 안내",
+    "maxStaff": 5,
+    "issuer": "가상 배움지원단",
+    "url": "https://notices.example.invalid/class",
+    "title": "체험 수업 공동 안내 참여",
+    "summary": "가온시의 직원 5명 이하 교육 사업자가 체험 수업을 소개하는 가상 공고입니다.",
+    "impact": "처음 방문한 분이 참여 가능한 수업을 찾기 어려울 수 있어요.",
+    "next": "참여 조건을 확인한 뒤 예약 버튼 옆에 일정 확인 방법을 안내해 보세요.",
+    "copy": "체험 수업을 원하시면 예약 전에 가능한 날짜와 시간을 확인해 주세요."
+  },
+  {
+    "id": "store",
+    "industry": "소매",
+    "region": "누리시",
+    "topic": "매장 안내",
+    "maxStaff": 9,
+    "issuer": "가상 상점지원단",
+    "url": "https://notices.example.invalid/store",
+    "title": "동네 상점 안내 지도 참여",
+    "summary": "누리시의 직원 9명 이하 소매 사업자가 영업 정보를 등록하는 가상 공고입니다.",
+    "impact": "매장을 찾는 손님이 방문 전에 영업 여부를 확인할 수 있어요.",
+    "next": "지도 등록 조건을 확인한 뒤 매장 위치 옆에 방문 안내를 추가해 보세요.",
+    "copy": "찾아오시기 전에 매장 위치와 오늘의 영업시간을 확인해 주세요."
+  },
+  {
+    "id": "access",
+    "industry": null,
+    "region": null,
+    "topic": "접근성",
+    "maxStaff": null,
+    "issuer": "가상 이용환경연구회",
+    "url": "https://notices.example.invalid/access",
+    "title": "누구나 읽기 쉬운 이용 안내 점검",
+    "summary": "모든 지역과 업종을 대상으로 문의 경로를 점검하는 가상 공고입니다.",
+    "impact": "일반 안내만으로 이용 방법을 찾기 어려운 방문자가 있을 수 있어요.",
+    "next": "실제 문의 경로가 있는지 확인하고 다른 안내 방식도 요청할 수 있다고 알려 주세요.",
+    "copy": "다른 방식의 안내가 필요하시면 문의할 때 원하는 방법을 알려 주세요."
+  }
+]

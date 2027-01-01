@@ -39,6 +39,7 @@ export type FormConfig = {
   }[];
 };
 export { Apply } from "./apply";
+export { when } from "./when";
 export { Sections };
 export const isSections = (spec: Spec) => spec.schemaVersion === 2;
 // 서버는 필드 순서가 다를 수 있어 값만 비교한다.
@@ -58,13 +59,6 @@ export function textOf(b: Block) {
   return typeof title === "string" ? title : (heading?.title ?? "");
 }
 export const offline = process.env.NEXT_PUBLIC_OFFLINE === "1";
-export function Brand() {
-  return (
-    <div className="brand">
-      GR<span>i</span>GO <small> / {offline ? "FE MOCK" : "LOCAL MOCK"}</small>
-    </div>
-  );
-}
 // 제작 화면에서만 넘긴다. 없으면 공개 화면처럼 보여주기만 한다.
 export type Editor = {
   selected: string;
