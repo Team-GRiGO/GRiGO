@@ -7,6 +7,7 @@ restored with the page. Answers stay here: never send them to logs, visits or AI
 import hashlib
 import ipaddress
 import json
+import logging
 import re
 import time
 from contextlib import contextmanager
@@ -22,6 +23,7 @@ from packages.oauth import real_login
 from packages.sitespec import Strict
 from packages.visits import KST, live_page
 
+log = logging.getLogger(__name__)
 DAILY_SUBMISSIONS = 300
 PER_SENDER, WINDOW = 5, 600
 PAGE_SIZE = 50
@@ -72,6 +74,13 @@ def form_store(scope="control"):
                 site TEXT, id TEXT, request_key TEXT, digest TEXT, created TEXT,
                 release_id TEXT, form TEXT, answers TEXT, member_id TEXT, status TEXT,
                 PRIMARY KEY(site, id), UNIQUE(site, request_key)
+            )"""
+        )
+        # One notice to the founder per submission. No answers here: only what to send and how it went.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS notices (
+                site TEXT, submission_id TEXT, created TEXT, state TEXT, attempt INTEGER,
+                PRIMARY KEY(site, submission_id)
             )"""
         )
         yield conn
@@ -130,6 +139,13 @@ def check(form, body):
     return {key: value for key, value in given.items() if value}, wrong
 
 
+def checked(form, body):
+    answers, wrong = check(form, body)
+    if wrong:
+        raise HTTPException(422, {"fields": wrong})
+    return answers
+
+
 def receive(conn, site, key, body, sender):
     digest = hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
     # A retry gets its first result, even after the founder closed or changed the form.
@@ -148,9 +164,7 @@ def receive(conn, site, key, body, sender):
         raise HTTPException(403, "form is closed")
     if body.formVersion != form_version(form):
         raise HTTPException(409, "form changed")
-    answers, wrong = check(form, body)
-    if wrong:
-        raise HTTPException(422, {"fields": wrong})
+    answers = checked(form, body)
     now = datetime.now(UTC)
     midnight = now.astimezone(KST).replace(hour=0, minute=0, second=0, microsecond=0)
     stored = conn.execute(
@@ -166,7 +180,61 @@ def receive(conn, site, key, body, sender):
         (site, result["submissionId"], key, digest, result["receivedAt"], page["releaseId"],
          json.dumps(form, ensure_ascii=False), json.dumps(answers, ensure_ascii=False), None, "received"),
     )
+    # In the same transaction, so neither is stored without the other.
+    conn.execute(
+        "INSERT INTO notices VALUES (?,?,?,?,?)", (site, result["submissionId"], result["receivedAt"], "waiting", 0)
+    )
     return result
+
+
+def deliver(send):
+    """Send each waiting notice and return how many were sent.
+
+    send(site, submission_id) returns True when sent and False when surely not, to try again
+    next time. If it raises or this process dies, nobody knows, so the notice stays "sending"
+    until settle(): it may have reached the founder, and sending again could repeat it.
+    Give the provider the submission id as its idempotency key.
+
+    Nothing calls this yet: #192 picks the channel. Decide there what happens to the
+    notices stored before the channel opened.
+    """
+    with form_store() as conn:
+        waiting = conn.execute(
+            "SELECT site, submission_id, attempt + 1 FROM notices WHERE state='waiting' ORDER BY created"
+        ).fetchall()
+    sent = 0
+    for site, submission, attempt in waiting:
+        with form_store() as conn:
+            # Another worker may have taken it since the list was read.
+            taken = conn.execute(
+                "UPDATE notices SET state='sending', attempt=? "
+                "WHERE site=? AND submission_id=? AND state='waiting' AND attempt=?",
+                (attempt, site, submission, attempt - 1),
+            ).rowcount
+        if not taken:
+            continue
+        try:
+            done = send(site, submission)
+            if not isinstance(done, bool):  # a forgotten return must not send it twice
+                raise TypeError("send must return True or False")
+        except Exception as error:  # noqa: BLE001 - one unknown result must not stop the others
+            log.warning("notice result unknown: %s", type(error).__name__)
+            continue
+        settle(site, submission, attempt, done)
+        sent += done
+    return sent
+
+
+def settle(site, submission, attempt, sent):
+    """Record the known result of one attempt: sent, or surely not sent and waiting again.
+
+    A late or repeated answer about an earlier attempt must not release the one going on now.
+    """
+    with form_store() as conn:
+        conn.execute(
+            "UPDATE notices SET state=? WHERE site=? AND submission_id=? AND state='sending' AND attempt=?",
+            ("sent" if sent else "waiting", site, submission, attempt),
+        )
 
 
 def stamp(moment):

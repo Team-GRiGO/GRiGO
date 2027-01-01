@@ -1,4 +1,5 @@
 import copy
+import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -286,3 +287,156 @@ def test_receipts_are_scoped_to_site_release_and_korean_day():
     live(form=None)
     assert "receivedCount" not in manage("report").text
     assert manage("journey?base=r1&days=7").json() is None
+
+def rows(table):
+    with forms.form_store() as c:
+        return c.execute(f"SELECT * FROM {table}").fetchall()
+
+
+def test_trial_checks_like_a_real_one_and_leaves_nothing():
+    live()
+    send()
+    before = rows("submissions"), rows("notices"), dict(forms.RECENT)
+    trial = {"form": JOIN, "answers": {"name": "가", "email": "a@example.com"}, "consent": True}
+    for _ in range(forms.PER_SENDER + 1):  # trials use up no visitor's limit either
+        assert manage("forms/trial", json=trial).json() == {"stored": False}
+    wrong = manage("forms/trial", json=trial | {"answers": {"name": "가"}, "consent": False})
+    assert wrong.status_code == 422 and set(wrong.json()["detail"]["fields"]) == {"email", "consent"}
+    assert (rows("submissions"), rows("notices"), forms.RECENT) == before
+    assert manage("forms/trial", owner="b", json=trial).status_code == 403
+
+
+def test_notice_is_stored_with_the_submission_or_not_at_all(monkeypatch):
+    live()
+    send()
+    send()
+    assert [(r[1], r[3]) for r in rows("notices")] == [(rows("submissions")[0][1], "waiting")]
+    with forms.form_store() as c:
+        c.execute("CREATE TRIGGER broken BEFORE INSERT ON notices BEGIN SELECT RAISE(ABORT, 'disk'); END")
+    with pytest.raises(Exception, match="disk"):
+        send("k2")
+    assert len(rows("submissions")) == 1
+
+
+def test_notice_is_sent_once_through_failures_restarts_and_two_workers():
+    live()
+    ids = [send(f"k{n}").json()["submissionId"] for n in range(3)]
+    sent = []
+
+    def flaky(site, submission):
+        if submission == ids[0]:
+            return False  # refused, surely not sent
+        sent.append(submission)
+        if submission == ids[1]:
+            raise TimeoutError  # sent, but the answer was lost
+        return True
+
+    assert forms.deliver(flaky) == 1
+    assert sent == ids[1:]
+
+    def good(site, submission):
+        sent.append(submission)
+        return True
+
+    with ThreadPoolExecutor(4) as pool:
+        assert sum(pool.map(lambda _: forms.deliver(good), range(4))) == 1
+    assert sorted(sent) == sorted(ids)  # the unknown one is not sent again
+    forms.settle("founder-a", ids[1], 1, True)
+    assert {r[3] for r in rows("notices")} == {"sent"}
+    forms.settle("founder-a", ids[0], 2, False)  # a late answer cannot bring back a sent one
+    assert forms.deliver(good) == 0
+    assert forms.deliver(lambda *_: None) == 0
+    assert len(rows("submissions")) == 3
+
+
+def test_late_answer_about_an_old_attempt_does_not_send_twice():
+    live()
+    one = send().json()["submissionId"]
+    forms.deliver(lambda *_: False)
+    again = []
+
+    def slow(site, submission):
+        again.append(submission)
+        forms.settle(site, submission, 1, False)  # the first attempt's answer comes again
+        assert forms.deliver(lambda *_: again.append("twice") or True) == 0
+        return True
+
+    assert forms.deliver(slow) == 1
+    assert again == [one]
+
+
+def test_founder_may_add_or_point_a_button_at_the_form():
+    button = {"id": "apply", "type": "button", "text": "신청하기", "targetId": "open-apply"}
+    blocks = A["spec"]["blocks"]
+    page = A["spec"] | {"form": QUOTE}
+    assert within_edits(A["spec"], page | {"blocks": [*blocks, button]})
+    moved = [b | {"targetId": "open-apply"} if b["type"] == "button" else b for b in blocks]
+    assert within_edits(A["spec"], page | {"blocks": moved})
+    assert not within_edits(A["spec"], page | {"blocks": [*blocks, button | {"targetId": blocks[0]["id"]}]})
+    assert not within_edits(A["spec"], page | {"blocks": [*blocks, {"id": "new", "type": "card", "text": "글"}]})
+    assert not within_edits(A["spec"], page | {"blocks": [button | {"id": blocks[0]["id"]}, *blocks[1:]]})
+
+
+def reply(data):
+    text = json.dumps(data, ensure_ascii=False)
+    return json.dumps({"stopReason": "end_turn", "output": {"message": {"content": [{"text": text}]}}}).encode()
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """The replies of a fake model, and what it was sent."""
+    replies, seen = [], []
+
+    def call(rules, parts, seconds, used):
+        seen.append(parts)
+        return reply(replies.pop(0))
+
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    monkeypatch.setattr("workers.ai.provider.openai", lambda tokens: call)
+    return replies, seen
+
+
+@pytest.mark.parametrize("form, text", [(QUOTE, "도배 견적을 받고 싶어요"), (JOIN, "모임 참가 신청을 받게 해줘")])
+def test_ai_proposes_a_form_and_changes_nothing(model, form, text):
+    replies, seen = model
+    live(form=None)
+    replies.append({"form": form, "reason": None})
+    result = manage("forms/proposal", json={"request": text, "spec": A["spec"]})
+    assert result.json() == {"form": form}
+    sent = json.loads(seen[0][0])
+    assert sent["request"] == text and A["spec"]["blocks"][0]["text"] in sent["page"]
+    assert manage("draft").status_code == 404
+    assert "form" not in public.get("/sites/founder-a").json()["spec"]
+
+
+def test_ai_form_is_checked_and_asked_again_once(model):
+    replies, seen = model
+    secret = QUOTE | {"fields": [*QUOTE["fields"], {"id": "x", "type": "text", "label": "주민등록번호", "required": True}]}
+    made_up = QUOTE | {"doneMessage": "24시간 안에 연락드려요."}
+    body = {"request": "견적을 받고 싶어요", "spec": A["spec"]}
+    replies.extend([{"form": secret, "reason": None}, {"form": made_up, "reason": None}])
+    assert manage("forms/proposal", json=body).status_code == 502
+    replies.extend([{"form": made_up, "reason": None}, {"form": None, "reason": "결제는 받을 수 없어요."}])
+    assert manage("forms/proposal", json=body).json() == {"reason": "결제는 받을 수 없어요."}
+    assert "24" in seen[-1][-1]
+    replies.append({"form": made_up, "reason": None})
+    assert manage("forms/proposal", json=body | {"request": "24시간 안에 답한다고 써줘"}).status_code == 200
+
+
+def test_proposals_have_their_own_daily_limit(monkeypatch):
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "1")
+    body = {"request": "문의를 받고 싶어요", "spec": A["spec"]}
+    assert manage("forms/proposal", json=body).json()["form"]["fields"]
+    assert manage("forms/proposal", json=body).status_code == 429
+    assert manage("forms/proposal", owner="b", json=body).status_code == 403
+
+
+def test_asking_for_a_form_in_an_edit_opens_the_form_step(model, monkeypatch):
+    from workers.ai.edit import edit
+
+    replies, _ = model
+    replies.append({"changes": [], "reason": None, "form": True})
+    done = edit(A["spec"], "문의 받게 해줘")
+    assert done["form"] is True and done["spec"]["blocks"] == A["spec"]["blocks"]
+    replies.append({"changes": [{"op": "text", "id": A["spec"]["blocks"][0]["id"], "text": "새 제목"}], "reason": None})
+    assert "form" not in edit(A["spec"], "제목 바꿔줘")

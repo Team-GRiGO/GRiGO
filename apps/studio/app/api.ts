@@ -1,4 +1,4 @@
-import { offline, Spec } from "@grigo/renderer";
+import { type FormConfig, offline, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
 import { ANSWERS, Note, Question } from "./questions";
 import { NOTES, QUESTIONS } from "./sample";
@@ -47,6 +47,8 @@ export type Job = {
   revision: number;
   // AI 수정에서 처리하지 못한 내용
   reason?: string;
+  // 신청을 받게 해 달라는 요청이었다. 폼은 신청 받기 화면에서 만든다.
+  form?: boolean;
   // 만든 뒤 알리는 확인할 점과 질문. 서버는 아직 보내지 않는다.
   notes?: Note[];
   questions?: Question[];
@@ -175,22 +177,22 @@ export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
 
 // 응답이 없으면 계속 기다리지 않는다.
 const patience = () => AbortSignal.timeout(10_000);
-async function call(
-  site: string,
+async function request(
+  site: string | null,
   path: string,
   body?: unknown,
   key?: string,
   signal?: AbortSignal,
 ) {
   const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
-  const res = await fetch(
-    control() + "/v1/sites/founder-" + site + "/" + path,
+  return fetch(
+    control() + "/v1/sites" + (site ? "/founder-" + site + "/" + path : ""),
     {
       method: body ? "POST" : "GET",
       credentials: "include",
       cache: "no-store",
       headers: {
-        ...(useSession ? {} : { Authorization: "Bearer dev-" + site }),
+        ...(useSession || !site || !["a","b"].includes(site) ? {} : { Authorization: "Bearer dev-" + site }),
         ...(body
           ? {
               "Content-Type": "application/json",
@@ -202,6 +204,9 @@ async function call(
       signal,
     },
   );
+}
+async function call(...args: Parameters<typeof request>) {
+  const res = await request(...args);
   if (!res.ok)
     throw new ApiError(
       res.status,
@@ -353,16 +358,17 @@ export async function publish(site: string, body: object, key: string) {
             encodeURIComponent(JSON.stringify((body as { spec: Spec }).spec))
           : ""),
     };
-  let result = await call(site, "releases", body, key, patience());
-  const deadline = Date.now() + 35_000;
+  const timeout = () => "slug" in body ? AbortSignal.timeout(240_000) : patience();
+  let result = await call(site, "releases", body, key, timeout());
+  const deadline = Date.now() + ("slug" in body ? 240_000 : 35_000);
   while (result.status === "pending" && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, "slug" in body ? 1200 : 300));
     result = await call(
       site,
       "releases/" + result.requestId,
       undefined,
       undefined,
-      patience(),
+      timeout(),
     );
   }
   return result;
@@ -370,14 +376,14 @@ export async function publish(site: string, body: object, key: string) {
 // 지금 공개된 내용의 해시. 공개한 적이 없으면 undefined다. 이력은 최신순이라 첫 항목이 현재 공개본이다.
 async function latestHash(site: string): Promise<string | undefined> {
   if (offline) return;
-  const history: { specHash: string }[] = await call(
+  const history: { specHash: string; mainSpecHash?: string }[] = await call(
     site,
     "releases",
     undefined,
     undefined,
     patience(),
   );
-  return history[0]?.specHash;
+  return history[0]?.mainSpecHash ?? history[0]?.specHash;
 }
 // 공개한 초안의 해시. 창업자 B의 이력은 개선안 적용 기록이고 초안 공개와 상관없어 조회하지 않는다.
 export const publishedHash = async (site: string) =>
@@ -443,12 +449,43 @@ export async function setCollects(site: string, on: boolean) {
     // 저장할 수 없는 브라우저에서는 이 화면을 닫을 때까지만 기억한다.
   }
 }
+// 방문자의 신청을 받고 있는지. 처음에는 꺼져 있다. FE 모의 실행에는 이 API가 없어 늘 꺼져 있다.
+// 바꾸는 중에 화면을 나갔다 오면 바꾸기 전 값을 읽지 않게 끝날 때까지 기다린다.
+let turning: Promise<unknown> = Promise.resolve();
+export async function takesForms(site: string): Promise<boolean> {
+  if (offline) return false;
+  await turning;
+  return (await call(site, "forms", undefined, undefined, patience())).open;
+}
+export async function setTakesForms(site: string, open: boolean): Promise<boolean> {
+  if (offline) return open;
+  const sent = call(site, "forms", { open }, undefined, patience());
+  turning = sent.catch(() => {});
+  return (await sent).open;
+}
+// AI가 쓴 폼. 저장하지 않으므로 창업자가 확인하고 페이지에 넣는다. 서버는 AI의 답을 25초까지 기다린다.
+export const proposeForm = (
+  site: string,
+  request: string,
+  spec: Spec,
+): Promise<{ form?: FormConfig; reason?: string }> =>
+  offline
+    ? Promise.resolve({ reason: "모의 실행에서는 AI가 폼을 만들지 않아요. 직접 만들어 주세요." })
+    : call(site, "forms/proposal", { request, spec }, undefined, AbortSignal.timeout(35_000));
+// 신청해 보기. 서버는 실제 신청처럼 검사만 하고 저장하거나 알리지 않는다.
+export const tryForm = (
+  site: string,
+  body: { form: FormConfig; answers: Record<string, string>; consent: boolean },
+): Promise<Response> =>
+  offline
+    ? Promise.resolve(new Response(null, { status: 200 }))
+    : request(site, "forms/trial", body, undefined, patience());
 type Publication = {
   status: "never" | "live" | "unpublished";
   reopenUntil: string | null;
 };
 async function publication(site: string): Promise<Publication> {
-  return call(site, "publication", undefined, undefined, patience());
+  return call(site, "publication", undefined, undefined, AbortSignal.timeout(60_000));
 }
 // 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각. 아니면 빈 값이다.
 export async function closedUntil(site: string): Promise<string> {
@@ -462,9 +499,9 @@ export class PublicationUnknown extends Error {
   }
 }
 
-async function changePublication(site: string, action: "unpublish" | "reopen") {
+async function changePublication(site: string, action: "unpublish" | "reopen", slug?: string, key?: string) {
   try {
-    return (await call(site, action, {}, undefined, patience())) as Publication;
+    return (await call(site, action, slug ? { slug } : {}, key, AbortSignal.timeout(240_000))) as Publication;
   } catch (error) {
     const status = statusOf(error);
     if (status && status < 500) throw error;
@@ -496,17 +533,17 @@ export async function unpublish(site: string): Promise<string> {
   return now.reopenUntil;
 }
 // 마지막으로 공개한 내용을 그대로 다시 연다. 그 뒤에 고친 내용은 반영하지 않는다.
-export async function reopen(site: string) {
+export async function reopen(site: string, slug?: string, key?: string) {
   if (offline) {
     await mocked();
     return "";
   }
   try {
-    const now = await changePublication(site, "reopen");
+    const now = await changePublication(site, "reopen", slug, key);
     if (now.status !== "live") throw Error("사이트를 다시 열지 못했습니다.");
     return "";
   } catch (error) {
-    if (statusOf(error) !== 409) throw error;
+    if (statusOf(error) !== 409 || detailOf(error) === "DOMAIN_TAKEN") throw error;
     // 기한 만료와 게시 진행 중 모두 409다. 다른 탭에서 이미 열었을 수도 있다.
     const now = await checkPublication(site);
     if (now.status === "live") return "";
@@ -525,3 +562,23 @@ export type Credits = {
 };
 export const credits = (site:string):Promise<Credits> => call(site,"credits");
 export const saveChoice = (site:string,choice:Choice):Promise<Choice> => call(site,"credits/preference",choice);
+
+export const domainPublishing =
+  !offline && process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1";
+export const namedAddress = (slug: string) => "https://" + slug + ".grigo.site/";
+export const validSlug = (slug: string) =>
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) && !slug.startsWith("xn--");
+export type Workspace = { siteId: string; name: string };
+export type ExtraPage = { title: string; path: string; spec: Spec };
+type PageList = { version: number; pages: ExtraPage[]; changed: boolean };
+
+export const ownedSites = (): Promise<Workspace[]> =>
+  call(null, "", undefined, undefined, patience());
+export const createSite = (name: string, key: string): Promise<Workspace> =>
+  call(null, "", { name }, key, patience());
+export const domains = (site: string): Promise<{ primary: string | null; slugs: string[] }> =>
+  call(site, "domains", undefined, undefined, AbortSignal.timeout(60_000));
+export const checkDomain = (site: string, slug: string): Promise<{available: boolean; reason?: string}> =>
+  call(site, "domains/" + encodeURIComponent(slug), undefined, undefined, AbortSignal.timeout(60_000));
+export const sitePages = (site: string, pages?: ExtraPage[], version?: number): Promise<PageList> =>
+  call(site, "pages", pages ? { pages, version } : undefined, undefined, patience());

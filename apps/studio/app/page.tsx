@@ -1,9 +1,12 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
-import { contentOf, Landing, offline, Spec, textOf } from "@grigo/renderer";
+import { contentOf, type FormConfig, Landing, offline, Spec, textOf } from "@grigo/renderer";
 import {
   askFirst,
   loadDraft,
+  domainPublishing,
+  namedAddress,
+  domains,
   start,
   edit,
   cancel,
@@ -46,6 +49,7 @@ import { Compare } from "./compare";
 import { Choose, Confirm } from "./confirm";
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
+import { FormSetup } from "./forms";
 import { Login } from "./login";
 import { nameOfSite, pitchOf, renameSite } from "./proposal";
 import { LATER, LIMIT, REVIEWS, useQuestions, withAnswers } from "./questions";
@@ -62,10 +66,12 @@ import {
   STEPS,
   ViewBar,
 } from "./studio";
+import { AddPage, SitePicker, selectedFounder, usePages } from "./workspaces";
 import { useDraftSave } from "./save";
 import { forget, keepDraft, keepSent, keptDraft, sentDrafts, TAB } from "./tab";
 import {
   BUSY,
+  DRAINING,
   finish,
   FILES_UNSENT,
   Fix,
@@ -145,7 +151,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
   // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
   const site = founder?.siteId?.replace(/^founder-/, "") || "";
-  // a: 내 사이트, me: 계정, b·review: 분석, check·done: 공개 확인·완료
+  // a: 내 사이트, form: 신청 받기, me: 계정, b·review: 분석, check·done: 공개 확인·완료
   const [view, setView] = useState("a"),
     [device, setDevice] = useState<Device>("pc"),
     [page, setPage] = useState(0);
@@ -166,6 +172,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     working = phase === "reading" || phase === "making" || phase === "fixing",
     // 이전 초안이 있어도 새로 만드는 동안에는 고치거나 공개하지 않는다.
     locked = working || phase === "asking";
+  // 아직 페이지에 넣지 않은 신청 폼과, 채팅에서 폼을 요청한 글
+  const [form, setForm] = useState<FormConfig>(),
+    [formAsk, setFormAsk] = useState("");
   // null은 서버에 아직 이 사이트의 분석이 없는 것이다.
   const [found, stats] = useState<Report | null>(),
     [p, compare] = useState<Proposal>();
@@ -173,10 +182,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [applied, setApplied] = useState<{ id: string; url: string }>();
   const [notice, say] = useState(""),
     [busy, lock] = useState(false);
-  const { published, closed, release, open, ...publication } = useRelease(
+  const extras = usePages(site, page, busy, say);
+  const { published, closed, release: mainRelease, open, ...publication } = useRelease(
     site,
     spec,
   );
+  const release = mainRelease === "live" && extras.changed ? "edited" : mainRelease;
   // 방문 기록을 모으는지
   const [collect, setCollect] = useState(true),
     [storing, setStoring] = useState(0),
@@ -361,9 +372,32 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (from.id) editing.select(from.id);
     add({ who: "ai", text });
   }
-  function fixed(from: Fix, next: Draft, reason?: string) {
+  function openForm(request = "") {
+    setFormAsk(request);
+    // 폼은 메인 페이지에 들어간다.
+    extras.editor.reset();
+    setPage(0);
+    go("form");
+    openView();
+  }
+  function fixed(from: Fix, next: Draft, reason?: string, wantsForm?: boolean) {
     sessionStorage.removeItem(TAB.fix);
     setPhase("done");
+    if (wantsForm) {
+      // 내용이 그대로여도 서버의 초안은 이 작업으로 바뀌었다. 맞춰 두어야 폼을 넣을 때 저장이 막히지 않는다.
+      editing.replace(next);
+      saving.sync(next);
+      setMessages(finish);
+      // 답한 내용이 이미 들어갔으면 다시 보내지 않게 닫는다.
+      const changed = !!made && !same(made.spec, next.spec);
+      if (from.answers && changed) questions.close();
+      add({
+        who: "ai",
+        text: (changed ? "페이지를 바꿨어요. " : "") + "신청 폼은 ‘신청 받기’ 화면에서 만들어요. 항목을 확인하고 페이지에 넣어 주세요.",
+        reason,
+      });
+      return openForm(from.text);
+    }
     // 바뀐 내용이 없으면 되돌릴 것도 없으니 지금 초안을 그대로 쓴다.
     if (!made || same(made.spec, next.spec))
       return add({
@@ -439,6 +473,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     let who: Founder | null;
     try {
       who = await me();
+      if (who) who = await selectedFounder(who);
     } catch {
       // 확인하지 못한 것은 비로그인이 아니다. 이어서 볼 작업을 남겨 두고 다시 시도하게 한다.
       setSession("failed");
@@ -511,6 +546,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 다른 탭이 저장한 초안을 불러온다. 되돌리기 기록은 이 초안에서 다시 시작한다.
   function openSaved(d: SavedDraft) {
     setMade(draftOf(d));
+    setForm(undefined);
     setId(d.jobId);
     editing.reset();
     say("");
@@ -536,6 +572,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // shown은 다른 창에서 공개해 둘 중 하나를 고를 때 보여준 내용이다.
   function land(next: Draft, job: Built, shown?: Draft[]) {
     setMade(next);
+    setForm(undefined);
     saving.sync(next, shown);
     // 실패하면 이전 초안이 남으므로 다 만든 뒤에 표시한다.
     publication.readFresh();
@@ -595,7 +632,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             next = { spec: j.spec, jobId: id, revision: j.revision };
           if (phase === "fixing" && fix) {
             wait(false);
-            return fixed(fix, next, j.reason);
+            return fixed(fix, next, j.reason, j.form);
           }
           // 이 탭에서 직접 고친 내용이 있으면 이어 쓴다.
           const kept = keptDraft(),
@@ -783,7 +820,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (turn !== run.current) return;
       if (status === 401) expire();
       else if (detailOf(e)==="Trial credits exhausted") failed(text,"생성 체험 잔액을 모두 사용했어요. 계정에서 내역을 확인하세요.");
-      else failed(text, status === 429 ? BUSY : MAKE_REASONS[status ?? ""]);
+      else failed(text, status === 429 ? (detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : BUSY) : MAKE_REASONS[status ?? ""]);
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -831,7 +868,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (detailOf(e)==="Trial credits exhausted") return unfixed(next,"AI 수정 체험 잔액을 모두 사용했어요. 직접 편집은 계속할 수 있어요.");
       const other = status === 409 && (await canChoose(from));
       if (turn !== run.current) return;
-      unfixed(next, other ? FIX_CHOICE : FIX_REASONS[status ?? ""]);
+      unfixed(next, other ? FIX_CHOICE : detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : FIX_REASONS[status ?? ""]);
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -935,16 +972,24 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const own = "jobId" in body;
     lock(true);
     say("");
-    const hash = JSON.stringify(body);
+    const hash = JSON.stringify([site, body]);
     const key = keyFor(hash);
     try {
       // 남은 저장을 끝낸 뒤 지금처럼 초안을 직접 보낸다. 저장에 실패해도 공개한다.
       const improving = "proposalId" in body && String(body.proposalId).startsWith("reach-");
-      if ((own || improving) && await saving.flush()) return;
+      if ((own || improving) && (await saving.flush() || choice || saving.conflict)) {
+        say("다른 창에서 변경한 내용을 확인한 다음 공개해 주세요.");
+        return;
+      }
       if (own && made) keepSent(made);
       const result = await publish(site, body, key);
       if (result.status === "failed") {
         writes.current.delete(hash);
+        if (result.errorCode === "DOMAIN_TAKEN") {
+          sessionStorage.removeItem(TAB.sent);
+          say("다른 사이트가 이 주소를 먼저 사용했어요. 새 주소를 선택해 다시 공개해 주세요.");
+          return;
+        }
         say(
           own
             ? "공개하지 못했어요.\n방문자에게 보이는 화면은 바뀌지 않았어요.\n접수 번호 " +
@@ -963,6 +1008,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       }
       if (own && result.status === "live") {
         sessionStorage.removeItem(TAB.sent);
+        await extras.published();
         publication.done(result.publicUrl, result.requestId);
         editing.published(made!.jobId);
         setView((now) => (now === "check" ? "done" : now));
@@ -989,6 +1035,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         if (p.proposalId.startsWith("reach-")) {
           await resumeImprovement(site, p, addressOf(site));
         }
+      } else if (own && detailOf(e) === "PAGES_CHANGED") {
+        say("다른 창에서 페이지 목록을 변경했어요. 편집 내용을 보관하고 새로고침해 주세요.");
+      } else if (own && detailOf(e) === "DOMAIN_TAKEN") {
+        dropKey(hash,key);
+        say("다른 사이트가 먼저 등록한 주소입니다. 새 주소를 입력해 주세요.");
       } else if (own && status !== 401)
         say(
           status === 409 && made && (await canChoose(made))
@@ -1007,22 +1058,26 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     }
   }
   // 다시 열면 마지막으로 공개한 내용이 보인다. 고친 내용이 있으면 다시 공개할 수 있게 남는다.
-  async function reopenSite() {
+  async function reopenSite(slug?: string) {
     lock(true);
     say("");
     try {
-      const until = await reopen(site);
+      const token = JSON.stringify(["reopen",site,closed,slug]);
+      const until = await reopen(site, slug, keyFor(token));
+      writes.current.delete(token);
       if (until) {
         publication.takeDown(until);
         if (!reopenExpired(until))
           say("게시가 진행 중이에요. 게시가 끝날 때까지 기다려 주세요.");
       } else {
-        publication.reopen();
+        if (slug && (await domains(site)).primary !== slug) throw new PublicationUnknown();
+        publication.reopen(slug ? namedAddress(slug) : undefined);
+        if (slug) go("done");
       }
     } catch (e) {
       if (statusOf(e) === 401) return expire();
       say(
-        e instanceof PublicationUnknown
+        detailOf(e) === "DOMAIN_TAKEN" ? "이미 사용 중인 주소입니다. 다른 주소를 입력해 주세요." : e instanceof PublicationUnknown
           ? e.message
           : "사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.",
       );
@@ -1077,7 +1132,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     return <SessionCheck failed={session === "failed"} onRetry={verify} />;
   const tab = shipping
     ? undefined
-    : view === "a"
+    : view === "a" || view === "form"
       ? "site"
       : view === "me"
         ? "me"
@@ -1155,11 +1210,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         release={release}
         siteUrl={!shipping && open ? published?.url : undefined}
         checking={view === "check"}
-        canPublish={!!spec && !busy && !locked}
+        canPublish={!!spec && !busy && !locked && extras.ready && !choice && !saving.conflict}
         // 바로 공개하지 않고 공개할 화면을 먼저 보여준다.
         onPublish={() => go("check")}
         onTakeDown={askTakeDown}
-        onReopen={reopenSite}
+        onReopen={() => domainPublishing ? go("check") : reopenSite()}
       />
       <div className="g-studio" data-pane={pane}>
         <Chat
@@ -1172,14 +1227,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 : 0
           }
           suggest={phase === "done" && !analysis && !asking}
-          busy={busy || working}
+          busy={busy || working || !!extras.active}
           onStop={working ? stop : undefined}
           stopLabel={phase === "fixing" ? "고치기 멈추기" : "만들기 멈추기"}
           signal={signal}
           onRetry={() => setSignal("checking")}
           label={answering ? answering.label + " 답" : "바꾸고 싶은 점"}
           placeholder={
-            answering
+            extras.active ? "채팅 수정은 메인 페이지에서 할 수 있어요." : answering
               ? "여기에 답을 써주세요"
               : analysis
                 ? "궁금한 점이나 적용할 방법을 말해보세요"
@@ -1225,6 +1280,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             openView();
           }}
           onProposal={openProposal}
+          onForm={() => openForm()}
         />
         <section ref={viewBox} className="g-view" aria-label="미리보기">
           {!shipping && (
@@ -1233,16 +1289,44 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               onTab={onTab}
               locked={busy}
               siteName={spec ? nameOfSite(spec) : "내 사이트"}
-              renameLocked={busy || locked}
+              renameLocked={busy || locked || !extras.ready}
               onRename={(siteName) => {
                 if (!made || locked || busy || !site) return;
                 const next = { ...made, spec: renameSite(made.spec, siteName) };
                 editing.replace(next);
                 saving.sync(next);
+                if (extras.pages.length) {
+                  extras.save(extras.pages.map((item) => ({
+                    ...item, spec: renameSite(item.spec, siteName),
+                  })));
+                }
               }}
               pages={view === "a" && !!spec}
               page={page}
-              onPage={setPage}
+              formLocked={busy || locked}
+              onForm={() => openForm()}
+              pageNames={extras.enabled ? ["메인 페이지", ...extras.pages.map((item) => item.title)] : PAGES}
+              addPage={extras.enabled && spec && <>
+                {extras.active && (
+                  <button type="button" disabled={busy || locked || !extras.ready}
+                    onClick={() => {
+                      if (!window.confirm("선택한 페이지를 삭제할까요? 다음 공개부터 주소에서 제외됩니다.")) return;
+                      extras.editor.reset();
+                      editing.clear();
+                      extras.save(extras.pages.filter((_, index) => index !== page - 1));
+                      setPage(0);
+                    }}>
+                    현재 페이지 삭제
+                  </button>
+                )}
+                <AddPage spec={spec} pages={extras.pages}
+                disabled={!extras.ready || busy || locked}
+                onAdd={(next) => {
+                  extras.editor.reset();
+                  extras.save([...extras.pages,next]);
+                  setPage(extras.pages.length + 1);
+                }}/></>}
+              onPage={(next) => {extras.editor.reset(); editing.clear(); setPage(next);}}
             />
           )}
           <main>
@@ -1262,14 +1346,17 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   (device === "phone" ? " g-sheet--phone" : "") +
                   (phase === "fixing" ? " g-sheet--fixing" : "")
                 }
-                data-tool={editing.tool}
+                data-tool={extras.active ? extras.editor.tool : editing.tool}
                 onClick={(e) => {
                   if (!(e.target as HTMLElement).closest("[data-block]"))
-                    editing.clear();
+                    (extras.active ? extras.editor : editing).clear();
                 }}
               >
-                {spec && page > 0 ? (
-                  // 하위 페이지는 아직 생성하지 않는다. 이동만 확인하는 자리다.
+                {extras.active ? (
+                  <Landing key={extras.active.path} spec={extras.active.spec}
+                    editor={locked || busy ? undefined : extras.editor.editor}
+                    label={extras.active.title}/>
+                ) : spec && page > 0 && !extras.enabled ? (
                   <div className="g-page-empty">
                     <h1>{PAGES[page]}</h1>
                     <p>이 페이지의 내용은 아직 없어요.</p>
@@ -1279,7 +1366,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                     spec={spec}
                     editor={locked ? undefined : editing.editor}
                     fixing={phase === "fixing" ? { id: fix?.id } : undefined}
-                    label="A / 편집 중"
+                    label="편집 중"
                   />
                 ) : (
                   <div className="hero">
@@ -1291,11 +1378,31 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   </div>
                 )}
               </div>
-            ) : view === "me" ? (
-              <Account founder={founder} onLogout={signOut} />
-            ) : view === "check" ? (
+            ) : view === "form" ? (
               spec && (
+                <FormSetup
+                  site={site}
+                  spec={spec}
+                  form={form}
+                  onForm={setForm}
+                  request={formAsk}
+                  onAsked={() => setFormAsk("")}
+                  locked={busy || locked}
+                  onSave={editing.editor.change}
+                  onBack={() => go("a")}
+                  onExpired={expire}
+                />
+              )
+            ) : view === "me" ? (
+              <Account founder={founder} onLogout={signOut}>
+                {domainPublishing && <SitePicker founder={founder}
+                  flush={async () => !locked && !busy && !choice && !saving.trouble && !(await saving.flush()) && saving.isSaved() && await extras.saved()}/>}
+              </Account>
+            ) : view === "check" ? (
+              (spec || release === "closed") && (
                 <PublishCheck
+                  site={site}
+                  pages={extras.pages}
                   spec={spec}
                   address={addressOf(site, published?.url)}
                   release={release}
@@ -1304,7 +1411,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   collect={collect}
                   onCollect={record}
                   saving={!!storing}
-                  onPublish={() => made && send(site, made)}
+                  onPublish={(slug) => {
+                    if (release === "closed") return reopenSite(slug);
+                    if (!made || !extras.ready || busy) return;
+                    return send(site, slug ? {...made, slug, pages:extras.pages, pagesVersion:extras.version} : made);
+                  }}
                   onBack={() => go("a")}
                   onTakeDown={askTakeDown}
                 />
@@ -1364,6 +1475,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 />
               )
             )}
+            {extras.error && <div className="notice" role="alert">{extras.error}
+              {extras.changed && <button type="button" onClick={() => extras.save(extras.pages)}>다시 저장</button>}
+            </div>}
             {(notice || saving.trouble) &&
               view !== "check" &&
               view !== "review" && (
@@ -1374,8 +1488,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           </main>
           {view === "a" && spec && (
             <EditBar
-              on={editing}
-              tools={page === 0 && !locked}
+              on={extras.active ? extras.editor : editing}
+              tools={(page === 0 || !!extras.active) && !locked && !busy}
               device={device}
               onDevice={setDevice}
             />
