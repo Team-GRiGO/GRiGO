@@ -4185,7 +4185,9 @@ test("신청 받기 · 말로 요청해 만든 폼을 체험하고 공개해서 
   await sheet.getByLabel("3번 항목 이름").fill("주민 등록번호");
   await expect(sheet.getByRole("alert")).toContainText("물을 수 없어요");
   await expect(insert).toBeDisabled();
-  await sheet.getByLabel("3번 항목 이름").fill("원하는 시간");
+  // 표에서 복사한 탭은 서버가 받지 않아 빈칸으로 바꾼다.
+  await sheet.getByLabel("3번 항목 이름").fill("원하는\t시간");
+  await expect(sheet.getByLabel("3번 항목 이름")).toHaveValue("원하는 시간");
   await sheet.getByLabel("3번 항목 형식").selectOption("choice");
   await expect(insert).toBeDisabled();
   await sheet.getByLabel("3번 항목 보기").fill("오전\n오후\n");
@@ -4333,4 +4335,36 @@ test("신청 받기 · 화면을 떠났다 와도 다시 만들거나 늦은 답
   turned();
   await expect(turn).toBeChecked();
   await expect(turn).toBeEnabled();
+});
+
+test("신청 받기 · 답한 내용에 신청 요청이 있으면 답을 넣고 질문을 닫는다", async ({ page }) => {
+  const { chat, button, reply } = await asked(page);
+  await page.route(POLL, async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, ...(body.status === "succeeded" && { form: true }) } });
+  });
+  await reply("순서", "반복문");
+  await reply("후기", "아직 없어요");
+  await button("페이지에 넣기").click();
+  await expect(chat.getByText("페이지를 바꿨어요. 신청 폼은")).toBeVisible();
+  await expect(page.locator(".g-ask")).toHaveCount(0);
+});
+
+test("신청 받기 · 블록이 가득 찬 페이지의 버튼을 신청 버튼으로 바꾸지 않는다", async ({ page }) => {
+  await page.route(POLL, async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    for (let i = 0; body.spec && body.spec.blocks.length < 20; i++)
+      body.spec.blocks.push({ id: "more" + i, type: "text", text: "내용 " + i });
+    await route.fulfill({ response: res, json: body });
+  });
+  await signIn(page);
+  const chat = await make(page);
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  await chat.getByRole("button", { name: "신청 받기" }).click();
+  const sheet = page.getByRole("region", { name: "미리보기" });
+  await sheet.getByRole("button", { name: "직접 만들기" }).click();
+  await expect(sheet.getByRole("alert")).toContainText("페이지가 가득 차서");
+  await expect(sheet.getByRole("button", { name: "페이지에 넣기" })).toBeDisabled();
 });

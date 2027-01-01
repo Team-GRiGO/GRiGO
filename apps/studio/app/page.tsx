@@ -385,9 +385,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       editing.replace(next);
       saving.sync(next);
       setMessages(finish);
+      // 답한 내용이 이미 들어갔으면 다시 보내지 않게 닫는다.
+      const changed = !!made && !same(made.spec, next.spec);
+      if (from.answers && changed) questions.close();
       add({
         who: "ai",
-        text: "신청 폼은 ‘신청 받기’ 화면에서 만들어요. 항목을 확인하고 페이지에 넣어 주세요.",
+        text: (changed ? "페이지를 바꿨어요. " : "") + "신청 폼은 ‘신청 받기’ 화면에서 만들어요. 항목을 확인하고 페이지에 넣어 주세요.",
         reason,
       });
       return openForm(from.text);

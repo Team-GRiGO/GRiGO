@@ -63,6 +63,9 @@ function problemOf({ fields, ...words }: FormConfig) {
   return "";
 }
 
+// 블록은 20개까지라 신청 버튼을 더 넣을 수 없는 페이지.
+const full = (spec: Spec) =>
+  !isSections(spec) && spec.blocks.length >= 20 && !opens(spec);
 const opens = (spec: Spec) => JSON.stringify(spec.blocks).includes(`"${APPLY}"`);
 
 // 폼을 넣거나 뺀 페이지. 글 블록 페이지에는 폼을 여는 버튼도 함께 넣고 뺀다.
@@ -74,13 +77,10 @@ export function withForm(spec: Spec, form?: FormConfig): Spec {
   if (opens(spec)) return { ...rest, form };
   const blocks = [...spec.blocks];
   const at = blocks.findIndex((b) => b.type === "button");
-  // 블록은 20개까지다. 자리가 없으면 있는 버튼이 폼을 열게 한다.
-  if (blocks.length < 20) {
-    let id = "apply";
-    while (blocks.some((b) => b.id === id)) id += "1";
-    const button = { id, type: "button", text: form.submitLabel, targetId: APPLY };
-    blocks.splice(at < 0 ? blocks.length : at + 1, 0, button);
-  } else if (at >= 0) blocks[at] = { ...blocks[at], targetId: APPLY };
+  let id = "apply";
+  while (blocks.some((b) => b.id === id)) id += "1";
+  const button = { id, type: "button", text: form.submitLabel, targetId: APPLY };
+  blocks.splice(at < 0 ? blocks.length : at + 1, 0, button);
   return { ...rest, blocks, form };
 }
 
@@ -122,7 +122,11 @@ export function FormSetup({
     [open, setOpen] = useState<boolean>(),
     [switching, setSwitching] = useState(false);
   const clean = form && tidy(form),
-    problem = clean ? problemOf(clean) : "",
+    problem = !clean
+      ? ""
+      : full(spec)
+        ? "페이지가 가득 차서 신청 버튼을 넣을 수 없어요. 내용을 하나 지운 뒤 넣어 주세요."
+        : problemOf(clean),
     changed = JSON.stringify(clean) !== JSON.stringify(spec.form && tidy(spec.form));
 
   function failed(e: unknown, message: string) {
@@ -405,5 +409,6 @@ export function FormSetup({
   );
 }
 
-// 서버가 받지 않는 꺾쇠를 뺀다.
-const plain = (text: string) => text.replace(/[<>]/g, "");
+// 서버가 받지 않는 꺾쇠를 빼고, 표에서 붙여 넣은 탭 같은 제어문자는 빈칸으로 바꾼다. 줄바꿈은 보기를 나눈다.
+const plain = (text: string) =>
+  text.replace(/[<>]/g, "").replace(/[\x00-\x09\x0b-\x1f\x7f]/g, " ");
