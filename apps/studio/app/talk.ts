@@ -104,7 +104,7 @@ export const PUBLISH_REASONS: Record<string, string> = {
 // 서버가 공개 전에 기능을 검사해 막은 이유(apps/control-api/releases.py의 check_features).
 export const PUBLISH_BLOCKS: Record<string, string> = {
   FORM_MISSING: "신청 버튼이 있지만 신청 폼이 없어 공개하지 못했어요.\n신청 폼을 만든 뒤 다시 공개해주세요.",
-  UNKNOWN_FEATURE: "아직 지원하지 않는 기능으로 가는 버튼이 있어 공개하지 못했어요.\n그 버튼이 있는 부분을 지우거나 새로 만들어주세요.",
+  UNKNOWN_FEATURE: "아직 지원하지 않는 기능으로 가는 버튼이 있어 공개하지 못했어요.\n채팅으로 그 버튼을 바꿔 달라고 하거나 페이지를 새로 만들어주세요.",
 };
 export const PUBLISH_CHOICE =
   "다른 창에서 이미 공개했어요.\n새로고침하면 어떤 내용을 공개할지 고를 수 있어요.";

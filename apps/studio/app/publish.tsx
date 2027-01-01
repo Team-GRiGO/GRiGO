@@ -277,7 +277,7 @@ export function PublishCheck({
       {formless && (
         <div className="g-pub-form" role="status">
           <p>
-            신청 버튼이 있지만 신청 폼이 없어요. 폼을 만들거나, 신청 버튼이 있는 부분을 지우면 공개할 수 있어요.
+            신청 버튼이 있지만 신청 폼이 없어요. 폼을 만들면 공개할 수 있어요.
           </p>
           <button type="button" className="g-btn" disabled={busy} onClick={onForm}>
             신청 폼 만들기
