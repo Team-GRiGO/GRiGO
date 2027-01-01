@@ -205,11 +205,15 @@ def test_landing():
 @pytest.mark.parametrize("role", ["be1", "be2"])
 def test_independent_roles(monkeypatch, role):
     import json, runpy
+    from packages.local import db, get
     from packages.sitespec import ROOT
 
     monkeypatch.setenv("GRIGO_ROLE", role)
     requests = json.loads((ROOT / "fixtures/requests.json").read_text("utf8"))
     api = TestClient(runpy.run_path(str(ROOT / "apps/control-api/main.py"))["app"])
+    with api, db() as conn:
+        assert get(conn, "*", "ai-call-since", "current")  # token counting began, without a request
+    assert api.get("/v1/admin/usage").status_code == (404 if role == "be1" else 401)
     if role == "be1":
         assert (
             api.post(a + "releases", headers=ha, json=requests["publishA"]).status_code

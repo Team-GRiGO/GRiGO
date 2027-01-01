@@ -152,6 +152,8 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 | `GET /v1/admin/tasks` | 둘 다 | AI 작업과 공개 작업 목록, 최신순. `siteId`, `kind`(`job`, `release`), `outcome`, `limit`(기본 50, 최대 200) |
 | `POST /v1/admin/controls` | 관리자 | `{target: "ai" 또는 "publish", blocked, siteId, reason}`. `siteId`를 빼면 전체 사이트. `Idempotency-Key` 필요 |
 | `GET /v1/admin/controls` | 둘 다 | 차단·재개 이력, 최신순 |
+| `GET /v1/admin/usage` | 둘 다 | 기간별 AI 토큰 사용량과 작업·호출 건수. `period`(`today`, `month`, `custom`, 기본 `today`), `custom`일 때만 `start`와 `end`(`YYYY-MM-DD`) |
+| `GET /v1/admin/usage/calls` | 둘 다 | 작업 하나의 AI 호출 내역, 호출 순서대로. `taskId`(작업 번호) 필수 |
 | `GET /v1/admin/incidents` | 둘 다 | `{asOf, mfaUntil, checkedAt, uncheckedSites, incidents}`. 공개 화면 장애의 상태·사유·복원 대상·처리 이력, 미해결 우선, 그다음 최신 발생순 최대 100건 |
 | `POST /v1/admin/incidents/{id}/restore` | 관리자 | `{version}`으로 마지막 정상본 복원을 승인. `Idempotency-Key`와 5분 이내 MFA 필요. MFA가 없거나 지났으면 428, 상태나 공개본이 달라졌으면 409 |
 | `POST /v1/support/requests` | 로그인한 창업자 | `{message, requestId}`로 직접 접수하고 요청 1건을 반환 |
@@ -161,6 +163,8 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 | `POST /v1/admin/support/requests/{id}` | 관리자 | `{version, action, reply?, status?}`로 배정·해제(`assign`, `unassign`), 답변(`reply`), 상태 변경(`status`) 중 한 가지를 수행하고 최신 상세를 반환 |
 
 로그인하지 않으면 401, 권한이 없으면 403이다. 전체와 사이트 중 하나라도 차단이면 창업자의 새 생성·AI 수정 또는 새 공개(복원 포함)를 503으로 거절한다. 이미 접수된 작업은 모델 호출 전이나 공개 전환 전에 `CANCELLED`, `PUBLISH_CANCELLED`로 끝나며 재개해도 다시 실행하지 않는다. 직접 편집, 공개 중인 페이지, 공개 내리기·다시 열기는 그대로 동작한다.
+
+AI 사용량은 한국 시간 기준으로 오늘, 이번 달, 직접 지정한 기간을 조회한다. 직접 지정할 때는 시작일을 포함하고 종료일을 제외하며 최대 31일이다. `input`에는 캐시 토큰(`cacheRead`, `cacheWrite`)이 이미 들어 있고 `total`은 `input`과 `output`의 합이다. `unconfirmed`는 토큰 수를 일부만 확인했거나 확인하지 못한 호출 수이며, 10분이 지나도 결과가 없는 호출도 포함한다. 확인된 토큰 수는 합계에 더한다. `running`은 아직 결과가 없고 10분이 지나지 않은 호출 수다. `since`는 집계를 시작한 시각이다. `since` 이후인데 `days`에 없는 날은 호출이 없던 날이다. 작업 번호가 없는 호출은 토큰 로그의 `task_id`로 조회한다. 모의 모드는 집계하지 않으며 기록은 자동으로 삭제하지 않는다.
 
 현황의 `siteBlocked`는 해당 사이트에 직접 설정한 차단 값이고 `blocked`는 전체 차단까지 적용한 실효 값이다. 제어 요청이 같은 키와 내용으로 다시 오면 최초 결과를 반환하며 같은 키로 내용을 바꾸면 409다. 차단 값이 그대로인 요청은 성공해도 변경 이력을 추가하지 않으며 응답의 `before`와 `blocked`가 같다.
 

@@ -389,7 +389,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
             else:
                 from workers.ai.edit import edit as edit_page
 
-            with usage_task(job):
+            with usage_task(job, site):
                 edited = edit_page(**edit, prompt=prompt, stopped=stopped, files=files)
             raw, reason = edited["spec"], edited["reason"]
             wants_form = edited.get("form", False)
@@ -401,12 +401,12 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
             if os.getenv("GRIGO_SECTIONS") == "1":
                 from workers.ai.sections.generate import generate as generate_sections
 
-                with usage_task(job):
+                with usage_task(job, site):
                     made = generate_sections(prompt, stopped=stopped, files=files)
                 raw, reason = made["spec"], made["reason"]
                 notices = checked_notes(made.get("notes", []))
             else:
-                with usage_task(job):
+                with usage_task(job, site):
                     raw, reason = generate(prompt, stopped=stopped, files=files), None
                 raw = dict(raw)
                 notices = checked_notes(raw.pop("notes", []))
@@ -491,7 +491,7 @@ def ask_first(siteId: str, body: Prompt, caller: Caller):
     if os.getenv("GRIGO_AI_MODE") not in LIVE:
         return dict(questions=[])
     try:
-        with asking(siteId, "-questions", caller), usage_task():
+        with asking(siteId, "-questions", caller), usage_task(site_id=siteId):
             return dict(questions=ask(body.prompt))
     except NotPageRequest:
         return dict(questions=[], errorCode="NOT_PAGE_REQUEST")
@@ -837,7 +837,7 @@ def propose(ready: dict) -> dict:
     from workers.ai.analyze import analyze
     from workers.ai.provider import usage_task
 
-    with usage_task():
+    with usage_task(site_id=B["siteId"]):
         found = analyze(B, ready["current"], seconds=PROPOSAL_SECONDS)
     page = found.pop("spec")
     digest = spec_hash(page)
