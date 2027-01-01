@@ -21,6 +21,9 @@ if role in ("all", "be1"):
     from customers import router as customers
 
     app.include_router(customers)
+    from booking import router as booking
+
+    app.include_router(booking)
 if role == "be1":  # the other roles get this with the admin router
     from usage import lifespan
 
