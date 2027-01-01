@@ -29,13 +29,27 @@ const HISTORY = /\/releases$/;
 // 서버의 초안도 모든 시험이 함께 쓴다. 앞 시험의 초안이 열리거나 저장이 409로 막히지 않게,
 // 초안이 없는 것처럼 답하고 저장은 받은 그대로 돌려준다. 초안을 보는 시험만 푼다.
 const DRAFT = /\/sites\/[^/]+\/draft$/;
-const fakeDraft = (page: Page) =>
-  page.route(DRAFT, (route) => {
+const AI_REQUEST = /\/generations(?:\/[^/]+\/edits)?$/;
+// Fake draft versions are unrelated to the shared backend; these fixtures use the legacy client contract.
+const legacyAIRequest = (route: Route) => {
+  if (route.request().method() !== "POST") return route.fallback();
+  const body = route.request().postDataJSON();
+  delete body.version;
+  return route.continue({ postData: JSON.stringify(body) });
+};
+const fakeDraft = async (page: Page) => {
+  await page.route(AI_REQUEST, legacyAIRequest);
+  await page.route(DRAFT, (route) => {
     if (route.request().method() === "GET") return route.fulfill(answer({ detail: "Not Found" }, 404));
     if (route.request().method() !== "POST") return route.fallback();
     const body = route.request().postDataJSON();
     return route.fulfill(answer({ ...body, version: body.version + 1, savedAt: new Date().toISOString() }));
   });
+};
+async function realDraft(page: Page) {
+  await page.unroute(DRAFT);
+  await page.unroute(AI_REQUEST, legacyAIRequest);
+}
 test.beforeEach(async ({ page }) => {
   await page.route(HISTORY, (route) =>
     route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
@@ -3499,7 +3513,7 @@ test("대화 찾기 · 긴 대화에서 예전 요청으로 돌아간다", async
 // 서버에 초안을 저장해 탭을 닫거나 다른 탭에서 열어도 이어 쓴다(#97).
 // 같은 계정의 새 탭은 로그인은 같고 탭에 남는 값은 비어 있다.
 async function savedDraft(page: Page) {
-  await page.unroute(DRAFT);
+  await realDraft(page);
   const here = await drafted(page);
   await page.unroute(POLL);
   const saves: { status: number; body: { version: number } }[] = [];
@@ -3550,7 +3564,7 @@ test("초안 저장 · 편집하고 1초 뒤 저장해 새 탭에서도 이어 �
 });
 
 test("초안 저장 · 탭을 닫은 사이에 끝난 생성 결과를 다시 연다", async ({ page }) => {
-  await page.unroute(DRAFT);
+  await realDraft(page);
   await signIn(page);
   // 앞 시험의 초안이 열려 있으면 탭에 그 작업 번호가 남아 있다. 새로 보낸 작업의 번호를 응답에서 읽는다.
   const started = page.waitForResponse(
@@ -3795,6 +3809,80 @@ test("초안 저장 · AI로 고치기 전에 다른 탭이 저장했으면 보�
   await overwrite;
   await expect(title).toContainText("이 탭에서 또 고친 제목");
 });
+
+for (const kind of ["edit", "generation"]) {
+  test(`초안 버전 · 저장할 변경이 없는 오래된 탭의 ${kind} 요청도 서버에서 막는다`, async ({ page, request }) => {
+    const { open, send } = await savedDraft(page);
+    const url = "http://127.0.0.1:8000/v1/sites/founder-a/draft";
+    const headers = { Authorization: "Bearer dev-a" };
+    const before = await (await request.get(url, { headers })).json();
+    const other = await open();
+    const otherTitle = other.locator('[data-block="title"]');
+    await otherTitle.dblclick();
+    await other.getByLabel("제목", { exact: true }).fill("다른 탭이 보존할 제목");
+    const saved = other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+    await other.keyboard.press("Enter");
+    await saved;
+    const stored = await (await request.get(url, { headers })).json();
+    const rejected = page.waitForResponse((r) => r.request().method() === "POST" &&
+      (kind === "edit" ? EDITS.test(r.url()) : /\/generations$/.test(r.url())));
+    await send(kind === "edit" ? "제목을 짧게 고쳐줘" : "꽃집 사이트로 새로 만들어줘");
+    if (kind === "generation") {
+      await page.getByRole("alertdialog", { name: "새로 만들까요?" }).getByRole("button", { name: "새로 만들기" }).click();
+    }
+    const response = await rejected;
+    expect(response.status()).toBe(409);
+    expect(response.request().postDataJSON().version).toBe(before.version);
+    const pop = page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" });
+    await expect(pop).toBeVisible();
+    expect(await (await request.get(url, { headers })).json()).toEqual(stored);
+    await pop.getByRole("button", { name: "새로 불러오기" }).click();
+    await expect(page.locator('[data-block="title"]')).toContainText("다른 탭이 보존할 제목");
+    await other.close();
+  });
+
+  test(`초안 버전 · 접수 응답이 유실된 ${kind} 재시도는 최초 본문과 키로 같은 작업을 받는다`, async ({ page, request }) => {
+    const { send, ask } = await savedDraft(page);
+    const posted: { body: unknown; key: string | undefined }[] = [];
+    let accepted = "";
+    const pattern = kind === "edit" ? EDITS : /\/generations$/;
+    await page.route(pattern, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      posted.push({ body: route.request().postDataJSON(), key: route.request().headers()["idempotency-key"] });
+      if (posted.length === 1) {
+        const response = await route.fetch();
+        expect(response.status()).toBe(202);
+        accepted = (await response.json()).jobId;
+        started.push(Promise.resolve(accepted));
+        return route.abort("failed");
+      }
+      return route.continue();
+    });
+    const text = kind === "edit" ? "제목을 짧게 고쳐줘" : "꽃집 사이트로 새로 만들어줘";
+    const attempt = async () => {
+      await send(text);
+      if (kind === "generation") {
+        await page.getByRole("alertdialog", { name: "새로 만들까요?" }).getByRole("button", { name: "새로 만들기" }).click();
+      }
+    };
+    await attempt();
+    await expect(ask).toHaveValue(text);
+    await expect(ask).toBeEnabled();
+    expect(posted).toHaveLength(1);
+    const url = "http://127.0.0.1:8000/v1/sites/founder-a/generations/";
+    await expect.poll(async () => (await (await request.get(url + accepted, {
+      headers: { Authorization: "Bearer dev-a" },
+    })).json()).status).toBe("succeeded");
+    const response = page.waitForResponse((r) => pattern.test(r.url()) && r.request().method() === "POST");
+    await attempt();
+    const retried = await response;
+    expect(retried.status()).toBe(202);
+    expect((await retried.json()).jobId).toBe(accepted);
+    expect(posted).toHaveLength(2);
+    expect(posted[1]).toEqual(posted[0]);
+    await expect(page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" })).toBeHidden();
+  });
+}
 
 
 test("로그인 콜백 실패 시 창업자와 수강생에게 다시 로그인 안내", async ({ page }) => {
@@ -4382,7 +4470,7 @@ test("신청 받기 · 말로 요청해 만든 폼을 체험하고 공개해서 
   await request.post(api + "forms", { headers, data: { open: false } });
   const before = (await stored()).length;
   // 폼을 넣은 뒤의 저장이 서버에서 막히지 않는지도 보므로 진짜 초안을 쓴다.
-  await page.unroute(DRAFT);
+  await realDraft(page);
   const saves: number[] = [];
   page.on("response", (r) => {
     if (DRAFT.test(r.url()) && r.request().method() === "POST") saves.push(r.status());

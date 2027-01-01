@@ -78,6 +78,7 @@ export type Job = {
   errorCode?: string;
 };
 type Edit = {
+  version?: number;
   baseRelease?: string;
   revision: number;
   spec: Spec;
@@ -263,7 +264,7 @@ export const DRAFT_CHANGED = "draft changed elsewhere";
 export const start = (
   site: string,
   // asked는 만들기 전에 물어봤다는 표시다. 만든 뒤에 다시 묻지 않는다.
-  body: { prompt: string; asked?: true },
+  body: { prompt: string; asked?: true; version?: number },
   key: string,
 ): Promise<Job> =>
   offline

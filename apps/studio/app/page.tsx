@@ -3,6 +3,7 @@ import { useEffect, useState, useRef } from "react";
 import { contentOf, type FormConfig, Landing, offline, Spec, textOf } from "@grigo/renderer";
 import {
   askFirst,
+  DRAFT_CHANGED,
   detailOf,
   domainPublishing,
   namedAddress,
@@ -290,6 +291,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       ? questions.now
       : undefined;
   const writes = useRef(new Map<string, string>());
+  // 접수 응답을 못 받은 요청은 같은 키와 최초 version으로 다시 보낸다.
+  const versions = useRef(new Map<string, number>());
   // 같은 내용을 다시 보내면 같은 키를 쓴다. 끝난 요청은 writes에서 지운다.
   function keyFor(hash: string) {
     const key = writes.current.get(hash) || crypto.randomUUID();
@@ -298,7 +301,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 늦은 응답이 그사이 새로 만든 키를 지우지 않게 자기 키일 때만 지운다.
   function dropKey(hash: string, key: string) {
-    if (writes.current.get(hash) === key) writes.current.delete(hash);
+    if (writes.current.get(hash) === key) {
+      writes.current.delete(hash);
+      versions.current.delete(hash);
+    }
   }
   // 접수 응답을 기다리는 만들기나 수정 요청
   const sending = useRef("");
@@ -793,14 +799,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     let key = "";
     try {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
-      const elsewhere = !choice && (await saving.flush());
+      const elsewhere = !versions.current.has(hash) && !choice && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE);
       editing.reset();
       // 보내지 않은 요청이 접수됐을지 모르는 요청으로 남지 않게 보내기 직전에 만든다.
       key = keyFor(hash);
+      const version = versions.current.get(hash) ?? saving.currentVersion();
+      versions.current.set(hash, version);
       sending.current = hash;
-      const j = await start(target, body, key);
+      const j = await start(target, { ...body, version }, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.
       dropKey(hash, key);
       // 접수되기 전에 멈췄으면 작업 번호를 받은 지금 취소한다.
@@ -818,7 +826,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) expire();
-      else failed(text, status === 429 ? (detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : BUSY) : MAKE_REASONS[status ?? ""]);
+      else if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
+        await saving.changed(target);
+        if (turn === run.current) failed(text, SAVED_ELSEWHERE);
+      } else failed(text, status === 429 ? (detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : BUSY) : MAKE_REASONS[status ?? ""]);
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -826,6 +837,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 지금 화면의 페이지를 채팅 요청대로 고친다. 결과가 올 때까지 편집과 공개를 잠근다.
   async function improve(from: Draft, next: Fix) {
     const turn = ++run.current;
+    sending.current = "";
     lock(true);
     setSignal("");
     go("a");
@@ -838,14 +850,17 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const body = { revision, spec, baseRelease: from.baseRelease, request: next.text, selected: next.id };
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = JSON.stringify({ jobId, ...body });
-    const key = keyFor(hash);
-    sending.current = hash;
+    let key = "";
     try {
       // 화면을 먼저 잠가야 저장을 기다리는 동안 고친 내용이 빠지거나 두 번 보내지지 않는다.
-      const elsewhere = await saving.flush();
+      const elsewhere = !versions.current.has(hash) && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return unfixed(next, SAVED_ELSEWHERE);
-      const j = await edit(site, jobId, body, key);
+      key = keyFor(hash);
+      const version = versions.current.get(hash) ?? saving.currentVersion();
+      versions.current.set(hash, version);
+      sending.current = hash;
+      const j = await edit(site, jobId, { ...body, version }, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.
       dropKey(hash, key);
       if (turn !== run.current) {
@@ -863,6 +878,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) return expire();
+      if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
+        await saving.changed(site);
+        if (turn === run.current) unfixed(next, SAVED_ELSEWHERE);
+        return;
+      }
       const other = status === 409 && (await canChoose(from));
       if (turn !== run.current) return;
       unfixed(next, other ? FIX_CHOICE : detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : FIX_REASONS[status ?? ""]);
@@ -879,6 +899,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       lock(false);
       // 멈춘 요청은 접수되는 대로 취소한다. 같은 문장을 다시 보내면 새 작업이 되도록 키를 버린다.
       writes.current.delete(sending.current);
+      versions.current.delete(sending.current);
     }
     settle();
     if (phase === "asking") questions.close();

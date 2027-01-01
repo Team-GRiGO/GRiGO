@@ -89,6 +89,11 @@ export function useDraftSave({
     setTrouble("");
     setConflict(undefined);
   }
+  async function changed(of: string) {
+    halt("conflict");
+    const server = await loadDraft(of).catch(() => undefined);
+    setConflict({ server });
+  }
   async function send(d: Draft) {
     try {
       keep(
@@ -110,9 +115,7 @@ export function useDraftSave({
       }
       // 다른 탭이 먼저 저장했으면 묻는다. 고르면 덮어쓰거나 불러온다.
       if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
-        halt("conflict");
-        const server = await loadDraft(site).catch(() => undefined);
-        setConflict({ server });
+        await changed(site);
         return;
       }
       // 다른 공개나 복원으로 막힌 것은 덮어써도 다시 막힌다. 저장을 멈추고 새로고침을 안내한다.
@@ -178,6 +181,8 @@ export function useDraftSave({
     trouble,
     conflict,
     flush,
+    changed,
+    currentVersion: () => version.current,
     isSaved() {
       const draft = latest.current;
       return !draft || !on || saved.current === keyOf(draft.jobId, draft.spec);
