@@ -8,7 +8,7 @@ from main import app
 from pydantic import ValidationError
 from runtime import app as public_app
 
-from packages import forms
+from packages import forms, modules
 from packages.local import db, put
 from packages.sitespec import PAGE, A, within_edits
 
@@ -37,7 +37,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     for name in ("GRIGO_SPLIT_DB_TEST", "GRIGO_FORMS", "GRIGO_FORWARDED_HOPS"):
         monkeypatch.delenv(name, raising=False)
-    forms.RECENT.clear()
+    modules.RECENT.clear()
 
 
 def live(form=QUOTE, release="r1", site="founder-a", on=True):
@@ -135,7 +135,7 @@ def test_limits_per_visitor_and_per_day(monkeypatch):
     live()
     monkeypatch.setenv("GRIGO_FORWARDED_HOPS", "2")
     one = {"X-Forwarded-For": "9.9.9.9, 1.1.1.1, 10.0.0.1"}
-    for n in range(forms.PER_SENDER):
+    for n in range(modules.PER_SENDER):
         # The visitor can write anything on the left, so it must not count as someone else.
         assert send(f"a{n}", **{"X-Forwarded-For": f"{n}.9.9.9, 1.1.1.1, 10.0.0.1"}).status_code == 201
     assert send("a9", **one).status_code == 429
@@ -149,11 +149,11 @@ def test_limits_per_visitor_and_per_day(monkeypatch):
 def test_changing_ipv6_addresses_in_one_network_is_one_visitor(monkeypatch):
     live()
     monkeypatch.setenv("GRIGO_FORWARDED_HOPS", "1")
-    codes = [send(f"k{n}", **{"X-Forwarded-For": f"2001:db8:1:2::{n}"}).status_code for n in range(forms.PER_SENDER + 1)]
-    assert codes == [201] * forms.PER_SENDER + [429]
+    codes = [send(f"k{n}", **{"X-Forwarded-For": f"2001:db8:1:2::{n}"}).status_code for n in range(modules.PER_SENDER + 1)]
+    assert codes == [201] * modules.PER_SENDER + [429]
     assert send("other", **{"X-Forwarded-For": "2001:db8:1:3::1"}).status_code == 201
     # The same IPv4 visitor in both notations, and a neighbour.
-    codes = [send(f"v{n}", **{"X-Forwarded-For": ("::ffff:" if n % 2 else "") + "1.1.1.1"}).status_code for n in range(forms.PER_SENDER + 1)]
+    codes = [send(f"v{n}", **{"X-Forwarded-For": ("::ffff:" if n % 2 else "") + "1.1.1.1"}).status_code for n in range(modules.PER_SENDER + 1)]
     assert codes[-2:] == [201, 429]
     assert send("next", **{"X-Forwarded-For": "1.1.1.2"}).status_code == 201
 
@@ -296,13 +296,13 @@ def rows(table):
 def test_trial_checks_like_a_real_one_and_leaves_nothing():
     live()
     send()
-    before = rows("submissions"), rows("notices"), dict(forms.RECENT)
+    before = rows("submissions"), rows("module_notices"), dict(modules.RECENT)
     trial = {"form": JOIN, "answers": {"name": "가", "email": "a@example.com"}, "consent": True}
-    for _ in range(forms.PER_SENDER + 1):  # trials use up no visitor's limit either
+    for _ in range(modules.PER_SENDER + 1):  # trials use up no visitor's limit either
         assert manage("forms/trial", json=trial).json() == {"stored": False}
     wrong = manage("forms/trial", json=trial | {"answers": {"name": "가"}, "consent": False})
     assert wrong.status_code == 422 and set(wrong.json()["detail"]["fields"]) == {"email", "consent"}
-    assert (rows("submissions"), rows("notices"), forms.RECENT) == before
+    assert (rows("submissions"), rows("module_notices"), modules.RECENT) == before
     assert manage("forms/trial", owner="b", json=trial).status_code == 403
 
 
@@ -310,9 +310,9 @@ def test_notice_is_stored_with_the_submission_or_not_at_all(monkeypatch):
     live()
     send()
     send()
-    assert [(r[1], r[3]) for r in rows("notices")] == [(rows("submissions")[0][1], "waiting")]
+    assert [(r[1], r[2], r[4]) for r in rows("module_notices")] == [("forms", rows("submissions")[0][1], "waiting")]
     with forms.form_store() as c:
-        c.execute("CREATE TRIGGER broken BEFORE INSERT ON notices BEGIN SELECT RAISE(ABORT, 'disk'); END")
+        c.execute("CREATE TRIGGER broken BEFORE INSERT ON module_notices BEGIN SELECT RAISE(ABORT, 'disk'); END")
     with pytest.raises(Exception, match="disk"):
         send("k2")
     assert len(rows("submissions")) == 1
@@ -323,7 +323,7 @@ def test_notice_is_sent_once_through_failures_restarts_and_two_workers():
     ids = [send(f"k{n}").json()["submissionId"] for n in range(3)]
     sent = []
 
-    def flaky(site, submission):
+    def flaky(module, site, submission):
         if submission == ids[0]:
             return False  # refused, surely not sent
         sent.append(submission)
@@ -331,37 +331,37 @@ def test_notice_is_sent_once_through_failures_restarts_and_two_workers():
             raise TimeoutError  # sent, but the answer was lost
         return True
 
-    assert forms.deliver(flaky) == 1
+    assert modules.deliver(flaky) == 1
     assert sent == ids[1:]
 
-    def good(site, submission):
+    def good(module, site, submission):
         sent.append(submission)
         return True
 
     with ThreadPoolExecutor(4) as pool:
-        assert sum(pool.map(lambda _: forms.deliver(good), range(4))) == 1
+        assert sum(pool.map(lambda _: modules.deliver(good), range(4))) == 1
     assert sorted(sent) == sorted(ids)  # the unknown one is not sent again
-    forms.settle("founder-a", ids[1], 1, True)
-    assert {r[3] for r in rows("notices")} == {"sent"}
-    forms.settle("founder-a", ids[0], 2, False)  # a late answer cannot bring back a sent one
-    assert forms.deliver(good) == 0
-    assert forms.deliver(lambda *_: None) == 0
+    modules.settle("forms", "founder-a", ids[1], 1, True)
+    assert {r[4] for r in rows("module_notices")} == {"sent"}
+    modules.settle("forms", "founder-a", ids[0], 2, False)  # a late answer cannot bring back a sent one
+    assert modules.deliver(good) == 0
+    assert modules.deliver(lambda *_: None) == 0
     assert len(rows("submissions")) == 3
 
 
 def test_late_answer_about_an_old_attempt_does_not_send_twice():
     live()
     one = send().json()["submissionId"]
-    forms.deliver(lambda *_: False)
+    modules.deliver(lambda *_: False)
     again = []
 
-    def slow(site, submission):
+    def slow(module, site, submission):
         again.append(submission)
-        forms.settle(site, submission, 1, False)  # the first attempt's answer comes again
-        assert forms.deliver(lambda *_: again.append("twice") or True) == 0
+        modules.settle(module, site, submission, 1, False)  # the first attempt's answer comes again
+        assert modules.deliver(lambda *_: again.append("twice") or True) == 0
         return True
 
-    assert forms.deliver(slow) == 1
+    assert modules.deliver(slow) == 1
     assert again == [one]
 
 

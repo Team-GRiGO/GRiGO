@@ -5,37 +5,26 @@ restored with the page. Answers stay here: never send them to logs, visits or AI
 """
 
 import hashlib
-import ipaddress
 import json
-import logging
 import re
-import time
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from os import getenv
-from threading import Lock
 from uuid import uuid4
 
 from fastapi import HTTPException
 
-from packages.local import db, get, put
-from packages.oauth import real_login
+from packages import modules
 from packages.sitespec import Strict
 from packages.visits import KST, live_page
 
-log = logging.getLogger(__name__)
+MODULE = "forms"  # also its settings key and, in capitals, its GRIGO_ setting
 DAILY_SUBMISSIONS = 300
-PER_SENDER, WINDOW = 5, 600
 PAGE_SIZE = 50
 LENGTHS = {"text": 100, "long": 2000, "phone": 20, "email": 254, "choice": 40}
 SHAPES = {
     "phone": (r"(?=(?:\D*\d){8})[0-9+() -]+", "전화번호를 확인해 주세요."),
     "email": (r"[^\s@]+@[^\s@]+\.[^\s@]+", "이메일 주소를 확인해 주세요."),
 }
-# shortcut: counted in this process, so no address is stored, and a restart starts over (the daily limit does not).
-# Share it when a site runs on more than one server.
-RECENT: dict[tuple[str, str], list[float]] = {}
-RECENT_LOCK = Lock()
 
 
 class Submission(Strict):
@@ -44,21 +33,12 @@ class Submission(Strict):
     consent: bool
 
 
-def hops():
-    """How many proxies add to X-Forwarded-For. 0 when unset or not a number from 1 to 9."""
-    value = getenv("GRIGO_FORWARDED_HOPS", "")
-    return int(value) if re.fullmatch("[1-9]", value) else 0
-
-
 def enabled():
-    """Whether this server may take answers. Real ones need the operator's two settings."""
-    if not (real_login(True) or real_login()):
-        return True
-    return getenv("GRIGO_FORMS") == "1" and hops() > 0
+    return modules.enabled(MODULE)
 
 
 def accepting(conn, site):
-    return enabled() and get(conn, site, "forms", "open") is True
+    return modules.accepting(conn, MODULE, site)
 
 
 def form_version(form):
@@ -68,7 +48,7 @@ def form_version(form):
 @contextmanager
 def form_store(scope="control"):
     # infra/postgres/prototype/runtime.sql has the same table with its permissions.
-    with db(scope) as conn:
+    with modules.store(scope) as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS submissions (
                 site TEXT, id TEXT, request_key TEXT, digest TEXT, created TEXT,
@@ -76,43 +56,7 @@ def form_store(scope="control"):
                 PRIMARY KEY(site, id), UNIQUE(site, request_key)
             )"""
         )
-        # One notice to the founder per submission. No answers here: only what to send and how it went.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS notices (
-                site TEXT, submission_id TEXT, created TEXT, state TEXT, attempt INTEGER,
-                PRIMARY KEY(site, submission_id)
-            )"""
-        )
         yield conn
-
-
-def sender_of(request):
-    """The visitor's address. Behind proxies only the hop they added can be trusted."""
-    added = hops()
-    chain = ",".join(request.headers.getlist("x-forwarded-for")).split(",")
-    if added and len(chain) >= added:
-        host = chain[-added].strip()
-    else:
-        host = request.client.host if request.client else ""
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return host
-    if address.version == 4 or address.ipv4_mapped:
-        return str(getattr(address, "ipv4_mapped", None) or address)
-    # One visitor can use every address of a /64.
-    return str(ipaddress.ip_network((int(address), 64), strict=False))
-
-
-def limit(site, sender):
-    now = time.monotonic()
-    with RECENT_LOCK:
-        for old in [k for k, times in RECENT.items() if times[-1] <= now - WINDOW]:
-            del RECENT[old]
-        times = [t for t in RECENT.get((site, sender), []) if t > now - WINDOW]
-        if len(times) >= PER_SENDER:
-            raise HTTPException(429, "Too many submissions")
-        RECENT[site, sender] = [*times, now]
 
 
 def check(form, body):
@@ -147,15 +91,10 @@ def checked(form, body):
 
 
 def receive(conn, site, key, body, sender):
-    digest = hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
+    digest = modules.digest_of(body)
     # A retry gets its first result, even after the founder closed or changed the form.
-    old = conn.execute(
-        "SELECT id, digest, created FROM submissions WHERE site=? AND request_key=?", (site, key)
-    ).fetchone()
-    if old:
-        if old[1] != digest:
-            raise HTTPException(409, "key reused")
-        return {"submissionId": old[0], "receivedAt": old[2]}
+    if old := modules.earlier(conn, "submissions", site, key, digest):
+        return {"submissionId": old[0], "receivedAt": old[1]}
     page = live_page(conn, site)
     form = page and page["spec"].get("form")
     if not form:
@@ -173,68 +112,15 @@ def receive(conn, site, key, body, sender):
     ).fetchone()[0]
     if stored >= DAILY_SUBMISSIONS:
         raise HTTPException(429, "Daily submission limit reached")
-    limit(site, sender)
+    modules.limit(MODULE, site, sender)
     result = {"submissionId": uuid4().hex, "receivedAt": stamp(now)}
     conn.execute(
         "INSERT INTO submissions VALUES (?,?,?,?,?,?,?,?,?,?)",
         (site, result["submissionId"], key, digest, result["receivedAt"], page["releaseId"],
          json.dumps(form, ensure_ascii=False), json.dumps(answers, ensure_ascii=False), None, "received"),
     )
-    # In the same transaction, so neither is stored without the other.
-    conn.execute(
-        "INSERT INTO notices VALUES (?,?,?,?,?)", (site, result["submissionId"], result["receivedAt"], "waiting", 0)
-    )
+    modules.notify(conn, MODULE, site, result["submissionId"], result["receivedAt"])
     return result
-
-
-def deliver(send):
-    """Send each waiting notice and return how many were sent.
-
-    send(site, submission_id) returns True when sent and False when surely not, to try again
-    next time. If it raises or this process dies, nobody knows, so the notice stays "sending"
-    until settle(): it may have reached the founder, and sending again could repeat it.
-    Give the provider the submission id as its idempotency key.
-
-    Nothing calls this yet: #192 picks the channel. Decide there what happens to the
-    notices stored before the channel opened.
-    """
-    with form_store() as conn:
-        waiting = conn.execute(
-            "SELECT site, submission_id, attempt + 1 FROM notices WHERE state='waiting' ORDER BY created"
-        ).fetchall()
-    sent = 0
-    for site, submission, attempt in waiting:
-        with form_store() as conn:
-            # Another worker may have taken it since the list was read.
-            taken = conn.execute(
-                "UPDATE notices SET state='sending', attempt=? "
-                "WHERE site=? AND submission_id=? AND state='waiting' AND attempt=?",
-                (attempt, site, submission, attempt - 1),
-            ).rowcount
-        if not taken:
-            continue
-        try:
-            done = send(site, submission)
-            if not isinstance(done, bool):  # a forgotten return must not send it twice
-                raise TypeError("send must return True or False")
-        except Exception as error:  # noqa: BLE001 - one unknown result must not stop the others
-            log.warning("notice result unknown: %s", type(error).__name__)
-            continue
-        settle(site, submission, attempt, done)
-        sent += done
-    return sent
-
-
-def settle(site, submission, attempt, sent):
-    """Record the known result of one attempt: sent, or surely not sent and waiting again.
-
-    A late or repeated answer about an earlier attempt must not release the one going on now.
-    """
-    with form_store() as conn:
-        conn.execute(
-            "UPDATE notices SET state=? WHERE site=? AND submission_id=? AND state='sending' AND attempt=?",
-            ("sent" if sent else "waiting", site, submission, attempt),
-        )
 
 
 def stamp(moment):
@@ -284,4 +170,4 @@ def listing(conn, site, before=None):
 
 
 def set_open(conn, site, on):
-    put(conn, site, "forms", "open", on)
+    modules.set_open(conn, MODULE, site, on)

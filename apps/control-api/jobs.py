@@ -11,6 +11,7 @@ from threading import Event, Lock, Thread
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
+from packages.generation import Notes, checked as checked_notes
 from packages.login import Founder
 from packages.workspaces import owned_ids
 from packages import credits, forms
@@ -236,6 +237,7 @@ class Asked(Strict):
 
 
 class Done(Strict):
+    notes: Notes | None = None
     conflict: PublishedDraft | None = None
     jobId: str
     status: Literal["succeeded"]
@@ -355,11 +357,15 @@ def current(c, site, job):
     return result
 
 
-def view(result):
+def view(c, site, result):
     """The API response for a stored job."""
     if not result:
         raise HTTPException(404)
     result.pop("baseRelease", None)
+    if result["status"] == "succeeded":
+        notes = (get(c, site, "job-meta", result["jobId"]) or {}).get("notes")
+        if notes:
+            result["notes"] = notes
     # A reloaded screen continues from the last published edit.
     if published := result.pop("published", None):
         result["spec"] = published
@@ -386,7 +392,7 @@ def finish_measured(site, job, prompt, base_release, draft_base, edit, files, as
                 credits.settle(c, site, job, False)
             return result["status"] != "running"
 
-    asks, wants_form = [], False
+    asks, notices, wants_form = [], [], False
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
         # Do not pay for a model call whose result would be discarded.
@@ -422,14 +428,17 @@ def finish_measured(site, job, prompt, base_release, draft_base, edit, files, as
                 with usage_task(job):
                     made = generate_sections(prompt, stopped=stopped, files=files)
                 raw, reason = made["spec"], made["reason"]
+                notices = checked_notes(made.get("notes", []))
             else:
                 with usage_task(job):
                     raw, reason = generate(prompt, stopped=stopped, files=files), None
+                raw = dict(raw)
+                notices = checked_notes(raw.pop("notes", []))
             # The mock page is a fixed example, so nothing is missing from it.
             if os.getenv("GRIGO_AI_MODE") in LIVE and not asked:
                 # Code is left out: its 1/2 would read as a date.
-                notes = [text for name, text in files if name.lower().endswith((".txt", ".md"))]
-                asks = questions("\n".join([prompt, *notes]))
+                texts = [text for name, text in files if name.lower().endswith((".txt", ".md"))]
+                asks = questions("\n".join([prompt, *texts]))
         spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         if reason:
@@ -452,6 +461,9 @@ def finish_measured(site, job, prompt, base_release, draft_base, edit, files, as
             credits.settle(c, site, job, False, calls)
             return
         put(c, site, "job", job, {**result, "baseRelease": base_release})
+        if result["status"] == "succeeded" and notices:
+            meta = get(c, site, "job-meta", job) or {}
+            put(c, site, "job-meta", job, {**meta, "notes": [note.model_dump() for note in notices]})
         changed = result["status"] == "succeeded" and (
             edit is None or result["spec"] != edit["spec"]
         )
@@ -637,7 +649,7 @@ def status(siteId: str, jobId: str):
                     "jobId": latest["jobId"],
                     "releaseId": latest["releaseId"],
                 }
-        return view(job)
+        return view(c, siteId, job)
 
 
 @router.post(
@@ -655,7 +667,7 @@ def cancel(siteId: str, jobId: str):
             job = dict(jobId=jobId, status="failed", errorCode="CANCELLED")
             put(c, siteId, "job", jobId, job)
             credits.settle(c, siteId, jobId, False)
-        return view(job)
+        return view(c, siteId, job)
 
 
 class DraftFields(Strict):
