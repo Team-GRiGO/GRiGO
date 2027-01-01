@@ -626,10 +626,9 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     if draft:
         put(conn, site, "job", draft["jobId"], {
             **draft_job, "baseRelease": version, "revision": draft_job["revision"] + 1,
-            "restoredRevision": draft_job["revision"] + 1,
         })
+        put(conn, site, "restore-revision", draft["jobId"], draft_job["revision"] + 1)
     if job:
-        job.pop("restoredRevision", None)
         put(
             conn,
             site,

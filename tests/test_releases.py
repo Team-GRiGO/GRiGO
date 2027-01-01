@@ -483,6 +483,8 @@ def test_restore_continues_only_confirmed_draft(clients):
     assert draft_now == {**saved, "revision": saved["revision"] + 1}
     job_url = SITE + "/generations/" + saved["jobId"]
     assert control.get(job_url, headers=key).json()["restoredRevision"] == draft_now["revision"]
+    with db() as conn:
+        assert "restoredRevision" not in get(conn, "founder-a", "job", saved["jobId"])
     assert "restoredBase" not in control.get(job_url, headers=key).json()
     draft_now.pop("savedAt")
     draft_now["spec"]["blocks"][0]["text"] = "edited after restore"

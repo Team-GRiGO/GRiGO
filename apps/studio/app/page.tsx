@@ -603,6 +603,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 다른 창에서 이미 공개한 페이지라 어느 쪽을 골라도 새로 만든 페이지가 아니다.
   function pick(next: Draft, job: Built) {
+    sessionStorage.removeItem(TAB.fix);
     const shown = choice && [choice.mine, choice.job];
     choose(undefined);
     publication.shipped();
@@ -653,9 +654,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           const kept = keptDraft();
           if (j.restoredBase && kept?.baseRelease !== j.restoredBase) {
             const spec = kept?.jobId === id ? kept.spec : job.spec;
-            sessionStorage.removeItem(TAB.fix);
             wait(false);
-            setPhase("done");
             return choose({
               mine: { ...next, spec, baseRelease: j.restoredBase },
               mineJob: job,
@@ -1602,8 +1601,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 if (choice.mineJob.restoredBase) {
                   const saved = await saving.reload();
                   if (!saved) return;
+                  sessionStorage.removeItem(TAB.fix);
                   choose(undefined);
                   openSaved(saved, choice.mineJob.restoredBase);
+                  setPhase("done");
                   setMessages(finish);
                   return;
                 }
