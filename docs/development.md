@@ -202,6 +202,42 @@ Control API에 `GRIGO_ENABLE_NAVER=1`, Studio에 `NEXT_PUBLIC_ENABLE_NAVER=1`을
 
 실제 연동은 관리 API의 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`과 네이버 앱의 콜백 `https://<관리 API 호스트>/v1/auth/naver/callback`이 필요하다. 로그인 후 /me의 내부 userId를 해당 사이트 허용 목록에 추가한다.
 
+## A·B 계정 전환과 공개 전후 확인 (#112)
+
+```powershell
+uv run --frozen pytest -q -s tests/test_rehearsal.py
+```
+
+임시 SQLite에서 관리 API와 공개 API를 함께 호출한다. 로그인과 AI 응답은 모의로 처리한다. A가 만드는 동안 B로 전환하고, B가 A의 작업을 읽거나 A가 B의 보고서를 읽으면 403이어야 한다. B의 공개 API는 같은 경로에서 V1과 V2를 각각 10번 조회한다. A로 돌아온 뒤에는 채팅 수정과 직접 편집을 구분한다. 정상 출력은 다음과 같다.
+
+```text
+M01-05 cross_access=403 visitors=120,144 fixture_clicks=18/52 v1_ok=10 v2_ok=10 session=kept
+M06 generated=1 ai_edits=1 manual_edits=2 publication=pending->live
+```
+
+직접 눌러 볼 때는 3000·3001·8000·8001 포트가 비어 있는 개발 PC에서 새 PowerShell 창을 연다.
+
+```powershell
+$env:GRIGO_DATA = ".local-data/rehearsal-$([guid]::NewGuid())"
+$env:GRIGO_STORAGE = 'sqlite'
+$env:GRIGO_SPLIT_DB_TEST = '0'
+$env:GRIGO_AI_MODE = $env:GRIGO_FOUNDER_AUTH_MODE = $env:GRIGO_AUTH_MODE = 'mock'
+$env:GRIGO_SECTIONS = '0'
+$env:GRIGO_PUBLIC_ORIGIN = 'http://127.0.0.1:3001'
+$env:NEXT_PUBLIC_FOUNDER_AUTH_MODE = 'mock'
+$env:NEXT_PUBLIC_CONTROL_API = 'http://127.0.0.1:8000'
+$env:NEXT_PUBLIC_RUNTIME_API = 'http://127.0.0.1:8001'
+$env:NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN = 'http://127.0.0.1:3001'
+npm.cmd run dev
+```
+
+1. [Studio](http://127.0.0.1:3000/)에서 Google로 로그인해 A로 한 장짜리 소개 페이지를 요청한다. 별도 브라우저 프로필의 [Studio](http://127.0.0.1:3000/#make)에서 카카오로 로그인하고 B의 **분석**을 연다.
+2. B의 방문자 수는 전날 120명, 당일 144명이다. 버튼을 본 52명 중 18명이 누른 값(반올림 35%)은 Studio가 B의 예시 자료에서 가져온다.
+3. [B 공개 페이지](http://127.0.0.1:3001/?site=founder-b)에서 방문자로 로그인한다. Studio에서 **개선 시안 보기**만 눌렀을 때는 새로고침해도 기존 제목이다. **V2 적용** 후 같은 주소를 다시 열면 제목만 바뀌고 로그인은 유지돼야 한다.
+4. A에서 채팅으로 한 번 고치고 카드를 이동한 뒤 제목을 직접 바꾼다. **공개하기**에서 확인한 후 [A 공개 페이지](http://127.0.0.1:3001/?site=founder-a)에서 제목과 카드 위치를 확인한다. 공개 요청 접수(`202 pending`)와 완료(`live`)는 별도 상태다.
+
+실제 OAuth·모델, 배포 주소의 HTML·CSS·사진과 기존 신청 내역 보존은 별도 배포 시험에서 확인한다.
+
 ## 공개 화면 주소
 
 관리 API와 공개 API의 환경에 `GRIGO_PUBLIC_ORIGIN=https://class.example.com`을 설정한다. Studio 실행 또는 빌드 환경에는 같은 주소를 `NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN`으로 전달한다. 루트 .env는 Python에서 읽는다. Studio는 셸이나 앱별 빌드 환경을 사용한다.
