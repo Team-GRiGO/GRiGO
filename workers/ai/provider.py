@@ -271,10 +271,22 @@ def sending(used: dict, model: str) -> None:
     if record := used.get("record"):
         record.update(model=model, order=next(used["order"]))
         save_usage(used)
-        if used["stopped"]():  # again: the save can wait for the DB
+        if cancelled(used):
             save_usage(used, sent=False)
             raise Stopped("stopped")
     used.update(model=model, sent_at=monotonic())
+
+
+def cancelled(used: dict) -> bool:
+    """Ask again: saving the start can wait for the DB. If this check fails, the first answer stands."""
+    start = monotonic()
+    try:
+        return used["stopped"]()
+    except Exception as error:  # noqa: BLE001
+        log.warning("cancellation not checked again: %s", type(error).__name__)
+        return False
+    finally:
+        used["saving"] += monotonic() - start
 
 
 def save_usage(used: dict, sent: bool = True) -> None:

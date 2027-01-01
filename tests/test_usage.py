@@ -279,6 +279,29 @@ def test_slow_save_leaves_retry_time(fake_model, monkeypatch, caplog):
         provider.ask("", PROMPT, json.loads, lambda: False, "other", seconds=5)
 
 
+def test_failed_second_stop_check_keeps_the_work(api, fake_model, monkeypatch, caplog):
+    clock, checks = [0], []
+    monkeypatch.setattr(provider, "monotonic", lambda: clock[0])
+
+    def stopped():
+        checks.append(1)
+        if len(checks) % 2 == 0:  # the check after the start is saved: the DB stays locked
+            clock[0] += 10
+            raise sqlite3.OperationalError(LEAK)
+        return False
+
+    def reply(text):
+        clock[0] += 2
+        return BytesIO(text.encode())
+
+    fake_model[1].extend([lambda: reply("no"), lambda: reply("{}")])
+    with provider.usage_task(JOB):
+        assert provider.ask("", PROMPT, json.loads, stopped, "other", seconds=5) == {}
+    assert [timeout for _, timeout in fake_model[0]] == [5, 3]  # waiting for the DB is not counted
+    assert [call["result"] for call in detail(api)] == ["invalid", "ok"]
+    assert LEAK not in caplog.text
+
+
 def test_start_runs_once(monkeypatch):
     start, calls = usage.start, []
     monkeypatch.setattr(usage, "start", lambda: (calls.append(1), start()))
