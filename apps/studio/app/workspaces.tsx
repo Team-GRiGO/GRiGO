@@ -8,6 +8,7 @@ import {
   sitePages,
   detailOf,
   statusOf,
+  stockPhotoIssue,
   validSlug,
   type ExtraPage,
   type Founder,
@@ -198,6 +199,12 @@ export function usePages(
         return true;
       } catch (error) {
         const status = statusOf(error);
+        const photo = stockPhotoIssue(error);
+        if (photo) {
+          unconfirmed.current = undefined;
+          fail("페이지를 저장하지 못했어요. " + photo);
+          return false;
+        }
         if (status && status >= 400 && status < 500 && status !== 408) unconfirmed.current = undefined;
         if (detailOf(error) === "PAGES_CHANGED") {
           fail("다른 창에서 페이지를 변경했어요. 현재 편집 내용을 따로 보관하고 새로고침해 주세요.");

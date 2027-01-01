@@ -198,6 +198,14 @@ export const statusOf = (e: unknown) =>
   e instanceof ApiError ? e.status : undefined;
 export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
 
+// A photo rejected before saving or publishing isn't a version conflict.
+export function stockPhotoIssue(error: unknown) {
+  if (statusOf(error) === 409 && detailOf(error) === "STOCK_PHOTO_UNAVAILABLE")
+    return "사용할 수 없는 공용 사진이 있어요. 다른 사진으로 바꿔 주세요.";
+  if (statusOf(error) === 503 && detailOf(error) === "STOCK_PHOTO_CHECK_FAILED")
+    return "공용 사진을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.";
+}
+
 // 응답이 없으면 계속 기다리지 않는다.
 const patience = () => AbortSignal.timeout(10_000);
 async function request(
@@ -603,7 +611,7 @@ async function changePublication(site: string, action: "unpublish" | "reopen", s
     return (await call(site, action, slug ? { slug } : {}, key, AbortSignal.timeout(240_000))) as Publication;
   } catch (error) {
     const status = statusOf(error);
-    if (status && status < 500) throw error;
+    if ((status && status < 500) || stockPhotoIssue(error)) throw error;
     // 응답만 유실됐을 수 있으므로 변경을 재전송하지 않고 서버 상태를 확인한다.
     return checkPublication(site);
   }
@@ -642,7 +650,7 @@ export async function reopen(site: string, slug?: string, key?: string) {
     if (now.status !== "live") throw Error("사이트를 다시 열지 못했습니다.");
     return "";
   } catch (error) {
-    if (statusOf(error) !== 409 || detailOf(error) === "DOMAIN_TAKEN") throw error;
+    if (statusOf(error) !== 409 || detailOf(error) === "DOMAIN_TAKEN" || stockPhotoIssue(error)) throw error;
     // 기한 만료와 게시 진행 중 모두 409다. 다른 탭에서 이미 열었을 수도 있다.
     const now = await checkPublication(site);
     if (now.status === "live") return "";

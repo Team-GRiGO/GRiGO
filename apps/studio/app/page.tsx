@@ -27,6 +27,7 @@ import {
   login,
   logout,
   statusOf,
+  stockPhotoIssue,
   GIVE_UP_MS,
   RETRY_MS,
   Founder,
@@ -825,7 +826,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       const status = statusOf(e);
       if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
+      const photo = stockPhotoIssue(e);
       if (status === 401) expire();
+      else if (photo) failed(text, photo);
       else failed(text, status === 429 ? (detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : BUSY) : MAKE_REASONS[status ?? ""]);
     } finally {
       if (turn === run.current) lock(false);
@@ -871,6 +874,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) return expire();
+      const photo = stockPhotoIssue(e);
+      if (photo) return unfixed(next, photo);
       const other = status === 409 && (await canChoose(from));
       if (turn !== run.current) return;
       unfixed(next, other ? FIX_CHOICE : detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : FIX_REASONS[status ?? ""]);
@@ -1013,6 +1018,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       say("공개 요청 " + result.requestId + " · " + result.status);
     } catch (e) {
       const status = statusOf(e);
+      const photo = stockPhotoIssue(e);
+      if (photo) {
+        if (own) sessionStorage.removeItem(TAB.sent);
+        dropKey(hash, key);
+        say((own ? "공개하지 못했어요." : "개선 시안을 적용하지 못했어요.") + "\n" + photo);
+        return;
+      }
       // 다른 창에서 먼저 적용했으면 오류가 아니라 적용한 상태로 보여준다.
       if (
         "proposalId" in body &&
@@ -1064,6 +1076,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       }
     } catch (e) {
       if (statusOf(e) === 401) return expire();
+      const photo = stockPhotoIssue(e);
+      if (photo) return say("사이트를 다시 열지 못했어요.\n" + photo);
       say(
         detailOf(e) === "DOMAIN_TAKEN" ? "이미 사용 중인 주소입니다. 다른 주소를 입력해 주세요." : e instanceof PublicationUnknown
           ? e.message

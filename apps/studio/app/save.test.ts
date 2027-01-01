@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import * as api from "./api";
 import { useDraftSave } from "./save";
@@ -44,4 +44,47 @@ it("이전 API가 기준 공개본을 응답에서 생략해도 같은 초안은
   });
   expect(sessionStorage.getItem(TAB.version)).toBe("1");
   expect(result.current.isSaved()).toBe(true);
+});
+
+const photoDraft = (image: string) => ({
+  jobId: "job",
+  revision: 1,
+  spec: {
+    schemaVersion: 2,
+    blocks: [{ id: "hero", type: "HeroFull", text: "", props: { backgroundImage: image } }],
+  },
+});
+
+it("보류 사진은 공개 충돌로 처리하지 않고 교체한 뒤 자동 저장을 이어간다", async () => {
+  const replacement = photoDraft("asset_stock_ready");
+  const fetch = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ detail: "STOCK_PHOTO_UNAVAILABLE" }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...replacement, version: 1 }));
+  const canChoose = vi.fn(async () => false);
+  const { result, rerender } = renderHook(
+    (draft) => useDraftSave({ site: "a", draft, paused: false, onExpired: vi.fn(), canChoose }),
+    { initialProps: photoDraft("asset_stock_held") },
+  );
+  await act(async () => { await result.current.flush(); });
+  expect(result.current.trouble).toMatch(/공용 사진/);
+  expect(result.current.conflict).toBeUndefined();
+  expect(canChoose).not.toHaveBeenCalled();
+  await act(async () => { await result.current.flush(); });
+  expect(fetch).toHaveBeenCalledOnce();
+  rerender(replacement);
+  await act(async () => { await result.current.flush(); });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(result.current.isSaved()).toBe(true);
+  expect(result.current.trouble).toBe("");
+});
+
+it.each([
+  [409, "STOCK_PHOTO_UNAVAILABLE", "다른 사진"],
+  [503, "STOCK_PHOTO_CHECK_FAILED", "잠시 후"],
+] as const)("공용 사진 %s 거절은 재공개 성공이나 진행 중으로 표시하지 않는다", async (status, detail, action) => {
+  const fetch = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ detail }, { status }));
+  const failure = await api.reopen("a", "test", "request").catch((e) => e);
+  expect(api.stockPhotoIssue(failure)).toContain(action);
+  expect(fetch).toHaveBeenCalledOnce();
 });
