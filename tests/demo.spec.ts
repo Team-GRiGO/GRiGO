@@ -1018,6 +1018,155 @@ test("방문자 화면 · 없는 사이트, 서버 오류, 점검 중을 구분�
   await expect(title).toHaveText(missing);
 });
 
+// CI에는 받은 화면 코드(public/sections)가 없다. 클릭 처리는 저장소의 section-page.js를 그대로 쓰고,
+// 나머지는 섹션의 props.html을 이어 붙이는 가짜로 답한다. 바깥 사이트에는 접속하지 않는다.
+// 새 탭의 첫 요청은 가로채기를 놓칠 수 있어, 시험 서버의 실제 주소를 바깥 링크로 쓴다. 공개 페이지(3001)와 출처가 다르다.
+const SOCIAL = "http://127.0.0.1:8001/health";
+const socialSpec = {
+  schemaVersion: 2,
+  siteName: "소셜 공방",
+  theme: "light",
+  blocks: [
+    {
+      id: "hero",
+      type: "Hero",
+      props: {
+        title: "소셜 공방",
+        html: '<section style="height:1200px"><nav><ul><li><a href="#courses">수업 보기</a></li></ul></nav><h1>소셜 공방</h1></section>',
+      },
+    },
+    { id: "courses", type: "Cards", props: { html: '<section id="courses" style="height:600px"><h2>수업 목록</h2></section>' } },
+    {
+      id: "footer",
+      type: "SiteFooter",
+      props: { html: `<footer><a href="${SOCIAL}">인스타그램</a> <a href="tel:0212345678">02-1234-5678</a></footer>` },
+    },
+  ],
+};
+async function fakeSections(page: Page) {
+  const files: Record<string, string> = {
+    "review/render.js": 'export const render = ({ sections }) => sections.map((s) => s.props.html).join("");',
+    "start.js": "export const start = []; export const fonts = [];",
+    "lengths.js": "export default {};",
+    "site.css": "",
+  };
+  await page.route("**/sections/**", (route) => {
+    const name = new URL(route.request().url()).pathname.split("/sections/")[1];
+    if (name === "page.js") return route.fulfill({ path: "packages/renderer/section-page.js" });
+    if (!(name in files)) return route.fulfill({ status: 404 });
+    return route.fulfill({ body: files[name], contentType: name.endsWith(".css") ? "text/css" : "text/javascript" });
+  });
+}
+
+test("섹션 페이지 · 공개 화면의 소셜 링크는 새 탭에서 열고 페이지는 남긴다", async ({ page, context }) => {
+  await fakeSections(page);
+  await page.route("**/sites/founder-b", (route) =>
+    route.fulfill({
+      json: { siteId: "founder-b", releaseId: "v9", spec: socialSpec },
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  );
+  await page.goto("http://127.0.0.1:3001/?site=founder-b");
+  const frame = page.frameLocator("iframe.section-page");
+  // 페이지 안 이동은 새 탭을 열지 않는다. 소셜 링크를 누르면 푸터까지 내려가므로 먼저 본다.
+  await expect(frame.locator("#courses")).not.toBeInViewport();
+  await frame.getByRole("link", { name: "수업 보기" }).click();
+  await expect(frame.locator("#courses")).toBeInViewport();
+  expect(context.pages()).toHaveLength(1);
+
+  const social = frame.getByRole("link", { name: "인스타그램" });
+  await expect(social).toHaveAttribute("rel", /noopener/);
+  for (const open of [
+    () => social.click(),
+    () => social.press("Enter"),
+    () => social.click({ button: "middle" }),
+    () => social.click({ modifiers: ["ControlOrMeta"] }),
+  ]) {
+    const [tab] = await Promise.all([context.waitForEvent("page"), open()]);
+    await expect(tab).toHaveURL(SOCIAL);
+    expect(await tab.evaluate(() => window.opener)).toBeNull();
+    await tab.close();
+    await page.bringToFront();
+  }
+  await expect(page).toHaveURL("http://127.0.0.1:3001/?site=founder-b");
+  await expect(frame.getByRole("heading", { name: "수업 목록" })).toHaveCount(1);
+
+  // 전화 링크는 기본 동작을 그대로 둔다. 전화 앱은 열지 않게 기록한 뒤에 막는다.
+  const tel = frame.getByRole("link", { name: "02-1234-5678" });
+  await frame.locator("body").evaluate(() =>
+    addEventListener("click", (e) => {
+      (window.parent as any).telPrevented = e.defaultPrevented;
+      e.preventDefault();
+    }),
+  );
+  await tel.click();
+  expect(await page.evaluate(() => (window as any).telPrevented)).toBe(false);
+  await expect(tel).not.toHaveAttribute("target");
+});
+
+test("섹션 페이지 · 편집 화면과 미리보기에서는 외부 링크로 이동하지 않는다", async ({ page, context }) => {
+  await fakeSections(page);
+  const saved = { spec: socialSpec, jobId: "social", revision: 1, version: 1 };
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "GET" ? route.fulfill(answer(saved)) : route.fallback(),
+  );
+  await page.route(POLL, (route) =>
+    route.fulfill(
+      answer(
+        route.request().url().endsWith("/social")
+          ? { jobId: "social", status: "succeeded", revision: 1, spec: socialSpec }
+          : { jobId: "held", status: "running", revision: 1 },
+      ),
+    ),
+  );
+  await page.route(EDITS, (route) => route.fulfill(answer({ jobId: "held", status: "running", revision: 1 }, 202)));
+  await page.route(CANCEL, (route) => route.fulfill(answer({})));
+  let visits = 0;
+  context.on("request", (r) => r.url().startsWith(SOCIAL) && visits++);
+  await signIn(page);
+  await page.goto("http://127.0.0.1:3000/#make");
+  const frame = page.frameLocator("iframe.section-page");
+  const social = frame.getByRole("link", { name: "인스타그램" });
+  await expect(frame.locator("body")).toHaveClass(/edit/);
+  // 링크를 누른 뒤 iframe이 이동해도 남도록 바깥 창에 기록한다.
+  await frame.locator("body").evaluate(() => {
+    const out = window.parent as any;
+    out.clicks = [];
+    for (const type of ["click", "auxclick"])
+      addEventListener(type, (e) => out.clicks.push(`${type} ${e.defaultPrevented}`));
+  });
+  await social.click();
+  await social.click({ button: "middle" });
+  await social.press("Enter");
+  await social.click({ modifiers: ["ControlOrMeta"] });
+
+  // 고치는 동안에는 미리보기 상태다.
+  await page.getByLabel("바꾸고 싶은 점").fill("소개를 짧게");
+  await page.getByLabel("바꾸고 싶은 점").press("Enter");
+  await expect(frame.locator(".fixing").first()).toBeAttached();
+  await expect(frame.locator("body")).not.toHaveClass(/edit/);
+  await social.click({ button: "middle" });
+  await social.click();
+  await social.press("Enter");
+  await social.click({ modifiers: ["ControlOrMeta"] });
+  await frame.getByRole("link", { name: "02-1234-5678" }).click();
+  expect(await page.evaluate(() => (window as any).clicks)).toEqual([
+    // 편집 화면
+    "click true",
+    "auxclick true",
+    "click true",
+    "click true",
+    // 미리보기
+    "auxclick true",
+    "click true",
+    "click true",
+    "click true",
+    "click true",
+  ]);
+  expect(context.pages()).toHaveLength(1);
+  expect(visits).toBe(0);
+});
+
 test("없는 주소 · 두 앱 모두 한국어 404 화면을 보여준다", async ({ page }) => {
   // 배포 서버처럼 없는 주소에 빌드한 404.html을 404로 돌려준다.
   for (const [port, app] of [
@@ -3122,7 +3271,7 @@ test("방문 기록 · 창업자 A의 방문과 클릭이 A의 분석에 사람 
   await expect(data).not.toContainText(/개선 시안|개선 제안/);
 });
 
-// 서버는 확인할 점을 아직 보내지 않고, 질문은 실제 AI 모드에서만 보낸다. 만든 결과에 끼워 넣어 화면만 확인한다.
+// 실제 응답과 같은 notes/questions를 넣어 안내 펼치기와 답변 반영 화면을 확인한다.
 async function asked(page: Page) {
   let made = "";
   await page.route(POLL, async (route) => {
