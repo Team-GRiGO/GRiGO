@@ -377,6 +377,8 @@ class Failed(Strict):
     errorCode: Literal[
         "GENERATION_FAILED",
         "INVALID_OUTPUT",
+        "STOCK_PHOTO_UNAVAILABLE",
+        "STOCK_PHOTO_CHECK_FAILED",
         "GENERATION_TIMEOUT",
         "CANCELLED",
         "NOT_PAGE_REQUEST",
@@ -630,6 +632,12 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
             result["form"] = True
         if asks:
             result["questions"] = asks
+    except HTTPException as error:
+        # Keep the job contract closed. Never expose unrelated HTTP details.
+        code = "GENERATION_FAILED"
+        if error.detail in ("STOCK_PHOTO_UNAVAILABLE", "STOCK_PHOTO_CHECK_FAILED"):
+            code = error.detail
+        result = dict(jobId=job, status="failed", errorCode=code)
     except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
     except NotPageRequest:
@@ -774,7 +782,13 @@ def edit(
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
         # A draft may predate the stock-photo review. Let the owner replace
-        # a withheld image. finish() still checks the result before saving it.
+        # a withheld image. A missing receipt instead needs an operator fix:
+        # stop before the job consumes quota or sends anything to the model.
+        try:
+            require_available(page)
+        except HTTPException as error:
+            if error.detail != "STOCK_PHOTO_UNAVAILABLE":
+                raise
         files = attached(c, siteId, body.fileIds or [])
         sites = quota_sites(c, siteId, caller)
         claim(c, siteId, new, sites)

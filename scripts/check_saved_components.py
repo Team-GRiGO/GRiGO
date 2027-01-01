@@ -37,16 +37,23 @@ def check_saved(root, database, publish_dir=None):
     uri = database.resolve(strict=True).as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=5)) as conn:
         conn.execute("PRAGMA query_only = ON")
-        for kind, data in conn.execute(f"SELECT kind,data FROM records WHERE kind IN ({marks})", kinds):
+        # Read publication state in the same SQLite snapshot as the page.
+        # Both a future and an expired deadline mean the site is offline.
+        query = f"""SELECT p.kind,p.data,s.data FROM records AS p
+                    LEFT JOIN records AS s ON s.site=p.site
+                        AND s.kind='publication' AND s.id='reopenUntil'
+                    WHERE p.kind IN ({marks})"""
+        for kind, data, state in conn.execute(query, kinds):
             names = set(references(json.loads(data)))
-            archive = kind in HISTORICAL
+            deadline = json.loads(state) if state is not None else None
+            archive = kind in HISTORICAL or type(deadline) in (int, float)
             if names - files.keys():
                 (warnings if archive else blocked)[kind] += 1
             if not archive:
                 required.update(names)
     if warnings:
         counts = ", ".join(f"{key}={warnings[key]}" for key in sorted(warnings))
-        print("Warning: draft or historical photos cannot be reused until reviewed. Affected rows by kind: " + counts)
+        print("Warning: draft, offline or historical photos cannot be reused until reviewed. Affected rows by kind: " + counts)
     if blocked:
         counts = ", ".join(f"{key}={blocked[key]}" for key in sorted(blocked))
         raise SystemExit("Saved content references unapproved photos. Affected rows by kind: " + counts)

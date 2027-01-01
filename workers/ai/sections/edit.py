@@ -5,7 +5,7 @@ import json
 import os
 import re
 
-from packages.stock_photos import edit_choices
+from packages.stock_photos import edit_choices, references, require_available
 from workers.ai import provider
 from workers.ai.edit import FORM_WORDS
 
@@ -257,8 +257,10 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
         return {"spec": {**to_spec(page), **form_part}, "reason": None}
     before = [s["type"] for s in page["sections"]]
     used = re.findall(r"asset_[\w-]+", " ".join(texts(page["sections"])))
+    used.extend(f"asset_{name[:-5]}" for name in references(spec))
     images = edit_choices({**dict.fromkeys(used, "페이지에 있는 이미지"), **photos.find(f"{prompt}\n{request}")})
     kind = next((s["type"] for s in page["sections"] if s["id"] == selected), None)
+    held = set(references(spec)) - set(references(images))
     choices = usable(page, request, images, kind)
     hero_request = targets_hero(request, kind)
     if hero_request:
@@ -277,6 +279,8 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
     message = "\n\n".join([
         f"<섹션안내>\n{guides(choices)}\n</섹션안내>",
         photo_list(images),
+        *(["현재 페이지에서 다음 공용 사진은 쓸 수 없습니다. 요청 범위와 관계없이 승인된 후보로 바꾸거나 제거하세요. "
+           + ", ".join(sorted(held))] if held else []),
         f"<최초요청>\n{prompt or '없음'}\n</최초요청>",
         f"<현재페이지>\n{json.dumps(now, ensure_ascii=False)}\n</현재페이지>",
         f"<수정요청>\n{request}\n</수정요청>",
@@ -296,6 +300,8 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
                 raise ValueError("첫 화면 후보에 있는 종류와 모양만 선택하세요.")
         types = [s["type"] for s in new["sections"]]
         errors = [e for e in page_errors(new, facts, images) if e not in known]
+        if held.intersection(references(new)):
+            errors.append("쓸 수 없는 공용 사진이 남아 있습니다. 승인된 후보로 바꾸거나 제거하세요.")
         if len(types) < 3 or parts.place(new["sections"][0]) != parts.place(page["sections"][0]) or (before[-1] in FOOTERS and types[-1] not in FOOTERS):
             errors.append("맨 위 메뉴와 맨 아래 정보는 지울 수 없다")
         if new == page and "강좌명" in (data.get("reason") or ""):
@@ -308,4 +314,9 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
         return {**made, "form": True} if data.get("form") is True else made
 
     rules = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8") + RULES + FORM + json.dumps(form, ensure_ascii=False)
-    return provider.ask(rules, message, check, stopped, "sections-edit", TOKENS, files)
+    try:
+        return provider.ask(rules, message, check, stopped, "sections-edit", TOKENS, files)
+    except provider.InvalidOutput:
+        if held:
+            require_available(spec)
+        raise

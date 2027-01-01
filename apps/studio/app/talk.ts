@@ -64,14 +64,21 @@ export const finish = (messages: Message[]) => {
   const last = messages.findLastIndex((m) => m.steps);
   return messages.map((m, i) => (i === last ? { ...m, done: true } : m));
 };
+const PHOTO_REASONS = {
+  STOCK_PHOTO_UNAVAILABLE: "사용할 수 없는 공용 사진이 있어요. 다른 사진으로 바꿔 주세요.",
+  STOCK_PHOTO_CHECK_FAILED: "공용 사진을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
+};
+
 // 새로 만들지 못한 이유. 서버의 실패 코드로 찾고, 없으면 failed()의 기본 문구를 쓴다.
 export const MAKE_REASONS: Record<string, string> = {
+  ...PHOTO_REASONS,
   NOT_PAGE_REQUEST:
     "저는 페이지를 만드는 일을 도와드려요. 어떤 페이지를 만들고 싶은지 알려주세요. 예: 토요일 요가 수업 소개 페이지",
   403: "이 계정으로는 사이트를 만들 수 없어요. 로그인한 계정을 확인해주세요.",
 };
 // 그대로 다시 보내도 또 실패할 수 있는 경우에는 할 일을 알려준다. 서버의 상태 코드나 실패 코드로 찾는다.
 export const FIX_REASONS: Record<string, string> = {
+  ...PHOTO_REASONS,
   INVALID_OUTPUT:
     "AI가 요청을 제대로 이해하지 못했어요. 조금 더 자세히 적어서 보내주세요.",
   GENERATION_TIMEOUT:

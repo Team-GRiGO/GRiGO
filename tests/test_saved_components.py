@@ -142,6 +142,28 @@ def test_restore_checks_old_versions_without_rewriting_history(release, tmp_path
         assert get(conn, site, "release-history", "2") == safe
 
 
+@pytest.mark.parametrize("deadline", [1, 4102444800])
+@pytest.mark.parametrize("kind", saved.PAGE_KINDS)
+def test_offline_pages_warn_but_live_sites_still_block(release, kind, deadline, capsys):
+    insert(release, kind, section("stock_held"))
+    with closing(sqlite3.connect(release)) as conn, conn:
+        conn.execute("INSERT INTO records VALUES ('private-site','publication','reopenUntil',?)", (json.dumps(deadline),))
+    original = release.read_bytes()
+    saved.main()
+    output = capsys.readouterr().out
+    assert f"{kind}=1" in output and "Warning" in output
+    assert "private" not in output and "stock_held" not in output
+    assert release.read_bytes() == original
+    with closing(sqlite3.connect(release)) as conn, conn:
+        conn.execute("INSERT INTO records VALUES ('other',?,'key',?)", (kind, json.dumps(section("stock_held"))))
+    with pytest.raises(SystemExit, match=f"{kind}=1"):
+        saved.main()
+    with closing(sqlite3.connect(release)) as conn, conn:
+        conn.execute("UPDATE records SET data='null' WHERE kind='publication'")
+    with pytest.raises(SystemExit, match=f"{kind}=2"):
+        saved.main()
+
+
 def test_withheld_photos_are_not_edit_candidates(release):
     allowed = {"asset_stock_class__01": "current", "asset_local": "owner"}
     candidates = {**allowed, "asset_stock_held": "old draft", "stock_held": "old catalog"}
@@ -178,7 +200,48 @@ def test_edit_can_replace_withheld_photo_but_cannot_resave_it(release, tmp_path,
         if expected == "succeeded":
             assert result["spec"] == section(replacement)
         else:
+            assert result["errorCode"] == "STOCK_PHOTO_UNAVAILABLE"
             assert get(conn, "founder-a", "draft", "current") is None
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_approval_check_outage_is_actionable_and_blocks_early(release, tmp_path, monkeypatch, before):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "owner-outage"))
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    job = {"jobId": "prior", "status": "succeeded", "revision": 1, "spec": section("stock_class__01")}
+    with db() as conn:
+        put(conn, "founder-a", "job", "prior", job)
+
+    proof = tmp_path / ".local-data/component-release.json"
+    calls = []
+
+    def edit(**kwargs):
+        calls.append(True)
+        proof.write_text("{}")
+        return {"spec": job["spec"], "reason": None}
+
+    if before:
+        proof.write_text("{}")
+    monkeypatch.setitem(sys.modules, "workers.ai.sections.edit", SimpleNamespace(edit=edit))
+    headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "edit-outage"}
+    with TestClient(app) as client:
+        url = "/v1/sites/founder-a/generations/"
+        response = client.post(
+            url + "prior/edits", json={"spec": job["spec"], "revision": 1, "request": "Change title"}, headers=headers,
+        )
+        if before:
+            assert not calls and response.status_code == 503
+            assert response.json()["detail"] == "STOCK_PHOTO_CHECK_FAILED"
+        else:
+            assert response.status_code == 202
+            result = client.get(url + response.json()["jobId"], headers=headers)
+            assert result.status_code == 200
+            assert result.json()["errorCode"] == "STOCK_PHOTO_CHECK_FAILED"
+    with db() as conn:
+        assert get(conn, "founder-a", "draft", "current") is None
 
 
 def test_completed_job_cannot_reintroduce_withheld_image(release, tmp_path, monkeypatch):

@@ -85,6 +85,9 @@ it.each([
   const fetch = vi.spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(Response.json({ detail }, { status }));
   const failure = await api.reopen("a", "test", "request").catch((e) => e);
+  const { MAKE_REASONS, FIX_REASONS } = await import("./talk");
   expect(api.stockPhotoIssue(failure)).toContain(action);
+  expect(MAKE_REASONS[detail]).toBe(api.stockPhotoIssue(failure));
+  expect(FIX_REASONS[detail]).toBe(api.stockPhotoIssue(failure));
   expect(fetch).toHaveBeenCalledOnce();
 });
