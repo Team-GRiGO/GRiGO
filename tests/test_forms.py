@@ -415,3 +415,61 @@ def test_asking_for_a_form_in_an_edit_opens_the_form_step(model, monkeypatch):
     assert done["form"] is True and done["spec"]["blocks"] == A["spec"]["blocks"]
     replies.append({"changes": [{"op": "text", "id": A["spec"]["blocks"][0]["id"], "text": "새 제목"}], "reason": None})
     assert "form" not in edit(A["spec"], "제목 바꿔줘")
+
+
+def test_forms_switch_and_publish_sync_static_host_snapshot(monkeypatch):
+    from packages import domains, publish_assets
+
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    staged_calls = []
+    switched_calls = []
+
+    def fake_stage(site_id, release_id, spec, pages, slugs, *, form_version=None, forms_api=None):
+        staged_calls.append((site_id, release_id, slugs, form_version))
+        return ("etag", [{"Key": s, "Value": "{}"} for s in slugs], {})
+
+    def fake_switch(site_id, slugs, payload):
+        switched_calls.append((site_id, slugs, payload is not None))
+
+    monkeypatch.setattr(publish_assets, "stage", fake_stage)
+    monkeypatch.setattr(publish_assets, "switch", fake_switch)
+
+    live(QUOTE, on=False)
+    with db() as conn:
+        domains.bind(conn, "founder-a", ["my-shop"])
+
+    # Turning forms ON stages and switches the static host with formVersion.
+    assert manage("forms", json={"open": True}).status_code == 200
+    assert staged_calls[-1] == ("founder-a", "r1", ["my-shop"], forms.form_version(QUOTE))
+    assert switched_calls[-1] == ("founder-a", ["my-shop"], True)
+    assert manage("forms").json() == {"open": True}
+
+    # Turning forms OFF stages with form_version=None and switches the static host.
+    assert manage("forms", json={"open": False}).status_code == 200
+    assert staged_calls[-1] == ("founder-a", "r1", ["my-shop"], None)
+    assert switched_calls[-1] == ("founder-a", ["my-shop"], True)
+    assert manage("forms").json() == {"open": False}
+
+    # A staging failure returns 503 and leaves the DB switch unchanged.
+    def fail_stage(*args, **kwargs):
+        raise publish_assets.PublishError("edge down")
+
+    monkeypatch.setattr(publish_assets, "stage", fail_stage)
+    assert manage("forms", json={"open": True}).status_code == 503
+    assert manage("forms").json() == {"open": False}
+
+    # Publishing a new form (second industry: JOIN) while open passes its formVersion.
+    monkeypatch.setattr(publish_assets, "stage", fake_stage)
+    assert manage("forms", json={"open": True}).status_code == 200
+    headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "make-static"}
+    assert control.post("/v1/sites/founder-a/generations", headers=headers, json={"prompt": A["prompt"]}).status_code == 202
+    draft = manage("draft").json()
+    pub_headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "pub-static"}
+    assert control.post(
+        "/v1/sites/founder-a/releases",
+        headers=pub_headers,
+        json={"jobId": draft["jobId"], "revision": draft["revision"], "spec": draft["spec"] | {"form": JOIN}},
+    ).status_code == 202
+    assert staged_calls[-1][2] == ["my-shop"]
+    assert staged_calls[-1][3] == forms.form_version(JOIN)

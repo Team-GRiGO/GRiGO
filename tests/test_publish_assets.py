@@ -160,3 +160,51 @@ def test_missing_publication_target_cannot_report_withdrawal(monkeypatch):
     monkeypatch.setenv("GRIGO_CONTROL_ORIGIN", "https://example.test")
     with pytest.raises(assets.PublishError):
         assets.withdraw("site", ["slug"])
+
+
+def test_stage_includes_form_version_and_validates_forms_api(tmp_path, monkeypatch):
+    shell(tmp_path)
+    monkeypatch.setenv("GRIGO_PUBLISH_DIR", str(tmp_path))
+    monkeypatch.setenv("GRIGO_PUBLISH_STACK", "isolated")
+    monkeypatch.setenv("GRIGO_FORMS_API_ORIGIN", "https://forms.grigo.site/")
+    config = dict(Bucket="bucket", Domain="isolated.cloudfront.net", Zone="zone")
+    dns = Mock()
+    dns.list_resource_record_sets.return_value = {"ResourceRecordSets": []}
+    s3 = Mock()
+    monkeypatch.setattr(assets, "_aws", lambda: (config, dns, s3))
+    uploads = {}
+    monkeypatch.setattr(
+        assets,
+        "_verify_or_upload",
+        lambda client, bucket, key, data: uploads.update({key: data}),
+    )
+    monkeypatch.setattr(
+        assets,
+        "_store",
+        lambda action, **args: {"ETag": "e1"} if action == "describe-key-value-store" else None,
+    )
+    spec = {"schemaVersion": 1}
+
+    _, puts_open, _ = assets.stage("site", "v2", spec, [], ["my-shop"], form_version="fv1234567890abcd")
+    open_data = json.loads(
+        uploads[f"public/{assets._owner('site')}/{json.loads(puts_open[0]['Value'])['data']}.json"]
+    )
+    assert open_data["formVersion"] == "fv1234567890abcd"
+    assert open_data["formsApi"] == "https://forms.grigo.site"
+
+    _, puts_closed, _ = assets.stage("site", "v2", spec, [], ["my-shop"], form_version=None)
+    closed_data = json.loads(
+        uploads[f"public/{assets._owner('site')}/{json.loads(puts_closed[0]['Value'])['data']}.json"]
+    )
+    assert "formVersion" not in closed_data
+    assert "formsApi" not in closed_data
+
+    for bad_origin in (
+        "http://forms.grigo.site",
+        "https://forms.grigo.site/sub",
+        "https://user:pass@forms.grigo.site",
+        "https://forms.grigo.site?x=1",
+    ):
+        monkeypatch.setenv("GRIGO_FORMS_API_ORIGIN", bad_origin)
+        with pytest.raises(assets.PublishError, match="Invalid GRIGO_FORMS_API_ORIGIN"):
+            assets.stage("site", "v2", spec, [], ["my-shop"], form_version="fv1234567890abcd")

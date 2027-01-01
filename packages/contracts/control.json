@@ -5250,6 +5250,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "Publication changed while updating forms"
+          },
           "422": {
             "content": {
               "application/json": {

@@ -11,10 +11,31 @@ const api = (
 ).replace(/\/$/, "");
 const realLogin = !offline && process.env.NEXT_PUBLIC_AUTH_MODE === "oauth";
 const staticPublish = process.env.NEXT_PUBLIC_STATIC_PUBLISH === "1";
+function formsOrigin(raw?: string) {
+  if (!raw) return api;
+  try {
+    const url = new URL(raw);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (
+      (url.protocol === "https:" || (local && url.protocol === "http:")) &&
+      !url.username &&
+      !url.password &&
+      url.pathname === "/" &&
+      !url.search &&
+      !url.hash
+    )
+      return url.origin;
+  } catch {
+    // 잘못된 주소는 빌드 시 지정한 공개 API 주소를 그대로 쓴다.
+  }
+  return api;
+}
 type PublicPage = { path: string; title: string; spec?: Spec };
 type PublicSite = {
   pages?: PublicPage[];
   formVersion?: string;
+  // 정적 공개본에서 신청을 보낼 공개 API 출처. 없으면 NEXT_PUBLIC_RUNTIME_API를 쓴다.
+  formsApi?: string;
   // 방문자 로그인을 받는 동안만 온다.
   login?: boolean;
   current?: string;
@@ -93,6 +114,8 @@ export default function Runtime() {
           set({
             ...data,
             spec,
+            // 신청 폼은 대표 페이지에서만 연다(runtime.py의 published_page와 같은 규칙).
+            formVersion: path ? undefined : data.formVersion,
             current: path,
             collect: false,
           });
@@ -180,16 +203,26 @@ export default function Runtime() {
   }
   // 신청하는 사이에 폼이 바뀌었을 때 새 폼을 받는다. 더는 받지 않으면 보던 폼을 그대로 둔다.
   async function renew() {
+    if (staticPublish) {
+      const next = await fetch("/__published.json", { cache: "no-store" });
+      const found: PublicSite = next.ok ? await next.json() : ({} as PublicSite);
+      if (!site?.current && found.formVersion && found.spec) {
+        set({ ...found, spec: found.spec, current: "", collect: false });
+        return true;
+      }
+      return false;
+    }
     const next = await fetch(api + "/sites/" + site!.siteId, { cache: "no-store" });
     const found = next.ok ? await next.json() : {};
     if (found.formVersion) set(found);
     return !!found.formVersion;
   }
+  const submitOrigin = formsOrigin(site?.formsApi);
   const dialog = site?.formVersion && site.spec.form && (
     <Apply
       pop={form}
       send={(body, key) =>
-        fetch(api + "/sites/" + site.siteId + "/submissions", {
+        fetch(submitOrigin + "/sites/" + site.siteId + "/submissions", {
           method: "POST",
           headers: { "Content-Type": "application/json", "Idempotency-Key": key },
           body: JSON.stringify(body),

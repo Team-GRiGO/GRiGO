@@ -229,6 +229,13 @@ def reconcile(site):
     recover(site, automatic=True)
 
 
+def _static_form_version(conn, site, spec):
+    from packages.forms import accepting, form_version
+
+    form = spec.get("form") if isinstance(spec, dict) else None
+    return form_version(form) if form and accepting(conn, site) else None
+
+
 def ensure_idle(conn, site):
     if get(conn, site, "edge-switch", "current"):
         raise HTTPException(409, "Edge switch in progress")
@@ -393,11 +400,14 @@ def change_visibility(site, key, action, slug=None):
         generation = current_generation(conn, site)
         active = get(conn, site, "active", "current")
         pages = domains.published_pages(conn, site)
+        fv = _static_form_version(conn, site, active["spec"])
 
     from packages import publish_assets
 
     try:
-        staged = publish_assets.stage(site, active["releaseId"], active["spec"], pages, slugs)
+        staged = publish_assets.stage(
+            site, active["releaseId"], active["spec"], pages, slugs, form_version=fv
+        )
     except publish_assets.PublishError as exc:
         raise HTTPException(503, "REOPEN_FAILED") from exc
 
@@ -552,6 +562,7 @@ def finish_publish(site, request_id):
             if not slugs:
                 activate(conn, site, request_id, snapshot)
                 return
+            fv = _static_form_version(conn, site, snapshot["spec"])
 
         # Upload and validate the immutable generation outside SQLite's writer
         # lock. Readers continue to see the previous release while staging.
@@ -564,7 +575,7 @@ def finish_publish(site, request_id):
                     fail(conn, site, request_id, "HASH_MISMATCH")
             return
         staged = publish_assets.stage(
-            site, snapshot["releaseId"], snapshot["spec"], pages, slugs,
+            site, snapshot["releaseId"], snapshot["spec"], pages, slugs, form_version=fv
         )
         with db() as conn:
             if pending_request(conn, site) != request_id:

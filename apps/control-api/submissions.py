@@ -6,10 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from jobs import Caller, asking
 from pydantic import Field
 
-from packages.forms import accepting, checked, enabled, form_store, listing, set_open
+from packages import domains, publish_assets
+from packages.forms import accepting, checked, enabled, form_store, form_version, listing, set_open
 from packages.local import db, owner
 from packages.sitespec import B, FormConfig, Page, Strict
-from packages.visits import split
+from packages.visits import live_page, split
+from releases import edge_switch
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 SPLIT = {501: {"description": "Forms unavailable in split DB test mode"}}
@@ -72,7 +74,11 @@ def forms(siteId: str):
 @router.post(
     "/forms",
     response_model=FormSwitch,
-    responses={503: {"description": "This server may not take submissions yet"}, **SPLIT},
+    responses={
+        409: {"description": "Publication changed while updating forms"},
+        503: {"description": "This server may not take submissions yet"},
+        **SPLIT,
+    },
 )
 def update_forms(siteId: str, body: FormSwitch):
     """Open or close the form at once. Closing keeps the submissions already stored."""
@@ -81,6 +87,39 @@ def update_forms(siteId: str, body: FormSwitch):
     if body.open and not enabled():
         raise HTTPException(503, "Forms are not ready on this server")
     with db() as conn:
+        active = live_page(conn, siteId)
+        slugs = domains.addresses(conn, siteId) if active else []
+        pages = domains.published_pages(conn, siteId) if slugs else []
+        form = active["spec"].get("form") if active else None
+    staged = None
+    if active and slugs and form:
+        fv = form_version(form) if body.open else None
+        try:
+            staged = publish_assets.stage(
+                siteId, active["releaseId"], active["spec"], pages, slugs, form_version=fv
+            )
+        except publish_assets.PublishError as exc:
+            raise HTTPException(503, "FORMS_PUBLISH_FAILED") from exc
+    with db() as conn:
+        if staged is not None:
+            current_active = live_page(conn, siteId)
+            current_slugs = domains.addresses(conn, siteId) if current_active else []
+            if (
+                not current_active
+                or current_active["releaseId"] != active["releaseId"]
+                or current_slugs != slugs
+            ):
+                raise HTTPException(409, "Publication changed while updating forms")
+            try:
+                edge_switch(
+                    conn,
+                    siteId,
+                    slugs,
+                    "forms-open" if body.open else "forms-close",
+                    lambda: publish_assets.switch(siteId, slugs, staged),
+                )
+            except publish_assets.PublishError as exc:
+                raise HTTPException(503, "FORMS_PUBLISH_FAILED") from exc
         set_open(conn, siteId, body.open)
     return body
 

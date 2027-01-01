@@ -10,6 +10,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+from urllib.parse import urlparse
 import re
 import subprocess
 from urllib.parse import urlsplit
@@ -382,8 +383,28 @@ def _stage(directory, specs):
     return build
 
 
+def _forms_api(explicit=None):
+    raw = (explicit if explicit is not None else os.getenv("GRIGO_FORMS_API_ORIGIN", "")).strip()
+    if not raw:
+        return None
+    parsed = urlparse(raw)
+    local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    if (
+        (parsed.scheme != "https" and not (local and parsed.scheme == "http"))
+        or not parsed.netloc
+        or parsed.username
+        or parsed.password
+        or parsed.path not in {"", "/"}
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise PublishError("Invalid GRIGO_FORMS_API_ORIGIN")
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
 @_guard
-def stage(site_id, release_id, spec, pages, slugs):
+def stage(site_id, release_id, spec, pages, slugs, *, form_version=None, forms_api=None):
     """No AWS side effects for legacy sites or isolated development."""
     if not slugs:
         return
@@ -400,11 +421,15 @@ def stage(site_id, release_id, spec, pages, slugs):
             raise PublishError("CloudFront target not configured")
         return
     config, _, s3 = _aws()
-    data = _json(
-        dict(
-            siteId=site_id, releaseId=release_id, spec=spec, pages=pages, collect=False
-        )
+    snapshot = dict(
+        siteId=site_id, releaseId=release_id, spec=spec, pages=pages, collect=False
     )
+    if form_version:
+        snapshot["formVersion"] = form_version
+        endpoint = _forms_api(forms_api)
+        if endpoint:
+            snapshot["formsApi"] = endpoint
+    data = _json(snapshot)
     digest = _digest(data)
     _verify_or_upload(
         s3, config["Bucket"], f"public/{_owner(site_id)}/{digest}.json", data
@@ -412,8 +437,20 @@ def stage(site_id, release_id, spec, pages, slugs):
     return _plan(site_id, slugs, {"build": build, "data": digest})
 
 
-def prepare(site_id, release_id, spec, pages, slugs):
-    switch(site_id, slugs, stage(site_id, release_id, spec, pages, slugs))
+def prepare(site_id, release_id, spec, pages, slugs, *, form_version=None, forms_api=None):
+    switch(
+        site_id,
+        slugs,
+        stage(
+            site_id,
+            release_id,
+            spec,
+            pages,
+            slugs,
+            form_version=form_version,
+            forms_api=forms_api,
+        ),
+    )
 
 
 @_guard
