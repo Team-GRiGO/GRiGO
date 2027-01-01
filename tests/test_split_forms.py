@@ -5,12 +5,9 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from psycopg import sql
-from psycopg.conninfo import make_conninfo
+from split_fixtures import connections, isolated_databases, role_accounts, split_urls  # noqa: F401
 from test_forms import GOOD, JOIN, QUOTE, control, manage, public, send
-from test_postgres_boundaries import PROTOTYPE, isolated_databases, split_urls  # noqa: F401
 
-from infra.smoke.check_postgres_connection import validate_dsn
 from packages import forms, modules
 from packages.release_delivery import ReleaseEvent, apply, checksum
 from packages.sitespec import A
@@ -21,53 +18,8 @@ SITE = "founder-a"
 OTHER = "founder-b"
 ROOT = "/v1/sites/" + SITE
 PAGE = "/sites/" + SITE
-
-
-@pytest.fixture(scope="module")
-def form_roles():
-    base = os.getenv("GRIGO_POSTGRES_INTEGRATION_URL")
-    if not base:
-        pytest.skip("Set GRIGO_POSTGRES_INTEGRATION_URL to an isolated disposable local cluster")
-    validate_dsn(base, local=True)
-    created, logins = [], {}
-    with psycopg.connect(base, autocommit=True) as admin:
-        if admin.execute("SELECT 1 FROM pg_roles WHERE rolname IN ('grigo_forms_owner','grigo_forms_public')").fetchone():
-            pytest.skip("Dedicated test role names must be unused")
-        try:
-            for kind in ("public", "owner"):
-                role = "grigo_forms_" + kind
-                admin.execute(sql.SQL("CREATE ROLE {} NOLOGIN NOSUPERUSER NOBYPASSRLS").format(sql.Identifier(role)))
-                created.append(role)
-                for target in ("sandbox", "live"):
-                    login, password = "grigo_t_" + uuid4().hex, uuid4().hex
-                    admin.execute(sql.SQL(
-                        "CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD {} IN ROLE {}"
-                    ).format(sql.Identifier(login), sql.Literal(password), sql.Identifier(role)))
-                    created.append(login)
-                    logins[kind, target] = (login, password)
-            yield logins
-        finally:
-            for role in reversed(created):
-                admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
-
-
-@pytest.fixture
-def connected(form_roles, isolated_databases, split_urls, monkeypatch):  # noqa: F811
-    base, dbs, _, _ = isolated_databases
-    monkeypatch.setattr(modules, "RECENT", {})
-    with psycopg.connect(base, autocommit=True) as admin:
-        for (kind, target), (login, password) in form_roles.items():
-            admin.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
-                sql.Identifier(dbs[target]), sql.Identifier(login)
-            ))
-            monkeypatch.setenv(
-                f"GRIGO_TEST_FORMS_{kind.upper()}_{target.upper()}_URL",
-                make_conninfo(base, dbname=dbs[target], user=login, password=password),
-            )
-    for target in ("sandbox", "live"):
-        with psycopg.connect(split_urls[target]) as db:
-            db.execute((PROTOTYPE / "forms-grants.sql").read_text(encoding="utf8"))
-    return split_urls
+FEATURES = ("forms_owner", "forms_public")
+GRANTS = ("forms-grants.sql",)
 
 
 def publish(urls, site=SITE, target="live", form=QUOTE):

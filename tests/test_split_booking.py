@@ -10,12 +10,9 @@ from uuid import uuid4
 import psycopg
 import pytest
 from fastapi import HTTPException
-from psycopg import sql
-from psycopg.conninfo import make_conninfo
+from split_fixtures import connections, isolated_databases, role_accounts, split_urls  # noqa: F401
 from test_booking import GOOD, at, manage, plan, public
-from test_postgres_boundaries import PROTOTYPE, isolated_databases, split_urls  # noqa: F401
 
-from infra.smoke.check_postgres_connection import validate_dsn
 from packages import booking, modules
 from packages.login import digest, login_store
 from packages.split_runtime import session
@@ -23,55 +20,8 @@ from workers.release.worker import run_once
 
 SITE, OTHER = "founder-b", "founder-a"
 URL = "/sites/" + SITE
-
-
-@pytest.fixture(scope="module")
-def booking_roles():
-    base = os.getenv("GRIGO_POSTGRES_INTEGRATION_URL")
-    if not base:
-        pytest.skip("Requires an isolated disposable PostgreSQL test cluster")
-    validate_dsn(base, local=True)
-    roles = ("grigo_booking_owner", "grigo_booking_public", "grigo_customers_owner")
-    created, logins = [], {}
-    with psycopg.connect(base, autocommit=True) as admin:
-        if admin.execute("SELECT 1 FROM pg_roles WHERE rolname = ANY(%s)", (list(roles),)).fetchone():
-            pytest.skip("Use a disposable cluster without existing test roles")
-        try:
-            for role in roles:
-                admin.execute(sql.SQL("CREATE ROLE {} NOLOGIN NOSUPERUSER NOBYPASSRLS").format(sql.Identifier(role)))
-                created.append(role)
-            for scope in ("owner", "public"):
-                for target in ("sandbox", "live"):
-                    login, password = "booking_t_" + uuid4().hex, uuid4().hex
-                    admin.execute(sql.SQL(
-                        "CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD {} IN ROLE {}"
-                    ).format(sql.Identifier(login), sql.Literal(password), sql.Identifier("grigo_booking_" + scope)))
-                    created.append(login)
-                    logins[scope, target] = (login, password)
-            yield logins
-        finally:
-            for role in reversed(created):
-                admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
-
-
-@pytest.fixture
-def connected(booking_roles, isolated_databases, split_urls, monkeypatch):  # noqa: F811
-    base, dbs, _, _ = isolated_databases
-    monkeypatch.setattr(modules, "RECENT", {})
-    with psycopg.connect(base, autocommit=True) as admin:
-        for (scope, target), (login, password) in booking_roles.items():
-            admin.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
-                sql.Identifier(dbs[target]), sql.Identifier(login)
-            ))
-            monkeypatch.setenv(
-                f"GRIGO_TEST_BOOKING_{scope.upper()}_{target.upper()}_URL",
-                make_conninfo(base, dbname=dbs[target], user=login, password=password),
-            )
-    for target in ("sandbox", "live"):
-        with psycopg.connect(split_urls[target]) as db:
-            for file in ("customers.sql", "booking-grants.sql"):
-                db.execute((PROTOTYPE / file).read_text(encoding="utf8"))
-    return split_urls
+FEATURES = ("booking_owner", "booking_public", "customers_owner")
+GRANTS = ("customers.sql", "booking-grants.sql")
 
 
 def member(name):
