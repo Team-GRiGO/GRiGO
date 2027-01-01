@@ -33,6 +33,19 @@ CREATE TABLE grigo_forms.submissions (
     PRIMARY KEY (site, id),
     UNIQUE (site, request_key)
 );
+CREATE TABLE grigo_forms.notices (
+    site text NOT NULL,
+    submission_id text NOT NULL,
+    created text NOT NULL,
+    state text NOT NULL CHECK (state IN ('waiting', 'sending', 'sent')),
+    attempt integer NOT NULL CHECK (attempt >= 0),
+    PRIMARY KEY (site, submission_id),
+    FOREIGN KEY (site, submission_id) REFERENCES grigo_forms.submissions (site, id)
+);
+ALTER TABLE grigo_forms.notices ENABLE ROW LEVEL SECURITY;
+CREATE POLICY site_scope ON grigo_forms.notices
+    USING (site = NULLIF(current_setting('grigo.tenant_id', true), ''))
+    WITH CHECK (site = NULLIF(current_setting('grigo.tenant_id', true), ''));
 ALTER TABLE grigo_forms.submissions ENABLE ROW LEVEL SECURITY;
 CREATE POLICY site_scope ON grigo_forms.submissions
     USING (site = NULLIF(current_setting('grigo.tenant_id', true), ''))

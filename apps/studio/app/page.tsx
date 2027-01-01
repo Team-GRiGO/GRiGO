@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
-import { contentOf, Landing, offline, Spec, textOf } from "@grigo/renderer";
+import { contentOf, type FormConfig, Landing, offline, Spec, textOf } from "@grigo/renderer";
 import {
   askFirst,
   detailOf,
@@ -48,6 +48,7 @@ import { Compare } from "./compare";
 import { Choose, Confirm } from "./confirm";
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
+import { FormSetup } from "./forms";
 import { Login } from "./login";
 import { nameOfSite, pitchOf, renameSite } from "./proposal";
 import { LATER, LIMIT, REVIEWS, useQuestions, withAnswers } from "./questions";
@@ -69,6 +70,7 @@ import { useDraftSave } from "./save";
 import { forget, keepDraft, keepSent, keptDraft, sentDrafts, TAB } from "./tab";
 import {
   BUSY,
+  DRAINING,
   finish,
   FILES_UNSENT,
   Fix,
@@ -148,7 +150,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
   // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
   const site = founder?.siteId?.replace(/^founder-/, "") || "";
-  // a: 내 사이트, me: 계정, b·review: 분석, check·done: 공개 확인·완료
+  // a: 내 사이트, form: 신청 받기, me: 계정, b·review: 분석, check·done: 공개 확인·완료
   const [view, setView] = useState("a"),
     [device, setDevice] = useState<Device>("pc"),
     [page, setPage] = useState(0);
@@ -169,6 +171,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     working = phase === "reading" || phase === "making" || phase === "fixing",
     // 이전 초안이 있어도 새로 만드는 동안에는 고치거나 공개하지 않는다.
     locked = working || phase === "asking";
+  // 아직 페이지에 넣지 않은 신청 폼과, 채팅에서 폼을 요청한 글
+  const [form, setForm] = useState<FormConfig>(),
+    [formAsk, setFormAsk] = useState("");
   // null은 서버에 아직 이 사이트의 분석이 없는 것이다.
   const [found, stats] = useState<Report | null>(),
     [p, compare] = useState<Proposal>();
@@ -365,9 +370,32 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (from.id) editing.select(from.id);
     add({ who: "ai", text });
   }
-  function fixed(from: Fix, next: Draft, reason?: string) {
+  function openForm(request = "") {
+    setFormAsk(request);
+    // 폼은 메인 페이지에 들어간다.
+    extras.editor.reset();
+    setPage(0);
+    go("form");
+    openView();
+  }
+  function fixed(from: Fix, next: Draft, reason?: string, wantsForm?: boolean) {
     sessionStorage.removeItem(TAB.fix);
     setPhase("done");
+    if (wantsForm) {
+      // 내용이 그대로여도 서버의 초안은 이 작업으로 바뀌었다. 맞춰 두어야 폼을 넣을 때 저장이 막히지 않는다.
+      editing.replace(next);
+      saving.sync(next);
+      setMessages(finish);
+      // 답한 내용이 이미 들어갔으면 다시 보내지 않게 닫는다.
+      const changed = !!made && !same(made.spec, next.spec);
+      if (from.answers && changed) questions.close();
+      add({
+        who: "ai",
+        text: (changed ? "페이지를 바꿨어요. " : "") + "신청 폼은 ‘신청 받기’ 화면에서 만들어요. 항목을 확인하고 페이지에 넣어 주세요.",
+        reason,
+      });
+      return openForm(from.text);
+    }
     // 바뀐 내용이 없으면 되돌릴 것도 없으니 지금 초안을 그대로 쓴다.
     if (!made || same(made.spec, next.spec))
       return add({
@@ -516,6 +544,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 다른 탭이 저장한 초안을 불러온다. 되돌리기 기록은 이 초안에서 다시 시작한다.
   function openSaved(d: SavedDraft) {
     setMade(draftOf(d));
+    setForm(undefined);
     setId(d.jobId);
     editing.reset();
     say("");
@@ -541,6 +570,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // shown은 다른 창에서 공개해 둘 중 하나를 고를 때 보여준 내용이다.
   function land(next: Draft, job: Built, shown?: Draft[]) {
     setMade(next);
+    setForm(undefined);
     saving.sync(next, shown);
     // 실패하면 이전 초안이 남으므로 다 만든 뒤에 표시한다.
     publication.readFresh();
@@ -600,7 +630,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             next = { spec: j.spec, jobId: id, revision: j.revision };
           if (phase === "fixing" && fix) {
             wait(false);
-            return fixed(fix, next, j.reason);
+            return fixed(fix, next, j.reason, j.form);
           }
           // 이 탭에서 직접 고친 내용이 있으면 이어 쓴다.
           const kept = keptDraft(),
@@ -787,7 +817,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) expire();
-      else failed(text, status === 429 ? BUSY : MAKE_REASONS[status ?? ""]);
+      else failed(text, status === 429 ? (detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : BUSY) : MAKE_REASONS[status ?? ""]);
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -834,7 +864,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status === 401) return expire();
       const other = status === 409 && (await canChoose(from));
       if (turn !== run.current) return;
-      unfixed(next, other ? FIX_CHOICE : FIX_REASONS[status ?? ""]);
+      unfixed(next, other ? FIX_CHOICE : detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : FIX_REASONS[status ?? ""]);
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -1080,7 +1110,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     return <SessionCheck failed={session === "failed"} onRetry={verify} />;
   const tab = shipping
     ? undefined
-    : view === "a"
+    : view === "a" || view === "form"
       ? "site"
       : view === "me"
         ? "me"
@@ -1228,6 +1258,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             openView();
           }}
           onProposal={openProposal}
+          onForm={() => openForm()}
         />
         <section ref={viewBox} className="g-view" aria-label="미리보기">
           {!shipping && (
@@ -1250,6 +1281,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               }}
               pages={view === "a" && !!spec}
               page={page}
+              formLocked={busy || locked}
+              onForm={() => openForm()}
               pageNames={extras.enabled ? ["메인 페이지", ...extras.pages.map((item) => item.title)] : PAGES}
               addPage={extras.enabled && spec && <>
                 {extras.active && (
@@ -1323,6 +1356,21 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   </div>
                 )}
               </div>
+            ) : view === "form" ? (
+              spec && (
+                <FormSetup
+                  site={site}
+                  spec={spec}
+                  form={form}
+                  onForm={setForm}
+                  request={formAsk}
+                  onAsked={() => setFormAsk("")}
+                  locked={busy || locked}
+                  onSave={editing.editor.change}
+                  onBack={() => go("a")}
+                  onExpired={expire}
+                />
+              )
             ) : view === "me" ? (
               <Account founder={founder} onLogout={signOut}>
                 {domainPublishing && <SitePicker founder={founder}

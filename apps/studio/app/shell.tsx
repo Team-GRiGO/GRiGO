@@ -1,4 +1,5 @@
 import "../../../packages/renderer/style.css";
+import "../../../packages/renderer/apply.css";
 import "./design-system.css";
 import "./home.css";
 import "./login.css";
