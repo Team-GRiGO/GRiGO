@@ -769,8 +769,12 @@ def restore_page(conn, site, body: Restore, generation, request_id):
 
 def accept(conn, site, request_id, background, *, spec, pages, source, **fields):
     """Store an approved release and publish it after this transaction."""
-    page_links.guard_write(spec, pages)
-    pages = page_links.prepare(conn, site, spec, pages, restore="targetGeneration" in source)
+    # Both owner and operator restores already checked the immutable target
+    # generation and hash. Disabling new writes must not strand that history.
+    restore = "targetGeneration" in source
+    if not restore:
+        page_links.guard_write(spec, pages)
+    pages = page_links.prepare(conn, site, spec, pages, restore=restore)
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and (
         pages or source.get("slug") or domains.addresses(conn, site)
     ):

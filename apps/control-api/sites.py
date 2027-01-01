@@ -185,6 +185,8 @@ def checked_pages(conn, site, pages):
     # permit text edits of sections generated for this specific workspace.
     draft = get(conn, site, "draft", "current") or {}
     current = current_pages(conn, site)
+    # A legacy client must not clear or downgrade managed drafts during rollback.
+    page_links.guard_write({}, current)
     originals = page_links.originals(get(conn, site, "page-originals", "current") or {}, current)
     result = []
     for page in pages:

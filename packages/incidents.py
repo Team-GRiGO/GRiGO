@@ -245,7 +245,12 @@ def views(conn, site):
     else:
         origin = os.getenv("GRIGO_PUBLIC_ORIGIN", "http://127.0.0.1:3001").removesuffix("/")
         url = f"{origin}/?site={site}"
-    for stored in domains.published_pages(conn, site):
+    extra = domains.published_pages(conn, site)
+    # The site API only returns pages with managed routing. Legacy additional
+    # pages remain reachable on a site's own address, never via ?site= alone.
+    if not static and not page_links.managed(extra):
+        extra = []
+    for stored in extra:
         spec = page_links.expand(page["spec"], stored)["spec"]
         if stored.get("kind") == "detail":
             # There is no public view for a bare template without an item.
@@ -258,7 +263,7 @@ def views(conn, site):
                 path += ("?" if static else "&") + urlencode({"item": item})
             pages.append((path, spec))
     return [
-        {"url": url + path, "static": static, "releaseId": page["releaseId"], "spec": spec}
+        {"url": url + path, "static": static, "home": not path, "releaseId": page["releaseId"], "spec": spec}
         for path, spec in pages
     ]
 

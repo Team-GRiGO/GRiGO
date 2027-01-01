@@ -1,5 +1,7 @@
 """#229. Old pages, stable destinations and whole-site release snapshots."""
 
+import json
+import subprocess
 from copy import deepcopy
 
 import pytest
@@ -11,6 +13,7 @@ from runtime import app as runtime
 from packages import domains, incidents, page_links
 from packages.local import db, get, put
 from packages.sitespec import PAGE, A
+from workers.checks import main as worker
 
 SITE = A["siteId"]
 ROOT = f"/v1/sites/{SITE}/"
@@ -53,6 +56,8 @@ def article(path="more", **changes):
 
 def publish(owner, name, pages, links, version=0, home=None):
     spec = dict(home or A["spec"], form=FORM, links=links)
+    if links is None:
+        spec.pop("links")
     with db() as conn:
         prior = get(conn, SITE, "active", "current") or {}
         put(conn, SITE, "job", name, dict(jobId=name, revision=1, spec=spec, status="succeeded",
@@ -75,10 +80,16 @@ def test_reader_rollout_does_not_enable_writes(clients, monkeypatch):
     assert visitor.get("/sites/" + SITE).json()["pages"][0]["pageId"] == "p_more"
     rejected = owner.post(ROOT + "pages", json=dict(version=previous["version"], pages=[article("elsewhere")]))
     assert rejected.status_code == 409 and rejected.json()["detail"] == "PAGE_LINKS_NOT_ENABLED"
+    cleared = owner.post(ROOT + "pages", json=dict(version=previous["version"], pages=[]))
+    assert cleared.status_code == 409 and cleared.json()["detail"] == "PAGE_LINKS_NOT_ENABLED"
+    blocked = publish(owner, "new-write", [article("new")], [], previous["version"])
+    assert blocked.status_code == 409 and blocked.json()["detail"] == "PAGE_LINKS_NOT_ENABLED"
     assert owner.get(ROOT + "pages").json() == previous
+    assert len(owner.get(ROOT + "releases").json()) == 1
 
 
-def test_identity_survives_address_and_order_changes_and_restore_preserves_answers(clients):
+@pytest.mark.parametrize("enabled", [True, False])
+def test_identity_survives_address_and_order_changes_and_restore_preserves_answers(clients, monkeypatch, enabled):
     owner, visitor = clients
     links = [button("read", kind="page", pageId="p_more"), button("apply", kind="feature", feature="apply")]
     pages = [article(), article("news", title="News", pageId="p_news")]
@@ -99,6 +110,18 @@ def test_identity_survives_address_and_order_changes_and_restore_preserves_answe
     assert after["spec"]["links"] == links
     history = owner.get(ROOT + "releases").json()
     assert len(history) == 2
+    if not enabled:
+        monkeypatch.delenv("GRIGO_PAGE_LINKS")
+        with db() as conn:
+            put(conn, SITE, "forms", "open", False)
+        denied = owner.post(
+            ROOT + "releases", headers={"Idempotency-Key": "restore"},
+            json=dict(expectedGeneration=2, targetGeneration=1, targetHash=history[1]["specHash"]),
+        )
+        assert denied.status_code == 422 and denied.json()["detail"] == "FEATURE_UNAVAILABLE"
+        assert visitor.get("/sites/" + SITE).json()["pages"] == after["pages"]
+        with db() as conn:
+            put(conn, SITE, "forms", "open", True)
     result = owner.post(
         ROOT + "releases", headers={"Idempotency-Key": "restore"},
         json=dict(expectedGeneration=2, targetGeneration=1, targetHash=history[1]["specHash"]),
@@ -125,6 +148,20 @@ def test_broken_targets_do_not_change_a_release(clients, target, detail):
     assert invalid.status_code == 422 and invalid.json()["detail"] == detail
     assert visitor.get("/sites/" + SITE).json() == before
     assert len(owner.get(ROOT + "releases").json()) == 1
+
+
+def test_legacy_pages_remain_editable_without_page_links(clients, monkeypatch):
+    owner, visitor = clients
+    monkeypatch.delenv("GRIGO_PAGE_LINKS")
+    for version, path in enumerate(("more", "renamed")):
+        legacy = {"path": path, "title": "More", "spec": A["spec"]}
+        saved = owner.post(ROOT + "pages", json=dict(pages=[legacy], version=version))
+        assert saved.status_code == 200 and saved.json()["pages"] == [legacy]
+    result = publish(owner, "legacy", [legacy], None, version=2)
+    assert result.status_code == 202, result.text
+    assert "pages" not in visitor.get("/sites/" + SITE).json()
+    with db() as conn:
+        assert domains.published_pages(conn, SITE) == [legacy]
 
 
 def test_legacy_upgrade_duplicate_id_and_disabled_forms(clients):
@@ -212,6 +249,44 @@ def test_scene_stores_frame_once_and_checks_inherited_section_ids(clients):
         put(conn, SITE, incidents.CHECK, "2", {"status": "passed", "specHash": entry["specHash"]})
         assert incidents.good_version(conn, SITE, 3)["generation"] == 2
         assert incidents.views(conn, SITE)[1]["spec"]["blocks"][0]["id"] == "newheader"
+
+
+@pytest.mark.parametrize("static", [False, True])
+@pytest.mark.parametrize("managed", [False, True])
+def test_check_visits_only_reachable_pages_and_opens_form_only_at_home(clients, monkeypatch, static, managed):
+    owner, visitor = clients
+    home = deepcopy(A["spec"])
+    home["blocks"][1]["targetId"] = "open-apply"
+    copy = article(spec=dict(home, form=FORM))
+    if not managed:
+        copy.pop("pageId")
+        copy.pop("kind")
+    assert publish(owner, "copied-form", [copy], [], home=home).status_code == 202
+    monkeypatch.delenv("GRIGO_PAGE_LINKS")
+    public = visitor.get("/sites/" + SITE).json()
+    assert public["formVersion"] and bool(public.get("pages")) == managed
+    with db() as conn:
+        if static:
+            domains.bind(conn, SITE, ["test-shop"])
+            monkeypatch.setenv("GRIGO_PUBLISH_STACK", "test")
+        views = incidents.views(conn, SITE)
+    assert len(views) == (2 if static or managed else 1)
+    if len(views) == 2:
+        assert views[1]["url"].endswith("/more" if static else "&page=more")
+        assert views[1]["spec"]["form"] == FORM
+
+    jobs = []
+
+    def run(command, **kwargs):
+        jobs.append(json.loads(kwargs["input"]))
+        return subprocess.CompletedProcess(command, 0, stdout='{"ok":true,"reasons":[]}')
+
+    monkeypatch.setattr(worker.subprocess, "run", run)
+    for view in views:
+        assert worker.browse(SITE, view) == []
+    assert jobs[0]["cta"] == [{"id": "details", "form": True}]
+    if len(views) == 2:
+        assert jobs[1]["cta"] == [{"id": "details", "form": False}]
 
 
 def test_check_visits_each_detail_entry_and_skips_empty_template(clients, monkeypatch):

@@ -815,6 +815,26 @@ def test_check_stored_without_a_spreading_time_is_judged_at_once(static):
     assert fail_twice(static)["status"] == "awaiting_approval"
 
 
+def test_operator_can_restore_managed_pages_when_new_writes_are_disabled(site):
+    site.patch.setenv("GRIGO_PAGE_LINKS", "1")
+    page = {"pageId": "p_info", "kind": "article", "path": "about", "title": "About", "spec": site.v1["spec"]}
+    publish(site, "V3", pages=[page], pagesVersion=0)
+    worker.run_once()
+    assert check(3)["status"] == "passed"
+    publish(site, "V4", pages=[dict(page, path="changed")], pagesVersion=1)
+    site.broken.add((A, live(site)["releaseId"]))
+    site.patch.delenv("GRIGO_PAGE_LINKS")
+    incident = fail_twice(site)
+    assert incident["target"]["generation"] == 3
+    assert approve(site, incident).status_code == 200
+    assert live(site)["pages"] == [page]
+    with db() as conn:
+        assert get(conn, A, "page-drafts", "current")[0]["path"] == "changed"
+        assert get(conn, A, "release-history", "5")["restoredFrom"] == 3
+    worker.run_once()
+    assert feed(site)[0]["reason"] == "RECOVERED"
+
+
 def test_every_page_at_the_sites_own_address_is_checked_and_restored(site):
     site.patch.setenv("GRIGO_PUBLISH_STACK", "test")
     site.patch.setattr(publish_assets, "stage", lambda *_: "staged")
