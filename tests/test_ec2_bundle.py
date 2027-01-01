@@ -8,7 +8,7 @@ from infra.ec2.make_test_bundle import FILES, ROOT
 START = """
 import sys
 sys.path[:0] = [".", "apps/control-api"]
-import main, workers.ai.edit, workers.ai.provider, workers.ai.questions
+import main, workers.ai.edit, workers.ai.form, workers.ai.provider, workers.ai.questions
 """
 
 

@@ -39,6 +39,7 @@ FILES = (
     "packages/forms.py",
     "workers/ai/provider.py",
     "workers/ai/edit.py",
+    "workers/ai/form.py",
     "workers/ai/questions.py",
     "infra/ec2/run_local_test.sh",
 )

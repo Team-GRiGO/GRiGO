@@ -213,8 +213,11 @@ def within_edits(original: dict, spec: dict) -> bool:
     if spec["schemaVersion"] == 2:
         return section_edits(original, spec)
     allowed = {b["id"]: (b["type"], b.get("targetId")) for b in original["blocks"]}
+    # The founder may also add the button that opens the form, or point one at it.
     return all(
-        allowed.get(b["id"]) == (b["type"], b.get("targetId")) for b in spec["blocks"]
+        allowed.get(b["id"]) == (b["type"], b.get("targetId"))
+        or (b["type"] == "button" and b.get("targetId") == APPLY and allowed.get(b["id"], ("button",))[0] == "button")
+        for b in spec["blocks"]
     )
 
 

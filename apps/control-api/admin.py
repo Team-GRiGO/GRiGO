@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from incidents import router as incidents
-from jobs import overdue
+from jobs import expired
 from pydantic import Field, StringConstraints
 from releases import RELEASE_TTL, Publication, active_version, publication_state
 from support_requests import router as support_requests
@@ -101,7 +101,7 @@ def tasks(conn):
         if kind == "job":
             meta = get(conn, site, "job-meta", key) or {}
             created, type_ = meta.get("createdAt"), meta.get("type")
-            if outcome == "running" and overdue(item):
+            if outcome == "running" and expired(conn, site, key, item):
                 outcome = "GENERATION_TIMEOUT"
         else:
             snapshot = get(conn, site, "release-input", key)
