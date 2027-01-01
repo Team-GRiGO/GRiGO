@@ -38,3 +38,8 @@ if role in ("all", "be2"):
 
     app.include_router(releases)
     app.include_router(admin)
+
+    if os.getenv("GRIGO_TRIAL_CONNECTIONS") == "1":
+        from packages.trial_integration_api import management as connections
+
+        app.include_router(connections)

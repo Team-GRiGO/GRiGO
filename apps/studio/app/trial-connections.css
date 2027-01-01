@@ -1,0 +1,156 @@
+.g-connections {
+  --rule: #e1e5e9;
+  border: 1px solid var(--rule);
+  background: white;
+  border-radius: 16px;
+  margin: 22px 0;
+  min-width: 0;
+  font-size: 15px;
+  color: #161c23;
+  overflow-wrap: anywhere;
+}
+.g-connections .conn-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 18px;
+  width: 100%;
+  cursor: pointer;
+  font-weight: 700;
+  background: none;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  font-size: 16px;
+}
+.g-connections .conn-heading span + span {
+  font-size: 14px;
+  color: #546479;
+}
+.g-connections .conn-body {
+  padding: 0 18px 18px;
+}
+.g-connections fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.g-connections fieldset section {
+  border-top: 1px solid var(--rule);
+  padding-top: 18px;
+  margin-top: 18px;
+}
+.g-connections h3 {
+  font-size: 17px;
+  line-height: 1.4;
+  margin: 0 0 8px;
+}
+.g-connections p {
+  line-height: 1.55;
+  margin: 8px 0;
+  color: #47556a;
+}
+.g-connections [role="alert"] {
+  color: #a32522;
+}
+.g-connections summary {
+  cursor: pointer;
+  color: #25483b;
+  padding: 12px 0;
+  font-weight: 600;
+}
+.g-connections details {
+  border-bottom: 1px solid var(--rule);
+}
+.g-connections pre {
+  padding: 10px;
+  background: #f6f8fa;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.g-connections label:not(.conn-check) {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 14px 0;
+  min-width: 0;
+}
+.g-connections input:not([type="checkbox"]),
+.g-connections select {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  padding: 10px 12px;
+  border: 1px solid #bcc7cf;
+  border-radius: 10px;
+  box-sizing: border-box;
+  background: white;
+  color: #17232d;
+}
+.g-connections .conn-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  margin: 12px 0;
+}
+.g-connections .conn-check input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: #12382e;
+}
+.g-connections .conn-test {
+  font-weight: 700;
+  background: #e3f9a5;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+.g-connections .conn-row,
+.g-connections .conn-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.g-connections .conn-stats {
+  padding: 12px;
+  background: #f4f7f7;
+  border-radius: 12px;
+  justify-content: space-between;
+}
+.g-connections .conn-stats b {
+  font-variant-numeric: tabular-nums;
+  margin-left: 4px;
+}
+.g-connections .g-btn {
+  height: auto;
+  min-height: 38px;
+  padding: 8px 13px;
+  white-space: normal;
+  font-size: 14px;
+}
+.g-connections a {
+  text-decoration: underline;
+  color: #154738;
+  font-size: 14px;
+}
+.g-connections button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+@media (max-width: 500px) {
+  .g-connections .conn-body {
+    padding: 0 12px 16px;
+  }
+  .g-connections .conn-heading {
+    padding: 15px 12px;
+  }
+}

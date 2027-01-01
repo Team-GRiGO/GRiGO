@@ -5,6 +5,7 @@ import { LOGOUT_FAILED, ownerUrl, type Founder } from "./api";
 import { Confirm } from "./confirm";
 import { Ask, Find } from "./find";
 import { DOWN, Icon, RETRY } from "./icons";
+import { TrialConnections } from "./trial-connections";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
 import type { Release } from "./release";
@@ -431,6 +432,10 @@ export function Account({
           {LOGOUT_FAILED}
         </p>
       )}
+      {process.env.NEXT_PUBLIC_TRIAL_CONNECTIONS === "1" &&
+        process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE !== "oauth" && founder.siteId && (
+          <TrialConnections key={founder.userId + "/" + founder.siteId} site={founder.siteId} />
+        )}
       {children}
       <h2>로그인 정보</h2>
       <dl className="g-account-list">

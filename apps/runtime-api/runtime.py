@@ -118,6 +118,11 @@ def published_page(slug: str, response: Response, path: str = ""):
 
 app.include_router(host_router)
 
+if os.getenv("GRIGO_TRIAL_CONNECTIONS") == "1":
+    from packages.trial_integration_api import visitor as connections
+
+    app.include_router(connections)
+
 
 @app.get(
     "/sites/{siteId}",

@@ -7,6 +7,7 @@ import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
 import { Login } from "./login";
 import { Broken, Missing } from "./status";
+import { TrialAddress } from "./trial-address";
 const api = (
   process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001"
 ).replace(/\/$/, "");
@@ -232,6 +233,10 @@ export default function Runtime() {
     return !!found.formVersion;
   }
   const submitOrigin = formsOrigin(site?.formsApi);
+  const directions = process.env.NEXT_PUBLIC_TRIAL_CONNECTIONS === "1" &&
+    !realLogin && !staticPublish && !offline && site && (
+      <TrialAddress key={site.siteId} site={site.siteId} api={api} />
+    );
   const dialog = site?.formVersion && site.spec.form && (
     <Apply
       pop={form}
@@ -283,6 +288,7 @@ export default function Runtime() {
         <PageMenu site={site} />
         {login}
         <Sections spec={site.spec} full onApply={apply} onReady={ready} />
+        {directions}
         {dialog}
         {message && (
           <p className="section-say" role="status">
@@ -312,6 +318,7 @@ export default function Runtime() {
               onApply={apply}
             />
           )}
+          {directions}
           {dialog}
           {message && (
             <p role="status" style={{ whiteSpace: "pre-line" }}>
