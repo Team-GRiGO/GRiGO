@@ -42,7 +42,7 @@ def audited_runtime():
 
 
 @contextmanager
-def server(kind, folder, *, publish_delay=0):
+def server(kind, folder, *, publish_delay=0, trial_payments=False):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -50,6 +50,8 @@ def server(kind, folder, *, publish_delay=0):
     env |= {"GRIGO_DATA": str(folder), "GRIGO_DELAY": "0", "GRIGO_PUBLISH_DELAY": str(publish_delay),
             "GRIGO_AI_MODE": "mock", "GRIGO_AUTH_MODE": "mock", "GRIGO_FOUNDER_AUTH_MODE": "mock",
             "PYTHON_DOTENV_DISABLED": "1", "AWS_EC2_METADATA_DISABLED": "true", "NO_PROXY": "127.0.0.1"}
+    if trial_payments:
+        env.update(GRIGO_STORAGE="sqlite", GRIGO_TRIAL_PAYMENTS="1")
     app = (["main:app", "--app-dir", "apps/control-api"] if kind == "control"
            else ["test_forms_processes:audited_runtime", "--factory", "--app-dir", "tests"])
     process = subprocess.Popen(

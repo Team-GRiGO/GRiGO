@@ -1,7 +1,7 @@
 "use client";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { offline } from "@grigo/renderer";
-import { Avatar, HomeLink, nameOf } from "./logo";
+import { Avatar, HomeLink, nameOf, Star } from "./logo";
 import { selectedFounder } from "./workspaces";
 import { LOGOUT_FAILED, addressOf, domains, me, namedAddress, ownerUrl, publication, releaseResult, type Founder, type Publication, type ReleaseResult } from "./api";
 import { Confirm } from "./confirm";
@@ -11,6 +11,7 @@ import { DOWN, Icon, RETRY } from "./icons";
 import { TrialConnections } from "./trial-connections";
 import { usePopup } from "./popup";
 import { TrialDomains } from "./trial-domains";
+import { TrialHosting } from "./trial-hosting";
 import { PromptBox } from "./prompt";
 import { TrialPayments } from "./trial-payments";
 import type { Release } from "./release";
@@ -196,19 +197,24 @@ export function StudioNav({
 }
 
 // 확인에 실패했을 때 다시 해 보는 버튼. 누르면 확인하는 중으로 바뀐다.
+// plain은 배경 없는 모양이다. 누르는 넓이는 같다.
 export function RetryButton({
   checking,
   large,
+  plain,
   onClick,
 }: {
   checking: boolean;
   large?: boolean;
+  plain?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       className={
-        "g-btn g-btn--primary g-retry " + (large ? "g-btn--lg" : "g-btn--md")
+        "g-btn g-btn--primary g-retry " +
+        (large ? "g-btn--lg" : "g-btn--md") +
+        (plain ? " g-retry--plain" : "")
       }
       type="button"
       disabled={checking}
@@ -233,11 +239,16 @@ export function RetryButton({
   );
 }
 
+export const FINDING = "만들던 사이트가 있는지 확인하고 있어요";
+
 // 제작 화면을 열기 전에 로그인 상태를 확인하는 화면. 확인하지 못하면 다시 시도하게 한다.
+// draft는 로그인을 확인한 뒤 서버에 만들던 초안이 있는지 확인하는 것이다.
 export function SessionCheck({
+  draft,
   failed,
   onRetry,
 }: {
+  draft?: boolean;
   failed: boolean;
   onRetry: () => Promise<void>;
 }) {
@@ -250,10 +261,15 @@ export function SessionCheck({
       <main className="g-empty g-session">
         {failed ? (
           <div role="alert">
-            <h2>로그인 상태를 확인하지 못했어요</h2>
+            <h2>
+              {draft
+                ? "만들던 사이트를 불러오지 못했어요"
+                : "로그인 상태를 확인하지 못했어요"}
+            </h2>
             <p>잠시 후 다시 시도해 주세요.</p>
             <RetryButton
               large
+              plain={draft}
               checking={busy}
               onClick={() => {
                 lock(true);
@@ -263,7 +279,8 @@ export function SessionCheck({
           </div>
         ) : (
           <p className="g-wait" role="status">
-            로그인 상태를 확인하고 있어요
+            <Star className="g-wait-star" />
+            {draft ? FINDING : "로그인 상태를 확인하고 있어요"}
           </p>
         )}
       </main>
@@ -271,8 +288,8 @@ export function SessionCheck({
   );
 }
 
-// 오프라인 시연의 페이지 목록
-export const PAGES = ["메인 페이지", "상세페이지 1", "상세페이지 2"];
+// 모든 사이트에 있는 페이지. 추가한 페이지는 이 뒤에 붙는다.
+export const PAGES = ["메인 페이지"];
 
 // 미리보기 위의 바. 860px 이하에서는 상단 바에 자리가 없어 사이트·분석 탭도 여기에 둔다.
 export function ViewBar({
@@ -569,6 +586,9 @@ export function Account({
         </button>
       </div>
       <SiteCard key={String(open)} founder={founder} name={siteName} onTab={onTab} />
+      {founder.siteId && (
+        <TrialHosting key={"hosting/" + founder.userId + "/" + founder.siteId} siteId={founder.siteId} />
+      )}
       {failed && (
         <p className="g-account-error" role="alert">
           {LOGOUT_FAILED}

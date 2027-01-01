@@ -202,6 +202,12 @@ def test_restore_b_creates_new_generation_and_preserves_session(clients):
     assert history[0]["restoredFrom"] == 1
     assert history[0]["requestId"] == result.json()["requestId"]
     assert all("spec" not in v for v in history)
+    # The previous single-page API removes only spec before validating
+    # the history response. Empty pages must not leak into that response.
+    with db() as conn:
+        for item in history:
+            stored = get(conn, releases.B["siteId"], "release-history", str(item["generation"]))
+            assert {k: v for k, v in stored.items() if k != "spec"} == item
 
 
 def test_reapply_after_restore_requires_fresh_matching_proposal(clients):
@@ -278,6 +284,16 @@ def test_restore_a_checks_history_and_rejects_stale_edits(clients, monkeypatch):
     stale = draft(control, "old draft")
     before = public.get("/sites/founder-a").json()
     first = control.get(path, headers=headers("read")).json()[1]
+    preview = path + "/1/preview"
+    params = {"targetHash": first["specHash"]}
+    assert control.get(preview, headers=headers("other", "b"), params=params).status_code == 403
+    assert control.get(preview, headers=headers("read"), params={"targetHash": "0" * 64}).status_code == 409
+    result = control.get(preview, headers=headers("read"), params=params)
+    assert result.status_code == 200
+    assert result.json()["spec"]["blocks"][0]["text"] == "first"
+    assert result.json()["pages"] == []
+    assert public.get("/sites/founder-a").json() == before
+    assert control.get(path, headers=headers("read")).json()[0]["generation"] == 2
     body = {
         "expectedGeneration": 2,
         "targetGeneration": 1,
@@ -446,6 +462,48 @@ def test_published_draft_can_be_edited_and_published_again(clients):
 
 SITE = "/v1/sites/founder-a"
 VISITOR = "/sites/founder-a"
+
+
+def test_restore_continues_only_confirmed_draft(clients):
+    control, public = clients
+    path = SITE + "/releases"
+    first = draft(control, "first")
+    assert control.post(path, headers=headers("first"), json=first).status_code == 202
+    second = draft(control, "second")
+    assert control.post(path, headers=headers("second"), json=second).status_code == 202
+    saved = control.get(SITE + "/draft", headers=headers("read")).json()
+    target = control.get(path, headers=headers("read")).json()[-1]
+    ref = {key: saved[key] for key in ("jobId", "revision", "version")}
+    body = dict(expectedGeneration=2, targetGeneration=1, targetHash=target["specHash"], draft=ref)
+    assert control.post(SITE + "/unpublish", headers=headers("hide")).status_code == 200
+    assert control.post(path, headers=headers("hidden"), json=body).status_code == 409
+    assert public.get(VISITOR).status_code == 503
+    assert control.post(SITE + "/reopen", headers=headers("reopen")).status_code == 200
+    for field in ("revision", "version"):
+        stale = {**body, "draft": {**ref, field: ref[field] + 1}}
+        assert control.post(path, headers=headers("stale"), json=stale).status_code == 409
+    key = headers("restore")
+    response = control.post(path, headers=key, json=body)
+    assert response.status_code == 202
+    assert control.post(path, headers=key, json=body).json() == response.json()
+    assert public.get(VISITOR).json()["spec"] == first["spec"]
+    stale_job = control.get(SITE + "/generations/" + first["jobId"], headers=key).json()
+    assert stale_job["restoredBase"] == public.get(VISITOR).json()["releaseId"]
+    assert control.post(path, headers=headers("old-tab"), json={**second, "revision": saved["revision"]}).status_code == 409
+    draft_now = control.get(SITE + "/draft", headers=headers("read")).json()
+    assert draft_now == {**saved, "revision": saved["revision"] + 1}
+    job_url = SITE + "/generations/" + saved["jobId"]
+    assert control.get(job_url, headers=key).json()["restoredRevision"] == draft_now["revision"]
+    with db() as conn:
+        assert "restoredRevision" not in get(conn, "founder-a", "job", saved["jobId"])
+    assert "restoredBase" not in control.get(job_url, headers=key).json()
+    draft_now.pop("savedAt")
+    draft_now["spec"]["blocks"][0]["text"] = "edited after restore"
+    assert control.post(SITE + "/draft", headers=key, json=draft_now).status_code == 200
+    draft_now.pop("version")
+    assert control.post(path, headers=headers("again"), json=draft_now).status_code == 202
+    assert "restoredRevision" not in control.get(job_url, headers=key).json()
+    assert public.get(VISITOR).json()["spec"] == draft_now["spec"]
 
 
 @pytest.mark.parametrize("action", ["unpublish", "reopen"])
@@ -644,6 +702,8 @@ def test_restore_pre_history_b_uses_original_v1(clients):
         )
     first = control.get(path, headers=auth).json()[1]
     assert first["specHash"] == releases.spec_hash(legacy["v1"])
+    preview = control.get(path + "/1/preview", headers=auth, params={"targetHash": first["specHash"]})
+    assert preview.json() == {"spec": legacy["v1"], "pages": []}
     body = {
         "expectedGeneration": 2,
         "targetGeneration": 1,

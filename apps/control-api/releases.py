@@ -20,19 +20,19 @@ from sites import (
 )
 from sites import router as sites
 
-from packages import domains
+from packages import domains, section_images
 from packages.incidents import queue_check, settle
 from packages.local import blocked, db, get, once, owner, put
 from packages.sitespec import (
     ROOT,
     A,
     B,
+    ExistingPage,
     Page,
     Strict,
     has_unknown_feature,
     release_hash,
     spec_hash,
-    within_edits,
 )
 
 site_releases = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
@@ -84,10 +84,17 @@ class Approved(Strict):
     baseRelease: str
 
 
+class DraftReference(Strict):
+    jobId: str = Field(min_length=1)
+    revision: int = Field(strict=True, ge=1)
+    version: int = Field(strict=True, ge=1)
+
+
 class Restore(Strict):
     expectedGeneration: int = Field(strict=True, ge=1)
     targetGeneration: int = Field(strict=True, ge=1)
     targetHash: str = Field(pattern="^[0-9a-f]{64}$")
+    draft: DraftReference | None = None
 
 
 class HistoryEntry(Strict):
@@ -148,10 +155,15 @@ def archive(
         restoredFrom=restored_from,
         jobId=job_id,
     )
+    # Older history readers omit only "spec" and reject unknown keys. Keep
+    # single-page entries readable after rolling back to a pre-multipage build.
+    stored = {**entry.model_dump(exclude_unset=True), "spec": spec}
+    if pages:
+        stored["pages"] = pages
     # INSERT only: never replace an earlier generation, even on a retry.
     conn.execute(
         "INSERT INTO records(site,kind,id,data) VALUES (?, 'release-history', ?, ?)",
-        (site, str(generation), json.dumps({**entry.model_dump(exclude_unset=True), "spec": spec, "pages": pages or []})),
+        (site, str(generation), json.dumps(stored)),
     )
     put(conn, site, "release-generation", "current", generation)
 
@@ -219,6 +231,8 @@ def proposal_base(conn, generation: int, baseline: dict) -> str | None:
 @site_releases.get("/releases", response_model=list[HistoryEntry], response_model_exclude_unset=True)
 def history(siteId: str):
     with db() as conn:
+        if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+            pending_request(conn, siteId)
         current_generation(conn, siteId)
         rows = conn.execute(
             "SELECT data FROM records WHERE site=? AND kind='release-history' "
@@ -387,7 +401,13 @@ def pending_request(conn, site):
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
         queued = conn.execute("SELECT delivered FROM grigo_delivery.outbox WHERE request_id=?", (request_id,)).fetchone()
         if queued:
-            return request_id
+            if not queued[0]:
+                return request_id
+            # The worker already switched the visitor copy. Record its receipt
+            # even if the originating tab stopped polling. Never enqueue it again.
+            snapshot = get(conn, site, "release-input", request_id)
+            activate(conn, site, request_id, snapshot, delivered=True)
+            return None
     snapshot = get(conn, site, "release-input", request_id)
     if get(conn, site, "edge-switch", "current"):
         return request_id
@@ -458,6 +478,9 @@ def change_visibility(site, key, action, slug=None):
     def check_reopen(conn, state):
         if state.reopenUntil is None or time.time() >= state.reopenUntil.timestamp():
             raise HTTPException(409, "publish required")
+        active = get(conn, site, "active", "current")
+        if active:
+            section_images.require_uploads(conn, site, active["spec"], domains.published_pages(conn, site))
         if pending_request(conn, site):
             raise HTTPException(409, "release in progress")
         return domains.requested(conn, site, slug)
@@ -562,6 +585,7 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     if release_hash(spec, pages) != snapshot["specHash"]:
         fail(conn, site, request_id, "HASH_MISMATCH")
         return
+    section_images.require_uploads(conn, site, spec, pages)
     generation = current_generation(conn, site)
     if active_version(conn, site) != snapshot[
         "baseRelease"
@@ -580,6 +604,14 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
                              release_id=version, spec=spec)
         enqueue(conn.conn, event)
         return
+    # Only the draft confirmed by this founder can continue from the new base.
+    # A later save must keep its content and its own conflict checks.
+    draft = snapshot["source"].get("draft")
+    if draft:
+        draft_job = confirmed_draft(conn, site, draft)
+        if not draft_job:
+            fail(conn, site, request_id, "STALE_BASE")
+            return
     # The address is checked again under the same writer lock as activation.
     # A competing publication can claim it between acceptance and activation.
     slug = snapshot["source"].get("slug")
@@ -626,6 +658,11 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     # that saw this result: other tabs still hold the old revision.
     job_id = snapshot["source"].get("jobId")
     job = get(conn, site, "job", job_id) if job_id else None
+    if draft:
+        put(conn, site, "job", draft["jobId"], {
+            **draft_job, "baseRelease": version, "revision": draft_job["revision"] + 1,
+        })
+        put(conn, site, "restore-revision", draft["jobId"], draft_job["revision"] + 1)
     if job:
         put(
             conn,
@@ -665,6 +702,8 @@ def finish_publish(site, request_id):
                 return
             snapshot = get(conn, site, "release-input", request_id)
             slugs = domains.requested(conn, site, snapshot["source"].get("slug"))
+            if slugs:
+                section_images.require_uploads(conn, site, snapshot["spec"], snapshot.get("pages", []))
             if not slugs:
                 activate(conn, site, request_id, snapshot)
                 return
@@ -738,20 +777,54 @@ def publish_base(conn, site):
     return active_version(conn, site), current_generation(conn, site)
 
 
-def restore_page(conn, site, body: Restore, generation, request_id):
-    """The stored page and additional pages to restore, and their new release ID."""
-    if body.expectedGeneration != generation or body.targetGeneration >= generation:
-        raise HTTPException(409, "stale generation or invalid target")
-    target = get(conn, site, "release-history", str(body.targetGeneration))
+def verified_snapshot(conn, site, generation, expected_hash):
+    target = get(conn, site, "release-history", str(generation))
     if not target:
         raise HTTPException(404, "unknown generation")
     if (
-        target["specHash"] != body.targetHash
-        or release_hash(target["spec"], target.get("pages")) != body.targetHash
+        target["specHash"] != expected_hash
+        or release_hash(target["spec"], target.get("pages")) != expected_hash
     ):
         raise HTTPException(409, "restore hash mismatch")
+    return target["spec"], target.get("pages", [])
+
+
+class ReleasePreview(Pages):
+    spec: Page | ExistingPage
+
+
+@site_releases.get("/releases/{generation}/preview", response_model=ReleasePreview,
+                   response_model_exclude_none=True)
+def preview(siteId: str, generation: int, targetHash: str):
+    """Read the approved snapshot without starting a release or changing the draft."""
+    with db() as conn:
+        spec, pages = verified_snapshot(conn, siteId, generation, targetHash)
+        return ReleasePreview(spec=spec, pages=pages)
+
+
+def confirmed_draft(conn, site, draft):
+    saved = get(conn, site, "draft", "current")
+    job = get(conn, site, "job", draft["jobId"])
+    if (
+        saved and saved["jobId"] == draft["jobId"]
+        and saved["version"] == draft["version"]
+        and job and job["status"] == "succeeded"
+        and job["revision"] == draft["revision"]
+    ):
+        return job
+
+
+def restore_page(conn, site, body: Restore, generation, request_id):
+    """The stored page and additional pages to restore, and their new release ID."""
+    if publication_state(conn, site).status != "live":
+        raise HTTPException(409, "site is unpublished")
+    if body.expectedGeneration != generation or body.targetGeneration >= generation:
+        raise HTTPException(409, "stale generation or invalid target")
+    if body.draft and not confirmed_draft(conn, site, body.draft.model_dump()):
+        raise HTTPException(409, "draft changed elsewhere")
+    spec, pages = verified_snapshot(conn, site, body.targetGeneration, body.targetHash)
     version = f"v{generation + 1}" if site == B["siteId"] else "a-" + request_id
-    return target["spec"], target.get("pages", []), version
+    return spec, pages, version
 
 
 def accept(conn, site, request_id, background, *, spec, pages, source, **fields):
@@ -760,6 +833,7 @@ def accept(conn, site, request_id, background, *, spec, pages, source, **fields)
         pages or source.get("slug") or domains.addresses(conn, site)
     ):
         raise HTTPException(501, "Split DB test delivery only supports single pages")
+    section_images.require_uploads(conn, site, spec, pages)
     snapshot = {
         "spec": spec,
         "pages": pages,
@@ -814,6 +888,8 @@ def publish(
         base, generation = publish_base(c, siteId)
         extra_pages = []
         if isinstance(body, Restore):
+            if body.draft and os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+                raise HTTPException(501, "Draft-aware restore is unavailable in split DB test mode")
             spec, extra_pages, version = restore_page(c, siteId, body, generation, request_id)
         elif isinstance(body, Edited):
             if siteId == B["siteId"]:
@@ -823,7 +899,9 @@ def publish(
                 check_version(c, siteId, body.pagesVersion)
             extra_pages = (
                 current_pages(c, siteId) if body.pages is None
-                else checked_pages(c, siteId, body.pages)
+                else checked_pages(
+                    c, siteId, body.pages, keep=section_images.selected(body.spec.model_dump(exclude_none=True)),
+                )
             )
             job = get(c, siteId, "job", body.jobId)
             if (
@@ -847,7 +925,8 @@ def publish(
             ):
                 raise HTTPException(409, "invalid job or revision")
             spec = body.spec.model_dump(exclude_none=True)
-            if not within_edits(job["spec"], spec):
+            keep = section_images.selected(*(page["spec"] for page in extra_pages))
+            if not section_images.editable(c, siteId, job["spec"], spec, keep=keep):
                 raise HTTPException(422, "unexpected edit")
             if spec.get("siteName"):
                 for page in extra_pages:
@@ -889,6 +968,8 @@ def publish(
 
     with db() as c:
         fields = body.model_dump()
+        if isinstance(body, Restore) and body.draft is None:
+            fields.pop("draft")
         if isinstance(body, Edited):
             for field in ("baseRelease", "slug", "pages", "pagesVersion"):
                 if fields[field] is None:
@@ -904,12 +985,6 @@ def status(siteId: str, requestId: str):
     with db() as c:
         pending_request(c, siteId)
         result = get(c, siteId, "release", requestId)
-        if result and result["status"] == "pending" and os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
-            receipt = c.execute("SELECT delivered FROM grigo_delivery.outbox WHERE request_id=?", (requestId,)).fetchone()
-            if receipt and receipt[0]:
-                snapshot = get(c, siteId, "release-input", requestId)
-                activate(c, siteId, requestId, snapshot, delivered=True)
-                result = get(c, siteId, "release", requestId)
         slugs = domains.addresses(c, siteId)
     if not result:
         raise HTTPException(404)

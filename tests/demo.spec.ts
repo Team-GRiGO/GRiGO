@@ -1,4 +1,4 @@
-import { test, expect, Page, Route } from "@playwright/test";
+import { test, expect, Locator, Page, Request, Route } from "@playwright/test";
 import { readFileSync } from "node:fs";
 const demo = JSON.parse(readFileSync("fixtures/demo.json", "utf8"));
 // 관리 API의 모의 로그인으로 들어가 Studio 첫 화면에서 로그인 확인이 끝날 때까지 기다린다.
@@ -23,6 +23,8 @@ async function signIn(page: Page, provider = "google") {
   await page.goto(`http://127.0.0.1:8000/v1/auth/${provider}/start`);
   await expect(page).toHaveURL("http://127.0.0.1:3000/");
   await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
+  // 서버에 만들던 초안이 있는지 확인하기 전에는 보낼 수 없다.
+  await expect(page.getByRole("button", { name: "보내기" })).toBeEnabled();
 }
 // 모든 시험이 서버 하나를 함께 쓴다. 앞 시험의 공개 기록이 보이지 않게 이력을 비워 두고, 이력을 보는 시험만 푼다.
 const HISTORY = /\/releases$/;
@@ -75,6 +77,7 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await page.getByRole("button", { name: "로그인", exact: true }).click();
   await page.getByRole("button", { name: "Google로 로그인" }).click();
   await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "보내기" })).toBeEnabled();
   await prompt.fill(demo.a.prompt);
   await prompt.press("Enter");
   await expect(page).toHaveURL(/#make$/);
@@ -208,7 +211,7 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   // 되돌리면 고치기 전의 작업으로 함께 돌아가 아래에서 그대로 공개된다.
   await tools.getByRole("button", { name: "되돌리기" }).click();
   await expect(title).toContainText(demo.a.spec.blocks[0].text);
-  // 미리보기 위의 사이트 이름으로 페이지를 옮기고, 돌아와도 수정한 내용이 남는다.
+  // 미리보기 위의 사이트 이름으로 페이지 목록을 열고, 메인 페이지를 골라도 수정한 내용이 남는다.
   await title.click();
   await expect(field).toBeHidden();
   await tools.getByRole("button", { name: "글 고치기" }).click();
@@ -221,15 +224,11 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await page.keyboard.press("Escape");
   await expect(site).toHaveAttribute("aria-expanded", "false");
   await site.click();
-  await pages.getByRole("button", { name: "상세페이지 2" }).click();
-  await expect(
-    page.getByRole("heading", { name: "상세페이지 2" }),
-  ).toBeVisible();
-  await expect(title).toBeHidden();
-  // 고칠 내용이 없어 PC·모바일 전환만 남는다.
-  await expect(tools.getByRole("button")).toHaveText(["PC", "모바일"]);
-  await site.click();
+  // 추가한 페이지가 없으면 메인 페이지만 있다.
+  await expect(pages.getByRole("listitem")).toHaveText(["메인 페이지"]);
   await pages.getByRole("button", { name: "메인 페이지" }).click();
+  await expect(site).toHaveAttribute("aria-expanded", "false");
+  await expect(pages.getByRole("listitem")).toHaveCount(0);
   await expect(title).toContainText("토요 클래스");
   await page.locator(".handle").first().click();
   await page.getByRole("button", { name: "사이트 이름 변경" }).click();
@@ -353,18 +352,13 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await words.fill(" ");
   await words.press("Enter");
   await expect(block("course")).toContainText(before);
-  // 막대 오른쪽에서 미리보기 너비를 바꾼다. 상세페이지에서는 이 전환만 남는다.
+  // 막대 오른쪽에서 미리보기 너비를 바꾼다.
   const sheet = page.locator(".g-sheet");
   await expect(tool("PC")).toHaveAttribute("aria-pressed", "true");
   await tool("모바일").click();
   await expect(sheet).toHaveCSS("max-width", "380px");
-  await page.getByRole("navigation", { name: "페이지 이동" }).getByRole("button", { expanded: false }).click();
-  await tool("상세페이지 1").click();
-  await expect(tool("선택")).toBeHidden();
   await tool("PC").click();
   await expect(sheet).not.toHaveCSS("max-width", "380px");
-  await page.getByRole("navigation", { name: "페이지 이동" }).getByRole("button", { expanded: false }).click();
-  await tool("메인 페이지").click();
   // 요소를 누르면 채팅에 담기고, 다른 요소를 누르면 바뀐다.
   const about = page.getByRole("list", { name: "요청할 부분" });
   await tool("선택").click();
@@ -939,6 +933,7 @@ test("만들기 · 2000자를 넘으면 보내지 않고, 사이트가 없으면
       : route.fulfill(answer({ userId: "none", provider: "google", name: "새 계정", profileImageUrl: null, siteId: mine }));
   });
   await page.goto("http://127.0.0.1:3000/");
+  await expect(page.getByRole("button", { name: "보내기" })).toBeEnabled();
   await prompt.fill("꽃집 홈페이지");
   await prompt.press("Enter");
   // 작업공간을 열 수 없는 계정이면 보내지 않고 알린다.
@@ -1577,6 +1572,8 @@ test("로그인 확인 · 잠깐 실패해도 만들던 작업을 이어 간다"
   await expect(failed).toBeVisible();
   await expect(chat).toHaveCount(0);
   expect(await saved()).toEqual(before);
+  // 배경 없는 버튼은 초안 확인에 실패한 곳에서만 쓴다.
+  await expect(retry).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   down = "offline";
   const asked = page.waitForEvent("requestfailed");
   await retry.click();
@@ -3721,6 +3718,828 @@ test("초안 저장 · 탭을 닫은 사이에 끝난 생성 결과를 다시 �
   await expect(other.locator('[data-block="title"]')).toContainText(demo.a.spec.blocks[0].text);
 });
 
+// 사용자가 탭을 닫는 것처럼 닫고, 브라우저의 확인 창을 돌려준다.
+async function closeAsked(tab: Page) {
+  const dialog = tab.waitForEvent("dialog");
+  await tab.close({ runBeforeUnload: true });
+  const asked = await dialog;
+  expect(asked.type()).toBe("beforeunload");
+  return asked;
+}
+// 탭에서 뜬 확인 창을 모은다. 창이 떠도 시험이 멈추지 않게 받아들인다.
+function dialogs(tab: Page) {
+  const asked: string[] = [];
+  tab.on("dialog", (d) => {
+    asked.push(d.type());
+    return d.accept();
+  });
+  return asked;
+}
+
+test("초안 저장 · 고친 직후 닫으면 묻고 바로 저장한다", async ({ page }) => {
+  const { retitle, saved, open, title } = await savedDraft(page);
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  const done = saved("닫기 직전에 고친 제목");
+  await retitle("닫기 직전에 고친 제목");
+  await (await closeAsked(page)).dismiss();
+  await expect(title).toContainText("닫기 직전에 고친 제목");
+  release();
+  // 저장이 끝난 것을 탭이 안 뒤에는 묻지 않는다.
+  const { version } = await (await done).json();
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("grigo-version")))
+    .toBe(String(version));
+  const asked = dialogs(page);
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  expect(asked).toEqual([]);
+  const other = await open();
+  await expect(other.locator('[data-block="title"]')).toContainText("닫기 직전에 고친 제목");
+});
+
+test("초안 저장 · 닫으면서 다른 탭의 저장을 덮어쓰지 않는다", async ({ page }) => {
+  const { retitle, saved, open } = await savedDraft(page);
+  const done = saved();
+  await retitle("이 탭의 제목");
+  await done;
+  const other = await open();
+  const otherTitle = other.locator('[data-block="title"]');
+  await otherTitle.dblclick();
+  await other.getByLabel("제목", { exact: true }).fill("다른 탭의 제목");
+  await other.keyboard.press("Enter");
+  await other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+
+  await retitle("닫으면서 보내는 제목");
+  const asked = await closeAsked(page);
+  const closed = page.waitForEvent("close");
+  await asked.accept();
+  await closed;
+  // 닫으면서 보낸 저장이 서버에 닿을 시간을 준다.
+  await other.waitForTimeout(1000);
+  const fresh = await open();
+  await expect(fresh.locator('[data-block="title"]')).toContainText("다른 탭의 제목");
+});
+
+test("초안 저장 · 저장이 계속 실패하면 닫을 때 묻는다", async ({ page }) => {
+  const { retitle, title } = await savedDraft(page);
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "POST" ? route.fulfill(answer({ detail: "down" }, 503)) : route.fallback(),
+  );
+  await retitle("저장하지 못한 제목");
+  await expect(page.getByRole("status").filter({ hasText: "저장하지 못했어요." })).toBeVisible({ timeout: 10_000 });
+  await (await closeAsked(page)).dismiss();
+  await expect(title).toContainText("저장하지 못한 제목");
+});
+
+test("초안 저장 · 새로고침한 뒤에도 저장이 다시 실패하면 닫을 때 묻는다", async ({ page }) => {
+  const { retitle, send, ask, title } = await savedDraft(page);
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "POST" ? route.fulfill(answer({ detail: "down" }, 503)) : route.fallback(),
+  );
+  let status = "running";
+  await page.route(POLL, (route) =>
+    route.fulfill(answer({ jobId: "held", status, errorCode: "GENERATION_FAILED" })),
+  );
+  await retitle("저장하지 못한 제목");
+  const sent = page.waitForResponse((r) => EDITS.test(r.url()) && r.request().method() === "POST");
+  await send("더 짧은 제목");
+  await sent;
+  // 고치는 중에 새로고침하면 고치기 전 초안을 되살린다. 수정이 실패하면 그 초안을 그대로 다시 저장한다.
+  await page.reload();
+  await expect(page.getByRole("button", { name: "고치기 멈추기" })).toBeVisible();
+  status = "failed";
+  await expect(page.getByRole("status").filter({ hasText: "저장하지 못했어요." })).toBeVisible({ timeout: 10_000 });
+  // 브라우저는 누른 적이 있는 페이지에서만 확인 창을 띄운다.
+  await ask.click();
+  await (await closeAsked(page)).dismiss();
+  await expect(title).toContainText("저장하지 못한 제목");
+});
+
+test("초안 저장 · AI가 고치는 중에 새로고침하면 묻지 않는다", async ({ page }) => {
+  const { retitle, saved, send, ask } = await savedDraft(page);
+  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "held", status: "running" })));
+  const done = saved();
+  await retitle("고치기 전 제목");
+  await done;
+  const sent = page.waitForResponse((r) => EDITS.test(r.url()) && r.request().method() === "POST");
+  await send("더 짧은 제목");
+  await sent;
+  const asked = dialogs(page);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "고치기 멈추기" })).toBeVisible();
+  // 브라우저는 누른 적이 있는 페이지에서만 확인 창을 띄운다.
+  await ask.click();
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  expect(asked).toEqual([]);
+});
+
+test("초안 저장 · 글을 쓰던 중에 닫아도 묻는다", async ({ page }) => {
+  const { saved, title } = await savedDraft(page);
+  const done = saved("쓰던 제목");
+  await title.dblclick();
+  await page.getByLabel("제목", { exact: true }).fill("쓰던 제목");
+  await (await closeAsked(page)).dismiss();
+  await expect(title).toContainText("쓰던 제목");
+  await done;
+});
+
+// 휴대폰에서 다른 앱으로 넘어간 것처럼 화면만 가린다. 입력칸의 포커스는 그대로 남는다.
+// 가려진 뒤에는 타이머가 멈출 수 있어, 1초 뒤의 자동 저장에 기대지 않는지 본다.
+const hideScreen = (page: Page) =>
+  page.evaluate(() => {
+    const later = window.setTimeout;
+    window.setTimeout = ((run: TimerHandler, ms?: number, ...rest: unknown[]) =>
+      ms === 1000 ? 0 : later(run, ms, ...rest)) as typeof window.setTimeout;
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+
+test("초안 저장 · 글을 쓰던 중에 화면이 가려지면 쓰던 글까지 저장한다", async ({ page }) => {
+  const { saved, title, open } = await savedDraft(page);
+  await title.dblclick();
+  const field = page.getByLabel("제목", { exact: true });
+  await field.fill("쓰던 제목");
+  await expect(field).toBeFocused();
+  const done = saved("쓰던 제목");
+  await hideScreen(page);
+  await done;
+  await expect(title).toContainText("쓰던 제목");
+  const other = await open();
+  await expect(other.locator('[data-block="title"]')).toContainText("쓰던 제목");
+});
+
+test("초안 저장 · 섹션 글을 쓰던 중에 화면이 가려지면 쓰던 글까지 저장한다", async ({ page }) => {
+  await signIn(page);
+  // 섹션 화면 코드는 비공개라 시험에 없다. 글을 마치는 방식만 같은 작은 화면으로 대신한다.
+  await page.route(/\/sections\/site\.css$/, (route) =>
+    route.fulfill({ contentType: "text/css", body: "" }),
+  );
+  await page.route(/\/sections\/page\.js$/, (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `window.show = (spec, view, on) => {
+        const b = spec.blocks[0];
+        document.body.innerHTML = '<h1 contenteditable="plaintext-only"></h1>';
+        const e = document.querySelector("h1");
+        e.textContent = b.props.title;
+        e.onblur = () => on.text(b.id, e.textContent, ["title"]);
+      };
+      window.frameElement.dispatchEvent(new Event("ready"));`,
+    }),
+  );
+  const draft = {
+    jobId: "sections",
+    revision: 1,
+    version: 1,
+    spec: {
+      schemaVersion: 2,
+      siteName: "공방",
+      blocks: [{ id: "intro", type: "TextSection", props: { title: "처음 제목" } }],
+    },
+  };
+  const sent: string[] = [];
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() === "GET") return route.fulfill(answer(draft));
+    if (route.request().method() !== "POST") return route.fallback();
+    const body = route.request().postDataJSON();
+    sent.push(body.spec.blocks[0].props.title);
+    return route.fulfill(answer({ ...body, version: body.version + 1 }));
+  });
+  await page.route(POLL, (route) => route.fulfill(answer({ ...draft, status: "succeeded" })));
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.reload();
+  const words = page.frameLocator("iframe.section-page").locator("h1");
+  await words.fill("쓰던 섹션 제목");
+  await expect(words).toBeFocused();
+  expect(sent).toEqual([]);
+  await hideScreen(page);
+  await expect.poll(() => sent).toEqual(["쓰던 섹션 제목"]);
+});
+
+test("초안 저장 · 이름을 바꾼 직후 닫으면 묻고 앞서 고친 내용까지 저장한다", async ({ page }) => {
+  const { retitle, saved } = await savedDraft(page);
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  // 서버 초안 조회와 저장이 늦어도 닫을 때 묻는다.
+  await page.route(DRAFT, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const done = saved("새 공방 이름");
+  await retitle("이름보다 먼저 고친 제목");
+  await page.getByRole("button", { name: "사이트 이름 변경" }).click();
+  const rename = page.getByRole("dialog", { name: "사이트 이름 변경" });
+  await rename.getByRole("textbox").fill("새 공방 이름");
+  await rename.getByRole("button", { name: "저장" }).click();
+  await expect(rename).toBeHidden();
+  await (await closeAsked(page)).dismiss();
+  release();
+  const { spec } = (await done).request().postDataJSON();
+  expect(spec.siteName).toBe("새 공방 이름");
+  expect(spec.blocks[0].text).toBe("이름보다 먼저 고친 제목");
+  // 이름 변경도 직접 고친 것처럼 되돌리고 저장한다.
+  const undone = page.waitForRequest(
+    (r) => DRAFT.test(r.url()) && r.method() === "POST" && r.postDataJSON().spec.siteName !== "새 공방 이름",
+  );
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await undone;
+});
+
+test("초안 저장 · 저장에 실패하는 중 새로고침하면 서버를 확인하기 전에 닫아도 묻는다", async ({ page }) => {
+  const { retitle, title, ask } = await savedDraft(page);
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() === "POST") return route.fulfill(answer({ detail: "down" }, 503));
+    await held;
+    await route.continue();
+  });
+  const failed = page.waitForResponse((r) => DRAFT.test(r.url()) && r.status() === 503);
+  await retitle("저장하지 못한 제목");
+  await failed;
+  page.once("dialog", (d) => d.accept());
+  await page.reload();
+  await expect(title).toContainText("저장하지 못한 제목");
+  // 브라우저는 누른 적이 있는 페이지에서만 확인 창을 띄운다.
+  await ask.click();
+  await (await closeAsked(page)).dismiss();
+  await expect(title).toContainText("저장하지 못한 제목");
+  release();
+});
+
+test("초안 저장 · 저장한 뒤 새로고침하면 서버를 확인하기 전에 닫아도 묻지 않는다", async ({ page }) => {
+  const { retitle, saved, title, ask } = await savedDraft(page);
+  const done = saved("저장을 마친 제목");
+  await retitle("저장을 마친 제목");
+  const { version } = await (await done).json();
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("grigo-version")))
+    .toBe(String(version));
+  await page.route(DRAFT, () => new Promise<void>(() => {}));
+  const asked = dialogs(page);
+  await page.reload();
+  await expect(title).toContainText("저장을 마친 제목");
+  await ask.click();
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  expect(asked).toEqual([]);
+});
+
+// 새로고침한 뒤 초안이 아직 열리지 않은 때. 로그인이나 작업의 확인에 답하지 않는다.
+for (const [when, held] of [
+  ["작업을 확인하기 전", POLL],
+  ["로그인을 확인하기 전", "**/v1/auth/me"],
+] as const) {
+  for (const fails of [true, false]) {
+    test(`초안 저장 · 새로고침 뒤 ${when}에 닫으면 ${fails ? "저장하지 못한 편집이 있어 묻는다" : "저장을 마쳤으면 묻지 않는다"}`, async ({ page }) => {
+      const { retitle, saved } = await savedDraft(page);
+      if (fails)
+        await page.route(DRAFT, (route) =>
+          route.request().method() === "POST" ? route.fulfill(answer({ detail: "down" }, 503)) : route.fallback(),
+        );
+      const done = fails
+        ? page.waitForResponse((r) => DRAFT.test(r.url()) && r.status() === 503)
+        : saved("새로고침 전 제목");
+      await retitle("새로고침 전 제목");
+      const response = await done;
+      if (!fails) {
+        const { version } = await response.json();
+        await expect
+          .poll(() => page.evaluate(() => sessionStorage.getItem("grigo-version")))
+          .toBe(String(version));
+      }
+      await page.route(held, () => new Promise<void>(() => {}));
+      const asked = dialogs(page);
+      await page.reload();
+      // 브라우저는 누른 적이 있는 페이지에서만 확인 창을 띄운다.
+      await page.locator("body").click({ position: { x: 5, y: 300 } });
+      const before = asked.length;
+      const closed = page.waitForEvent("close");
+      await page.close({ runBeforeUnload: true });
+      // dialogs가 확인 창을 받아들여 닫힌다.
+      await closed;
+      expect(asked.slice(before)).toEqual(fails ? ["beforeunload"] : []);
+    });
+  }
+}
+
+// 저장을 보냈지만 답을 받기 전에 새로고침하고, 서버는 새 화면이 초안을 확인한 뒤에 그 저장을 받는다.
+async function lateSave(page: Page) {
+  const here = await savedDraft(page);
+  let late: Request | undefined,
+    lost = true;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() !== "POST" || !lost) return route.fallback();
+    late ??= route.request();
+    return route.abort();
+  });
+  dialogs(page);
+  await here.retitle("늦게 저장되는 제목");
+  await expect.poll(() => !!late).toBe(true);
+  const checked = page.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "GET");
+  await page.reload();
+  await checked;
+  await expect(here.title).toContainText("늦게 저장되는 제목");
+  expect((await page.request.fetch(late!)).ok()).toBe(true);
+  return {
+    ...here,
+    deliver: () => (lost = false),
+  };
+}
+
+test("초안 저장 · 새로고침 전에 보낸 내 저장이 늦게 닿으면 묻지 않고 이어 저장한다", async ({ page }) => {
+  const { retitle, saved, saves, open, deliver } = await lateSave(page);
+  const done = saved("이어서 고친 제목");
+  // 고치면 기다리던 재시도는 지워진다. 그 뒤에 저장이 다시 닿게 한다.
+  await retitle("이어서 고친 제목");
+  deliver();
+  await done;
+  // 옛 번호로 한 번 거절되고, 서버의 초안이 내가 보낸 것이라 다시 저장한다.
+  expect(saves.map((s) => s.status)).toContain(409);
+  await expect(page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" })).toBeHidden();
+  const fresh = await open();
+  await expect(fresh.locator('[data-block="title"]')).toContainText("이어서 고친 제목");
+});
+
+test("초안 저장 · 늦게 닿은 내 저장 뒤에 다른 탭이 저장했으면 묻는다", async ({ page }) => {
+  const { retitle, saves, open, deliver } = await lateSave(page);
+  const other = await open();
+  const otherTitle = other.locator('[data-block="title"]');
+  await expect(otherTitle).toContainText("늦게 저장되는 제목");
+  await otherTitle.dblclick();
+  await other.getByLabel("제목", { exact: true }).fill("다른 탭의 제목");
+  await other.keyboard.press("Enter");
+  await other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+
+  await retitle("이어서 고친 제목");
+  deliver();
+  await expect(page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" })).toBeVisible({
+    timeout: 10_000,
+  });
+  expect(saves.filter((s) => s.status !== 409)).toEqual([]);
+  const fresh = await open();
+  await expect(fresh.locator('[data-block="title"]')).toContainText("다른 탭의 제목");
+});
+
+// 서버에 저장된 초안의 제목
+const serverTitle = async (page: Page): Promise<string> => {
+  const url = "http://127.0.0.1:8000/v1/sites/founder-a/draft";
+  const response = await page.request.get(url, { headers: { Authorization: "Bearer dev-a" } });
+  return (await response.json()).spec.blocks[0].text;
+};
+// 화면이 저장의 답을 받았으면 저장하지 못한 편집의 표시가 없다. 같은 내용이면 번호가 오르지 않아 이것을 본다.
+// 실패를 처리하기 전에 되돌리면 다음 저장이 재시도(5초)로 밀릴 수 있어 넉넉히 기다린다.
+const settled = (page: Page) =>
+  expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("grigo-unsaved")), { timeout: 15_000 })
+    .toBeNull();
+async function savedTitle(here: Awaited<ReturnType<typeof savedDraft>>, page: Page, text: string) {
+  const done = here.saved(text);
+  await here.retitle(text);
+  await done;
+  await settled(page);
+}
+async function retitleTab(tab: Page, text: string) {
+  const done = tab.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+  await tab.locator('[data-block="title"]').dblclick();
+  await tab.getByLabel("제목", { exact: true }).fill(text);
+  await tab.keyboard.press("Enter");
+  await done;
+}
+// 새로고침하고 새 화면이 서버의 초안을 확인할 때까지 기다린다.
+async function reloaded(page: Page, title: string) {
+  const checked = page.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "GET");
+  await page.reload();
+  await checked;
+  await expect(page.locator('[data-block="title"]')).toContainText(title);
+}
+// 저장이 서버에 늦게 닿거나("도착"), 서버에는 닿았는데 답만 늦는("응답") 상황을 만든다.
+// deliver()를 부른 뒤의 저장은 그대로 보낸다. 도착이 늦은 것은 deliver()가 보낸 순서대로 서버에 전한다.
+// drop이면 늦게 도착할 요청을 붙잡지 않고 바로 끊어, 화면이 다음 편집을 이어 보내게 한다.
+async function lateSaves(page: Page, late: "도착" | "응답", drop = false) {
+  const sent: Request[] = [];
+  let delivering: Promise<void> | undefined;
+  await page.route(DRAFT, async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.fallback();
+    if (delivering) {
+      await delivering;
+      // 그사이 새로고침한 화면의 요청은 이어 보낼 수 없다.
+      return route.fallback().catch(() => {});
+    }
+    if (late === "응답") await route.fetch();
+    sent.push(request);
+    if (drop && late === "도착") return route.abort();
+  });
+  return {
+    sent,
+    deliver: () =>
+      (delivering ??= (async () => {
+        if (late === "응답") return;
+        // 먼저 보낸 것은 서버가 받는다. 같은 번호로 뒤에 보낸 다른 내용은 거절된다.
+        for (const [i, request] of sent.entries()) {
+          const response = await page.request.fetch(request);
+          if (i === 0) expect(response.ok()).toBe(true);
+        }
+      })()),
+  };
+}
+const CONFLICT = "다른 창에서 고친 내용이 있어요";
+
+for (const [late, titles] of [
+  ["도착", ["제목 하나", "제목 둘", "제목 셋"]],
+  ["응답", ["제목 하나", "제목 둘", "제목 셋"]],
+  ["도착", ["제목 하나", "제목 둘", "제목 셋", "제목 넷"]],
+] as const) {
+  test(`초안 저장 · 저장의 ${late}이 늦은 채 ${titles.length - 1}번 새로고침해도 묻지 않고 마지막 내용을 저장한다`, async ({ page }) => {
+    const here = await savedDraft(page);
+    const posts: number[] = [];
+    page.on("request", (r) => {
+      if (DRAFT.test(r.url()) && r.method() === "POST") posts.push(r.postDataJSON().version);
+    });
+    dialogs(page);
+    const slow = await lateSaves(page, late, true);
+    for (const text of titles.slice(0, -1)) {
+      await here.retitle(text);
+      await expect.poll(() => slow.sent.some((r) => r.postData()!.includes(text))).toBe(true);
+      await reloaded(page, text);
+    }
+    const last = titles[titles.length - 1];
+    const done = here.saved(last);
+    // 고치면 기다리던 재시도는 지워진다. 그 뒤에 늦은 저장이 닿게 한다.
+    await here.retitle(last);
+    await slow.deliver();
+    const { version } = await (await done).json();
+    await page.waitForTimeout(1500);
+    await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeHidden();
+    expect(await serverTitle(page)).toBe(last);
+    // 번호를 받은 뒤에는 한 번만 보낸다.
+    expect(posts.filter((v) => v >= version - 1)).toHaveLength(1);
+  });
+}
+
+for (const late of ["도착", "응답"] as const) {
+  test(`초안 저장 · 저장의 ${late}이 늦는 중에 또 고치고 새로고침해도 묻지 않고 저장한다`, async ({ page }) => {
+    const here = await savedDraft(page);
+    dialogs(page);
+    const slow = await lateSaves(page, late);
+    await here.retitle("제목 하나");
+    await expect.poll(() => slow.sent.length).toBe(1);
+    await here.retitle("제목 둘");
+    await reloaded(page, "제목 둘");
+    await slow.deliver();
+    await expect.poll(() => serverTitle(page), { timeout: 10_000 }).toBe("제목 둘");
+    await page.waitForTimeout(1500);
+    await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeHidden();
+  });
+
+  test(`초안 저장 · 저장의 ${late}이 늦는 중에 되돌리고 닫으면 묻고 되돌린 내용을 저장한다`, async ({ page }) => {
+    const here = await savedDraft(page);
+    await savedTitle(here, page, "원래 제목");
+    let release = () => {},
+      reached = false;
+    const held = new Promise<void>((done) => (release = done));
+    await page.route(DRAFT, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const response = late === "응답" ? await route.fetch() : undefined;
+      reached = true;
+      await held;
+      return response ? route.fulfill({ response }) : route.continue();
+    });
+    await here.retitle("되돌릴 제목");
+    await expect.poll(() => reached).toBe(true);
+    await page.getByRole("button", { name: "되돌리기" }).click();
+    await expect(here.title).toContainText("원래 제목");
+    await (await closeAsked(page)).dismiss();
+    const done = here.saved("원래 제목");
+    release();
+    await done;
+    await settled(page);
+    const asked = dialogs(page);
+    const closed = page.waitForEvent("close");
+    await page.close({ runBeforeUnload: true });
+    await closed;
+    expect(asked).toEqual([]);
+    const other = await here.open();
+    await expect(other.locator('[data-block="title"]')).toContainText("원래 제목");
+  });
+
+  for (const slowDraft of [0, 1500]) {
+    test(`초안 저장 · 저장의 ${late}이 늦는 중에 되돌리고 새로고침하면 되돌린 내용이 남는다${slowDraft ? " (초안 조회도 늦음)" : ""}`, async ({ page }) => {
+      const here = await savedDraft(page);
+      const asked = dialogs(page);
+      await savedTitle(here, page, "원래 제목");
+      const slow = await lateSaves(page, late);
+      await here.retitle("되돌릴 제목");
+      await expect.poll(() => slow.sent.length).toBe(1);
+      await page.getByRole("button", { name: "되돌리기" }).click();
+      await expect(here.title).toContainText("원래 제목");
+      // 새 화면이 초안을 확인한 뒤, 확인 저장을 보내기 전에 늦은 저장이 닿는다. 받아 둔 답을 그 뒤에 준다.
+      let checked = false;
+      await page.route(DRAFT, async (route) => {
+        if (route.request().method() !== "GET" || checked) return route.fallback();
+        checked = true;
+        const response = await route.fetch();
+        await new Promise((done) => setTimeout(done, slowDraft));
+        await slow.deliver();
+        await route.fulfill({ response });
+      });
+      await reloaded(page, "원래 제목");
+      await expect.poll(() => serverTitle(page), { timeout: 10_000 }).toBe("원래 제목");
+      await settled(page);
+      // 브라우저는 누른 적이 있는 페이지에서만 확인 창을 띄운다.
+      await here.ask.click();
+      const before = asked.length;
+      const closed = page.waitForEvent("close");
+      await page.close({ runBeforeUnload: true });
+      await closed;
+      expect(asked.slice(before)).toEqual([]);
+    });
+  }
+}
+
+test("초안 저장 · 응답을 두 번 잃은 뒤 또 고쳐도 묻지 않고 저장한다", async ({ page }) => {
+  const here = await savedDraft(page);
+  let lost = 0;
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() !== "POST" || lost >= 2) return route.fallback();
+    await route.fetch();
+    lost++;
+    return route.abort();
+  });
+  await here.retitle("제목 하나");
+  await expect.poll(() => lost).toBe(1);
+  await here.retitle("제목 둘");
+  await expect.poll(() => lost).toBe(2);
+  await here.retitle("제목 셋");
+  await expect.poll(() => serverTitle(page), { timeout: 10_000 }).toBe("제목 셋");
+  await settled(page);
+  await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeHidden();
+});
+
+test("초안 저장 · 내 저장 뒤에 다른 탭이 고쳤다가 같은 내용으로 되돌려도 묻는다", async ({ page }) => {
+  const here = await savedDraft(page);
+  // 첫 저장은 서버에 늦게 닿고, 화면은 그 답을 받지 못한다.
+  let first: Request | undefined,
+    lose = () => {};
+  const lost = new Promise<void>((done) => (lose = done));
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() !== "POST" || first) return route.fallback();
+    first = route.request();
+    await lost;
+    return route.abort();
+  });
+  await here.retitle("제목 하나");
+  await expect.poll(() => !!first).toBe(true);
+  expect((await page.request.fetch(first!)).ok()).toBe(true);
+  const other = await here.open();
+  await expect(other.locator('[data-block="title"]')).toContainText("제목 하나");
+  await retitleTab(other, "다른 탭의 제목");
+  await retitleTab(other, "제목 하나");
+  lose();
+  await here.retitle("제목 둘");
+  await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeVisible({ timeout: 10_000 });
+  expect(await serverTitle(page)).toBe("제목 하나");
+});
+
+test("초안 저장 · 복제한 탭이 저장한 뒤 원래 탭에서 고치면 묻는다", async ({ page }) => {
+  const here = await savedDraft(page);
+  await savedTitle(here, page, "원래 제목");
+  const values = await page.evaluate(() => ({ ...sessionStorage }));
+  const copy = await page.context().newPage();
+  await copy.route(HISTORY, (route) =>
+    route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
+  );
+  // 탭 복제처럼 이 탭에 남은 값을 그대로 가지고 연다. 새 탭이 비어 있을 때 한 번만 넣는다.
+  await copy.addInitScript((kept) => {
+    if (window !== window.top || location.port !== "3000" || sessionStorage.length) return;
+    for (const [key, value] of Object.entries(kept)) sessionStorage.setItem(key, value);
+  }, values);
+  const checked = copy.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "GET");
+  await copy.goto("http://127.0.0.1:3000/#make");
+  await checked;
+  await expect(copy.locator('[data-block="title"]')).toContainText("원래 제목");
+  await retitleTab(copy, "복제한 탭의 제목");
+  await here.retitle("원래 탭의 제목");
+  await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeVisible({ timeout: 10_000 });
+  expect(await serverTitle(page)).toBe("복제한 탭의 제목");
+});
+
+test("초안 저장 · 거절된 편집을 되돌리면 다시 보내지 않고 묻지 않는다", async ({ page }) => {
+  const here = await savedDraft(page);
+  await savedTitle(here, page, "원래 제목");
+  let posts = 0;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posts++;
+    return route.fulfill(answer({ detail: "unexpected edit" }, 422));
+  });
+  const rejected = page.waitForResponse((r) => DRAFT.test(r.url()) && r.status() === 422);
+  await here.retitle("거절할 제목");
+  await rejected;
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await expect(here.title).toContainText("원래 제목");
+  await page.waitForTimeout(1500);
+  expect(posts).toBe(1);
+  const asked = dialogs(page);
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  expect(asked).toEqual([]);
+});
+
+test("초안 저장 · 저장에 실패한 편집을 되돌리면 되돌린 내용을 보내고 그 뒤에는 묻지 않는다", async ({ page }) => {
+  const here = await savedDraft(page);
+  await savedTitle(here, page, "원래 제목");
+  let failed = false;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() !== "POST" || failed) return route.fallback();
+    failed = true;
+    return route.fulfill(answer({ detail: "down" }, 503));
+  });
+  const down = page.waitForResponse((r) => DRAFT.test(r.url()) && r.status() === 503);
+  await here.retitle("실패할 제목");
+  await down;
+  const done = here.saved("원래 제목");
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await done;
+  await settled(page);
+  const asked = dialogs(page);
+  await reloaded(page, "원래 제목");
+  // 브라우저는 누른 적이 있는 페이지에서만 확인 창을 띄운다.
+  await here.ask.click();
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  expect(asked).toEqual([]);
+});
+
+// 서버에 저장된 초안의 블록
+const serverBlocks = async (page: Page): Promise<string[]> => {
+  const url = "http://127.0.0.1:8000/v1/sites/founder-a/draft";
+  const response = await page.request.get(url, { headers: { Authorization: "Bearer dev-a" } });
+  return (await response.json()).spec.blocks.map((b: { id: string }) => b.id);
+};
+// 버튼을 지우고 저장에 실패한 뒤, 되돌린 내용이 저장되고 다른 탭이 같은 버튼을 지워 저장한다.
+async function removedElsewhere(page: Page, fails: "503" | "끊김") {
+  const here = await savedDraft(page);
+  await savedTitle(here, page, "원래 제목");
+  let failed = false;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() !== "POST" || failed) return route.fallback();
+    failed = true;
+    return fails === "503" ? route.fulfill(answer({ detail: "down" }, 503)) : route.abort();
+  });
+  const remove = async (tab: Page) => {
+    await tab.locator('[data-block="details"]').click();
+    await tab.getByRole("button", { name: "지우기", exact: true }).click();
+    await expect(tab.locator('[data-block="details"]')).toBeHidden();
+  };
+  await remove(page);
+  await expect.poll(() => failed).toBe(true);
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await settled(page);
+  const other = await here.open();
+  await expect(other.locator('[data-block="title"]')).toContainText("원래 제목");
+  const done = other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+  await remove(other);
+  await done;
+  return here;
+}
+
+for (const fails of ["503", "끊김"] as const) {
+  test(`초안 저장 · 저장이 ${fails}으로 실패한 편집을 다른 탭이 똑같이 저장했으면 묻는다`, async ({ page }) => {
+    const here = await removedElsewhere(page, fails);
+    await here.retitle("제목만 고침");
+    await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeVisible({ timeout: 10_000 });
+    expect(await serverBlocks(page)).not.toContain("details");
+  });
+}
+
+test("초안 저장 · 저장에 실패한 편집을 다른 탭이 똑같이 저장한 뒤 새로고침해 고쳐도 묻는다", async ({ page }) => {
+  const here = await removedElsewhere(page, "503");
+  dialogs(page);
+  // 새 화면이 되살린 내용을 먼저 저장해 묻는 창이 뜨면 제목을 고칠 수 없다. 고친 뒤에 보내게 붙잡는다.
+  let release = () => {};
+  const edited = new Promise<void>((done) => (release = done));
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() === "POST") await edited;
+    return route.fallback();
+  });
+  await reloaded(page, "원래 제목");
+  await here.retitle("제목만 고침");
+  release();
+  await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeVisible({ timeout: 10_000 });
+  expect(await serverBlocks(page)).not.toContain("details");
+});
+
+// 저장이 403이나 404로 거절된 화면. 그 뒤의 저장은 서버에 그대로 보낸다.
+async function refused(page: Page, status: 403 | 404) {
+  const here = await savedDraft(page);
+  await savedTitle(here, page, "원래 제목");
+  let failed = false;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() !== "POST" || failed) return route.fallback();
+    failed = true;
+    return route.fulfill(answer({ detail: "no" }, status));
+  });
+  const rejected = page.waitForResponse((r) => DRAFT.test(r.url()) && r.status() === status);
+  await here.retitle("거절할 제목");
+  await rejected;
+  return here;
+}
+// 새로고침하고, 초안 조회에 답이 오기 전에 눌러 본 뒤 닫는다. 새로고침과 닫기에서 뜬 확인 창을 돌려준다.
+async function closedWhileChecking(
+  page: Page,
+  here: Awaited<ReturnType<typeof savedDraft>>,
+  title: string,
+) {
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await new Promise((done) => setTimeout(done, 3000));
+    // 그사이 화면이 닫혔으면 이어 보낼 수 없다.
+    await route.fallback().catch(() => {});
+  });
+  const asked = dialogs(page);
+  await page.reload();
+  await expect(here.title).toContainText(title);
+  const reload = asked.length;
+  // 브라우저는 누른 적이 있는 페이지에서만 확인 창을 띄운다.
+  await here.ask.click();
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  return { reload: asked.slice(0, reload), close: asked.slice(reload) };
+}
+
+for (const status of [403, 404] as const) {
+  test(`초안 저장 · ${status}으로 거절된 편집을 되돌리고 새로고침하면 확인 중에 닫아도 묻지 않는다`, async ({ page }) => {
+    const here = await refused(page, status);
+    await page.getByRole("button", { name: "되돌리기" }).click();
+    await expect(here.title).toContainText("원래 제목");
+    expect(await closedWhileChecking(page, here, "원래 제목")).toEqual({ reload: [], close: [] });
+  });
+}
+
+test("초안 저장 · 거절된 편집을 두고 새로고침하면 확인 중에 닫아도 묻는다", async ({ page }) => {
+  const here = await refused(page, 403);
+  const { close } = await closedWhileChecking(page, here, "거절할 제목");
+  expect(close).toEqual(["beforeunload"]);
+});
+
+for (const status of [403, 422] as const) {
+  test(`초안 저장 · 보내는 중에 되돌린 뒤 ${status}이 오면 새로고침해 확인 중에 닫아도 묻지 않는다`, async ({ page }) => {
+    const here = await savedDraft(page);
+    await savedTitle(here, page, "원래 제목");
+    let release = () => {},
+      reached = false;
+    const held = new Promise<void>((done) => (release = done));
+    await page.route(DRAFT, async (route) => {
+      if (route.request().method() !== "POST" || reached) return route.fallback();
+      reached = true;
+      await held;
+      return route.fulfill(answer({ detail: "no" }, status));
+    });
+    await here.retitle("거절할 제목");
+    await expect.poll(() => reached).toBe(true);
+    await page.getByRole("button", { name: "되돌리기" }).click();
+    await expect(here.title).toContainText("원래 제목");
+    release();
+    // 화면이 거절을 처리하면 보낸 저장 목록에서 뺀다.
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("grigo-saving"))).toBe("[]");
+    expect(await closedWhileChecking(page, here, "원래 제목")).toEqual({ reload: [], close: [] });
+  });
+}
+
+// 확인 저장보다 늦게 닿은 내 저장은 가릴 수 없다. 덮어쓰지 않고 묻는다.
+test("초안 저장 · 되돌린 내용이 저장된 뒤 옛 저장이 늦게 닿으면 묻는다", async ({ page }) => {
+  const here = await savedDraft(page);
+  await savedTitle(here, page, "원래 제목");
+  let first: Request | undefined;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() !== "POST" || first) return route.fallback();
+    first = route.request();
+    return route.abort();
+  });
+  await here.retitle("늦게 닿는 제목");
+  await expect.poll(() => !!first).toBe(true);
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await settled(page);
+  expect((await page.request.fetch(first!)).ok()).toBe(true);
+  await here.retitle("새 제목");
+  await expect(page.getByRole("alertdialog", { name: CONFLICT })).toBeVisible({ timeout: 10_000 });
+  expect(await serverTitle(page)).toBe("늦게 닿는 제목");
+});
+
 test("초안 저장 · 두 탭에서 고쳐도 말없이 덮어쓰지 않는다", async ({ page }) => {
   const { retitle, saved, saves, open, title } = await savedDraft(page);
   let done = saved();
@@ -4432,6 +5251,212 @@ test("먼저 묻기 · 인사만 보내면 만들지 않고 안내하고, 묻지
   await chat.getByLabel("바꾸고 싶은 점").press("Enter");
   await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
   expect(starts).toEqual([{ prompt: demo.a.prompt }]);
+});
+
+const FINDING = "만들던 사이트가 있는지 확인하고 있어요";
+const NOT_FOUND_OUT = "만들던 사이트가 있는지 확인하지 못했어요.\n다시 시도한 뒤 만들어 주세요.";
+const NOT_OPENED = "만들던 사이트를 불러오지 못했어요";
+// 서버의 초안 조회만 바꾼다. 저장 요청은 앞의 가짜 응답으로 넘긴다.
+const draftReply = (page: Page, reply: (route: Route) => Promise<void>) =>
+  page.route(DRAFT, (route) => (route.request().method() === "GET" ? reply(route) : route.fallback()));
+// 서버에 저장한 초안이 있는 것처럼 답한다. 그 작업의 조회도 함께 답한다.
+async function savedReply(page: Page) {
+  await page.route(/\/generations\/saved-job$/, (route) =>
+    route.fulfill(answer({ jobId: "saved-job", status: "succeeded", spec: demo.a.spec, revision: 1 })),
+  );
+  return answer({ jobId: "saved-job", spec: demo.a.spec, revision: 1, version: 1 });
+}
+// 만들기로 이어지는 요청
+function creations(page: Page) {
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    const path = r.url().match(/\/(questions|generations)$/)?.[1];
+    if (r.method() === "POST" && path) sent.push(path);
+  });
+  return sent;
+}
+// 30초 동안 다시 확인한 뒤에야 알린다.
+async function giveUp(page: Page, notice: Locator) {
+  await page.clock.runFor(20_000);
+  await expect(notice).toHaveCount(0);
+  await expect(async () => {
+    await page.clock.runFor(2_000);
+    await expect(notice).toBeVisible({ timeout: 200 });
+  }).toPass();
+}
+async function clear(button: Locator) {
+  await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await button.hover();
+  await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+}
+
+test("초안 확인 · 확인하지 못하면 새로 만들지 않고 다시 시도하게 한다", async ({ page }) => {
+  await page.clock.install();
+  await signIn(page);
+  const sent = creations(page);
+  const found = await savedReply(page);
+  let down = true,
+    gate = Promise.resolve();
+  await draftReply(page, async (route) => {
+    await gate;
+    await route.fulfill(down ? answer({}, 503) : found);
+  });
+  await page.reload();
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?"),
+    send = page.getByRole("button", { name: "보내기" }),
+    checking = page.getByText(FINDING),
+    failed = page.locator(".g-home-error"),
+    retry = page.getByRole("button", { name: "다시 시도" });
+  await expect(checking).toBeVisible();
+  await prompt.fill("카페 사이트를 새로 만들어줘");
+  await prompt.press("Enter");
+  await expect(send).toBeDisabled();
+  await giveUp(page, failed);
+  await expect(failed).toHaveText(NOT_FOUND_OUT);
+  await expect(checking).toHaveCount(0);
+  await expect(send).toBeDisabled();
+  await prompt.press("Enter");
+  await clear(retry);
+  // 다시 눌러도 실패하면 30초를 기다리지 않고 바로 알린다.
+  let release = () => {};
+  gate = new Promise<void>((done) => (release = done));
+  await retry.click();
+  const busy = page.getByRole("button", { name: "확인하는 중" });
+  await expect(busy).toBeDisabled();
+  await clear(busy);
+  release();
+  await page.clock.runFor(1_000);
+  await expect(retry).toBeEnabled();
+  await expect(failed).toHaveText(NOT_FOUND_OUT);
+  down = false;
+  await retry.click();
+  await expect(async () => {
+    await page.clock.runFor(1_000);
+    await expect(failed).toHaveCount(0, { timeout: 200 });
+  }).toPass();
+  await expect(prompt).toHaveValue("카페 사이트를 새로 만들어줘");
+  await expect(send).toBeEnabled();
+  await prompt.press("Enter");
+  await expect(page.getByRole("alertdialog", { name: "새로 만들까요?" })).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
+test("초안 확인 · 초안이 없다고 확인되면 바로 만든다", async ({ page }) => {
+  await page.clock.install();
+  await signIn(page);
+  const sent = creations(page);
+  let down = true;
+  await draftReply(page, (route) => (down ? route.abort() : route.fulfill(answer({ detail: "Not Found" }, 404))));
+  await page.reload();
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?"),
+    failed = page.locator(".g-home-error");
+  await giveUp(page, failed);
+  down = false;
+  await page.getByRole("button", { name: "다시 시도" }).click();
+  await expect(async () => {
+    await page.clock.runFor(1_000);
+    await expect(failed).toHaveCount(0, { timeout: 200 });
+  }).toPass();
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  await expect(page).toHaveURL(/#make$/);
+  await expect(page.getByRole("region", { name: "채팅" }).getByText("첫 화면이 완성됐어요")).toBeVisible();
+  expect(sent.filter((path) => path === "generations")).toHaveLength(1);
+});
+
+test("초안 확인 · 제작 화면은 확인하기 전에 열지 않는다", async ({ page }) => {
+  await page.clock.install();
+  await signIn(page);
+  const found = await savedReply(page);
+  let down = true;
+  await draftReply(page, (route) => (down ? route.fulfill(answer({}, 503)) : route.fulfill(found)));
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.reload();
+  const chat = page.getByRole("region", { name: "채팅" }),
+    failed = page.getByRole("heading", { name: NOT_OPENED }),
+    retry = page.getByRole("button", { name: "다시 시도" });
+  await expect(page.getByText(FINDING)).toBeVisible();
+  await expect(chat).toHaveCount(0);
+  await giveUp(page, failed);
+  await expect(chat).toHaveCount(0);
+  await clear(retry);
+  await page.evaluate(() => (location.hash = "view"));
+  await expect(failed).toBeVisible();
+  down = false;
+  await retry.click();
+  await expect(async () => {
+    await page.clock.runFor(1_000);
+    await expect(page.locator('[data-block="title"]')).toContainText(demo.a.spec.blocks[0].text, { timeout: 200 });
+  }).toPass();
+  await expect(failed).toHaveCount(0);
+});
+
+for (const status of [200, 401])
+  test("초안 확인 · 로그아웃한 뒤 늦게 온 " + status + " 응답은 버린다", async ({ page }) => {
+    await signIn(page);
+    const found = await savedReply(page);
+    let release = () => {};
+    const late = new Promise<void>((done) => (release = done));
+    await draftReply(page, async (route) => {
+      await late;
+      await route.fulfill(status === 200 ? found : answer({}, 401));
+    });
+    let checks = 0;
+    page.on("request", (r) => {
+      if (r.url().endsWith("/auth/me")) checks++;
+    });
+    const asked = page.waitForRequest((r) => DRAFT.test(r.url()) && r.method() === "GET");
+    await page.reload();
+    await asked;
+    await page.getByRole("button", { name: /계정 메뉴$/ }).click();
+    await page.getByRole("button", { name: "로그아웃" }).click();
+    await expect(page.getByRole("button", { name: "로그인", exact: true })).toBeVisible();
+    const before = checks;
+    const answered = page.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "GET");
+    release();
+    await (await answered).finished();
+    // 화면이 응답을 처리할 틈을 둔다.
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => ["grigo-draft", "grigo-version"].map((k) => sessionStorage.getItem(k)))).toEqual([
+      null,
+      null,
+    ]);
+    expect(checks).toBe(before);
+  });
+
+test("초안 확인 · 요청이 많다는 응답은 초안이 없는 것으로 보지 않는다", async ({ page }) => {
+  await page.clock.install();
+  await signIn(page);
+  const sent = creations(page);
+  await draftReply(page, (route) => route.fulfill(answer({}, 429)));
+  await page.reload();
+  const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
+  await giveUp(page, page.locator(".g-home-error"));
+  await prompt.fill(demo.a.prompt);
+  await prompt.press("Enter");
+  await expect(page.getByRole("button", { name: "보내기" })).toBeDisabled();
+  expect(sent).toEqual([]);
+});
+
+test("초안 확인 · 탭에 작업이 있으면 조회에 실패해도 그대로 연다", async ({ page }) => {
+  const { held, title } = await drafted(page);
+  held.on = false;
+  await draftReply(page, (route) => route.fulfill(answer({}, 503)));
+  await page.reload();
+  await expect(title).toContainText(demo.a.spec.blocks[0].text);
+  await expect(page.getByText(FINDING)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: NOT_OPENED })).toHaveCount(0);
+});
+
+test("초안 확인 · 로그인이 풀렸으면 로그인 화면으로 보낸다", async ({ page }) => {
+  await signIn(page);
+  await draftReply(page, async (route) => {
+    await page.context().clearCookies();
+    await route.fulfill(answer({}, 401));
+  });
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.reload();
+  await expect(page).toHaveURL(/#login$/);
 });
 
 test("먼저 묻기 · 접수됐는지 모르면 다시 보낼 때 묻지 않고 같은 본문과 키를 보낸다", async ({ page }) => {
