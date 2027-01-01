@@ -5,6 +5,7 @@ import { Avatar, HomeLink, nameOf } from "./logo";
 import { selectedFounder } from "./workspaces";
 import { LOGOUT_FAILED, addressOf, domains, me, namedAddress, ownerUrl, publication, releaseResult, type Founder, type Publication, type ReleaseResult } from "./api";
 import { Confirm } from "./confirm";
+import { TrialBriefing } from "./trial-briefing";
 import { Ask, Find } from "./find";
 import { DOWN, Icon, RETRY } from "./icons";
 import { TrialConnections } from "./trial-connections";
@@ -547,6 +548,9 @@ export function Account({
   return (
     <div className="g-account-page">
       <h1>계정</h1>
+      {process.env.NEXT_PUBLIC_TRIAL_BRIEFING === "1" && founder.siteId && (
+        <TrialBriefing key={founder.userId + ":" + founder.siteId} site={founder.siteId} />
+      )}
       <div className="g-account-card">
         <Avatar founder={founder} />
         <div>

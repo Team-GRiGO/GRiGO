@@ -21,6 +21,10 @@ if role in ("all", "be1"):
     from customers import router as customers
 
     app.include_router(customers)
+    if trial_available("GRIGO_TRIAL_BRIEFING", "trial_briefing"):
+        from trial_briefing import router as trial_briefing
+
+        app.include_router(trial_briefing)
     from booking import router as booking
 
     app.include_router(booking)
