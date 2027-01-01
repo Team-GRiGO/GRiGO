@@ -221,6 +221,8 @@ def test_item_lookup_is_site_owned_and_release_bound(clients, monkeypatch):
     assert publish(owner, "open", pages, links).status_code == 202
     with db() as conn:
         put(conn, SITE, "trial-page-item", "item_one", {"available": False})
+        home, detail = incidents.views(conn, SITE)
+        assert detail["url"] == home["url"] + "&page=more&item=item_one"
         domains.bind(conn, SITE, ["demo-one"])
     live = visitor.get("/sites/" + SITE).json()
     expected = dict(id="item_one", name="오전 프로그램", price=24000)
@@ -368,7 +370,7 @@ def test_check_visits_only_reachable_pages_and_opens_form_only_at_home(clients, 
         assert jobs[1]["cta"] == [{"id": "details", "form": False}]
 
 
-def test_check_visits_each_detail_entry_and_skips_empty_template(clients, monkeypatch):
+def test_check_visits_both_detail_entries_and_skips_empty_template(clients, monkeypatch):
     owner, _ = clients
     pages = [article(kind="detail")]
     assert publish(owner, "template", pages, []).status_code == 202
@@ -387,3 +389,49 @@ def test_check_visits_each_detail_entry_and_skips_empty_template(clients, monkey
         monkeypatch.setenv("GRIGO_PUBLISH_STACK", "test")
         urls = [view["url"] for view in incidents.views(conn, SITE)]
         assert urls == [urls[0], urls[0] + "more?item=item_one", urls[0] + "more?item=item_two"]
+
+
+def test_check_samples_detail_boundaries_without_skipping_other_pages(clients, monkeypatch):
+    owner, visitor = clients
+    # Home and twelve pages can each point to twelve different items.
+    keys = [f"item_{i}" for i in range(13 * 12)]
+    with db() as conn:
+        for key in keys:
+            put(conn, SITE, "trial-page-item", key, {
+                "available": True, "public": {"id": key, "name": "안내", "price": 12000},
+            })
+    links = [button(key, kind="item", pageId="p_more", itemId=key) for key in keys]
+    pages = [article(kind="detail")] + [article(f"info-{i}", pageId=f"p_info_{i}") for i in range(11)]
+    for i, page in enumerate(pages, 1):
+        page["spec"]["links"] = links[i * 12:(i + 1) * 12]
+    assert publish(owner, "many-items", pages, links[:12]).status_code == 202
+    published = visitor.get("/sites/" + SITE).json()
+    assert [item["id"] for item in published["items"]] == keys
+    with db() as conn:
+        dynamic = incidents.views(conn, SITE)
+        # The worker still probes the same snapshot after later catalog edits.
+        put(conn, SITE, "trial-page-item", keys[-1], {"available": False})
+    probes = []
+
+    def browse(site, view):
+        probes.append((site, view))
+        return []
+
+    monkeypatch.setattr(worker, "browse", browse)
+    worker.run_once()
+    assert probes == [(SITE, view) for view in dynamic]
+    assert {view["releaseId"] for view in dynamic} == {published["releaseId"]}
+    base = dynamic[0]["url"]
+    assert [view["url"] for view in dynamic] == [
+        base, base + "&page=more&item=item_0", base + "&page=more&item=item_155",
+        *(base + f"&page=info-{i}" for i in range(11)),
+    ]
+    with db() as conn:
+        domains.bind(conn, SITE, ["test-shop"])
+        monkeypatch.setenv("GRIGO_PUBLISH_STACK", "test")
+        urls = [view["url"] for view in incidents.views(conn, SITE)]
+        assert urls == [
+            urls[0], urls[0] + "more?item=item_0", urls[0] + "more?item=item_155",
+            *(urls[0] + f"info-{i}" for i in range(11)),
+        ]
+        assert [item["id"] for item in page_links.visible_items(domains.published_pages(conn, SITE))] == keys

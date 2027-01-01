@@ -236,7 +236,7 @@ def flag_interrupted(conn, site):
 
 
 def views(conn, site):
-    """Every public page of the site: its address, delivery path, release and content."""
+    """Check each public page, sampling item URLs that share a detail template."""
     page = live_page(conn, site)
     pages = [("", page["spec"])]
     static = static_address(conn, site)
@@ -253,8 +253,13 @@ def views(conn, site):
     for stored in extra:
         spec = page_links.expand(page["spec"], stored)["spec"]
         if stored.get("kind") == "detail":
-            # There is no public view for a bare template without an item.
-            items = [entry["id"] for entry in stored.get("entries", [])]
+            # Blocks and CTAs are shared. Probe both ends of the published
+            # snapshot so retries cover the same URLs even if the catalog changes.
+            # An empty template has no public URL.
+            entries = stored.get("entries", [])
+            if len(entries) > 2:
+                entries = (entries[0], entries[-1])
+            items = [entry["id"] for entry in entries]
         else:
             items = [None]
         for item in items:
