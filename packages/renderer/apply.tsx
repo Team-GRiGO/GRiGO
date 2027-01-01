@@ -96,6 +96,8 @@ export function Apply({
       }
       const said = await refused?.(res.clone());
       if (said) {
+        // 고른 내용이 달라졌을 수 있으므로 동의를 다시 받는다.
+        if (res.status === 409) agree(false);
         set("open");
         return say(said);
       }
@@ -133,7 +135,11 @@ export function Apply({
       className="apply"
       aria-labelledby={id}
       style={{ "--apply": color } as React.CSSProperties}
-      onClose={() => state === "done" && set("open")}
+      onClose={() => {
+        if (state === "done") set("open");
+        // 다시 고르고 열었을 때 앞의 거절 이유가 남지 않게 한다.
+        if (refused) say("");
+      }}
     >
       <header>
         <h2 id={id}>{form.title}</h2>

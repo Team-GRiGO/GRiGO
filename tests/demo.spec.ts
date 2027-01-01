@@ -4776,7 +4776,20 @@ test("예약 받기 · 회차를 만들어 켜면 방문자가 로그인해 예�
   const seat = list.getByRole("button", { name: /도자기 원데이/ });
   await expect(seat).toContainText("1자리 남음");
   await expect(seat).toBeDisabled();
-  await list.getByRole("button", { name: "로그인하고 예약하기" }).click();
+  // 로그인하지 않고 닫거나 실패하고 돌아오면 예약 창이 저절로 열리지 않는다.
+  const enterLogin = list.getByRole("button", { name: "로그인하고 예약하기" });
+  await enterLogin.click();
+  await shop.getByRole("dialog", { name: "로그인" }).getByRole("button", { name: "닫기" }).click();
+  await shop.reload();
+  await expect(shop.getByRole("button", { name: "예약하기", exact: true })).toBeVisible();
+  await expect(list).toBeHidden();
+  await shop.evaluate(() => sessionStorage.setItem("grigo-booking", "founder-a"));
+  await shop.goto("http://127.0.0.1:3001/?site=founder-a&loginError=1");
+  await expect(shop.getByText("로그인을 완료하지 못했어요.")).toBeVisible();
+  await expect(shop.getByRole("button", { name: "예약하기", exact: true })).toBeVisible();
+  await expect(list).toBeHidden();
+  await shop.getByRole("button", { name: "예약하기", exact: true }).click();
+  await enterLogin.click();
   await shop.getByRole("button", { name: "카카오 로그인" }).click();
   await expect(seat).toBeEnabled();
   await seat.click();
@@ -4874,8 +4887,15 @@ test("예약 창 · 신청 폼이 없는 페이지는 신청 버튼으로 열고
     ["", "로그인이 끝났어요."],
   ]) {
     code = next;
+    await ask.getByLabel("개인정보 수집·이용에 동의해요").check();
     await send.click();
     await expect(ask.getByText(text)).toBeVisible();
+    if (next) await expect(ask.getByLabel("개인정보 수집·이용에 동의해요")).not.toBeChecked();
+    // 다시 고르면 앞의 이유는 사라지고 적은 내용은 남는다.
+    await ask.getByRole("button", { name: "닫기" }).click();
+    await list.getByRole("button", { name: /원데이/ }).click();
+    await expect(ask.getByText(text)).toHaveCount(0);
+    await expect(ask.getByLabel("이름")).toHaveValue("김방문");
   }
   await ask.getByRole("button", { name: "닫기" }).click();
   await list.getByRole("button", { name: "닫기" }).click();

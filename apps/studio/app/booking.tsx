@@ -3,7 +3,9 @@ import { when } from "@grigo/renderer";
 import {
   bookingRecords,
   bookingSessions,
+  addressOf,
   detailOf,
+  domainPublishing,
   isOpen,
   saveSession,
   setOpen,
@@ -234,6 +236,12 @@ export function BookingSetup({
         "켜면 공개한 페이지에 예약하기 버튼이 바로 보여요. 꺼도 받은 예약은 남아요.",
         taking,
         !login && !taking,
+      )}
+      {domainPublishing && (
+        <p>
+          이름.grigo.site 주소에서는 예약을 받을 수 없어요. 예약을 받으려면 접수용 주소를 공유해 주세요.{" "}
+          <a href={addressOf(site)} target="_blank" rel="noopener noreferrer">{addressOf(site)}</a>
+        </p>
       )}
       <p className="g-form-said" role="status">
         {said}

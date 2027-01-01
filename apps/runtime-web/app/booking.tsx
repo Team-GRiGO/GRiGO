@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { RefObject, useEffect, useId, useRef, useState } from "react";
 import { Apply, when } from "@grigo/renderer";
 
 type Session = {
@@ -30,14 +30,14 @@ export function Booking({
   site,
   color = "#17181c",
   asked,
-  onLogin,
+  loginPop,
 }: {
   api: string;
   site: string;
   color?: string;
   // 예약하기를 누른 횟수. 누를 때마다 새로 읽고 연다.
   asked: number;
-  onLogin: () => void;
+  loginPop: RefObject<HTMLDialogElement | null>;
 }) {
   const id = useId();
   const pop = useRef<HTMLDialogElement>(null),
@@ -77,7 +77,9 @@ export function Booking({
     } catch {
       // 저장할 수 없는 브라우저에서는 방문자가 다시 누른다.
     }
-    if (back === site) show();
+    // 로그인하지 못하고 돌아왔으면 그 안내를 가리지 않는다.
+    const params = new URLSearchParams(location.search);
+    if (back === site && !params.has("denied") && !params.has("loginError")) show();
   }, []);
   useEffect(() => {
     if (asked) show();
@@ -89,10 +91,12 @@ export function Booking({
   function login() {
     try {
       sessionStorage.setItem(BACK, site);
+      // 로그인하러 가지 않고 닫았으면 다음에 저절로 열지 않는다.
+      loginPop.current?.addEventListener("close", () => sessionStorage.removeItem(BACK), { once: true });
     } catch {
       // 위와 같다.
     }
-    onLogin();
+    loginPop.current?.showModal();
   }
 
   const booked = (s: Session) =>

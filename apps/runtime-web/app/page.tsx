@@ -264,7 +264,7 @@ export default function Runtime() {
           site={site.siteId}
           color={site.spec.brandColor}
           asked={asked}
-          onLogin={() => loginPop.current?.showModal()}
+          loginPop={loginPop}
         />
       )}
     </>

@@ -140,13 +140,13 @@ export function PublishCheck({
     fresh = release === "new";
   const title = useTitle();
   // 알리기만 하고 막지 않는다. 섹션 페이지의 첫 화면은 신청 버튼을 뺄 수 없다.
-  // 예약을 받는 사이트에서는 신청 버튼이 예약 창을 연다.
+  // 예약을 받는 사이트에서는 신청 버튼이 예약 창을 연다. 이름.grigo.site 주소에는 로그인이 없어 열지 못한다.
   const [booking, setBooking] = useState(false);
   useEffect(() => {
     isOpen(site, "booking").then(setBooking, () => {});
   }, [site]);
   const formless =
-    !booking && !reopening && !!spec && !spec.form && [spec, ...pages.map((p) => p.spec)].some(opens);
+    (domainPublishing || !booking) && !reopening && !!spec && !spec.form && [spec, ...pages.map((p) => p.spec)].some(opens);
   return (
     <div className="g-pub">
       <h1 ref={title} tabIndex={-1}>
@@ -230,6 +230,7 @@ export function PublishCheck({
             이 주소에서는 신청 폼으로 접수할 수 없어요. 신청을 받으려면 접수용 주소를 공유해 주세요.{" "}
             <a href={addressOf(site)} target="_blank" rel="noopener noreferrer">{addressOf(site)}</a>
           </p>
+          {booking && <p>예약도 접수용 주소에서만 받을 수 있어요.</p>}
           {current && current !== slug && (
             <p>기존 주소 {current}.grigo.site도 계속 연결됩니다.</p>
           )}
