@@ -348,27 +348,24 @@ def _saved_metadata(c, site, active, published, *, migrate=False):
                 saved[stable] = row
             if migrate:
                 # Only the newest decision for this exact owner survives.
-                # The metadata POST and migration share one transaction.
+                # Only the owner dashboard or metadata save can persist this.
                 put(c, site, "trial-seo", stable, saved[stable])
                 put(c, site, "trial-seo", key, None)
             break
         else:
             if migrate and row.get("releaseId") in missing and row.get("checkedHistorySize") != size:
-                put(c, site, "trial-seo", key, {**row, "checkedHistorySize": size})
+                row["checkedHistorySize"] = size
+                put(c, site, "trial-seo", key, row)
     return saved
 
 
 def _legacy_exclusions(saved):
-    # A newer inclusion at this path clears the old review requirement.
-    # The old page's own explicit opt-out still applies if it is restored.
-    latest = {}
-    for key, row in saved.items():
-        if not key or key.startswith("id:"):
-            continue
-        path = row.get("path", key)
-        if row.get("decision", 0) > latest.get(path, {}).get("decision", -1):
-            latest[path] = row
-    return {path: row for path, row in latest.items() if row.get("listed") is False}
+    # Two titles can occupy the same path at different times. An inclusion
+    # overrides only the opt-out stored under that exact identity.
+    return {
+        key: row for key, row in saved.items()
+        if key and not key.startswith("id:") and row.get("listed") is False
+    }
 
 
 def _page_key(key):
@@ -387,11 +384,11 @@ def _exclusion(rows, target=""):
 def _metadata(c, site, *, migrate=False, remember=False):
     active = live_page(c, site)
     if not active:
-        return [], {}
+        return [], {}, set()
     # No arbitrary host or unpublished page can be injected by the browser.
     hostname = "preview-" + hashlib.sha256(site.encode()).hexdigest()[:16] + ".test"
     published = domains.published_pages(c, site)
-    saved = _saved_metadata(c, site, active, published, migrate=migrate)
+    saved = _saved_metadata(c, site, active, published, migrate=migrate or remember)
     routes = list(_routes(active["spec"], published))
     # A published ID (including its detail items) cannot also be the legacy
     # page next to it. Only absent IDs can represent a rollback to old data.
@@ -414,7 +411,20 @@ def _metadata(c, site, *, migrate=False, remember=False):
                 row["separate"] = sorted(known | peers)
                 if remember:
                     put(c, site, "trial-seo", key, row)
-    path_exclusions = _legacy_exclusions(saved)
+    legacy = _legacy_exclusions(saved)
+    path_exclusions = {}
+    for source, row in legacy.items():
+        path = row.get("path", source)
+        path_exclusions[path] = max(path_exclusions.get(path, -1), row.get("decision", 0))
+    # A pageId can change kind. Keep text and explicit inclusions local to
+    # their route. A newer exclusion in the other kind needs confirmation.
+    # Siblings of an excluded item remain independent.
+    parent_exclusions, item_exclusions = {}, {}
+    for source, row in saved.items():
+        if source.startswith("id:") and row.get("listed") is False:
+            parent = _page_key(source)
+            index = parent_exclusions if source == parent else item_exclusions
+            index[parent] = max(index.get(parent, -1), row.get("decision", 0))
     identified = [
         row for key, row in saved.items()
         if key.startswith("id:") and _page_key(key) not in present
@@ -429,13 +439,15 @@ def _metadata(c, site, *, migrate=False, remember=False):
             # Only release defaults for the exact opt-outs already reviewed.
             # Old site-wide counters cannot prove which pages had converted.
             cutoff = _exclusion((
-                row for row in path_exclusions.values()
+                row for row in legacy.values()
                 if meta or row.get("reviewedForIds") != row.get("decision", 0)
             ), key)
+            parent = _page_key(key)
+            related = item_exclusions if key == parent else parent_exclusions
+            cutoff = max(cutoff, related.get(parent, -1))
         elif key:
             cutoff = _exclusion(identified, key)
-            if path in path_exclusions:
-                cutoff = max(cutoff, path_exclusions[path].get("decision", 0))
+            cutoff = max(cutoff, path_exclusions.get(path, -1))
         else:
             cutoff = -1
         pending = (
@@ -454,16 +466,19 @@ def _metadata(c, site, *, migrate=False, remember=False):
                 "canonical": "https://" + hostname + "/" + path,
             },
         ))
-    return current, saved
+    # An empty detail template, hidden page or forced opt-out is not an
+    # opportunity to review a route. Do not mark the conversion complete.
+    unrouted = present - {_page_key(key) for key, _, _, forced in routes if not forced}
+    return current, saved, unrouted
 
 
 def pages(c, site, *, remember=False):
-    current, _ = _metadata(c, site, remember=remember)
+    current, _, _ = _metadata(c, site, remember=remember)
     return [page for _, page in current]
 
 
 def save_metadata(c, site, body):
-    current, saved = _metadata(c, site, migrate=True)
+    current, saved, unrouted = _metadata(c, site, migrate=True)
     matches = [
         key
         for key, page in current
@@ -488,19 +503,19 @@ def save_metadata(c, site, body):
         other for other, page in current
         if other.startswith("id:") and page.get("reviewRequired")
     }
-    if pending != {key}:
+    if pending != {key} or unrouted:
         return
     # The last outstanding ID was reviewed. Exclusions on pages that are
     # still legacy must survive their own later transition, in either order.
+    # Another legacy title can temporarily occupy the old path. Reviewing a
+    # different ID beside it is not proof that this path has been converted.
     active_legacy = {
         page["path"] for other, page in current
         if other and not other.startswith("id:")
     }
     ids = {_page_key(other) for other, _ in current if other.startswith("id:")}
-    excluded = _legacy_exclusions(saved)
-    for source, entry in saved.items():
-        path = entry.get("path", source)
-        if path in active_legacy or excluded.get(path) is not entry:
+    for source, entry in _legacy_exclusions(saved).items():
+        if entry.get("path", source) in active_legacy:
             continue
         if ids.issubset(entry.get("separate", ())):
             continue

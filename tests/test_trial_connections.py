@@ -594,7 +594,30 @@ def test_legacy_metadata_migrates_only_matching_publications(client, old_format)
     assert restored["pages"][1]["reviewRequired"]
 
 
-def test_metadata_save_caches_unmatched_history_until_a_new_archive_entry(client, monkeypatch):
+def test_read_only_preview_and_stale_save_do_not_migrate_metadata(client):
+    from packages import trial_connections
+
+    publish("current")
+    old = {"path": "open", "title": "일정"}
+    stable = trial_connections._legacy_key(old)
+    row = {"releaseId": "source", "path": "open", "listed": False, "title": "개별 제목", "description": "설명"}
+    with db() as c:
+        put(c, "founder-a", "trial-seo", "open", row)
+        put(c, "founder-a", "release-history", "1", {"releaseId": "source", "pages": [old]})
+        preview = trial_connections.search(c, "founder-a")
+        assert preview["pages"][1]["title"] == "개별 제목"
+        assert get(c, "founder-a", "trial-seo", "open") == row
+    assert save_search(client, "source", "open", listed=True).status_code == 409
+    with db() as c:
+        assert get(c, "founder-a", "trial-seo", "open") == row
+        assert get(c, "founder-a", "trial-seo", stable) is None
+    assert client.get(A, headers=AUTH).json()["search"] == preview
+    with db() as c:
+        assert get(c, "founder-a", "trial-seo", "open") is None
+        assert get(c, "founder-a", "trial-seo", stable) == row
+
+
+def test_metadata_dashboard_caches_unmatched_history_until_a_new_archive_entry(client, monkeypatch):
     from packages import trial_connections
 
     about = legacy_page("본문")
@@ -604,14 +627,6 @@ def test_metadata_save_caches_unmatched_history_until_a_new_archive_entry(client
             "description": "기존 정보", "listed": False,
         })
         put(c, "founder-a", "release-history", "1", {"releaseId": "different", "pages": [about]})
-    initial = published_catalog(client, "current", about)
-    assert_search_urls(initial, [""])
-    assert initial["pages"][1]["title"] == "소개"
-    assert save_search(client, "stale", "", listed=True).status_code == 409
-    with db() as c:
-        assert "checkedHistorySize" not in get(c, "founder-a", "trial-seo", "about")
-    assert save_search(client, "current", "", listed=True).status_code == 200
-
     reads = []
     records = trial_connections._records
 
@@ -621,16 +636,27 @@ def test_metadata_save_caches_unmatched_history_until_a_new_archive_entry(client
         return records(c, site, kind)
 
     monkeypatch.setattr(trial_connections, "_records", track)
-    current = client.get(A, headers=AUTH).json()["search"]
-    assert_search_urls(current, [""])
-    assert reads == []
+    initial = published_catalog(client, "current", about)
+    assert_search_urls(initial, [""])
+    assert initial["pages"][1]["title"] == "소개"
+    assert client.get(A, headers=AUTH).json()["search"] == initial
+    assert reads == ["founder-a"]
     with db() as c:
+        before = get(c, "founder-a", "trial-seo", "about")
+        assert before["checkedHistorySize"] == 1
+    assert save_search(client, "stale", "", listed=True).status_code == 409
+    with db() as c:
+        assert get(c, "founder-a", "trial-seo", "about") == before
         put(c, "founder-a", "release-history", "2", {"releaseId": "lost", "pages": [about]})
-    restored = save_search(client, "current", "", listed=True).json()["search"]
+    restored = client.get(A, headers=AUTH).json()["search"]
     assert_search_urls(restored, [""])
     assert restored["pages"][1]["title"] == "보관한 설정"
     assert client.get(A, headers=AUTH).json()["search"] == restored
-    assert reads == ["founder-a"]
+    assert reads == ["founder-a", "founder-a"]
+    with db() as c:
+        assert get(c, "founder-a", "trial-seo", "about") is None
+        stable = get(c, "founder-a", "trial-seo", trial_connections._legacy_key(about))
+        assert stable["title"] == "보관한 설정" and not stable["listed"]
 
 
 def test_mixed_search_exclusions_do_not_change_unrelated_legacy_pages(client):
@@ -686,9 +712,85 @@ def test_legacy_path_reuse_does_not_copy_prior_text_or_opt_in(client):
     assert_search_urls(changed, [""])
     assert changed["pages"][1]["title"] == changed["pages"][1]["description"] == "다른 페이지"
     assert save_search(client, "new", "events", title="별개", listed=True).status_code == 200
+    # Reviewing another ID while a different title occupies the old URL
+    # cannot resolve the original opt-out.
+    mixed = published_catalog(client, "mixed", replacement, {"pageId": "p_new", "path": "new", "title": "새 소식"})
+    assert mixed["pages"][2]["reviewRequired"]
+    assert save_search(client, "mixed", "new", listed=True).status_code == 200
     restored = published_catalog(client, "restored", first)
     assert_search_urls(restored, [""])
     assert restored["pages"][1]["title"] == "기존 설정"
+    converted = published_catalog(client, "converted", dict(first, pageId="p_first", kind="article"))
+    assert_search_urls(converted, [""])
+    assert converted["pages"][1]["reviewRequired"]
+    assert converted["pages"][1]["title"] == converted["pages"][1]["description"] == "소식"
+    assert save_search(client, "converted", "events", listed=True).status_code == 200
+    other = published_catalog(client, "other", replacement)
+    assert_search_urls(other, ["", "events"])
+    assert other["pages"][1]["title"] == "별개"
+    assert_search_urls(published_catalog(client, "original", first), [""])
+
+
+def test_page_kind_changes_review_only_the_related_owner_decisions(client):
+    article = {"pageId": "p_a", "kind": "article", "path": "news", "title": "소식"}
+    detail = article | {"kind": "detail", "path": "more", "entries": [
+        {"id": "one", "name": "첫 항목"}, {"id": "two", "name": "다른 항목"},
+    ]}
+    unrelated = dict(article, pageId="p_other", path="other")
+    published_catalog(client, "detail0", detail)
+    assert save_search(client, "detail0", "more?item=one", listed=True, title="이전 항목").status_code == 200
+    published_catalog(client, "article1", article)
+    assert save_search(client, "article1", "news", title="부모 페이지").status_code == 200
+    held = published_catalog(client, "detail1", detail, unrelated)
+    assert_search_urls(held, ["", "other"])
+    assert all(p["reviewRequired"] for p in held["pages"][1:3])
+    assert held["pages"][1]["title"] == "이전 항목"
+    assert held["pages"][2]["title"] == held["pages"][2]["description"] == "다른 항목"
+    listed = save_search(client, "detail1", "more?item=one", listed=True).json()["search"]
+    assert_search_urls(listed, ["", "more?item=one", "other"])
+    assert listed["pages"][2]["reviewRequired"]
+    restored = published_catalog(client, "back", article)
+    assert_search_urls(restored, [""])
+    assert restored["pages"][1]["title"] == "부모 페이지"
+    assert save_search(client, "back", "news", listed=True, title="단일 페이지").status_code == 200
+    published_catalog(client, "detail2", detail)
+    item = save_search(client, "detail2", "more?item=two", title="두 번째 설정").json()["search"]
+    assert_search_urls(item, ["", "more?item=one"])
+    review = published_catalog(client, "article2", article)
+    assert_search_urls(review, [""])
+    assert review["pages"][1]["reviewRequired"] and review["pages"][1]["title"] == "단일 페이지"
+    override = save_search(client, "article2", "news", listed=True).json()["search"]
+    assert_search_urls(override, ["", "news"])
+    assert_search_urls(published_catalog(client, "again", detail), ["", "more?item=one"])
+
+
+@pytest.mark.parametrize("missing", [
+    {"kind": "detail", "entries": []},
+    {"kind": "detail", "entries": [{"id": "one", "hidden": True}]},
+    {"kind": "article", "hidden": True},
+    {"kind": "article", "noindex": True},
+])
+def test_unlisted_page_id_does_not_finish_the_legacy_review(client, missing):
+    from packages.trial_connections import _legacy_key
+
+    old = legacy_page("소개")
+    about = dict(old, pageId="p_about")
+    news = {"pageId": "p_news", "path": "news", "title": "소식"}
+    published_catalog(client, "old", old)
+    assert save_search(client, "old", "about").status_code == 200
+    published_catalog(client, "missing", about | missing, news)
+    saved = save_search(client, "missing", "news", listed=True).json()["search"]
+    assert_search_urls(saved, ["", "news"])
+    with db() as c:
+        row = get(c, "founder-a", "trial-seo", _legacy_key(old))
+        assert "reviewedForIds" not in row
+    detail = dict(about, kind="detail", entries=[{"id": "one", "name": "첫 항목"}])
+    now = published_catalog(client, "ready", detail, news)
+    assert_search_urls(now, ["", "news"])
+    assert now["pages"][1]["reviewRequired"]
+    assert now["pages"][1]["description"] == "첫 항목"
+    allowed = save_search(client, "ready", "about?item=one", listed=True).json()["search"]
+    assert_search_urls(allowed, ["", "about?item=one", "news"])
 
 
 def test_metadata_from_the_old_path_key_requires_matching_publication(client):
