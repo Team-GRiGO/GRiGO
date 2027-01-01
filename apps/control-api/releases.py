@@ -22,7 +22,7 @@ from sites import router as sites
 
 from packages import domains
 from packages.incidents import queue_check, settle
-from packages.local import blocked, get, once, owner, publication_db, put
+from packages.local import blocked, db, get, once, owner, publication_db, put
 from packages.sitespec import (
     ROOT,
     A,
@@ -223,7 +223,8 @@ def proposal_base(conn, generation: int, baseline: dict) -> str | None:
 
 @site_releases.get("/releases", response_model=list[HistoryEntry], response_model_exclude_unset=True)
 def history(siteId: str):
-    with publication_db() as conn:
+    # May adopt a legacy generation or acknowledge split delivery.
+    with db() as conn:
         if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
             pending_request(conn, siteId)
         current_generation(conn, siteId)
@@ -436,7 +437,7 @@ class PublicationDetails(Publication):
 
 @site_releases.get("/publication", response_model=PublicationDetails, response_model_exclude_unset=True)
 def publication(siteId: str, includeRequest: bool = False):
-    with publication_db() as conn:
+    with db(read_only=True) as conn:
         state = publication_state(conn, siteId)
         if not includeRequest:
             return state.model_dump()
@@ -918,7 +919,8 @@ def publish(
 @site_releases.get("/releases/{requestId}", response_model=Pending | Live | Failed)
 def status(siteId: str, requestId: str):
     reconcile(siteId)
-    with publication_db() as c:
+    # Checking a pending request can mark it expired.
+    with db() as c:
         pending_request(c, siteId)
         result = get(c, siteId, "release", requestId)
         slugs = domains.addresses(c, siteId)

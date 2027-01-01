@@ -2,8 +2,10 @@
 
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from threading import Event
+from time import monotonic
 
 import psycopg
 import pytest
@@ -38,6 +40,9 @@ def web(cluster, monkeypatch):
 def test_admin_snapshot_is_read_only_and_does_not_wait_for_writer(web):
     from packages import rds
 
+    # Keep the first connection's authentication outside the 100 ms reader test.
+    with db(read_only=True):
+        pass
     with web("control") as writer:
         rds.lock(writer)
         with db(read_only=True, wait=0.1) as reader:
@@ -133,14 +138,44 @@ def test_origin_burst_and_pool_session_cleanup(web):
         assert conn.execute("SELECT current_user").fetchone() == ("grigo_web_control",)
 
 
+def test_exhausted_pool_uses_the_token_logging_budget_and_is_retryable(web):
+    from packages import usage
+
+    with db():
+        pass
+    pool = rds._POOLS["control"][1]
+    assert 40 <= pool.max_waiting < 100
+    with ExitStack() as held:
+        for _ in range(4):
+            held.enter_context(pool.connection(timeout=5))
+        start = monotonic()
+        with pytest.raises(HTTPException) as error, db(wait=usage.WAIT):
+            pytest.fail("borrowed a fifth connection")
+        assert 0.3 <= monotonic() - start < 2
+        assert error.value.status_code == 503 and error.value.headers == {"Retry-After": "1"}
+    with db() as conn:
+        assert conn.execute("SELECT 1").fetchone() == (1,)
+
+
 def test_concurrent_edge_switches_leave_connections_for_journal_and_logins(web, monkeypatch):
     from threading import Barrier
 
+    from fastapi import BackgroundTasks, Request
+    from incidents import incident_feed
+    from releases import history, publication, status
+    from submissions import forms as form_settings
+
+    from packages import edge_recovery
     from packages.local import publication_db
 
     monkeypatch.setenv("GRIGO_PUBLISH_STACK", "isolated-test")
+    setup_site()
+    with db() as conn:
+        put(conn, SITE, "release-pending", "current", "expired")
+        put(conn, SITE, "release", "expired", {"requestId": "expired", "status": "pending"})
+        put(conn, SITE, "release-input", "expired", {"deadline": 1})
     switching = Barrier(5)
-    complete = Barrier(4)
+    complete = Barrier(5)
 
     def publish(number):
         site = f"founder-{number}"
@@ -162,8 +197,23 @@ def test_concurrent_edge_switches_leave_connections_for_journal_and_logins(web, 
     with ThreadPoolExecutor(max_workers=4) as pool:
         pending = [pool.submit(publish, number) for number in range(4)]
         switching.wait(timeout=10)
-        with login_store() as conn:
-            assert conn.execute("SELECT current_user").fetchone() == ("grigo_web_control",)
+        try:
+            publisher = rds._POOLS["publisher"][1]
+            assert publisher.get_stats()["pool_available"] == 0
+            with login_store() as conn:
+                assert conn.execute("SELECT current_user").fetchone() == ("grigo_web_control",)
+            with web("control") as writer:
+                rds.lock(writer)
+                assert publication(SITE)["status"] == "live"
+                assert form_settings(SITE, BackgroundTasks()) == {"open": True}
+                assert edge_recovery.recover(SITE, check_only=True) == "idle"
+            # The following reads can write a legacy baseline, expire an
+            # abandoned request or settle a previous incident.
+            assert history(SITE)[0]["releaseId"] == "r1"
+            assert status(SITE, "expired")["errorCode"] == "PUBLISH_TIMEOUT"
+            assert incident_feed(Request({"type": "http", "headers": []})).incidents == []
+        finally:
+            complete.wait(timeout=10)
         for job in pending:
             job.result(timeout=12)
     assert rds._POOLS["publisher"][1].get_stats()["pool_size"] == 4
@@ -226,9 +276,11 @@ def test_transient_cleanup_and_lock_budget(web):
         assert conn.execute("DELETE FROM records RETURNING id").fetchall() == []
         assert {r[0] for r in conn.execute("SELECT kind FROM records")} == {"draft", "job", "job-prompt", "incident"}
         # A second connection cannot take the writer lock, and must honour wait.
-        with pytest.raises(psycopg.errors.LockNotAvailable):
-            with db(wait=0.05):
-                pytest.fail("a competing writer acquired the lock")
+        # Warm the spare connection first. Cold checkout has its own budget test.
+        with rds._POOLS["control"][1].connection(timeout=5):
+            pass
+        with pytest.raises(psycopg.errors.LockNotAvailable), db(wait=0.05):
+            pytest.fail("a competing writer acquired the lock")
     with web("runtime") as conn:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("DELETE FROM records")

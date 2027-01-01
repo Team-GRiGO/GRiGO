@@ -1,11 +1,13 @@
 """Single-instance RDS backend. Migrations run before activating the service."""
 import atexit
+import math
 import os
 import re
 from contextlib import contextmanager
 from threading import BoundedSemaphore, Lock
+from time import monotonic
 
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 _ORIGIN_SLOTS = BoundedSemaphore(4)
 _POOLS = {}
@@ -16,14 +18,14 @@ SEOUL_CA = "/etc/pki/grigo/seoul.pem"
 def lock(conn, wait=None):
     if wait is not None:
         # PostgreSQL interprets zero as unlimited. Keep short requests bounded.
-        conn.execute("SELECT set_config('lock_timeout', %s, true)", (f"{max(1, int(wait * 1000))}ms",))
+        conn.execute("SELECT set_config('lock_timeout', %s, true)", (f"{max(1, math.ceil(wait * 1000))}ms",))
     conn.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
 
 
-def reacquire_after_switch(conn):
+def reacquire_after_switch(conn, wait=30):
     """Allow finalization to wait for the writer even after the CDN accepted the switch."""
     conn.execute("SET LOCAL statement_timeout = '35s'")
-    lock(conn, wait=30)
+    lock(conn, wait=wait)
     # Do not extend these limits to the queries that follow or other requests.
     conn.execute("SET LOCAL lock_timeout TO DEFAULT")
     conn.execute("SET LOCAL statement_timeout TO DEFAULT")
@@ -67,24 +69,38 @@ def _reset(conn):
         conn.autocommit = False
 
 
-def _borrow(lane, **settings):
+def _remaining(deadline):
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise PoolTimeout("Database wait budget exhausted")
+    return remaining
+
+
+def _borrow(lane, *, deadline=None, **settings):
     # No sockets before a worker first needs the given role. A distinct pool
     # keeps public reads and preflights out of the writer queue.
-    with _POOL_LOCK:
+    if not _POOL_LOCK.acquire(timeout=-1 if deadline is None else _remaining(deadline)):
+        raise PoolTimeout("Database pool setup busy")
+    try:
         old, pool = _POOLS.get(lane, (None, None))
         if settings != old:
             if pool is not None:
-                pool.close()
+                pool.close(timeout=5 if deadline is None else min(_remaining(deadline), 5))
             pool = ConnectionPool(
                 name="grigo-" + lane,
                 kwargs={**settings, "prepare_threshold": None},
-                min_size=0, max_size=2 if lane == "journal" else 4, max_waiting=24, max_idle=60,
+                min_size=0, max_size=2 if lane == "journal" else 4, max_waiting=48, max_idle=60,
                 max_lifetime=600, reconnect_timeout=10, num_workers=2,
                 reset=_reset, check=ConnectionPool.check_connection, open=False,
             )
             pool.open()
             _POOLS[lane] = settings, pool
-    return pool.connection(timeout={"origin": 2.5, "publisher": 30, "journal": 30}.get(lane, 6))
+    finally:
+        _POOL_LOCK.release()
+    timeout = {"origin": 2.5, "publisher": 30, "journal": 30}.get(lane, 6)
+    if deadline is not None:
+        timeout = min(timeout, _remaining(deadline))
+    return pool.connection(timeout=timeout)
 
 
 @contextmanager
@@ -94,18 +110,21 @@ def transaction(scope, wait=None, *, read_only=False, publish_lane=None):
     ):
         raise ValueError("Only control writes may use publication connections")
     lane = publish_lane or scope + ("-reader" if read_only else "")
+    # One deadline for checkout and the writer lock, including cold pool startup.
+    deadline = None if wait is None else monotonic() + max(0.001, wait)
     with _borrow(
-        lane, **connection_settings(scope),
+        lane, deadline=deadline, **connection_settings(scope),
         connect_timeout=5, options="-c search_path=pg_catalog,grigo -c lock_timeout=6000 -c statement_timeout=12000",
     ) as conn:
+        remaining = None if deadline is None else _remaining(deadline)
         if read_only:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         elif wait == 30:
             # Starting a publication and recording a failure need the same
             # bounded lock wait as finalization. Queries retain normal limits.
-            reacquire_after_switch(conn)
+            reacquire_after_switch(conn, remaining)
         else:
-            lock(conn, wait)
+            lock(conn, remaining)
         yield conn
 
 

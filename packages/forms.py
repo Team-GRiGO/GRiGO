@@ -115,6 +115,7 @@ def static_origin_allowed(site_id: str, origin: str | None) -> bool:
     import sqlite3
 
     from packages import domains
+    from packages.cutover import storage_mode
     from packages.local import db
     from packages.sitespec import ROOT
     from packages.visits import split
@@ -123,7 +124,7 @@ def static_origin_allowed(site_id: str, origin: str | None) -> bool:
         return False
     slug = match.group(1)
     try:
-        if os.getenv("GRIGO_STORAGE", "sqlite") == "sqlite":
+        if storage_mode() == "sqlite":
             path = ROOT / os.getenv("GRIGO_DATA", ".local-data") / "mock.sqlite"
             if not path.exists():
                 return False

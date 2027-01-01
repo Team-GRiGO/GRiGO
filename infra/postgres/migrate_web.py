@@ -3,7 +3,7 @@ import argparse
 import json
 import sqlite3
 import subprocess
-from pathlib import Path
+from contextlib import nullcontext
 
 import psycopg
 
@@ -136,20 +136,38 @@ def connect(scope):
     )
 
 
-if __name__ == "__main__":
+def ensure_stopped():
+    services = subprocess.check_output(
+        ["systemctl", "list-units", "--type=service", "--state=active,activating,deactivating,reloading",
+         "--no-legend", "grigo-web*", "grigo-check*", "grigo-worker*", "grigo-recovery*"], text=True
+    )
+    if services.strip():
+        raise SystemExit("Stop application writers and checkers before migration")
+    # Include older workers launched manually without the shared directory lock.
+    pattern = r"(^|[[:space:]/])(workers[./]checks[./]main|packages[./]edge_recovery)(\.py)?([[:space:]]|$)"
+    found = subprocess.run(
+        ["pgrep", "-f", pattern], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
+    )
+    if found.returncode != 1:
+        raise SystemExit("Stop standalone workers and recovery tools, then recheck their status")
+
+
+def main():
+    from packages.cutover import DATA_ROOT, maintenance_lock
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
-    if args.apply:
-        services = subprocess.check_output(
-            ["systemctl", "list-units", "--type=service", "--state=active,activating,deactivating",
-             "--no-legend", "grigo-web*"], text=True
-        )
-        if services.strip():
-            raise SystemExit("Stop application writers before migration")
-    source_path = Path("/var/lib/grigo-alpha/mock.sqlite")
-    with sqlite3.connect(source_path.as_uri() + "?mode=ro", uri=True) as snapshot:
-        snapshot.execute("BEGIN")
-        if snapshot.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-            raise SystemExit("Source integrity failure")
-        migrate(snapshot, connect, args.apply)
+    with maintenance_lock(migrating=True) if args.apply else nullcontext():
+        if args.apply:
+            ensure_stopped()
+        source_path = DATA_ROOT / "mock.sqlite"
+        with sqlite3.connect(source_path.as_uri() + "?mode=ro", uri=True) as snapshot:
+            snapshot.execute("BEGIN")
+            if snapshot.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise SystemExit("Source integrity failure")
+            migrate(snapshot, connect, args.apply)
+
+
+if __name__ == "__main__":
+    main()

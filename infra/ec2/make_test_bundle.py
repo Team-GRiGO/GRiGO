@@ -26,6 +26,7 @@ FILES = (
     "apps/runtime-api/runtime.py",
     "packages/__init__.py",
     "packages/local.py",
+    "packages/cutover.py",
     "packages/usage.py",
     "packages/generation.py",
     "packages/job_runs.py",

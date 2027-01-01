@@ -10,7 +10,8 @@ from contextlib import closing
 
 from packages import domains
 from packages import publish_assets as assets
-from packages.local import get, publication_db, put
+from packages.cutover import maintenance_lock, storage_mode
+from packages.local import db, get, publication_db, put
 from packages.sitespec import ROOT
 
 # No switch is given up on sooner, as it may still be running.
@@ -58,12 +59,12 @@ def _check_reservation(conn, site, marker, *, automatic=False):
 
 def _inspect_db():
     # Opening a misspelled path with db() would bootstrap a new SQLite DB.
-    if os.getenv("GRIGO_STORAGE", "sqlite") == "sqlite":
+    if storage_mode() == "sqlite":
         path = ROOT / os.getenv("GRIGO_DATA", ".local-data") / "mock.sqlite"
         conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
         conn.execute("BEGIN")
         return closing(conn)
-    return publication_db()
+    return db(read_only=True)
 
 
 def restore(site, marker, *, check_only=False):
@@ -110,7 +111,7 @@ def recover(site, *, automatic=False, check_only=False):
     # successful batch automatically: that needs a stopped publisher.
     if automatic and check_only:
         raise ValueError("Inspection cannot perform automatic cleanup")
-    with (publication_db() if automatic else _inspect_db()) as conn:
+    with (db(read_only=True) if automatic else _inspect_db()) as conn:
         marker = get(conn, site, "edge-switch", "current")
         if not marker:
             return "idle"
@@ -199,12 +200,13 @@ def main():
     action.add_argument("--check", action="store_true", help="Inspect the journal without rolling it back")
     args = parser.parse_args()
     try:
-        if args.release_alias is not None:
-            release_alias(args.site, args.release_alias)
-        elif args.check:
-            print("state=" + recover(args.site, check_only=True))
-        else:
-            recover(args.site)
+        with maintenance_lock():
+            if args.release_alias is not None:
+                release_alias(args.site, args.release_alias)
+            elif args.check:
+                print("state=" + recover(args.site, check_only=True))
+            else:
+                recover(args.site)
     except RecoveryBlocked as exc:
         parser.exit(1, f"Recovery blocked: {exc}.\n")
     except Exception as exc:  # noqa: BLE001 - CLI boundary, never expose upstream details

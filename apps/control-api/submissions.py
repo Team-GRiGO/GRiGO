@@ -9,7 +9,7 @@ from pydantic import Field
 
 from packages import domains, publish_assets
 from packages.forms import accepting, checked, enabled, form_store, form_version, listing, set_open
-from packages.local import get, owner, publication_db, put
+from packages.local import db, get, owner, publication_db, put
 from packages.sitespec import B, FormConfig, Page, Strict
 from packages.visits import live_page, split
 from releases import _reconcile_static_forms, edge_switch, forms_sync_lock, pending_request, reconcile
@@ -69,7 +69,7 @@ class ReceivedList(Strict):
 
 @router.get("/forms", response_model=FormSwitch)
 def forms(siteId: str, background: BackgroundTasks):
-    with publication_db() as conn:
+    with db(read_only=True) as conn:
         is_open = accepting(conn, siteId)
         needs_sync = bool(get(conn, siteId, "forms-static-sync", "pending"))
     if needs_sync:

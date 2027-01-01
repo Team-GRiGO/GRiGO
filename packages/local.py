@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from packages.cutover import storage_mode
 from packages.sitespec import ROOT, B
 
 load_dotenv(ROOT / ".env")
@@ -86,7 +87,7 @@ def app_for(name):
 
 @contextmanager
 def db(scope="control", wait=None, *, read_only=False, publish_lane=None):
-    storage = os.getenv("GRIGO_STORAGE", "sqlite")
+    storage = storage_mode()
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and storage != "postgres-test":
         raise RuntimeError("Split test mode requires local PostgreSQL")
     if storage == "postgres-test":
@@ -94,11 +95,16 @@ def db(scope="control", wait=None, *, read_only=False, publish_lane=None):
             yield conn
         return
     if storage == "rds":
+        from psycopg_pool import PoolTimeout, TooManyRequests
+
         from packages.rds import transaction
 
         options = {"publish_lane": publish_lane} if publish_lane else {}
-        with transaction(scope, wait, read_only=read_only, **options) as raw:
-            yield PostgresConnection(raw)
+        try:
+            with transaction(scope, wait, read_only=read_only, **options) as raw:
+                yield PostgresConnection(raw)
+        except (PoolTimeout, TooManyRequests):
+            raise HTTPException(503, "DATABASE_BUSY", headers={"Retry-After": "1"}) from None
         return
     if storage != "sqlite":
         raise RuntimeError("Invalid GRIGO_STORAGE")
