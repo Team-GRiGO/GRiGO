@@ -36,6 +36,7 @@ FILES = (
     "packages/sitespec/__init__.py",
     "packages/visits.py",
     "packages/forms.py",
+    "packages/modules.py",
     "workers/ai/provider.py",
     "workers/ai/edit.py",
     "workers/ai/form.py",
