@@ -8,6 +8,7 @@ import pytest
 import releases
 from fastapi.testclient import TestClient
 from main import app
+from runtime import app as runtime
 
 from packages import admin_login
 from packages.admin_login import entry
@@ -16,13 +17,22 @@ from packages.local import db, get, put
 URL = "/v1/admin/"
 PASSWORD = "correct horse battery"
 ACCOUNTS = [entry(user, role, PASSWORD) for user, role in (("ops", "admin"), ("eyes", "viewer"))]
+COGNITO_SETTINGS = {
+    "GRIGO_ADMIN_AUTH_MODE": "cognito",
+    "GRIGO_ADMIN_COGNITO_POOL_ID": "ap-northeast-2_ops",
+    "GRIGO_ADMIN_COGNITO_CLIENT_ID": "operator-client",
+    "GRIGO_ADMIN_COGNITO_SUB": "designated-operator",
+    "GRIGO_ADMIN_SESSION_GENERATION": "1",
+}
 A = "/v1/sites/founder-a/"
 REQUESTS = json.loads(Path("fixtures/requests.json").read_text(encoding="utf8"))
 
 
-def login(browser, provider="google"):
-    start = browser.get(f"/v1/auth/{provider}/start", follow_redirects=False)
-    browser.get(start.headers["location"], follow_redirects=False)
+def login(browser, provider="google", prefix="/v1/auth"):
+    start = browser.get(f"{prefix}/{provider}/start", follow_redirects=False)
+    assert start.status_code == 307
+    finish = browser.get(start.headers["location"], follow_redirects=False)
+    assert finish.status_code == 307
 
 
 def enter(browser, user="ops", password=PASSWORD):
@@ -32,6 +42,7 @@ def enter(browser, user="ops", password=PASSWORD):
 @pytest.fixture
 def admin(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.delenv("GRIGO_ADMIN_AUTH_MODE", raising=False)
     monkeypatch.setenv("GRIGO_ADMIN_ACCOUNTS", ", ".join(ACCOUNTS))
     monkeypatch.setenv("GRIGO_DELAY", "0")
     monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
@@ -52,16 +63,55 @@ def control(browser, target, blocked, key, site=None):
     return send(browser, URL + "controls", body, key)
 
 
+def assert_operator_required(browser, credential):
+    for path in ("me", "overview", "tasks", "controls"):
+        status = browser.get(URL + path).status_code
+        assert status == 401, f"{credential}: GET {URL}{path}"
+    status = control(browser, "ai", True, "denied-access").status_code
+    assert status == 401, f"{credential}: POST {URL}controls"
+
+
+@pytest.fixture(params=[{}, COGNITO_SETTINGS], ids=["local", "cognito"])
+def auth_mode(admin, monkeypatch, request):
+    for key, value in request.param.items():
+        monkeypatch.setenv(key, value)
+
+
+def test_access_without_operator(auth_mode):
+    with TestClient(app) as browser:
+        assert_operator_required(browser, "anonymous")
+        browser.headers["Authorization"] = "Bearer dev-a"
+        assert browser.get(A + "releases").status_code == 200
+        assert_operator_required(browser, "development bearer")
+
+
+@pytest.mark.parametrize(
+    ("auth_app", "prefix", "cookie", "member_key"),
+    [
+        pytest.param(app, "/v1/auth", "grigo_founder", "userId", id="founder"),
+        pytest.param(runtime, "/auth", "grigo_student", "memberId", id="visitor"),
+    ],
+)
+def test_non_operator_session_cannot_access_admin(
+    auth_mode, auth_app, prefix, cookie, member_key
+):
+    with TestClient(auth_app) as member, TestClient(app) as browser:
+        login(member, prefix=prefix)
+        profile = member.get(prefix + "/me").json()
+        assert profile["provider"] == "google"
+        assert profile[member_key]
+        session = member.cookies.get(cookie)
+        assert session
+        browser.headers["Cookie"] = f"{cookie}={session}"
+        assert_operator_required(browser, cookie)
+        browser.headers["Cookie"] = f"{admin_login.COOKIE}={session}"
+        assert_operator_required(browser, "renamed " + cookie)
+
+
 def test_access(admin):
     paths = [URL + path for path in ("me", "overview", "tasks", "controls")]
     assert admin.get("/v1/sites/founder-b/releases").status_code == 403
     with TestClient(app) as viewer:
-        dev = {"Authorization": "Bearer dev-a"}
-        assert {viewer.get(p, headers=dev).status_code for p in paths} == {401}
-        # A founder login does not open the operations API, nor the other way round.
-        login(viewer)
-        assert {viewer.get(p).status_code for p in paths} == {401}
-        viewer.cookies.clear()
         cookie = enter(viewer, "eyes").headers["set-cookie"].lower()
         assert "httponly" in cookie and "samesite=strict" in cookie
         assert viewer.get(A + "releases").status_code == 401
@@ -72,7 +122,7 @@ def test_access(admin):
         saved = dict(viewer.cookies)
         assert viewer.post(URL + "logout").json() == {"ok": True}
         viewer.cookies.update(saved)
-        assert viewer.get(URL + "me").status_code == 401
+        assert_operator_required(viewer, "logged-out viewer")
     assert admin.get(URL + "me").status_code == 200
 
 
