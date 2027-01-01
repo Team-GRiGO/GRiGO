@@ -159,6 +159,15 @@ def create_app():
                                     status_code=307)
         return FileResponse((runtime_web if site is not None else studio) / "index.html")
 
+    # Only named Studio exports are public. Neither a login nor a site id is required.
+    @app.api_route("/privacy", methods=["GET", "HEAD"], include_in_schema=False)
+    def privacy_page():
+        return FileResponse(studio / "privacy.html")
+
+    @app.api_route("/terms", methods=["GET", "HEAD"], include_in_schema=False)
+    def terms_page():
+        return FileResponse(studio / "terms.html")
+
     @app.api_route("/admin", methods=["GET", "HEAD"], include_in_schema=False)
     def admin_page():
         return FileResponse(studio / "admin.html")

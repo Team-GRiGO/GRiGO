@@ -61,6 +61,9 @@
   line-height: 1.35;
   letter-spacing: -0.035em;
 }
+.g-login-body > nav {
+  margin-top: 16px;
+}
 .g-login-body p {
   margin-top: 4px;
   font-size: 15px;
