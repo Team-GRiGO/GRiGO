@@ -199,7 +199,10 @@ export function Incidents({
         incidents: current.incidents.map((item) => item.id === result.id ? result : item),
       });
       setPending(null);
-      setNotice("복원을 승인했어요. 게시한 뒤 같은 주소를 다시 확인해요.");
+      // 응답을 놓친 승인을 다시 보내면 새로 복원하지 않고 지금 상태만 돌아온다.
+      setNotice(result.status === "restoring"
+        ? "복원을 승인했어요. 게시한 뒤 같은 주소를 다시 확인해요."
+        : "이미 처리된 승인이라 새로 복원하지 않았어요. 현재 상태를 확인해 주세요.");
     } catch (error) {
       if (isAccessError(error)) {
         setPending(null);

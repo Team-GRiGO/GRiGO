@@ -432,12 +432,15 @@ it.each([
   await waitFor(() => expect(feeds()).toBe(before + 1));
 });
 
-it("복원 승인 결과를 모르면 같은 키로 다시 시도한다", async () => {
+it.each([
+  ["restoring", /복원을 승인했어요/],
+  ["awaiting_approval", /이미 처리된 승인이라 새로 복원하지 않았어요/],
+])("복원 승인 결과를 모르면 같은 키로 다시 시도하고 %s 상태에 맞게 안내한다", async (status, message) => {
   let failed = false;
   const fetchMock = mockOperations("admin", (path) => {
     if (path === "incidents") return json(incidentFeed);
     if (path !== restorePath) return;
-    if (failed) return json({ ...incident, status: "restoring", version: 5 });
+    if (failed) return json({ ...incident, status, version: 5 });
     failed = true;
     return { ok: false, status: 500 };
   });
@@ -445,7 +448,7 @@ it("복원 승인 결과를 모르면 같은 키로 다시 시도한다", async 
   fireEvent.click(screen.getByRole("button", { name: "site-a 복원 검토" }));
   fireEvent.click(screen.getByRole("button", { name: "site-a 복원 승인" }));
   fireEvent.click(await screen.findByRole("button", { name: "site-a 같은 요청 다시 시도" }));
-  expect(await screen.findByText(/복원을 승인했어요/)).toBeTruthy();
+  expect(await screen.findByText(message)).toBeTruthy();
   const posts = fetchMock.mock.calls.filter(([url]) => url.endsWith("/restore"));
   expect(posts).toHaveLength(2);
   expect(posts[0][1]).toEqual(posts[1][1]);
