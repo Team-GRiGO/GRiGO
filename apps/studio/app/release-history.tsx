@@ -9,7 +9,8 @@ import "./release-history.css";
 type Preview = Awaited<ReturnType<typeof releasePreview>> & { entry: HistoryEntry };
 type DraftReference = {jobId: string; revision: number; version: number};
 
-export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, prepareDraft }: {
+export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, prepareDraft, locked }: {
+  locked: boolean;
   site: string;
   onBack: () => void;
   onExpired: () => void;
@@ -83,10 +84,12 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
   }
 
   async function restore() {
-    if (!preview || busy || !live) return;
+    if (!preview || busy || !live || locked) return;
     const id = ++current.current;
     const key = retry?.key ?? crypto.randomUUID();
     const target = preview.entry;
+    let sent = false;
+    let uncertain = false;
     setBusy(true);
     onBusy(true);
     setError("");
@@ -98,6 +101,7 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
         return;
       }
       setRetry({key, draft});
+      sent = true;
       const result = await publish(site, {
         draft,
         expectedGeneration: first.generation,
@@ -108,6 +112,7 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
       if (result.status === "failed")
         return load("복원하지 못했어요. 기존 공개본은 유지돼요.");
       if (result.status !== "live") {
+        uncertain = true;
         setError("복원 처리 중이에요. 같은 요청으로 결과를 다시 확인해 주세요.");
         return;
       }
@@ -118,11 +123,17 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
       if (id !== current.current) return;
       const status = statusOf(e);
       if (status === 401) return onExpired();
+      if (!sent) {
+        setError("초안을 확인하지 못했어요. 다시 확인해 주세요.");
+        return;
+      }
       if (status === 409) return load("공개 상태가 바뀌어 복원하지 못했어요. 최신 이력을 확인해 주세요.");
       if (status && status < 500) return load("복원할 수 없어요. 권한과 공개 상태를 확인해 주세요.");
+      uncertain = true;
       setError("복원 결과를 확인하지 못했어요. 같은 요청으로 다시 확인해 주세요.");
     } finally {
-      onBusy(false);
+      // Keep the draft and the original request together until the result is known.
+      onBusy(uncertain);
       if (id === current.current) setBusy(false);
     }
   }
@@ -130,7 +141,7 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
   return (
     <section className="g-history" aria-label="공개 이력">
       <header>
-        <button className="g-btn" disabled={busy} onClick={() => {
+        <button className="g-btn" disabled={busy || !!retry} onClick={() => {
           if (preview) {
             clearPreview();
             setError("");
@@ -174,17 +185,17 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
               {confirming ? (
                 <>
                   <p>현재 {first.generation}번 대신 {preview.entry.generation}번의 모든 페이지를 같은 주소에 새 버전으로 공개할까요? 편집 중인 초안과 접수 기록은 유지돼요. 다음 공개에는 초안의 내용이 반영돼요.</p>
-                  <button className="g-btn" disabled={busy} onClick={() => {
+                  <button className="g-btn" disabled={busy || !!retry} onClick={() => {
                     setConfirming(false);
                     setError("");
                   }}>취소</button>
-                  <button className="g-btn g-btn--primary" disabled={busy} onClick={restore}>
+                  <button className="g-btn g-btn--primary" disabled={busy || locked} onClick={restore}>
                     {retry ? "같은 요청 다시 확인" : "복원 승인"}
                   </button>
                 </>
               ) : (
-                <button className="g-btn g-btn--primary" onClick={() => setConfirming(true)}>
-                  {retry ? "복원 결과 확인" : "이 버전으로 복원"}
+                <button className="g-btn g-btn--primary" disabled={locked} onClick={() => setConfirming(true)}>
+                  이 버전으로 복원
                 </button>
               )}
             </div>

@@ -80,6 +80,8 @@ test("공개 이력 · 오래된 승인 거절 후 유실된 응답은 같은 �
   await expect(page.getByText("3번 버전", {exact: true})).toBeVisible();
   await approve();
   await expect(alert).toContainText("결과를 확인하지 못했어요");
+  await expect(page.getByRole("button", { name: "목록으로" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "취소", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "같은 요청 다시 확인" }).click();
   await expect(page.getByRole("link", { name: "공개 사이트 보기" })).toBeVisible();
   expect(keys[1]).toBeTruthy();

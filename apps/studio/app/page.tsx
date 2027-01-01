@@ -23,6 +23,7 @@ import {
   reopen,
   addressOf,
   me,
+  loadDraft,
   openSite,
   login,
   logout,
@@ -1398,8 +1399,19 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 onBack={() => onTab("data")}
                 onExpired={expire}
                 onBusy={lock}
+                locked={locked || waiting}
                 prepareDraft={async () => {
-                  if (!made) return;
+                  if (locked || waiting) return false;
+                  if (!made) {
+                    if (site === "b") return;
+                    try {
+                      const { jobId, revision, version } = await loadDraft(site);
+                      return { jobId, revision, version };
+                    } catch (e) {
+                      if (statusOf(e) === 404) return;
+                      throw e;
+                    }
+                  }
                   if (choice || await saving.flush() || !saving.isSaved() || !(await extras.saved()))
                     return false;
                   return { jobId: made.jobId, revision: made.revision, version: saving.version };
