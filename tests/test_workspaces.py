@@ -1,4 +1,5 @@
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from multiprocessing import get_context
 from time import time
 
 import pytest
@@ -256,7 +257,9 @@ def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
     from types import SimpleNamespace
 
     import packages
+    # Load the real reservation helper before replacing the module on packages.
     from packages import domains
+    import packages.publish_assets  # noqa: F401
     from packages.local import db
 
     deployments = []
@@ -331,9 +334,11 @@ def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
 
     fields["revision"] += 1
     failed = post("releases", "bad", dict(fields, slug="broken", pages=[], pagesVersion=1)).json()
-    assert (
-        owner.get(root + "releases/" + failed["requestId"]).json()["status"] == "failed"
-    )
+    state = owner.get(root + "publication?includeRequest=true").json()
+    assert state["latestRequestId"] == failed["requestId"]
+    assert state["status"] == "live"
+    assert owner.get(root + "releases/" + state["latestRequestId"]).json()["status"] == "failed"
+    assert owner.get(root + "domains").json()["primaryUrl"] == "https://test-atelier.grigo.site/"
     with db() as conn:
         assert domains.resolve(conn, "broken") is None
         assert domains.published_pages(conn, site) == [page]
@@ -356,7 +361,9 @@ def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
     assert post("reopen", "fail", {"slug": "broken"}).status_code == 503
     assert owner.get(root + "publication").json()["status"] == "unpublished"
     assert post("reopen", "on", {"slug": "atelier"}).status_code == 200
-    assert owner.get(root + "domains").json()["primary"] == "atelier"
+    addresses = owner.get(root + "domains").json()
+    assert addresses["primary"] == "atelier"
+    assert addresses["primaryUrl"] == domains.url("atelier")
 
 
 def test_owner_shares_daily_and_running_limits(monkeypatch):
@@ -630,3 +637,76 @@ def test_rejected_switch_releases_site_but_timeout_retains_reservation(monkeypat
     with db() as conn:
         assert get(conn, site, "edge-switch", "current") is None
         assert get(conn, "studio", "edge-reservation", "slug") is None
+
+
+def check_dashboards(sites, private):
+    """Reopen existing synthetic sessions without creating new logins or sites."""
+    public = TestClient(runtime)
+    assert public.get("/sites/" + private).status_code == 404
+    assert TestClient(app).get("/v1/sites").status_code == 401
+    for i, site in enumerate(sites):
+        browser = TestClient(app, base_url="https://studio.example.test")
+        browser.cookies.set("grigo_founder", f"dashboard-{i}-tab")
+        rows = browser.get("/v1/sites").json()
+        assert all(set(row) == {"siteId", "name"} for row in rows)
+        expected = {site} if i else {site, private}
+        assert {row["siteId"] for row in rows} == expected
+        root = f"/v1/sites/{site}/"
+        assert browser.get(root + "collect").json() == {"collect": bool(i)}
+        live = public.get("/sites/" + site).json()
+        assert set(live) == {"siteId", "releaseId", "spec", "collect"}
+        assert live["collect"] == bool(i)
+        assert live["spec"] == A["spec"]
+        assert browser.get(root + "draft").json()["spec"]["blocks"][0]["text"] == f"초안 {i}"
+        for path in ("report", "report/detail"):
+            totals = browser.get(root + path).json()["dailyVisitors"]
+            assert sum(totals) == i + 1
+        other = f"/v1/sites/{sites[1 - i]}/"
+        for path in ("draft", "report", "report/detail", "collect"):
+            assert browser.get(other + path).status_code == 403
+        assert browser.post(other + "collect", json={"collect": bool(i)}).status_code == 403
+
+
+def test_dashboard_isolation_and_collection_after_restart(monkeypatch):
+    monkeypatch.setenv("GRIGO_STORAGE", "sqlite")
+    monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "0")
+    monkeypatch.setenv("GRIGO_PUBLISH_STACK", "")
+    # Child imports may reload a local .env after pytest has cleared the variable.
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "dashboard-0,dashboard-1")
+    owners = [signed(f"dashboard-{i}") for i in range(2)]
+    sites = [open_site(owner).json()["siteId"] for owner in owners]
+    private = owners[0].post("/v1/sites", json={"name": "저장 중"}).json()["siteId"]
+    assert owners[1].get(f"/v1/sites/{private}/draft").status_code == 403
+    public = TestClient(runtime)
+    for i, (owner, site) in enumerate(zip(owners, sites)):
+        root = f"/v1/sites/{site}/"
+        assert owner.post(
+            root + "generations", json={"prompt": A["prompt"]}, headers={"Idempotency-Key": "new"}
+        ).status_code == 202
+        draft = owner.get(root + "draft").json()
+        publish = {k: draft[k] for k in ("jobId", "revision", "spec")}
+        assert owner.post(
+            root + "releases", json=publish, headers={"Idempotency-Key": "open"}
+        ).status_code == 202
+        url = "/sites/" + site
+        live = public.get(url).json()
+        saved = owner.get(root + "draft").json()
+        changes = {k: saved[k] for k in ("jobId", "revision", "spec", "version")}
+        changes["spec"]["blocks"][0]["text"] = f"초안 {i}"
+        assert owner.post(root + "draft", json=changes).status_code == 200
+        visit = {
+            "eventId": "first", "visitorId": "one", "type": "visit", "releaseId": live["releaseId"]
+        }
+        # The same browser and event ID occur on both sites. Retries count only once per site.
+        for _ in range(2):
+            assert public.post(url + "/events", json=visit).status_code == 204
+        if i == 0:
+            assert owner.post(root + "collect", json={"collect": False}).status_code == 200
+        second = {**visit, "eventId": "second", "visitorId": "two"}
+        assert public.post(url + "/events", json=second).status_code == (204 if i else 403)
+
+    check_dashboards(sites, private)
+    # A fresh interpreter has neither app's in-memory state. Keep only the temporary DB.
+    with ProcessPoolExecutor(1, mp_context=get_context("spawn")) as process:
+        process.submit(check_dashboards, sites, private).result(timeout=30)
+    print("owners=2 visitors=1,2 collect=off,on cross_access=403 private=404 restart=ok")

@@ -1379,6 +1379,113 @@ test("모바일 · 채팅과 화면 따로 보기", async ({ page }) => {
   await expect(chat).toBeVisible();
 });
 
+test("마이페이지 · 응답 유실 후 같은 게시 요청만 조회하고 이전 주소를 유지한다", async ({ page }) => {
+  await signIn(page);
+  let reads = 0;
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().endsWith("/releases")) writes.push(request.url());
+  });
+  await page.route("**/sites/founder-a/domains", route => route.fulfill(answer({
+    primary: "shop", primaryUrl: "https://shop.example.org/", slugs: ["shop"],
+  })));
+  await page.route("**/sites/founder-a/publication?includeRequest=true", route =>
+    route.fulfill(answer({ status: "live", latestRequestId: "lost", reopenUntil: null })));
+  await page.route("**/sites/founder-a/releases/lost", route =>
+    ++reads === 1 ? route.abort() : reads === 2
+      ? route.fulfill(answer({ requestId: "lost", status: "pending" }))
+      : route.fulfill(answer({
+      requestId: "lost", status: "failed", errorCode: "PUBLISH_TIMEOUT",
+    })));
+  await page.getByRole("button", { name: /계정 메뉴$/ }).click();
+  await page.getByRole("button", { name: "계정", exact: true }).click();
+  const card = page.getByRole("region", { name: "사이트 관리" });
+  await expect(card.getByRole("alert")).toBeVisible();
+  await expect(card.getByRole("link")).toHaveAttribute("href", "https://shop.example.org/?owner=1");
+  await card.getByRole("button", { name: "다시 확인" }).click();
+  await expect(card).toContainText("새 공개 요청을 처리하고 있어요");
+  await expect(card).toContainText("기존 공개본은 계속 볼 수 있어요", { timeout: 12000 });
+  await expect(card.getByRole("link")).toHaveText("https://shop.example.org/");
+  await expect(card.getByRole("link")).toHaveAttribute("href", "https://shop.example.org/?owner=1");
+  expect(reads).toBe(3);
+  expect(writes).toEqual([]);
+});
+
+test("마이페이지 · 소유 사이트별 공개 상태를 각각 표시한다", async ({ page }) => {
+  await signIn(page);
+  await page.route("**/v1/sites", route => route.fulfill(answer([
+    { siteId: "founder-a", name: "꽃집" },
+    { siteId: "founder-two", name: "사진관" },
+    { siteId: "founder-three", name: "공방" },
+  ])));
+  await page.route("**/sites/founder-two/publication", route =>
+    route.fulfill(answer({ status: "unpublished", reopenUntil: null })));
+  await page.route("**/sites/founder-three/publication", route =>
+    route.fulfill(answer({ status: "live", reopenUntil: null })));
+  await page.getByRole("button", { name: /계정 메뉴$/ }).click();
+  await page.getByRole("button", { name: "계정", exact: true }).click();
+  if (process.env.NEXT_PUBLIC_DOMAIN_PUBLISH !== "1") {
+    const card = page.getByRole("region", { name: "사이트 관리" });
+    await expect(card.getByRole("button", { name: "사이트 편집" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /사진관|공방/ })).toHaveCount(0);
+    return;
+  }
+  await expect(page.getByRole("button", { name: /꽃집.*편집 중/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /사진관.*공개 중지/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /공방.*공개 중/ })).toBeVisible();
+  await page.route("**/sites/founder-two/domains", route =>
+    route.fulfill(answer({ primary: "photo", primaryUrl: "https://photo.example.org/", slugs: ["photo"] })));
+  await page.route("**/sites/founder-two/publication?includeRequest=true", route =>
+    route.fulfill(answer({ status: "unpublished", reopenUntil: null })));
+  await page.getByRole("button", { name: /사진관.*공개 중지/ }).click();
+  await expect(page.getByRole("button", { name: "Demo Founder" })).toBeVisible();
+  await page.getByRole("button", { name: "Demo Founder" }).click();
+  const selected = page.getByRole("region", { name: "사이트 관리" });
+  await expect(selected).toContainText("공개 내림");
+  await expect(selected).toContainText("photo.example.org");
+  await expect(selected.getByRole("link")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /사진관.*편집 중/ })).toBeDisabled();
+});
+
+test("마이페이지 · 공개 상태 조회를 재시도하고 방문 분석으로 들어간다", async ({ page }) => {
+  await signIn(page);
+  let failed = true;
+  await page.route("**/sites/founder-a/domains", route =>
+    route.fulfill(answer({ primary: null, slugs: [] })),
+  );
+  await page.route("**/sites/founder-a/publication?includeRequest=true", route =>
+    failed ? route.abort() : route.fulfill(answer({ status: "live", reopenUntil: null })),
+  );
+  await page.getByRole("button", { name: /계정 메뉴$/ }).click();
+  await page.getByRole("button", { name: "계정", exact: true }).click();
+  const card = page.getByRole("region", { name: "사이트 관리" });
+  await expect(card.getByRole("alert")).toBeVisible();
+  failed = false;
+  await card.getByRole("button", { name: "다시 확인" }).click();
+  await expect(card.getByText("공개 중", { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 800 });
+  await expect(card.getByRole("link")).toHaveAttribute("href", /\?site=founder-a&owner=1$/);
+  const pending = page.waitForRequest(req => req.url().endsWith("/publication?includeRequest=true"));
+  let resume!: () => void;
+  const delay = new Promise<void>(resolve => { resume = resolve; });
+  await page.route("**/sites/founder-a/publication?includeRequest=true", async route => {
+    await delay;
+    await route.fulfill(answer({ status: "live", reopenUntil: null }));
+  }, { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await pending;
+  try {
+    await expect(card).toHaveAttribute("aria-busy", "true");
+    await expect(card.getByRole("button", { name: "사이트 편집" })).toBeVisible();
+    await expect(card.getByRole("link")).toBeVisible();
+  } finally {
+    resume();
+  }
+  await card.getByRole("button", { name: "방문 분석" }).click();
+  await expect(card.getByRole("button", { name: "사이트 편집" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^(분석|대시보드)$/ })).toHaveAttribute("aria-current", "page");
+});
+
 test("로그인 · 새로고침 유지와 동의 취소", async ({ page }) => {
   const avatar = page.getByAltText("내 프로필");
   // 동의를 취소하고 돌아오면 로그인 전 상태이고 주소의 ?denied=1은 지운다.
@@ -2219,8 +2326,13 @@ test("공개 내리기 · 변경 응답만 유실되면 서버 상태로 내리�
   await visit();
   await expect(visitor.getByRole("heading", { name: "잠시 점검 중이에요" })).toBeVisible();
 
+  await page.bringToFront();
+  await page.getByRole("button", { name: "Demo Founder" }).click();
+  const card = page.getByRole("region", { name: "사이트 관리" });
+  await expect(card).toContainText("공개 내림");
   await button("다시 열기").click();
   await expect(button("공개 내리기")).toBeVisible();
+  await expect(card).toContainText("공개 중");
   await visit();
   await expect(visitor.getByText("응답이 유실된 공개본")).toBeVisible();
   expect(changes).toEqual(["unpublish", "reopen"]);
@@ -2926,6 +3038,7 @@ test("분석 화면 · 공개 전, 수집 중, 첫날을 구분한다", async ({
   await expect(chat.getByText(/지금 방문 기록을 모으고 있어요/)).toBeVisible();
   // 할 일인 링크 복사가 맨 위에 오고, 방문자가 없으면 눈금 없이 날짜만 보여준다.
   await expect(data.getByRole("heading", { level: 2 })).toHaveText([
+    demo.a.spec.blocks[0].text,
     "먼저 사이트를 알려보세요",
     "몇 명이 왔나요?",
     "아직 방문자가 없어요",
