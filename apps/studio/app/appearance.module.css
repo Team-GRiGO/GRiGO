@@ -55,6 +55,24 @@
 .reset:hover { text-decoration: underline; }
 .presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 9px; }
 .colors { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; }
+.upload {
+  background: var(--g-fill-panel);
+  border-radius: var(--g-r-panel);
+  padding: 12px;
+  margin: 4px 0 12px;
+}
+.upload button { min-height: 44px; max-width: 100%; }
+.upload p { margin-top: 8px; overflow-wrap: anywhere; }
+.upload p + button { margin-top: 8px; }
+.controls .reload {
+  color: var(--g-text-sub);
+  background: transparent;
+  min-height: 44px;
+  padding: 0;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
 .gallery .choice {
   padding: 4px;

@@ -1,6 +1,9 @@
-import { type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type Block, SectionPhotos } from "@grigo/renderer";
-import { type EditorImage, editorImages, editorPhoto } from "./api";
+import {
+  type EditorImage, editorImages, editorPhoto, siteImageIssue, statusOf,
+  uploadEditorImage, uploadsEnabled,
+} from "./api";
 import styles from "./appearance.module.css";
 
 // 같은 사이트의 편집기, 시안, 목록은 요청 중인 사진과 완성된 주소를 함께 쓴다.
@@ -120,6 +123,62 @@ function Choice({ image, active, pick }: {
   );
 }
 
+const uploadErrors: Record<number, string> = {
+  401: "로그인한 뒤 다시 시도해 주세요.",
+  403: "이 사이트에 사진을 올릴 수 없어요. 로그인한 계정을 확인해 주세요.",
+  413: "5 MB 이하, 2,500만 화소 이하의 사진을 골라 주세요.",
+  415: "열 수 있는 JPG, PNG 또는 WebP 사진을 골라 주세요.",
+  422: "빈 파일이거나 파일 이름이 올바르지 않아요. 파일과 이름을 확인해 주세요.",
+  429: "지금은 사진을 많이 올리고 있어요. 잠시 후 다시 시도해 주세요.",
+};
+type PendingPhoto = { file: File; key: string };
+
+function UploadPhoto({ site, uploaded }: { site: string; uploaded: (id: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const request = useRef<AbortController | undefined>(undefined);
+  const [busy, sending] = useState(false);
+  const [error, fail] = useState("");
+  const [retry, remember] = useState<PendingPhoto>();
+  useEffect(() => () => request.current?.abort(), []);
+  async function send(photo: PendingPhoto) {
+    if (request.current) return;
+    const abort = new AbortController();
+    request.current = abort;
+    sending(true);
+    remember(undefined);
+    fail("");
+    try {
+      const id = await uploadEditorImage(site, photo.file, photo.key, abort.signal);
+      if (!abort.signal.aborted) uploaded(id);
+    } catch (error) {
+      if (abort.signal.aborted) return;
+      const status = statusOf(error);
+      if (!status || status >= 500 || status === 429 || status === 408) remember(photo);
+      fail(siteImageIssue(error) ?? uploadErrors[status ?? 0] ??
+        "사진을 올렸는지 확인하지 못했어요. 목록을 다시 불러오거나 같은 사진으로 다시 시도해 주세요.");
+    } finally {
+      request.current = undefined;
+      if (!abort.signal.aborted) sending(false);
+    }
+  }
+  return <div className={styles.upload}>
+    <input type="file" ref={input} aria-label="올릴 사진" hidden
+      accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+      disabled={busy} onChange={(event) => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (file) void send({ file, key: crypto.randomUUID() });
+      }} />
+    <button type="button" className="g-btn g-btn--md" disabled={busy}
+      aria-describedby="photo-upload-hint" onClick={() => input.current?.click()}>
+      {busy ? "사진 올리는 중…" : "사진 올리기"}
+    </button>
+    <p id="photo-upload-hint">JPG·PNG·WebP 한 장, 최대 5 MB. 사진은 선택 즉시 이 사이트에 저장돼요. 페이지에 적용하고 공개해야 방문자가 볼 수 있어요.</p>
+    {error && <p role="alert">{error}</p>}
+    {retry && <button type="button" className="g-btn" onClick={() => void send(retry)}>같은 사진 다시 올리기</button>}
+  </div>;
+}
+
 const size = 6;
 export function Photos({ site, block, change }: {
   site: string;
@@ -131,17 +190,23 @@ export function Photos({ site, block, change }: {
   const [images, set] = useState<EditorImage[]>();
   const [error, failed] = useState(false);
   const [attempt, retry] = useState(0);
+  const [lastUpload, remember] = useState<string>();
   const [offset, move] = useState(0);
   const slot = slots[slotIndex];
   useEffect(() => {
     if (!slots.length) return;
     const abort = new AbortController();
     failed(false);
+    set(undefined);
+    move(0);
     editorImages(site, abort.signal).then((list) => {
-      if (!abort.signal.aborted) set(list);
+      if (abort.signal.aborted) return;
+      // 방금 올린 사진부터 보여주되 적용은 사용자가 직접 고른 뒤에만 한다.
+      const recent = list.find((image) => image.id === lastUpload);
+      set(recent ? [recent, ...list.filter((image) => image !== recent)] : list);
     }).catch(() => { if (!abort.signal.aborted) failed(true); });
     return () => abort.abort();
-  }, [site, slots.length, attempt]);
+  }, [site, slots.length, attempt, lastUpload]);
   if (!slot) return <p>이 섹션에는 바꿀 사진이 없어요.</p>;
   const choices = images?.filter((image) => canPick(slot, image));
   return (
@@ -154,12 +219,18 @@ export function Photos({ site, block, change }: {
             {i + 1}. {label} · {images?.find((image) => image.id === value)?.label ?? "기본 사진"}
           </option>)}
       </select>
+      {uploadsEnabled(site) && <UploadPhoto key={site} site={site} uploaded={remember} />}
       {error ? <p role="alert">목록을 불러오지 못했어요.{" "}
         <button type="button" className="g-btn" onClick={() => retry(attempt + 1)}>다시 시도</button>
       </p> : !choices ? <p role="status">사진을 불러오고 있어요.</p> :
-        !choices.length ? <p>선택할 사진이 없어요. 이 사이트에 사진을 올린 뒤 다시 열어 주세요.</p> :
+        !choices.length ? <p>{uploadsEnabled(site) ? "아직 고를 사진이 없어요. ‘사진 올리기’로 추가해 주세요." :
+          "지금은 선택할 사진이 없어요."}</p> :
         <>
-          <p>{slot.personal ? "이 사이트에 올린 사진만 쓸 수 있어요." :
+          <p role="status">{lastUpload && slot.value === lastUpload
+            ? "올린 사진을 골랐어요. 미리 본 뒤 ‘적용’을 눌러 주세요."
+            : lastUpload && choices.some((image) => image.id === lastUpload)
+              ? "사진을 올렸어요. 아래에서 바꿀 사진을 골라 주세요."
+            : slot.personal ? "이 사이트에 올린 사진만 쓸 수 있어요." :
             "이 사이트에 올린 사진과 승인된 공용 사진에서 골라 주세요."}</p>
           <div className={styles.gallery}>
             {choices.slice(offset, offset + size).map((image) =>
@@ -175,6 +246,8 @@ export function Photos({ site, block, change }: {
                 onClick={() => move(offset + size)}>다음</button>
             </div>}
         </>}
+      {!error && images && uploadsEnabled(site) && <button type="button" className={styles.reload}
+        onClick={() => retry(attempt + 1)}>사진 목록 다시 불러오기</button>}
     </>
   );
 }

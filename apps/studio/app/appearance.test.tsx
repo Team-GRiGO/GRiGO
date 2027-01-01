@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import React, { useState } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   actionColors, backgroundOf, type Block, contentOf, inkFor, SectionPhotos, type Spec,
 } from "@grigo/renderer";
 import { paintSections } from "../../../packages/renderer/appearance";
-import { type EditorImage, editorImages, editorPhoto } from "./api";
-import { canPick, photoSlots, replacePhoto, StudioPhotos } from "./editor-images";
+import { type EditorImage, editorImages, editorPhoto, uploadEditorImage } from "./api";
+import { canPick, photoSlots, Photos, replacePhoto, StudioPhotos } from "./editor-images";
 import { type Draft, EditBar, useEditor } from "./editor";
 
 const card: Block = {
@@ -30,9 +30,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function TestBar() {
+function TestBar({ initial = original }: { initial?: Spec }) {
   const [draft, setDraft] = useState<Draft | undefined>({
-    jobId: "j", revision: 1, spec: original,
+    jobId: "j", revision: 1, spec: initial,
   });
   const on = useEditor({ draft, setDraft, busy: false, say: vi.fn(), onAsk: vi.fn() });
   return <>
@@ -65,10 +65,96 @@ it("시안 취소는 초안을 보존하고 적용은 한 번에 되돌리거나
   expect(value()).toEqual(original);
   click("다시 하기");
   click("색과 사진 바꾸기");
-  click("대표 색 원래대로");
-  click("섹션 배경 원래대로");
+  click("대표 색 기본색 사용");
+  click("섹션 배경 기본색 사용");
   click("적용");
   expect(value()).toEqual(original);
+});
+
+it("생성할 때 지정한 대표 색도 기본색 사용을 적용하면 테마 색으로 바뀌고 되돌릴 수 있다", () => {
+  const generated = { ...original, brandColor: "#0059AF" };
+  render(<TestBar initial={generated} />);
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const value = () => JSON.parse(document.querySelector("output")!.textContent!);
+  click("색과 사진 바꾸기");
+  expect(screen.getByText(/지정한 대표 색을 지우고 테마 색/)).toBeTruthy();
+  click("대표 색 기본색 사용");
+  expect(value()).toEqual(generated);
+  click("적용");
+  expect(value()).toEqual(original);
+  click("되돌리기");
+  expect(value()).toEqual(generated);
+});
+
+it("유효한 사이트와 지원하는 5 MB 이하 사진에만 파일 요청을 보낸다", async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  const send = (file: File, site = "a") => uploadEditorImage(site, file, "photo", new AbortController().signal);
+  await expect(send(new File(["x"], "card.jpg"), "../other")).rejects.toMatchObject({ status: 403 });
+  await expect(send(new File(["x"], "card.svg"))).rejects.toMatchObject({ status: 415 });
+  await expect(send(new File(["x"], "card.png", { type: "text/plain" }))).rejects.toMatchObject({ status: 415 });
+  await expect(send(new File([""], "card.png"))).rejects.toMatchObject({ status: 422 });
+  await expect(send(new File([new Uint8Array(5_000_001)], "card.webp"))).rejects.toMatchObject({ status: 413 });
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("한 사이트에 원본을 보내고 재시도 키를 유지하며, 새 사진과 이전 사진을 직접 선택하게 한다", async () => {
+  const site = "b".repeat(32);
+  let attempts = 0;
+  const file = new File(["file-body"], "여름 & 가을.JPG", { type: "image/jpeg" });
+  const fetcher = vi.fn(async (url: string, options: RequestInit) => {
+    expect(url).toContain("/v1/sites/founder-" + site + "/");
+    if (options.method === "POST") {
+      if (++attempts === 1) throw Error("connection lost");
+      return Response.json({ fileId: uploaded.id.slice(13), kind: "image" }, { status: 201 });
+    }
+    if (url.endsWith("/editor-images"))
+      return Response.json({ images: attempts === 2 ? [stock, uploaded] : [stock] });
+    return new Response("photo", { headers: { "Content-Type": "image/webp" } });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = () => "blob:uploaded";
+    static revokeObjectURL = vi.fn();
+  });
+  const change = vi.fn();
+  const block = { ...card, props: { image: "asset_first" } };
+  render(<StudioPhotos site={site}><Photos site={site} block={block} change={change} /></StudioPhotos>);
+  await screen.findByRole("button", { name: "공용" });
+  fireEvent.change(screen.getByLabelText("올릴 사진"), { target: { files: [file] } });
+  fireEvent.click(await screen.findByRole("button", { name: "같은 사진 다시 올리기" }));
+  const choice = await screen.findByRole("button", { name: "내 사진" });
+  await waitFor(() => expect(choice.querySelector("img")?.src).toBe("blob:uploaded"));
+  expect(screen.getByRole("button", { name: "공용" })).toBeTruthy();
+  const uploads = fetcher.mock.calls.filter(([, init]) => init.method === "POST");
+  expect(uploads).toHaveLength(2);
+  expect(uploads[1][0]).toContain("/files?name=" + encodeURIComponent(file.name));
+  expect(uploads[1][1]).toMatchObject({
+    credentials: "include", headers: { "Content-Type": "application/octet-stream", "Idempotency-Key": expect.any(String) },
+  });
+  expect(uploads[1][1].headers).toEqual(uploads[0][1].headers);
+  expect(uploads[1][1].body).toBe(file);
+  expect(change).not.toHaveBeenCalled();
+  fireEvent.load(choice.querySelector("img")!);
+  fireEvent.click(choice);
+  expect(change).toHaveBeenCalledWith({ ...block, props: { image: uploaded.id } });
+});
+
+it("업로드가 한도에 걸리면 기존 목록은 계속 고를 수 있고 자동 재전송하지 않는다", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ images: [stock] }))
+    .mockResolvedValueOnce(Response.json({ detail: "SITE_IMAGE_LIMIT" }, { status: 409 }));
+  vi.stubGlobal("fetch", fetcher);
+  const change = vi.fn();
+  render(<Photos site="a" block={{ ...card, props: { image: "asset_first" } }} change={change} />);
+  const choice = await screen.findByRole("button", { name: "공용" });
+  fireEvent.change(screen.getByLabelText("올릴 사진"), {
+    target: { files: [new File(["file"], "new.webp", { type: "image/webp" })] },
+  });
+  expect((await screen.findByRole("alert")).textContent).toContain("50장");
+  fireEvent.load(choice.querySelector("img")!);
+  fireEvent.click(choice);
+  expect(change).toHaveBeenCalledOnce();
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
 it("기본 배경은 유지하며 밝고 어두운 배경과 신청 버튼에 읽을 수 있는 색을 쓴다", () => {

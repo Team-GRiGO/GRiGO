@@ -28,8 +28,8 @@ function ColorField({ name, value, change, background }: {
     <div className={styles.field}>
       <div className={styles.row}>
         <label htmlFor={id}>{name}</label>
-        <button type="button" className={styles.reset} aria-label={name + " 원래대로"}
-          onClick={() => { type(undefined); change(); }}>원래대로</button>
+        <button type="button" className={styles.reset} aria-label={name + " 기본색 사용"}
+          onClick={() => { type(undefined); change(); }}>기본색 사용</button>
       </div>
       {background && <div className={styles.presets}>
         {presets.map(([key, label]) =>
@@ -47,6 +47,7 @@ function ColorField({ name, value, change, background }: {
           onChange={(e) => pick(e.target.value.trim())} />
       </div>
       {invalid && <p id={id + "-error"} role="alert"># 뒤에 0~9와 A~F로 여섯 자리를 입력해 주세요.</p>}
+      {!background && <p>기본색을 사용하면 지정한 대표 색을 지우고 테마 색을 써요.</p>}
     </div>
   );
 }

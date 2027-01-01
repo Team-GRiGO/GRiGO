@@ -208,6 +208,7 @@ async function request(
   signal?: AbortSignal,
 ) {
   const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
+  const binary = body instanceof Blob;
   return fetch(
     control() + "/v1/sites" + (site ? "/founder-" + site + "/" + path : ""),
     {
@@ -218,12 +219,12 @@ async function request(
         ...(useSession || !site || !["a","b"].includes(site) ? {} : { Authorization: "Bearer dev-" + site }),
         ...(body
           ? {
-              "Content-Type": "application/json",
+              "Content-Type": binary ? "application/octet-stream" : "application/json",
               "Idempotency-Key": key || crypto.randomUUID(),
             }
           : {}),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: binary ? body : body ? JSON.stringify(body) : undefined,
       signal,
     },
   );
@@ -259,6 +260,29 @@ export type EditorImage = {
   hero: boolean;
   source: "stock" | "upload";
 };
+export const imageMessages = {
+  SITE_IMAGE_LIMIT: "이 사이트의 사진 보관 한도 50장에 도달했어요. 이전에 사용한 사진을 고르거나 해당 변경을 되돌려 주세요.",
+  UNKNOWN_SITE_IMAGE: "이 사이트에서 사진을 찾지 못했어요. 색과 사진 바꾸기에서 다른 사진을 골라 주세요.",
+  SITE_IMAGE_UNAVAILABLE: "지금 사용할 수 없는 사진이 있어요. 색과 사진 바꾸기에서 다른 사진을 골라 주세요.",
+};
+export function siteImageIssue(error: unknown) {
+  const detail = detailOf(error);
+  if (statusOf(error) === 409 && (detail === "SITE_IMAGE_LIMIT" || detail === "SITE_IMAGE_UNAVAILABLE"))
+    return imageMessages[detail];
+  if (statusOf(error) === 422 && detail === "UNKNOWN_SITE_IMAGE") return imageMessages[detail];
+}
+export const uploadsEnabled = (site: string) => !offline && /^(?:[ab]|[0-9a-f]{32})$/.test(site);
+export async function uploadEditorImage(site: string, file: File, key: string, signal: AbortSignal) {
+  if (!uploadsEnabled(site)) throw new ApiError(403);
+  if (!file.size || file.name.length > 200 || /[/\\\x00-\x1f\x7f]/.test(file.name)) throw new ApiError(422);
+  if (file.size > 5_000_000) throw new ApiError(413);
+  if (!/\.(?:jpe?g|png|webp)$/i.test(file.name) ||
+      (file.type && !/^image\/(?:jpe?g|png|webp)$/i.test(file.type))) throw new ApiError(415);
+  const result = await call(site, "files?name=" + encodeURIComponent(file.name), file, key,
+    AbortSignal.any([signal, AbortSignal.timeout(45_000)]));
+  if (result?.kind !== "image" || !/^[0-9a-f]{32}$/.test(result.fileId)) throw new Error("invalid image response");
+  return "asset_upload_" + result.fileId;
+}
 export async function editorImages(site: string, signal: AbortSignal): Promise<EditorImage[]> {
   if (!site || offline) return [];
   const { images } = await call(site, "editor-images", undefined, undefined,
