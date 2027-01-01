@@ -1,7 +1,6 @@
 import logging
 import os
 from datetime import datetime
-from threading import Lock
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -13,18 +12,11 @@ from packages.forms import accepting, checked, enabled, form_store, form_version
 from packages.local import db, get, owner, put
 from packages.sitespec import B, FormConfig, Page, Strict
 from packages.visits import live_page, split
-from releases import _reconcile_static_forms, edge_switch, pending_request, reconcile
+from releases import _reconcile_static_forms, edge_switch, forms_sync_lock, pending_request, reconcile
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 SPLIT = {501: {"description": "Forms unavailable in split DB test mode"}}
-_FORM_LOCKS_GUARD = Lock()
-_FORM_LOCKS: dict[str, Lock] = {}
-
-
-def _site_lock(site_id: str) -> Lock:
-    with _FORM_LOCKS_GUARD:
-        return _FORM_LOCKS.setdefault(site_id, Lock())
 
 
 class FormSwitch(Strict):
@@ -100,7 +92,7 @@ def update_forms(siteId: str, body: FormSwitch):
         raise HTTPException(501, "Forms are unavailable in split DB test mode")
     if body.open and not enabled():
         raise HTTPException(503, "Forms are not ready on this server")
-    with _site_lock(siteId):
+    with forms_sync_lock(siteId):
         if not body.open:
             # Stop accepting submissions immediately in DB and durably mark static sync
             # pending until the edge snapshot is confirmed updated.

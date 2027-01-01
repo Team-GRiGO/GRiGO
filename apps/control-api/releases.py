@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import threading
 import time
 from datetime import UTC, datetime
 from typing import Literal
@@ -236,61 +237,75 @@ def _static_form_version(conn, site, spec):
     return form_version(form) if form and accepting(conn, site) else None
 
 
+_FORMS_SYNC_GUARD = threading.Lock()
+_FORMS_SYNC_LOCKS: dict[str, threading.Lock] = {}
+
+
+def forms_sync_lock(site_id: str) -> threading.Lock:
+    with _FORMS_SYNC_GUARD:
+        return _FORMS_SYNC_LOCKS.setdefault(site_id, threading.Lock())
+
+
 def _reconcile_static_forms(site, staged_release=None, staged_fv=None):
     """Sync the currently live release's static snapshot if forms changed mid-publish/reopen."""
-    with db() as conn:
-        active = get(conn, site, "active", "current")
-        if (
-            not active
-            or get(conn, site, "publication", "reopenUntil") is not None
-            or get(conn, site, "edge-switch", "current")
-            or pending_request(conn, site)
-        ):
-            return
-        spec = active["spec"]
-        slugs = domains.addresses(conn, site)
-        pages = domains.published_pages(conn, site) if slugs else []
-        pending_sync = bool(get(conn, site, "forms-static-sync", "pending"))
-        if not slugs or not isinstance(spec, dict) or not spec.get("form"):
-            if pending_sync:
-                put(conn, site, "forms-static-sync", "pending", None)
-            return
-        latest_fv = _static_form_version(conn, site, spec)
-        needs_sync = pending_sync or (
-            staged_release == active["releaseId"] and latest_fv != staged_fv
-        )
-        release_id = active["releaseId"]
-    if not needs_sync:
-        return
-    from packages import publish_assets
-
-    extra = {"form_version": latest_fv} if latest_fv else {}
-    try:
-        followup = publish_assets.stage(site, release_id, spec, pages, slugs, **extra)
-        if followup is None:
-            with db() as conn:
-                put(conn, site, "forms-static-sync", "pending", None)
-            return
+    with forms_sync_lock(site):
         with db() as conn:
             active = get(conn, site, "active", "current")
             if (
-                active
-                and active["releaseId"] == release_id
-                and domains.addresses(conn, site) == slugs
-                and _static_form_version(conn, site, spec) == latest_fv
-                and not pending_request(conn, site)
-                and not get(conn, site, "edge-switch", "current")
+                not active
+                or get(conn, site, "publication", "reopenUntil") is not None
+                or get(conn, site, "edge-switch", "current")
+                or pending_request(conn, site)
             ):
-                edge_switch(
-                    conn,
-                    site,
-                    slugs,
-                    "forms-reconcile",
-                    lambda: publish_assets.switch(site, slugs, followup),
-                )
-                put(conn, site, "forms-static-sync", "pending", None)
-    except (publish_assets.PublishError, HTTPException):
-        pass
+                return
+            spec = active["spec"]
+            slugs = domains.addresses(conn, site)
+            pages = domains.published_pages(conn, site) if slugs else []
+            pending_sync = bool(get(conn, site, "forms-static-sync", "pending"))
+            if not slugs or not isinstance(spec, dict) or not spec.get("form"):
+                if pending_sync:
+                    put(conn, site, "forms-static-sync", "pending", None)
+                return
+            latest_fv = _static_form_version(conn, site, spec)
+            needs_sync = pending_sync or (
+                staged_release == active["releaseId"] and latest_fv != staged_fv
+            )
+            release_id = active["releaseId"]
+            if needs_sync and not pending_sync:
+                put(conn, site, "forms-static-sync", "pending", True)
+        if not needs_sync:
+            return
+        from packages import publish_assets
+
+        extra = {"form_version": latest_fv} if latest_fv else {}
+        try:
+            followup = publish_assets.stage(site, release_id, spec, pages, slugs, **extra)
+            if followup is None:
+                with db() as conn:
+                    put(conn, site, "forms-static-sync", "pending", None)
+                return
+            with db() as conn:
+                active = get(conn, site, "active", "current")
+                if (
+                    active
+                    and active["releaseId"] == release_id
+                    and domains.addresses(conn, site) == slugs
+                    and _static_form_version(conn, site, spec) == latest_fv
+                    and not pending_request(conn, site)
+                    and not get(conn, site, "edge-switch", "current")
+                ):
+                    edge_switch(
+                        conn,
+                        site,
+                        slugs,
+                        "forms-reconcile",
+                        lambda: publish_assets.switch(site, slugs, followup),
+                    )
+                    put(conn, site, "forms-static-sync", "pending", None)
+        except (publish_assets.PublishError, HTTPException) as exc:
+            logging.getLogger(__name__).warning(
+                "Deferred static forms sync failed for %s: %s", site, exc
+            )
 
 
 def ensure_idle(conn, site):

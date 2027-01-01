@@ -77,7 +77,9 @@ When forms are open on a site's home page, `GRIGO_FORMS_API_ORIGIN` is required 
 (staging fails with `PublishError` if `GRIGO_FORMS_API_ORIGIN` is unset). The runtime API
 and EC2 gateway accept credential-free cross-origin `OPTIONS`/`POST /sites/{siteId}/submissions`
 only from registered `https://<slug>.grigo.site` aliases bound to that `siteId`. Closing forms
-stops intake in the DB immediately even if CDN snapshot refresh fails.
+stops intake in the DB immediately even if CDN snapshot refresh fails. Existing static sites
+that already had forms open before this release must be republished or have their form switch
+toggled off and back on once to write `formVersion` and `formsApi` into `/__published.json`.
 
 ## Cutover and recovery
 
