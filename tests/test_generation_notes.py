@@ -53,11 +53,12 @@ def test_generation_notes_are_saved_outside_the_spec(client, monkeypatch, notice
     [{**NOTE, "detail": "x" * 501}], [{**NOTE, "required": "true"}],
     [{**NOTE, "id": "not valid"}], [{**NOTE, "extra": "hidden"}],
 ])
-def test_invalid_notes_fail_before_draft_save(client, monkeypatch, bad):
+def test_invalid_notes_do_not_discard_a_valid_page(client, monkeypatch, bad):
     monkeypatch.setattr("workers.ai.provider.generate", lambda *a, **k: {**A["spec"], "notes": bad})
     job = client.post(BASE, json={"prompt": "새 사이트"}).json()
-    assert client.get(BASE + "/" + job["jobId"]).json()["errorCode"] == "INVALID_OUTPUT"
-    assert client.get("/v1/sites/founder-a/draft").status_code == 404
+    result = client.get(BASE + "/" + job["jobId"]).json()
+    assert result["status"] == "succeeded" and "notes" not in result
+    assert client.get("/v1/sites/founder-a/draft").json()["spec"] == A["spec"]
 
 
 def test_note_ids_are_unique():

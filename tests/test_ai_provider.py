@@ -492,9 +492,16 @@ def test_generation_notes_are_validated_with_the_existing_model_call(real):
     assert len(calls) == 1
 
 
-def test_invalid_generation_notes_are_repaired(real):
+def test_invalid_generation_notes_do_not_retry_a_valid_page(real):
     calls, replies = real
-    replies.extend([json.dumps({**PAGE, "notes": [{"id": "broken"}]}), VALID])
+    replies.append(json.dumps({**PAGE, "notes": [{"id": "broken"}]}))
+    assert provider.generate(PROMPT) == PAGE
+    assert len(calls) == 1
+
+
+def test_invalid_notes_do_not_hide_page_errors(real):
+    calls, replies = real
+    replies.extend([json.dumps({**json.loads(BAD_FIELD), "notes": [{"id": "broken"}]}), VALID])
     assert provider.generate(PROMPT) == PAGE
     assert len(calls) == 2
 

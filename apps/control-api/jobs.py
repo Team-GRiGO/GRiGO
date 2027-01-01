@@ -10,7 +10,7 @@ from threading import Event, Lock, Thread
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
-from packages.generation import NOTES, Notes
+from packages.generation import Notes, checked as checked_notes
 from packages.login import Founder
 from packages.workspaces import owned_ids
 from packages.local import blocked, db, get, put, once, owner
@@ -397,12 +397,12 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 with usage_task(job):
                     made = generate_sections(prompt, stopped=stopped, files=files)
                 raw, reason = made["spec"], made["reason"]
-                notices = NOTES.validate_python(made.get("notes", []))
+                notices = checked_notes(made.get("notes", []))
             else:
                 with usage_task(job):
                     raw, reason = generate(prompt, stopped=stopped, files=files), None
                 raw = dict(raw)
-                notices = NOTES.validate_python(raw.pop("notes", []))
+                notices = checked_notes(raw.pop("notes", []))
             # The mock page is a fixed example, so nothing is missing from it.
             if os.getenv("GRIGO_AI_MODE") in LIVE and not asked:
                 # Code is left out: its 1/2 would read as a date.

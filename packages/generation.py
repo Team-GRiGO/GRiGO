@@ -1,7 +1,7 @@
 """Generation-only notices; never part of the page published to visitors."""
 from typing import Annotated
 
-from pydantic import AfterValidator, Field, TypeAdapter
+from pydantic import AfterValidator, Field, TypeAdapter, ValidationError
 
 from packages.sitespec import ID, Strict, plain
 
@@ -21,8 +21,19 @@ def unique(notes: list[Note]) -> list[Note]:
 
 Notes = Annotated[list[Note], Field(max_length=5), AfterValidator(unique)]
 NOTES = TypeAdapter(Notes)
+
+
+def checked(value) -> list[Note]:
+    try:
+        return NOTES.validate_python(value)
+    except ValidationError:
+        return []  # Optional notices must not discard an otherwise valid page.
+
+
 RULES = """
 생성 후 확인할 점은 최상위 notes 배열에 선택적으로 최대 5개까지 쓴다.
+notes는 위 출력 예시의 필드 제한에 허용하는 추가 필드다.
+빠진 정보를 언급하지 말라는 규칙은 공개 페이지 문구에만 적용하며 notes에는 적용하지 않는다.
 각 항목은 id(영문자로 시작하는 식별자), title(120자 이하), detail(500자 이하), required(불리언)다.
 title과 detail은 한국어 일반 글자로 쓰고 HTML과 제어 문자는 넣지 않는다.
 실제로 예시로 채운 내용이나 교체가 필요한 사진처럼 생성 결과에서 확인할 수 있는 내용만 쓴다.

@@ -8,7 +8,7 @@ import re
 from unicodedata import normalize
 
 from packages.sitespec import NotPageRequest, site_name
-from packages.generation import NOTES, RULES as NOTE_RULES
+from packages.generation import NOTES, RULES as NOTE_RULES, checked as checked_notes
 from workers.ai import provider
 
 from . import colors, compose, parts, photos
@@ -250,8 +250,9 @@ def generate(prompt, stopped=lambda: False, rng=random, files=()):
         data = answer(raw)
         if data == {"pageType": "none"}:  # NOT_PAGE가 시킨 답 그대로일 때만
             raise NotPageRequest("not a page request")
-        notices = NOTES.validate_python(data.get("notes", []))
-        return {"page": finish(data, prompt, images, plan, facts), "reason": data.get("reason"),
+        page = finish(data, prompt, images, plan, facts)
+        notices = checked_notes(data.get("notes", []))
+        return {"page": page, "reason": data.get("reason"),
                 "notes": [note.model_dump() for note in notices]}
 
     rules = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8") + RULES + NOTE_RULES + selection_guide(plan) + FORM + json.dumps(form, ensure_ascii=False)
