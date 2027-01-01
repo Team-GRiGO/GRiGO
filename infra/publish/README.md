@@ -62,12 +62,42 @@ Route EDGE_RECOVERY_REQUIRED error logs to the on-call operator. The target
 state indicates an acknowledged edge change without a committed DB release.
 
 Stop all publishers and drain queued writes. Use the original control database,
-stack, AWS account and region. After five minutes from reservation, run
-`python -m packages.edge_recovery SITE_ID`. The command compares all KVS keys
-with the pre-write journal, conditionally rolls the interrupted batch back,
-and clears reservations and fails the pending request after confirmation.
-Retry with a fresh key. Unexpected pointers require manual reconciliation
-with the last committed release. Preserve the DB and journal until verified.
+stack, AWS account and region. Preserve the DB and journal until verified.
+Run `python -m packages.edge_recovery SITE_ID --check` to inspect the reservation
+without changing application records or edge pointers.
+
+| Result | Operator action |
+| --- | --- |
+| `state=waiting` | Wait five minutes from reservation, then check again. |
+| `state=idle` | No outstanding reservation. Still compare the public version with history. |
+| `state=unwritten` or `state=original` | No batch was journalled or every key matches its original value. Clear the interrupted request as below. |
+| `state=target` | The new pointers are visible, but the activation transaction did not commit. Roll back as below. |
+| Nonzero exit | Keep publishers stopped. Check the configured DB and stack, alias ownership, the recorded generation and every original and live key. Resolve unexpected values manually. |
+
+With publishers still stopped, run `python -m packages.edge_recovery SITE_ID`.
+It rechecks the reservation and all aliases before a conditional rollback.
+Confirmation releases the reservation and fails the pending publication.
+After a timeout, inspect again before retrying. A changed ETag, mixed pointers
+or uncertain ownership must never be overridden. The normal AWS publication
+deadline (180 seconds) has already passed when recovery starts, so the tool
+never activates an interrupted request.
+
+1. Repeat `--check` and expect `state=idle`. After propagation compare the
+   primary and alias `/__published.json` release IDs, home and additional pages
+   with the last committed history entry. A new, previously unused name should
+   serve no site. Keep unrelated sites online during this check.
+2. Resume publishing only after comparison. Replaying the original body and
+   idempotency key returns the original receipt. Poll that request ID to see
+   `failed`. The previous generation stays active.
+3. Have the owner review the intended pages again and publish with a fresh key.
+   Repeating that approval with the same fresh key must leave exactly one new
+   history entry and the same release ID on every alias.
+
+Rehearse locally with `python -m pytest -q tests/test_edge_recovery.py`.
+The test stops a child process after the pointer switch, checks the persisted
+SQLite state, rolls back and republishes. A local file substitutes for KVS.
+Actual DNS propagation, HTTPS and S3 content still require an isolated environment.
+
 For a withdrawn site, use `python -m packages.edge_recovery SITE_ID --release-alias SLUG`
 to relinquish a secondary address. DNS continues to point to the shared edge.
 Verify the hostname returns no content before resuming writes.
