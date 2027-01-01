@@ -39,7 +39,7 @@ check_saved_pages() {
   # to the shell, the command line or the public deployment workflow.
   if ! systemd-run --quiet --wait --collect --uid=ssm-user --working-directory="$dir" \
     -p EnvironmentFile=/etc/grigo/alpha.env -p UMask=0077 -p NoNewPrivileges=yes \
-    /bin/bash -c 'exec .venv/bin/python -I scripts/check_saved_components.py >>export-check.log 2>&1' \
+    /bin/bash -c 'exec .venv/bin/python -E -s -m scripts.check_saved_components >>export-check.log 2>&1' \
     >/dev/null 2>&1; then
     echo "Saved page check failed. See $dir/export-check.log on the server."
     return 1

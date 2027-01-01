@@ -17,6 +17,7 @@ from files import attached
 from packages.generation import Notes, checked as checked_notes
 from packages.job_runs import active as execution_active, execution, owns, running
 from packages.login import Founder
+from packages.stock_photos import require_available
 from packages.workspaces import owned_ids
 from packages.local import blocked, db, get, put, once, owner
 from releases import current_generation, proposal_pages, spec_hash
@@ -599,6 +600,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 texts = [text for name, text in files if name.lower().endswith((".txt", ".md"))]
                 asks = questions("\n".join([prompt, *texts]))
         spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
+        require_available(spec)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         if reason:
             result["reason"] = reason
@@ -749,6 +751,7 @@ def edit(
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
+        require_available(page)
         files = attached(c, siteId, body.fileIds or [])
         sites = quota_sites(c, siteId, caller)
         claim(c, siteId, new, sites)
@@ -870,6 +873,7 @@ def update_draft(siteId: str, body: DraftSave):
             raise HTTPException(409, "invalid job or revision")
         if not within_edits(source["spec"], page):
             raise HTTPException(422, "unexpected edit")
+        require_available(page)
         saved = get(c, siteId, "draft", "current") or dict(version=0)
         same = (saved.get("jobId"), saved.get("spec")) == (body.jobId, page)
         if not same and body.version != saved["version"]:

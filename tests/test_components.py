@@ -376,7 +376,7 @@ def test_deploy():
     assert commands.index("--check-export") < commands.index("trap rollback ERR")
     assert "EnvironmentFile=/etc/grigo/alpha.env" in commands
     assert "--check-export >export-check.log 2>&1" in commands
-    assert "scripts/check_saved_components.py >>export-check.log 2>&1" in commands
+    assert "-E -s -m scripts.check_saved_components >>export-check.log 2>&1" in commands
     assert 'if [ "$2" = "$new" ]; then check_saved_pages; fi' in commands
     assert commands.index('point_nginx "$old" "$new"') < commands.rindex("check_saved_pages") < commands.rindex("trap - ERR")
     line = commands[fetch:].splitlines()[0].split("||")[0]

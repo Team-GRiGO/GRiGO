@@ -10,6 +10,7 @@ from packages import domains, workspaces, oauth
 from packages.local import db, get, once, owner, put
 from packages.login import Founder, founder_session
 from packages.sitespec import Page, SiteName, Strict, within_edits
+from packages.stock_photos import require_available
 
 router = APIRouter(prefix="/v1/sites")
 owned = APIRouter(prefix="/{siteId}", dependencies=[Depends(owner)])
@@ -169,6 +170,7 @@ def checked_pages(conn, site, pages):
         original = originals.get(page.path) or draft.get("spec")
         if spec["schemaVersion"] == 2 and (not original or not within_edits(original, spec)):
             raise HTTPException(422, "unexpected section edit")
+        require_available(spec)
         result.append(item)
     return result
 

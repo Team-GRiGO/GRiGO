@@ -36,6 +36,7 @@ FILES = (
     "packages/domains.py",
     "packages/edge_recovery.py",
     "packages/publish_assets.py",
+    "packages/stock_photos.py",
     "apps/control-api/sites.py",
     "packages/oauth.py",
     "packages/release_delivery.py",

@@ -1,10 +1,20 @@
 import json
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from hashlib import sha256
+from pathlib import Path
+from shutil import copyfile
 
 import pytest
+import releases
+from fastapi.testclient import TestClient
+from main import app
 
+from packages import stock_photos
+from packages.local import db, get, put
+from packages.sitespec import A
 from scripts import check_saved_components as saved
 
 PHOTO = "stock_class__01.webp"
@@ -13,6 +23,7 @@ PHOTO = "stock_class__01.webp"
 @pytest.fixture
 def release(tmp_path, monkeypatch):
     monkeypatch.setattr(saved, "ROOT", tmp_path)
+    monkeypatch.setattr(stock_photos, "ROOT", tmp_path)
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     monkeypatch.setenv("GRIGO_STORAGE", "sqlite")
     for name in ("GRIGO_PUBLISH_DIR", "GRIGO_PUBLISH_STACK", "GRIGO_SPLIT_DB_TEST"):
@@ -38,8 +49,20 @@ def insert(database, kind, value):
         conn.execute("INSERT INTO records VALUES ('private-site',?,'key',?)", (kind, json.dumps(value)))
 
 
+def test_ec2_module_command_uses_release_packages(release, tmp_path):
+    for name in ("scripts/check_saved_components.py", "packages/__init__.py", "packages/stock_photos.py"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        copyfile(Path(__file__).resolve().parents[1] / name, tmp_path / name)
+    insert(release, "job", {"spec": {"image": "assets/stock_held.svg"}})
+    result = subprocess.run(
+        [sys.executable, "-E", "-s", "-m", "scripts.check_saved_components"],
+        cwd=tmp_path, capture_output=True, text=True, check=True, timeout=10,
+    )
+    assert "job=1" in result.stdout and "stock_held" not in result.stdout
+
+
 @pytest.mark.parametrize("kind", saved.PAGE_KINDS)
-def test_unavailable_saved_photo_stops_deployment_even_in_history(release, kind):
+def test_current_pages_and_drafts_still_stop_deployment(release, kind):
     insert(release, "active", {"spec": {"image": "assets/stock_class__01.svg"}})
     insert(release, kind, {"pages": [{"spec": {"props": {"src": "assets/stock_held.svg"}}}]})
     original = release.read_bytes()
@@ -48,6 +71,111 @@ def test_unavailable_saved_photo_stops_deployment_even_in_history(release, kind)
     assert f"{kind}=1" in str(exc.value)
     assert "private" not in str(exc.value) and "stock_held" not in str(exc.value)
     assert release.read_bytes() == original
+
+
+@pytest.mark.parametrize("kind", saved.HISTORICAL)
+def test_historical_photo_only_warns_without_revealing_data(release, kind, capsys):
+    insert(release, "active", {"spec": {"image": "assets/stock_class__01.svg"}})
+    insert(release, kind, {"spec": {"image": "assets/stock_held.svg"}})
+    original = release.read_bytes()
+    saved.main()
+    output = capsys.readouterr().out
+    assert f"{kind}=1" in output and "Warning" in output
+    assert "private" not in output and "stock_held" not in output
+    assert release.read_bytes() == original
+
+
+def section(photo):
+    return {
+        "schemaVersion": 2, "pageType": "landing", "theme": "clean-blue", "siteName": "Example",
+        "blocks": [{"id": "cards", "type": "ClassCards", "variant": "basic",
+                    "props": {"image": f"assets/{photo}.svg"}}],
+    }
+
+
+def test_only_real_text_pages_skip_checks(release):
+    insert(release, "draft", {"schemaVersion": 1, "pageType": "landing", "blocks": [{"text": "stock_held"}]})
+    saved.main()
+    page = section("stock_held")
+    page["blocks"][0]["props"].update({"schemaVersion": 1, "pageType": "landing", "blocks": []})
+    insert(release, "draft", page)
+    with pytest.raises(SystemExit, match="draft=1"):
+        saved.main()
+
+
+@pytest.mark.parametrize("extra", [False, True])
+def test_restore_checks_old_versions_without_rewriting_history(release, tmp_path, monkeypatch, extra):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "app"))
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    site = "founder-a"
+    path = "/v1/sites/founder-a/releases"
+    headers = {"Authorization": "Bearer dev-a"}
+    approved = section("stock_class__01")
+    withheld = section("stock_held")
+    with db() as conn:
+        pages = [{"title": "Other", "path": "other", "spec": withheld}] if extra else []
+        releases.archive(conn, site, 1, "old", approved if extra else withheld, pages=pages)
+        releases.archive(conn, site, 2, "safe", approved)
+        releases.archive(conn, site, 3, "current", A["spec"])
+        current = {"spec": A["spec"], "releaseId": "current"}
+        put(conn, site, "active", "current", current)
+        old = get(conn, site, "release-history", "1")
+        safe = get(conn, site, "release-history", "2")
+    saved.main()
+    with TestClient(app) as client:
+        def restore(entry):
+            return client.post(path, headers={**headers, "Idempotency-Key": entry["releaseId"]}, json={
+                "expectedGeneration": 3, "targetGeneration": entry["generation"], "targetHash": entry["specHash"],
+            })
+
+        denied = restore(old)
+        assert denied.status_code == 409 and denied.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
+        with db() as conn:
+            assert get(conn, site, "active", "current") == current
+            assert get(conn, site, "release-pending", "current") is None
+            assert get(conn, site, "release-generation", "current") == 3
+        assert restore(safe).status_code == 202
+    with db() as conn:
+        assert get(conn, site, "release-generation", "current") == 4
+        assert get(conn, site, "active", "current")["spec"] == approved
+        assert get(conn, site, "release-history", "1") == old
+        assert get(conn, site, "release-history", "2") == safe
+
+
+def test_completed_job_cannot_reintroduce_withheld_image(release, tmp_path, monkeypatch):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "app"))
+    job = {"jobId": "prior", "revision": 1, "spec": section("stock_held")}
+    with db() as conn:
+        put(conn, "founder-a", "job", "prior", {**job, "status": "succeeded"})
+    saved.main()
+    headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "reuse"}
+    with TestClient(app) as client:
+        edit = {"spec": job["spec"], "revision": 1, "request": "Change the title"}
+        for route, body in (
+            ("draft", {**job, "version": 0}), ("releases", job), ("generations/prior/edits", edit),
+        ):
+            result = client.post("/v1/sites/founder-a/" + route, json=body, headers=headers)
+            assert result.status_code == 409 and result.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
+    with db() as conn:
+        assert get(conn, "founder-a", "job", "prior") == {**job, "status": "succeeded"}
+        assert get(conn, "founder-a", "draft", "current") is None
+        assert get(conn, "founder-a", "active", "current") is None
+
+
+@pytest.mark.parametrize("changed,code", [
+    ("apps/studio/out/sections/photos/" + PHOTO, 409),
+    (".local-data/component-release.json", 503),
+    ("components.lock.json", 503),
+])
+def test_prior_approval_cannot_mask_lost_proof_or_changed_file(release, tmp_path, changed, code):
+    from fastapi import HTTPException
+
+    approved = section("stock_class__01")
+    stock_photos.require_available(approved)
+    (tmp_path / changed).write_bytes(b"changed")
+    with pytest.raises(HTTPException) as exc:
+        stock_photos.require_available(approved)
+    assert exc.value.status_code == code
 
 
 def test_approved_history_remains_available_and_no_database_is_created(release, tmp_path, monkeypatch):
