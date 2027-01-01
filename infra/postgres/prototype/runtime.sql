@@ -19,6 +19,15 @@ CREATE TABLE grigo_delivery.receipts (
 );
 -- packages/forms.py. Rows of other sites stay hidden even from a direct query.
 CREATE SCHEMA grigo_forms;
+-- Independent of publication history. No row means closed.
+CREATE TABLE grigo_forms.settings (
+    site text PRIMARY KEY,
+    is_open boolean NOT NULL
+);
+ALTER TABLE grigo_forms.settings ENABLE ROW LEVEL SECURITY;
+CREATE POLICY site_scope ON grigo_forms.settings
+    USING (site = NULLIF(current_setting('grigo.tenant_id', true), ''))
+    WITH CHECK (site = NULLIF(current_setting('grigo.tenant_id', true), ''));
 CREATE TABLE grigo_forms.submissions (
     site text NOT NULL,
     id text NOT NULL,

@@ -1799,7 +1799,10 @@
             "description": "Too many submissions from this visitor or on this site today"
           },
           "501": {
-            "description": "Forms unavailable in split DB test mode"
+            "description": "Dedicated forms connection not configured in split DB test mode"
+          },
+          "503": {
+            "description": "Forms unavailable or split database configuration mismatch"
           }
         },
         "summary": "Submit"
