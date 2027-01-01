@@ -198,14 +198,27 @@ export const statusOf = (e: unknown) =>
   e instanceof ApiError ? e.status : undefined;
 export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
 
+// 경로와 섹션 번호만 안내에 사용한다. 응답 본문이나 외부 주소를 화면에 옮기지 않는다.
+export function heldPhotoPage(error: unknown) {
+  if (statusOf(error) !== 409) return;
+  const match = /^STOCK_PHOTO_UNAVAILABLE:([^:]{1,63}):([1-9]\d?(?:,[1-9]\d?){0,19})$/.exec(detailOf(error));
+  if (!match || !validSlug(match[1])) return;
+  return { path: match[1], sections: match[2].split(",").join(", ") };
+}
+
 // A photo rejected before saving or publishing isn't a version conflict.
 export function stockPhotoIssue(error: unknown) {
+  const page = heldPhotoPage(error);
+  if (page) {
+    return "추가 페이지 /" + page.path + "의 " + page.sections + "번째 섹션에 사용할 수 없는 공용 사진이 있어요.\n" +
+      "편집한 글을 먼저 복사해 보관한 뒤 해당 섹션을 삭제해 주세요. 첫 화면처럼 삭제할 수 없는 섹션이라면 메인 페이지 사진을 바꾼 뒤 추가 페이지를 다시 만들어 주세요.";
+  }
   const held = /^STOCK_PHOTO_REPLACE_FIRST:([0-9,]*)$/.exec(detailOf(error));
   if (statusOf(error) === 409 && held) {
     const where = held[1] ? held[1].split(",").join(", ") + "번째 섹션에 " : "";
     return where + "사용할 수 없는 공용 사진이 있어요. 선택을 풀고 ‘공용 사진을 모두 바꿔줘’라고 요청해 주세요.";
   }
-  if (statusOf(error) === 409 && detailOf(error) === "STOCK_PHOTO_UNAVAILABLE")
+  if (statusOf(error) === 409 && /^STOCK_PHOTO_UNAVAILABLE(?::|$)/.test(detailOf(error)))
     return "사용할 수 없는 공용 사진이 있어요. 다른 사진으로 바꿔 주세요.";
   if (statusOf(error) === 503 && detailOf(error) === "STOCK_PHOTO_CHECK_FAILED")
     return "공용 사진을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.";

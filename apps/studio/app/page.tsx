@@ -27,6 +27,7 @@ import {
   login,
   logout,
   statusOf,
+  heldPhotoPage,
   stockPhotoIssue,
   GIVE_UP_MS,
   RETRY_MS,
@@ -187,6 +188,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [applied, setApplied] = useState<{ id: string; url: string }>();
   const [notice, say] = useState(""),
     [busy, lock] = useState(false);
+  const [photoPage, setPhotoPage] = useState<{path: string; notice: string; advice: string}>();
   const extras = usePages(site, page, busy, say);
   const { published, closed, release: mainRelease, open, ...publication } = useRelease(
     site,
@@ -346,6 +348,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   function go(next: string) {
     visit.current++;
     setView(next);
+    setPhotoPage(undefined);
     say("");
   }
   function error(e: unknown, text: string, at = visit.current) {
@@ -1022,7 +1025,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (photo) {
         if (own) sessionStorage.removeItem(TAB.sent);
         dropKey(hash, key);
-        say((own ? "공개하지 못했어요." : "개선 시안을 적용하지 못했어요.") + "\n" + photo);
+        const page = own && heldPhotoPage(e);
+        if (page && extras.pages.some((p) => p.path === page.path)) {
+          const notice = "공개하지 못했어요. ‘더 고치기’를 누르면 해당 페이지로 돌아가요.\n" + photo;
+          setPhotoPage({ path: page.path, notice, advice: photo });
+          say(notice);
+        } else say((own ? "공개하지 못했어요." : "개선 시안을 적용하지 못했어요.") + "\n" + photo);
         return;
       }
       // 다른 창에서 먼저 적용했으면 오류가 아니라 적용한 상태로 보여준다.
@@ -1077,6 +1085,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     } catch (e) {
       if (statusOf(e) === 401) return expire();
       const photo = stockPhotoIssue(e);
+      const page = heldPhotoPage(e);
+      if (page) return say("사이트를 다시 열지 못했어요. 이전 공개본의 /" + page.path + " 페이지 " +
+        page.sections + "번째 섹션에 사용할 수 없는 공용 사진이 있어요.\n" +
+        "초안을 바꿔도 이전 공개본은 그대로예요. 편집한 글을 별도로 보관한 뒤 운영 담당자에게 알려 주세요.");
       if (photo) return say("사이트를 다시 열지 못했어요.\n" + photo);
       say(
         detailOf(e) === "DOMAIN_TAKEN" ? "이미 사용 중인 주소입니다. 다른 주소를 입력해 주세요." : e instanceof PublicationUnknown
@@ -1437,7 +1449,18 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                     return send(site, slug ? {...made, slug, pages:extras.pages, pagesVersion:extras.version} : made);
                   }}
                   onForm={() => openForm()}
-                  onBack={() => go("a")}
+                  onBack={() => {
+                    go("a");
+                    if (!photoPage || photoPage.notice !== notice) return;
+                    const index = extras.pages.findIndex((p) => p.path === photoPage.path);
+                    if (index < 0) return;
+                    if (page !== index + 1) {
+                      extras.editor.reset();
+                      editing.clear();
+                      setPage(index + 1);
+                    }
+                    say(photoPage.advice);
+                  }}
                   onTakeDown={askTakeDown}
                 />
               )

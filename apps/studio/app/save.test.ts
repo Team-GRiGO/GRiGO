@@ -86,6 +86,29 @@ it("공용 사진 수정이 필요한 섹션 번호를 보여 준다", async () 
   expect(api.stockPhotoIssue(failure)).toContain("2, 4번째 섹션");
 });
 
+it("추가 페이지 공개와 다시 열기에서 보류된 경로와 섹션을 구분하고 글 보관부터 안내한다", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json({ detail: "STOCK_PHOTO_UNAVAILABLE:about-us:1,3" }, { status: 409 }));
+  const publish = await api.publish("a", { slug: "test" }, "send").catch((error) => error);
+  const reopen = await api.reopen("a", "test", "again").catch((error) => error);
+  for (const error of [publish, reopen]) {
+    expect(api.heldPhotoPage(error)).toEqual({ path: "about-us", sections: "1, 3" });
+    expect(api.stockPhotoIssue(error)).toMatch(/\/about-us의 1, 3번째 섹션[\s\S]+먼저 복사[\s\S]+섹션을 삭제[\s\S]+다시 만들어/);
+  }
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("알 수 없는 사진 경로를 노출하거나 다시 열기 성공으로 오인하지 않는다", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
+    detail: "STOCK_PHOTO_UNAVAILABLE:https://outside.invalid:1",
+  }, { status: 409 }));
+  const failure = await api.reopen("a", "test", "again").catch((error) => error);
+  expect(api.heldPhotoPage(failure)).toBeUndefined();
+  expect(api.stockPhotoIssue(failure)).toContain("공용 사진");
+  expect(api.stockPhotoIssue(failure)).not.toContain("outside");
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
 it.each([
   [409, "STOCK_PHOTO_UNAVAILABLE", "다른 사진"],
   [503, "STOCK_PHOTO_CHECK_FAILED", "잠시 후"],
