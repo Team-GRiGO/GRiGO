@@ -98,6 +98,24 @@ it("유효한 사이트와 지원하는 5 MB 이하 사진에만 파일 요청�
   expect(fetcher).not.toHaveBeenCalled();
 });
 
+it("파일 선택만 취소하면 바꾼 색을 보존하고 편집창 자체를 닫으면 적용하지 않는다", async () => {
+  const fetcher = vi.fn(async () => Response.json({ images: [stock] }));
+  vi.stubGlobal("fetch", fetcher);
+  const initial = { ...original, blocks: [{ ...card, props: { image: "asset_first" } }] };
+  render(<TestBar initial={initial} />);
+  fireEvent.click(screen.getByRole("button", { name: "색과 사진 바꾸기" }));
+  await screen.findByRole("button", { name: "공용" });
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(screen.getByLabelText("대표 색"), { target: { value: "#ABCDEF" } });
+  fireEvent(screen.getByLabelText("올릴 사진"), new Event("cancel", { bubbles: true }));
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  expect((screen.getByLabelText("대표 색") as HTMLInputElement).value).toBe("#ABCDEF");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(JSON.parse(document.querySelector("output")!.textContent!)).toEqual(initial);
+});
+
 it("한 사이트에 원본을 보내고 재시도 키를 유지하며, 새 사진과 이전 사진을 직접 선택하게 한다", async () => {
   const site = "b".repeat(32);
   let attempts = 0;

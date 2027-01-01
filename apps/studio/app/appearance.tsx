@@ -88,7 +88,11 @@ export function Appearance({ site, original, selected, close, apply }: {
     replace(next);
   }
   return createPortal(
-    <dialog className={styles.panel} ref={dialog} aria-labelledby="appearance-title" onCancel={close}>
+    <dialog className={styles.panel} ref={dialog} aria-labelledby="appearance-title"
+      onCancel={(event) => {
+        // 파일 선택 창에서 올라온 취소는 적용 전 시안을 유지한다.
+        if (event.target === event.currentTarget) close();
+      }}>
       <form onSubmit={(event) => {
         event.preventDefault();
         if (!event.currentTarget.checkValidity() || !changed) return;
