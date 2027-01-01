@@ -612,6 +612,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   async function canChoose(draft: Draft) {
     try {
       const j = await poll(site, draft.jobId);
+      if (j.restoredBase && j.restoredBase !== draft.baseRelease) return true;
       if (j.conflict && j.conflict.releaseId !== draft.baseRelease) return true;
       return !!j.spec && whose(draft, { ...j, spec: j.spec }) === "ask";
     } catch {
@@ -649,18 +650,30 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         if (j.status === "succeeded" && j.spec) {
           const job = { ...j, spec: j.spec },
             next = { spec: j.spec, jobId: id, revision: j.revision };
+          const kept = keptDraft();
+          if (j.restoredBase && kept?.baseRelease !== j.restoredBase) {
+            const spec = kept?.jobId === id ? kept.spec : job.spec;
+            sessionStorage.removeItem(TAB.fix);
+            wait(false);
+            setPhase("done");
+            return choose({
+              mine: { ...next, spec, baseRelease: j.restoredBase },
+              mineJob: job,
+              job,
+            });
+          }
           if (phase === "fixing" && fix) {
             wait(false);
             return fixed(fix, next, j.reason, j.form);
           }
           // 이 탭에서 직접 고친 내용이 있으면 이어 쓴다.
-          const kept = keptDraft(),
-            from = whose(kept, job);
+          const from = whose(kept, job);
           if (!kept || from === "server") {
             wait(false);
             return land(next, job);
           }
           const mine: Draft = { ...next, spec: kept.spec };
+          if (j.restoredBase) mine.baseRelease = j.restoredBase;
           if (j.conflict) {
             mine.baseRelease = j.conflict.releaseId;
             if (kept.baseRelease !== j.conflict.releaseId) {
@@ -1581,12 +1594,20 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       )}
       {choice && (
         <Choose
-          title="다른 창에서 공개한 내용이 있어요"
+          title={choice.mineJob.restoredBase ? "다른 창에서 이전 버전을 복원했어요" : "다른 창에서 공개한 내용이 있어요"}
           options={[
             [
-              "공개된 내용 쓰기",
-              () =>
-                pick({ jobId: choice.job.jobId, revision: choice.job.revision, spec: choice.job.spec }, choice.job),
+              choice.mineJob.restoredBase ? "저장된 초안 불러오기" : "공개된 내용 쓰기",
+              async () => {
+                if (choice.mineJob.restoredBase) {
+                  const saved = await saving.reload();
+                  if (!saved) return;
+                  choose(undefined);
+                  openSaved(saved);
+                  return;
+                }
+                pick({ jobId: choice.job.jobId, revision: choice.job.revision, spec: choice.job.spec }, choice.job);
+              },
             ],
             [
               "이 창에서 고친 내용 쓰기",

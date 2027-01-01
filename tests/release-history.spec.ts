@@ -98,3 +98,25 @@ test("공개 이력 · 오래된 승인 거절 후 유실된 응답은 같은 �
   expect(keys[3]).toBeTruthy();
   expect(keys[4]).toBe(keys[3]);
 });
+
+test("다른 창에서 복원한 뒤 저장된 초안을 다시 열 수 있다", async ({ page }) => {
+  const spec = (text: string) => ({
+    schemaVersion: 1, pageType: "landing", blocks: [{ id: "intro", type: "text", text }],
+  });
+  const old = { jobId: "old", revision: 1, version: 1, spec: spec("이 창의 초안") };
+  const saved = { ...old, jobId: "new", version: 2, spec: spec("서버에 저장한 초안") };
+  let server = old;
+  await page.route("**/founder-a/draft", route => route.fulfill({ json: server }));
+  await page.route("**/founder-a/generations/old", route => route.fulfill({
+    json: { ...old, status: "succeeded", restoredBase: "restored" },
+  }));
+  await page.goto("http://127.0.0.1:8000/v1/auth/google/start");
+  await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
+  await page.goto("http://127.0.0.1:3000/#make");
+  const choice = page.getByRole("alertdialog", { name: "다른 창에서 이전 버전을 복원했어요" });
+  await expect(choice).toBeVisible();
+  server = saved;
+  await choice.getByRole("button", { name: "저장된 초안 불러오기" }).click();
+  await expect(page.getByText("서버에 저장한 초안", { exact: true })).toBeVisible();
+  await expect(choice).toBeHidden();
+});

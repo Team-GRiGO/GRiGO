@@ -358,6 +358,7 @@ class Asked(Strict):
 class Done(Strict):
     notes: Notes | None = None
     restoredRevision: int | None = None
+    restoredBase: str | None = None
     conflict: PublishedDraft | None = None
     jobId: str
     status: Literal["succeeded"]
@@ -791,6 +792,9 @@ def status(siteId: str, jobId: str):
                 if generation
                 else None
             )
+            if latest and latest.get("restoredFrom") and latest["releaseId"] != job.get("baseRelease"):
+                # A restore has no generation job to offer as the current public page.
+                job["restoredBase"] = latest["releaseId"]
             if (
                 latest
                 and latest.get("jobId")

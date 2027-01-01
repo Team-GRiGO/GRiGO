@@ -476,11 +476,14 @@ def test_restore_continues_only_confirmed_draft(clients):
     assert response.status_code == 202
     assert control.post(path, headers=key, json=body).json() == response.json()
     assert public.get(VISITOR).json()["spec"] == first["spec"]
+    stale_job = control.get(SITE + "/generations/" + first["jobId"], headers=key).json()
+    assert stale_job["restoredBase"] == public.get(VISITOR).json()["releaseId"]
     assert control.post(path, headers=headers("old-tab"), json={**second, "revision": saved["revision"]}).status_code == 409
     draft_now = control.get(SITE + "/draft", headers=headers("read")).json()
     assert draft_now == {**saved, "revision": saved["revision"] + 1}
     job_url = SITE + "/generations/" + saved["jobId"]
     assert control.get(job_url, headers=key).json()["restoredRevision"] == draft_now["revision"]
+    assert "restoredBase" not in control.get(job_url, headers=key).json()
     draft_now.pop("savedAt")
     draft_now["spec"]["blocks"][0]["text"] = "edited after restore"
     assert control.post(SITE + "/draft", headers=key, json=draft_now).status_code == 200

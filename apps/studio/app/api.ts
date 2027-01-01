@@ -63,6 +63,7 @@ export type Proposal = {
   about?: string;
 };
 export type Job = {
+  restoredBase?: string;
   restoredRevision?: number;
   conflict?: { releaseId: string; jobId: string };
   status: string;
