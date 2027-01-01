@@ -3,16 +3,14 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from main import app
 from pydantic import ValidationError
-from releases import check_features
 from runtime import app as public_app
 
 from packages import forms, modules
 from packages.local import db, put
-from packages.sitespec import PAGE, A, features_of, within_edits
+from packages.sitespec import PAGE, A, within_edits
 
 control, public = TestClient(app), TestClient(public_app)
 # Two kinds of business on purpose: nothing here may depend on one of them.
@@ -234,56 +232,36 @@ def sections(*buttons):
     ]}
 
 
-BY_ACTION, BY_TARGET = {"label": "신청", "action": "open-apply"}, {"label": "신청", "target": "open-apply"}
-
-
-@pytest.mark.parametrize("spec,found", [
-    (A["spec"], set()),
-    (sections(), set()),
-    (sections(BY_ACTION), {"open-apply"}),
-    (sections(BY_TARGET), {"open-apply"}),
-    (sections({"label": "결제", "target": "open-payment"}), {"open-payment"}),
-    (sections({"label": "결제", "action": "pay"}), {"pay"}),
-    ({"blocks": [{"id": "b", "type": "button", "text": "신청"}]}, {"open-apply"}),
-    ({"blocks": [{"id": "b", "type": "button", "text": "신청", "targetId": "open-apply"}]}, {"open-apply"}),
+@pytest.mark.parametrize("button,unknown", [
+    ({"label": "신청", "action": "open-apply"}, False),
+    ({"label": "신청", "target": "open-apply"}, False),
+    ({"label": "", "action": ""}, False),
+    ({"label": "결제", "target": "open-payment"}, True),
+    ({"label": "결제", "action": "pay"}, True),
 ])
-def test_features_are_what_the_buttons_open(spec, found):
-    assert features_of(spec) == found
-
-
-def test_publish_refuses_buttons_that_cannot_work(monkeypatch):
+def test_publish_refuses_buttons_to_unknown_features(monkeypatch, button, unknown):
     monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
-    headers = {"Authorization": "Bearer dev-a"}
-
-    def draft(spec):
-        with db() as conn:
-            put(conn, "founder-a", "job", "j", {"jobId": "j", "revision": 1, "status": "succeeded", "spec": spec})
-
-    def publish(key, spec, **more):
-        return control.post("/v1/sites/founder-a/releases", headers=headers | {"Idempotency-Key": key},
-                            json={"jobId": "j", "revision": 1, "spec": spec, **more})
-
-    page = sections(BY_ACTION)
-    draft(page)
-    refused = publish("one", page)
-    assert (refused.status_code, refused.json()["detail"]) == (422, "FORM_MISSING")
-    assert public.get("/sites/founder-a").status_code == 404 and manage("releases").json() == []
-    # Nothing was stored for the key, so the same press works once the form is there.
-    assert publish("one", page | {"form": QUOTE}).status_code == 202
-    live = public.get("/sites/founder-a").json()
-
-    strange = sections({"label": "결제", "target": "open-payment"})
-    draft(strange)
-    refused = publish("two", strange | {"form": QUOTE}, baseRelease=live["releaseId"])
-    assert (refused.status_code, refused.json()["detail"]) == (422, "UNKNOWN_FEATURE")
-    assert public.get("/sites/founder-a").json() == live
+    live()
+    before = public.get("/sites/founder-a").json()
+    page = sections(button)
+    with db() as conn:
+        put(conn, "founder-a", "job", "j", {
+            "jobId": "j", "revision": 1, "status": "succeeded", "spec": page, "baseRelease": "r1"})
+    sent = control.post("/v1/sites/founder-a/releases", json={"jobId": "j", "revision": 1, "spec": page},
+                        headers={"Authorization": "Bearer dev-a", "Idempotency-Key": "one"})
+    if unknown:
+        assert (sent.status_code, sent.json()["detail"]) == (422, "UNKNOWN_FEATURE")
+        assert public.get("/sites/founder-a").json() == before
+    else:  # no form here: that alone does not stop a page
+        assert sent.status_code == 202
+        assert public.get("/sites/founder-a").json()["spec"]["blocks"] == page["blocks"]
 
 
-def test_an_extra_page_may_not_offer_a_form_the_site_lacks():
-    extra = [{"path": "more", "title": "더 보기", "spec": sections(BY_TARGET) | {"form": QUOTE}}]
-    check_features(A["spec"] | {"form": QUOTE}, extra)
-    with pytest.raises(HTTPException, match="FORM_MISSING"):
-        check_features(A["spec"], extra)
+def test_extra_pages_are_checked_too():
+    from packages.sitespec import has_unknown_feature
+
+    page = lambda target: {"path": "more", "spec": sections({"label": "이동", "target": target})}
+    assert has_unknown_feature([page("open-payment")]) and not has_unknown_feature([page("ClassCards")])
 
 
 def test_founder_edits_and_words_keep_the_form():

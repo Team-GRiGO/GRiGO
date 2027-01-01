@@ -138,7 +138,7 @@ export function PublishCheck({
   const again = release === "edited",
     fresh = release === "new";
   const title = useTitle();
-  // 서버도 공개할 때 같은 것을 막는다(FORM_MISSING). 폼은 메인 페이지에 하나만 둔다.
+  // 알리기만 하고 막지 않는다. 섹션 페이지의 첫 화면은 신청 버튼을 뺄 수 없다.
   const formless =
     !reopening && !!spec && !spec.form && [spec, ...pages.map((p) => p.spec)].some(opens);
   return (
@@ -277,7 +277,7 @@ export function PublishCheck({
       {formless && (
         <div className="g-pub-form" role="status">
           <p>
-            신청 버튼이 있지만 신청 폼이 없어요. 폼을 만들면 공개할 수 있어요.
+            신청 버튼이 있지만 신청 폼이 없어요. 이대로 공개하면 버튼을 눌러도 신청할 수 없어요.
           </p>
           <button type="button" className="g-btn" disabled={busy} onClick={onForm}>
             신청 폼 만들기
@@ -289,7 +289,7 @@ export function PublishCheck({
           type="button"
           className="g-btn g-btn--xl g-btn--primary"
           disabled={
-            busy || saving || formless || !available || (!again && !reopening && !checked)
+            busy || saving || !available || (!again && !reopening && !checked)
           }
           onClick={() => onPublish(domainPublishing ? slug : undefined)}
         >

@@ -224,13 +224,6 @@ def test_publish(draft):
     draft["spec"]["blocks"][1]["props"]["title"]["line1"] = "새 수업"
     saved = save(draft)
     assert saved.status_code == 200 and saved.json()["spec"] == draft["spec"]
-    # The first screen always has an apply button, so the page needs a form.
-    refused = post("releases", draft)
-    assert (refused.status_code, refused.json()["detail"]) == (422, "FORM_MISSING")
-    draft["spec"]["form"] = {
-        "title": "신청", "purpose": "신청 확인", "submitLabel": "보내기", "doneMessage": "연락드릴게요.",
-        "fields": [{"id": "phone", "type": "phone", "label": "연락처", "required": True}],
-    }
     assert post("releases", draft).status_code == 202
     assert TestClient(runtime).get("/sites/founder-a").json()["spec"] == draft["spec"]
 

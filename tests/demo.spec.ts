@@ -873,7 +873,7 @@ test("공개 확인 · 공개하지 못한 이유를 알리고 응답이 없으�
     [403, "로그인한 계정이 바뀌어서 공개하지 못했어요.\n새로고침한 뒤 계정을 확인해주세요."],
     [409, "다른 창에서 이미 공개했어요.\n새로고침해도 안 되면 새로 만들어주세요."],
     [422, "지금 페이지에 공개할 수 없는 내용이 있어요.\n내용을 고친 뒤 다시 공개해주세요."],
-    [422, "신청 버튼이 있지만 신청 폼이 없어 공개하지 못했어요.\n신청 폼을 만든 뒤 다시 공개해주세요.", "FORM_MISSING"],
+    [422, "아직 지원하지 않는 기능으로 가는 버튼이 있어 공개하지 못했어요.\n채팅으로 그 버튼을 바꿔 달라고 하거나 페이지를 새로 만들어주세요.", "UNKNOWN_FEATURE"],
     [500, unsure],
   ] as const) {
     act = (route) => route.fulfill(answer({ detail }, status));
@@ -4646,7 +4646,7 @@ test("신청 받기 · 지운 신청 버튼을 다시 넣고, 버튼만 남은 �
   await expect(remove).toBeVisible();
 });
 
-test("공개하기 · 신청 버튼만 있고 폼이 없으면 막고, 폼을 만들면 공개할 수 있다", async ({ page }) => {
+test("공개하기 · 신청 버튼만 있고 폼이 없으면 알리고, 막지는 않는다", async ({ page }) => {
   let blocks: object[] = [
     { id: "intro", type: "text", text: "소개" },
     { id: "go", type: "button", text: "신청하기", targetId: "open-apply" },
@@ -4666,7 +4666,7 @@ test("공개하기 · 신청 버튼만 있고 폼이 없으면 막고, 폼을 �
   await open.first().click();
   await sheet.getByLabel("내용을 모두 확인했어요").check();
   await expect(sheet.getByText("신청 버튼이 있지만 신청 폼이 없어요")).toBeVisible();
-  await expect(go).toBeDisabled();
+  await expect(go).toBeEnabled();
 
   await sheet.getByRole("button", { name: "신청 폼 만들기" }).click();
   await expect(sheet.getByRole("heading", { name: "신청 받기" })).toBeVisible();
@@ -4682,8 +4682,8 @@ test("공개하기 · 신청 버튼만 있고 폼이 없으면 막고, 폼을 �
   await page.evaluate(() => (location.hash = ""));
   await make(page);
   await open.first().click();
-  await sheet.getByLabel("내용을 모두 확인했어요").check();
-  await expect(go).toBeEnabled();
+  await expect(go).toBeVisible();
+  await expect(sheet.getByText("신청 버튼이 있지만 신청 폼이 없어요")).toHaveCount(0);
 });
 
 test("신청 받기 · 고칠 곳이 있는 폼은 AI가 덮어쓰지 않고, 화면을 연 채 채팅으로도 바꾼다", async ({ page }) => {
