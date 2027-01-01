@@ -263,6 +263,8 @@ resource "aws_cloudfront_distribution" "target" {
 }
 
 resource "aws_s3_bucket_policy" "target" {
+  # Wait for the exact bucket and distribution ARNs before policy validation.
+  count  = local.publish ? 1 : 0
   bucket = local.name
   policy = jsonencode({
     Version = "2012-10-17"
@@ -314,6 +316,10 @@ resource "aws_s3_object" "asset" {
 
 output "target_origin" {
   value = "https://${aws_cloudfront_distribution.target.domain_name}"
+}
+
+output "viewer_distribution_id" {
+  value = aws_cloudfront_distribution.target.id
 }
 
 output "viewer_key_id" {

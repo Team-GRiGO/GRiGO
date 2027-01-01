@@ -29,10 +29,19 @@ node infra/terraform/e2e-target/preview.mjs $sha
 ## 승인 후 담당자가 준비할 순서
 
 1. **Snoopykid**가 별도 상태 저장 위치, 격리할 계정과 비용, 승인 커밋, 회수 일정을 확인한다. 이 모듈에는 OIDC·CodeBuild·IAM 역할이나 DNS 설정이 없다. GitHub 환경 보호와 실행 권한은 [실행 모듈](../e2e/README.md)에서 따로 관리한다.
-2. `account_id`와 전용 `viewer_public_key_pem`만 주고 첫 계획을 검토한다. 이 단계의 배포는 비활성 상태이며 객체가 없다. 최초 승인 적용 후 `target_origin`, `viewer_key_id`, `expires_at`을 확인한다. 공개키만 입력한다. 개인키와 쿠키는 Terraform, 저장소, 배포 산출물, 출력에 넣지 않는다.
+2. 아래 발급 절차로 준비한 `account_id`와 전용 `viewer_public_key_pem`만 주고 첫 계획을 검토한다. 이 단계의 배포는 비활성 상태이며 객체가 없다. 최초 승인 적용 후 `target_origin`, `viewer_key_id`, `expires_at`을 확인한다. 공개키만 입력한다. 개인키와 쿠키는 Terraform, 저장소, 배포 산출물, 출력에 넣지 않는다.
 3. 깨끗한 별도 체크아웃에서 위 빌드 명령의 `--origin`에 **실제 target_origin**을 사용한다. `prepare.py`의 같은 명령에 `--check`를 추가해 다시 검사한다. 표기된 `release_sha`, `manifest_sha256`을 각각 검토한 값으로 지정한다. 최초 계획과 동일한 상태를 유지한다. 아티팩트의 호스트와 SHA가 실제 대상에 맞고 모든 바이트와 인라인 스크립트 해시가 검토본과 일치해야 한다. 계획과 상태 파일에는 선별한 정적 파일이 담기므로 비공개로 관리한다.
-4. **Snoopykid**가 두 번째 계획과 공개 범위를 승인한 후에만 게시한다. 모든 파일을 올린 뒤 별도 실행 주체가 짧은 만료의 [CloudFront 서명 쿠키](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-signed-cookies.html)를 발급한다. 사용자 지정 정책의 리소스는 해당 `target_origin` 아래의 `/*`로 한정한다. 만료는 `expires_at`을 넘지 않는다. `CloudFront-Policy`, `CloudFront-Signature`, `CloudFront-Key-Pair-Id`를 호스트 전용 쿠키로 설정한다. 경로는 `/`이며 Secure·HttpOnly로 제한한다. 브라우저와 별도 HTTP 요청 컨텍스트 모두 필요하다. 서명 URL, 전역 인증 헤더, 공개 로그에 전달하지 않는다.
+4. **Snoopykid**가 두 번째 계획과 공개 범위를 승인한 후에만 게시한다. 모든 파일을 올린 뒤 별도 실행 주체가 짧은 만료의 [CloudFront 서명 쿠키](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-signed-cookies.html)를 발급한다. 사용자 지정 정책의 리소스는 해당 `target_origin` 아래의 `/*`로 한정한다. 만료는 `expires_at`을 넘지 않는다. `CloudFront-Policy`, `CloudFront-Signature`, `CloudFront-Key-Pair-Id`, `CloudFront-Hash-Algorithm=SHA256`을 호스트 전용 쿠키로 설정한다. 경로는 `/`이며 Secure·HttpOnly로 제한한다. 브라우저와 별도 HTTP 요청 컨텍스트 모두 필요하다. 서명 URL, 전역 인증 헤더, 공개 로그에 전달하지 않는다.
 5. **실행 담당자**가 무서명·만료 쿠키, 다른 SHA, 허용되지 않은 경로, 코드빌드 취소가 차단되는지 확인한다. 올바른 서명에서만 첫 화면과 `/release.txt` 첫 필드의 전체 SHA를 확인한다. 서명 검증은 신뢰 키 그룹을 설정한 CloudFront가 담당한다. 로컬 시험은 쿠키 누락과 경로 조건을 재현하며 실제 서명·배포·요금을 확인하지 않는다.
+
+## 검토자 전용 서명 발급
+
+Terraform 상태와 AWS 자격 증명은 승인된 사용자만 접근하는 전용 작업 폴더에 둔다. GitHub에 올리지 않는다. Node 22와 boto3가 설치된 Python 3.12가 필요하다.
+
+1. 첫 터미널에서 이 모듈로 이동하고 AWS 프로필과 계정을 대조한 후 `python -I issue_viewer.py --account <대상 계정>`을 실행한다. 모듈의 `.review/viewer.pem`에는 공개키만 기록된다. 개인키는 Node 프로세스의 메모리에만 존재하고 종료 시 복구할 수 없다.
+2. 두 번째 터미널에서 공개키 파일 전체를 `TF_VAR_viewer_public_key_pem`으로 읽는다. 앞 절의 초기 계획과 준비한 파일의 계획을 분리해서 검토한다. 초기 계획에는 버킷 정책도 객체도 없다. 두 번째 계획의 버킷 정책은 실제 ARN으로 IAM Access Analyzer를 통과한 뒤에만 적용한다.
+3. CloudFront의 배포가 완료된 후 첫 터미널에 `ISSUE`를 입력한다. 배포 주소·버전·신뢰 키를 확인한 뒤 고정 만료 1분 전까지 유효한 서명 쿠키 네 개만 표준 Parameter Store SecureString에 저장한다. 기존 값을 덮어쓰지 않는다. 매개변수 이름은 `/grigo/e2e/viewer/<배포 주소의 첫 레이블>`이다. 키가 맞지 않으면 발급하지 않는다. 터미널이 종료되면 같은 키로 재발급할 수 없으므로 새 공개키로 다시 계획을 검토해야 한다.
+4. 수동 실행 전 CodeBuild 서비스 역할의 정확한 매개변수 권한을 확인한다. 실제 값과 요청 헤더는 로그, 테스트 보고서, 티켓, 브라우저 주소에 남기지 않는다. 실행 이후에는 해당 매개변수를 명시적으로 지우고 배포 리소스를 회수한다. 시간 제한은 접근을 막지만 리소스를 제거하지는 않는다.
 
 ## 격리와 회수
 

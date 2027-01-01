@@ -10,7 +10,7 @@ run "empty_bootstrap_is_closed" {
   command = plan
 
   assert {
-    condition     = !aws_cloudfront_distribution.target.enabled && length(aws_s3_object.asset) == 0
+    condition     = !aws_cloudfront_distribution.target.enabled && length(aws_s3_object.asset) == 0 && length(aws_s3_bucket_policy.target) == 0
     error_message = "An unpublished distribution must be disabled and empty."
   }
   assert {
