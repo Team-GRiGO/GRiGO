@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { Editor, Spec } from "./index";
 import { paintSections } from "./appearance";
 
-type PhotoLoader = (id: string, signal: AbortSignal) => Promise<Blob> | string;
+type PhotoLoader = (id: string) => Promise<string> | string;
 export const SectionPhotos = createContext<PhotoLoader | null>(null);
 
 // 받은 화면 코드는 비공개라 빌드에 넣지 않고 실행할 때 /sections에서 불러온다. CSS가 서로 섞이지 않게 iframe에 그린다.
@@ -91,10 +91,16 @@ export function Sections({
   useEffect(() => {
     if (state !== "ready") return;
     const doc = frame.current!.contentDocument!;
+    return () => {
+      for (const img of doc.querySelectorAll("img[data-upload]")) img.removeAttribute("src");
+    };
+  }, [state, photos]);
+  useEffect(() => {
+    if (state !== "ready") return;
+    const doc = frame.current!.contentDocument!;
     paintSections(doc, spec);
     if (!photos) return;
-    const controller = new AbortController();
-    const urls: string[] = [];
+    let active = true;
     const groups = new Map<string, HTMLImageElement[]>();
     for (const img of doc.querySelectorAll<HTMLImageElement>("img[data-upload]")) {
       const id = img.dataset.upload!;
@@ -103,20 +109,17 @@ export function Sections({
     }
     groups.forEach(async (images, id) => {
       try {
-        const photo = await photos(id, controller.signal);
-        if (controller.signal.aborted) return;
-        const src = typeof photo === "string" ? photo : URL.createObjectURL(photo);
-        if (typeof photo !== "string") urls.push(src);
+        const photo = photos(id);
+        const src = typeof photo === "string" ? photo : await photo;
+        if (!active) return;
         for (const img of images) img.src = src;
       } catch {
-        if (!controller.signal.aborted)
+        if (active)
           for (const img of images) img.alt ||= "사진을 불러오지 못했어요.";
       }
     });
     return () => {
-      controller.abort();
-      for (const group of groups.values()) for (const img of group) img.removeAttribute("src");
-      for (const url of urls) URL.revokeObjectURL(url);
+      active = false;
     };
   }, [state, spec, photos]);
   useEffect(() => {

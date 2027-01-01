@@ -3,11 +3,11 @@ import React, { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  actionColors, backgroundOf, type Block, contentOf, inkFor, type Spec,
+  actionColors, backgroundOf, type Block, contentOf, inkFor, SectionPhotos, type Spec,
 } from "@grigo/renderer";
 import { paintSections } from "../../../packages/renderer/appearance";
 import { type EditorImage, editorImages, editorPhoto } from "./api";
-import { canPick, photoSlots, replacePhoto } from "./editor-images";
+import { canPick, photoSlots, replacePhoto, StudioPhotos } from "./editor-images";
 import { type Draft, EditBar, useEditor } from "./editor";
 
 const card: Block = {
@@ -121,4 +121,58 @@ it("소유자 목록의 올바른 사진 ID만 읽고 임의 주소는 요청하
   expect(fetcher.mock.calls[0][0]).toMatch(/\/v1\/sites\/founder-a\/editor-images$/);
   await expect(editorPhoto("a", "../other", signal)).rejects.toThrow();
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it("편집기와 시안에서 한 번만 사진을 받고 사이트를 옮기거나 닫을 때 해제한다", async () => {
+  const create = vi.fn().mockReturnValueOnce("blob:a").mockReturnValueOnce("blob:b");
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = create;
+    static revokeObjectURL = revoke;
+  });
+  const fetcher = vi.fn(async () =>
+    new Response("photo", { headers: { "Content-Type": "image/webp" } }));
+  vi.stubGlobal("fetch", fetcher);
+  let load!: NonNullable<React.ContextType<typeof SectionPhotos>>;
+  function Read() {
+    load = React.useContext(SectionPhotos)!;
+    return null;
+  }
+  const view = (site: string, label: string) =>
+    <StudioPhotos site={site}><Read />{label}</StudioPhotos>;
+  const { rerender, unmount } = render(view("a", "글 A"));
+  const first = load(uploaded.id);
+  expect(load(uploaded.id)).toBe(first);
+  expect(await first).toBe("blob:a");
+  rerender(view("a", "글 B"));
+  expect(load(uploaded.id)).toBe("blob:a");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(revoke).not.toHaveBeenCalled();
+  rerender(view("b", "다른 사이트"));
+  expect(revoke).toHaveBeenCalledWith("blob:a");
+  expect(await load(uploaded.id)).toBe("blob:b");
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  unmount();
+  expect(revoke).toHaveBeenCalledWith("blob:b");
+  expect(revoke).toHaveBeenCalledTimes(2);
+});
+
+it("사진 요청 실패 후에는 다시 조회할 수 있고 닫은 뒤 도착한 응답은 버린다", async () => {
+  const create = vi.fn();
+  vi.stubGlobal("URL", class extends URL { static createObjectURL = create; });
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(new Response("late", { headers: { "Content-Type": "image/webp" } }));
+  vi.stubGlobal("fetch", fetcher);
+  let load!: NonNullable<React.ContextType<typeof SectionPhotos>>;
+  function Read() {
+    load = React.useContext(SectionPhotos)!;
+    return null;
+  }
+  const { unmount } = render(<StudioPhotos site="a"><Read /></StudioPhotos>);
+  await expect(load(uploaded.id)).rejects.toThrow();
+  const second = load(uploaded.id);
+  unmount();
+  await expect(second).rejects.toThrow();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(create).not.toHaveBeenCalled();
 });

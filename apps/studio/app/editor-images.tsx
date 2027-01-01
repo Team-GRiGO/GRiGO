@@ -1,7 +1,43 @@
-import { useEffect, useState } from "react";
-import { type Block } from "@grigo/renderer";
+import { type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { type Block, SectionPhotos } from "@grigo/renderer";
 import { type EditorImage, editorImages, editorPhoto } from "./api";
 import styles from "./appearance.module.css";
+
+// 같은 사이트의 편집기, 시안, 목록은 요청 중인 사진과 완성된 주소를 함께 쓴다.
+// 개인 사진은 이 화면을 닫거나 사이트를 전환하면 메모리에서 해제한다.
+function photoCache(site: string) {
+  const items = new Map<string, string | Promise<string>>();
+  let controller = new AbortController();
+  function load(id: string) {
+    const existing = items.get(id);
+    if (existing) return existing;
+    const { signal } = controller;
+    const pending = editorPhoto(site, id, signal).then((blob) => {
+      signal.throwIfAborted();
+      const src = URL.createObjectURL(blob);
+      items.set(id, src);
+      return src;
+    }).catch((error) => {
+      if (!signal.aborted) items.delete(id);
+      throw error;
+    });
+    items.set(id, pending);
+    return pending;
+  }
+  function clear() {
+    controller.abort();
+    controller = new AbortController();
+    for (const item of items.values()) if (typeof item === "string") URL.revokeObjectURL(item);
+    items.clear();
+  }
+  return { load, clear };
+}
+
+export function StudioPhotos({ site, children }: { site: string; children: ReactNode }) {
+  const cache = useMemo(() => photoCache(site), [site]);
+  useEffect(() => cache.clear, [cache]);
+  return <SectionPhotos.Provider value={cache.load}>{children}</SectionPhotos.Provider>;
+}
 
 const labels = {
   image: "사진", images: "사진", backgroundImage: "배경 사진", photo: "사진",
@@ -54,31 +90,26 @@ export function replacePhoto(block: Block, slot: Slot, image: EditorImage) {
   return { ...block, props };
 }
 
-function Choice({ site, image, active, pick }: {
-  site: string;
+function Choice({ image, active, pick }: {
   image: EditorImage;
   active: boolean;
   pick: () => void;
 }) {
   const [src, show] = useState<string>();
   const [state, mark] = useState<"loading" | "ready" | "error">("loading");
+  const photos = useContext(SectionPhotos);
   useEffect(() => {
     if (image.source === "stock") {
       show("/sections/photos/" + image.id.slice(6) + ".webp");
       return;
     }
-    const abort = new AbortController();
-    let url: string;
-    editorPhoto(site, image.id, abort.signal).then((blob) => {
-      if (abort.signal.aborted) return;
-      url = URL.createObjectURL(blob);
-      show(url);
-    }).catch(() => { if (!abort.signal.aborted) mark("error"); });
-    return () => {
-      abort.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [site, image.id, image.source]);
+    if (!photos) return mark("error");
+    let active = true;
+    Promise.resolve(photos(image.id)).then((url) => {
+      if (active) show(url);
+    }).catch(() => { if (active) mark("error"); });
+    return () => { active = false; };
+  }, [photos, image.id, image.source]);
   return (
     <button type="button" className={styles.choice} aria-pressed={active}
       disabled={state !== "ready"} onClick={pick} title={image.label}>
@@ -132,7 +163,7 @@ export function Photos({ site, block, change }: {
             "이 사이트에 올린 사진과 승인된 공용 사진에서 골라 주세요."}</p>
           <div className={styles.gallery}>
             {choices.slice(offset, offset + size).map((image) =>
-              <Choice key={image.id} image={image} site={site} active={slot.value === image.id}
+              <Choice key={image.id} image={image} active={slot.value === image.id}
                 pick={() => change(replacePhoto(block, slot, image))} />)}
           </div>
           {choices.length > size &&

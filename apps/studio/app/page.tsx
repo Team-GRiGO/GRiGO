@@ -1,6 +1,7 @@
 "use client";
-import { useCallback, useEffect, useState, useRef } from "react";
-import { contentOf, type FormConfig, Landing, offline, SectionPhotos, Spec, textOf } from "@grigo/renderer";
+import { useEffect, useState, useRef } from "react";
+import { contentOf, type FormConfig, Landing, offline, Spec, textOf } from "@grigo/renderer";
+import { StudioPhotos } from "./editor-images";
 import {
   askFirst,
   detailOf,
@@ -9,7 +10,6 @@ import {
   domains,
   start,
   edit,
-  editorPhoto,
   cancel,
   poll,
   report,
@@ -156,9 +156,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
   // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
   const site = founder?.siteId?.replace(/^founder-/, "") || "";
-  const loadPhoto = useCallback(
-    (id: string, signal: AbortSignal) => editorPhoto(site, id, signal), [site],
-  );
   // a: 내 사이트, form: 신청 받기, booking: 예약 받기, me: 계정, b·review: 분석, check·done: 공개 확인·완료
   const [view, setView] = useState("a"),
     [device, setDevice] = useState<Device>("pc"),
@@ -1189,7 +1186,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     openView();
   }
   return (
-    <SectionPhotos.Provider value={loadPhoto}>
+    <StudioPhotos site={site}>
       <StudioNav
         pane={pane}
         onView={showView}
@@ -1582,6 +1579,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           }
         }}
       />
-    </SectionPhotos.Provider>
+    </StudioPhotos>
   );
 }
