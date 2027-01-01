@@ -1,5 +1,7 @@
 # GRiGO 작업 진입점
 
+GRiGO는 어떤 업종의 웹사이트든 만들 수 있는 범용 제작 서비스다. 여러 페이지와 신청·예약·결제까지 제품 범위다. 특정 업종이나 한 페이지에 맞춰 범위를 줄이지 않는다. 팀 KB가 있으면 docs/grigo/product.md가 기준이다.
+
 사용자의 최신 확정 범위를 우선한다. 요청한 변경과 직접 연결된 코드와 테스트부터 확인한다. 모든 문서와 스킬을 일괄 로드하지 않는다.
 
 | 변경 영역 | 먼저 확인할 경로 | 설치된 경우 선택할 스킬 | 회귀 ID |
@@ -8,6 +10,9 @@
 | 분석·제안 | apps/control-api · tests/test_proposal_api.py | grigo-growth | S06 |
 | 접수 | packages/contracts/runtime.json · apps/runtime-api | grigo-submission | SUB |
 | 예약 | packages/contracts/runtime.json · apps/runtime-api | grigo-booking | BOOK |
+| 주문·결제 | packages/contracts/runtime.json · apps/runtime-api | 없음. docs/grigo/features/payment/README.md | PAY |
+| 업종 구성·여러 페이지 | workers/ai · packages/sitespec · apps/studio | grigo-studio | PAGE |
+| 외부 서비스 | 대상 API | 없음. docs/grigo/features/integrations.md | INT |
 | 게시·복원 | apps/control-api/releases.py · tests/test_releases.py | grigo-release | S07 |
 | 인증·데이터·운영 | 대상 API 및 infra 하위 모듈 | 해당 경계를 바꿀 때만 추가 | AUTH · DB · OPS |
 
