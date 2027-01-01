@@ -3411,28 +3411,28 @@ test("초안 저장 · 탭을 닫은 사이에 끝난 생성 결과를 다시 �
   const context = page.context();
   await page.close();
   // 모의 생성이 끝나 서버에 초안이 저장될 때까지 새 탭을 다시 연다. 탭에 남은 값이 없어야 서버의 초안을 연다.
-  const reopen = async () => {
-    const other = await context.newPage();
-    await other.route(HISTORY, (route) =>
-      route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
-    );
-    await other.goto("http://127.0.0.1:3000/#make");
-    await expect(other.locator('[data-block="title"]')).toBeVisible();
-    return other;
-  };
-  let other = await reopen();
+  // 앞 시험의 초안이 없으면(CI shard의 첫 시험) 생성이 끝나기 전에는 열 초안이 없어 닫고 다시 연다.
+  let other: Page | undefined;
   await expect
     .poll(
       async () => {
-        if ((await job(other)) === made) return made;
-        await other.close();
-        other = await reopen();
+        await other?.close();
+        other = await context.newPage();
+        await other.route(HISTORY, (route) =>
+          route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
+        );
+        const draft = other.waitForResponse(
+          (r) => DRAFT.test(r.url()) && r.request().method() === "GET",
+        );
+        await other.goto("http://127.0.0.1:3000/#make");
+        if (!(await draft).ok()) return null;
+        await expect(other.locator('[data-block="title"]')).toBeVisible();
         return job(other);
       },
       { timeout: 20_000, intervals: [1000] },
     )
     .toBe(made);
-  await expect(other.locator('[data-block="title"]')).toContainText(demo.a.spec.blocks[0].text);
+  await expect(other!.locator('[data-block="title"]')).toContainText(demo.a.spec.blocks[0].text);
 });
 
 test("초안 저장 · 두 탭에서 고쳐도 말없이 덮어쓰지 않는다", async ({ page }) => {
