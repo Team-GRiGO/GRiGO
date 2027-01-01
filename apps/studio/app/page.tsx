@@ -563,8 +563,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     }
   }
   // 다른 탭이 저장한 초안을 불러온다. 되돌리기 기록은 이 초안에서 다시 시작한다.
-  function openSaved(d: SavedDraft) {
-    setMade(draftOf(d));
+  function openSaved(d: SavedDraft, baseRelease?: string) {
+    setMade({ ...draftOf(d), baseRelease });
     setForm(undefined);
     setId(d.jobId);
     editing.reset();
@@ -1603,7 +1603,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   const saved = await saving.reload();
                   if (!saved) return;
                   choose(undefined);
-                  openSaved(saved);
+                  openSaved(saved, choice.mineJob.restoredBase);
+                  setMessages(finish);
                   return;
                 }
                 pick({ jobId: choice.job.jobId, revision: choice.job.revision, spec: choice.job.spec }, choice.job);

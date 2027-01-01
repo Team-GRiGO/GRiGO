@@ -100,8 +100,9 @@ test("공개 이력 · 오래된 승인 거절 후 유실된 응답은 같은 �
 });
 
 test("다른 창에서 복원한 뒤 저장된 초안을 다시 열 수 있다", async ({ page }) => {
+  page.setDefaultTimeout(8000);
   const spec = (text: string) => ({
-    schemaVersion: 1, pageType: "landing", blocks: [{ id: "intro", type: "text", text }],
+    schemaVersion: 1, pageType: "landing", blocks: [{ id: "title", type: "heading", text }],
   });
   const old = { jobId: "old", revision: 1, version: 1, spec: spec("이 창의 초안") };
   const saved = { ...old, jobId: "new", version: 2, spec: spec("서버에 저장한 초안") };
@@ -117,6 +118,12 @@ test("다른 창에서 복원한 뒤 저장된 초안을 다시 열 수 있다",
   await expect(choice).toBeVisible();
   server = saved;
   await choice.getByRole("button", { name: "저장된 초안 불러오기" }).click();
-  await expect(page.getByText("서버에 저장한 초안", { exact: true })).toBeVisible();
+  const title = page.locator('[data-block="title"]');
+  await expect(title).toContainText("서버에 저장한 초안");
   await expect(choice).toBeHidden();
+  const write = page.waitForRequest(r => r.url().endsWith("/founder-a/draft") && r.method() === "POST");
+  await title.dblclick();
+  await page.getByLabel("제목", { exact: true }).fill("복원 후 수정");
+  await page.keyboard.press("Enter");
+  expect((await write).postDataJSON()).toMatchObject({ jobId: "new", baseRelease: "restored" });
 });
