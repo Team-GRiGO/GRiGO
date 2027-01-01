@@ -2,7 +2,7 @@
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
 import { selectedFounder } from "./workspaces";
-import { LOGOUT_FAILED, domains, me, namedAddress, ownerUrl, publication, releaseResult, type Founder, type Publication, type ReleaseResult } from "./api";
+import { LOGOUT_FAILED, addressOf, domains, me, namedAddress, ownerUrl, publication, releaseResult, type Founder, type Publication, type ReleaseResult } from "./api";
 import { Confirm } from "./confirm";
 import { Ask, Find } from "./find";
 import { DOWN, Icon, RETRY } from "./icons";
@@ -414,7 +414,9 @@ export function SiteCard({ founder, name, onTab }: {
       ]);
       if (!current) return;
       const sameRequest = state.latestRequestId === id;
-      const url = addresses?.primary ? addresses.primaryUrl || namedAddress(addresses.primary) : null;
+      const url = addresses?.primary
+        ? addresses.primaryUrl || namedAddress(addresses.primary)
+        : addresses && state.status === "live" ? addressOf(site) : null;
       setInfo({
         state: state.status,
         url,
@@ -443,7 +445,7 @@ export function SiteCard({ founder, name, onTab }: {
     <section className="g-owned-site" aria-label="사이트 관리" aria-busy={loading}>
       <div>
         <h2>{name}</h2>
-        {loading ? <p role="status">사이트를 확인하고 있어요.</p>
+        {loading && !info ? <p role="status">사이트를 확인하고 있어요.</p>
           : failed ? <p role="alert">사이트 공개 상태를 확인하지 못했어요.</p>
           : info && (
             <>
@@ -467,7 +469,7 @@ export function SiteCard({ founder, name, onTab }: {
       </div>
       <div className="g-owned-actions">
         <button className="g-btn" disabled={loading} onClick={() => refresh(value => value + 1)}>다시 확인</button>
-        {onTab && info && !failed && !loading && (
+        {onTab && info && !failed && (
           <>
             <button className="g-btn" onClick={() => onTab("site")}>사이트 편집</button>
             {info.state === "live" && <button className="g-btn g-btn--primary" onClick={() => onTab("data")}>방문 분석</button>}
@@ -483,11 +485,13 @@ export function Account({
   children,
   founder,
   siteName,
+  open,
   onTab,
   onLogout,
 }: {
   founder: Founder;
   siteName: string;
+  open: boolean;
   onTab: (tab: Tab) => void;
   onLogout: () => Promise<void>;
   children?: ReactNode;
@@ -520,7 +524,7 @@ export function Account({
           로그아웃
         </button>
       </div>
-      <SiteCard founder={founder} name={siteName} onTab={onTab} />
+      <SiteCard key={String(open)} founder={founder} name={siteName} onTab={onTab} />
       {failed && (
         <p className="g-account-error" role="alert">
           {LOGOUT_FAILED}

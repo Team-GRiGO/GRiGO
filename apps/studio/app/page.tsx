@@ -1376,6 +1376,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 key={JSON.stringify([founder.userId, founder.siteId])}
                 founder={founder}
                 onLogout={signOut}
+                open={open}
                 siteName={spec ? nameOfSite(spec) : "내 사이트"}
                 onTab={(next) => {
                   if (next === "site" && !founder.siteId) {
@@ -1423,7 +1424,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               )
             ) : view === "b" ? (
               <>
-              {site && <SiteCard key={JSON.stringify([founder.userId, site])} founder={founder}
+              {site && <SiteCard key={JSON.stringify([founder.userId, site, open])} founder={founder}
                 name={spec ? nameOfSite(spec) : "내 사이트"} />}
               {stage === "off" ? (
                 <NotCollecting onStart={() => record(true)} />
