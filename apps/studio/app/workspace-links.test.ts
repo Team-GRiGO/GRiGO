@@ -35,7 +35,7 @@ it("쓰기가 중단되면 다른 탭의 변경으로 오인하지 않고 홈과
   vi.stubGlobal("fetch", fetcher);
   const canChoose = vi.fn();
   const draft = renderHook(() => useDraftSave({
-    site: "a", paused: false, onExpired: vi.fn(), canChoose,
+    site: "a", checking: false, paused: false, onExpired: vi.fn(), canChoose,
     draft: { jobId: "job", revision: 1, spec: old.spec },
   }));
   await act(async () => { await draft.result.current.flush(); await draft.result.current.flush(); });
