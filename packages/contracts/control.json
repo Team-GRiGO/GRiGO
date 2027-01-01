@@ -1893,6 +1893,20 @@
         "title": "Live",
         "type": "object"
       },
+      "LoginSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open"
+        ],
+        "title": "LoginSwitch",
+        "type": "object"
+      },
       "NewSite": {
         "additionalProperties": false,
         "properties": {
@@ -4580,6 +4594,112 @@
           }
         ],
         "summary": "Update Collect"
+      }
+    },
+    "/v1/sites/{siteId}/customers": {
+      "get": {
+        "operationId": "customers_v1_sites__siteId__customers_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginSwitch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Customers"
+      },
+      "post": {
+        "description": "Open or close visitor login at once. Closed visitors count as signed out; members are kept.",
+        "operationId": "update_customers_v1_sites__siteId__customers_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginSwitch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not your site, or the demo site, which stays open"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Visitor login cannot be switched in split DB test mode"
+          },
+          "503": {
+            "description": "This server may not take visitor logins yet"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Customers"
       }
     },
     "/v1/sites/{siteId}/domains": {

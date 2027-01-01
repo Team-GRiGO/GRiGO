@@ -18,6 +18,9 @@ if role in ("all", "be1"):
     from submissions import router as submissions
 
     app.include_router(submissions)
+    from customers import router as customers
+
+    app.include_router(customers)
 if role == "be1":  # the other roles get this with the admin router
     from usage import lifespan
 
