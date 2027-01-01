@@ -348,15 +348,19 @@ def checked_at(conn):
 
 
 def beat(conn):
-    """Note that the checker works, unless it could not check a page that still waits."""
+    """Note that the checker runs. Pages it cannot open are in unchecked_sites."""
     last = checked_at(conn)
-    if last and abs(now() - datetime.fromisoformat(last).timestamp()) < BEAT:
-        return
-    if not any(
-        check["status"] == "pending" and check.get("checkerError") and not moved(conn, site, check)
-        for site, check in rows(conn, CHECK)
-    ):
+    if not last or abs(now() - datetime.fromisoformat(last).timestamp()) >= BEAT:
         put(conn, "*", HEARTBEAT, "current", {"at": stamp()})
+
+
+def unchecked_sites(conn):
+    """How many sites still wait because the checker could not open their page."""
+    return len({
+        site
+        for site, check in rows(conn, CHECK)
+        if check["status"] == "pending" and check.get("checkerError") and not moved(conn, site, check)
+    })
 
 
 def judge(conn, incident, reasons, comparison_ok):

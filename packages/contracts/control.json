@@ -1562,12 +1562,17 @@
               }
             ],
             "title": "Mfauntil"
+          },
+          "uncheckedSites": {
+            "title": "Uncheckedsites",
+            "type": "integer"
           }
         },
         "required": [
           "asOf",
           "mfaUntil",
           "checkedAt",
+          "uncheckedSites",
           "incidents"
         ],
         "title": "IncidentFeed",

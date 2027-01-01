@@ -392,38 +392,49 @@ def test_heartbeat_follows_the_running_checker(site):
     assert checked_at(site) > first
 
 
-@pytest.mark.parametrize("raises", [False, True])
-def test_heartbeat_stops_while_the_checker_cannot_open_a_page(site, raises):
-    def broken(*_):
-        if raises:
-            raise RuntimeError
+def unchecked_sites(env):
+    return env.control.get(URL).json()["uncheckedSites"]
 
-    found = worker.browse
+
+def test_heartbeat_stops_while_checks_crash(site):
+    def crash(*_):
+        raise RuntimeError
+
     with db() as conn:
         conn.execute("DELETE FROM records WHERE kind='checker-heartbeat'")
-    site.patch.setattr(worker, "browse", broken)
-    stopped = None
+    site.patch.setattr(worker, "browse", crash)
     for _ in range(3):
         site.clock[0] += 60
         worker.run_once()
-        assert checked_at(site) == stopped
-    # It works again within the same round.
+        assert checked_at(site) is None
+
+
+def test_page_the_checker_cannot_open_is_counted_and_others_go_on(site):
+    found = worker.browse
+    site.patch.setattr(worker, "browse", lambda *_: None)
+    site.clock[0] += 60
+    worker.run_once()
+    first = checked_at(site)
+    assert unchecked_sites(site) == 1
+    # One page that never opens does not make the whole checker look stopped.
+    for _ in range(6):
+        site.clock[0] += 60
+        worker.run_once()
+    assert checked_at(site) > first
+    assert unchecked_sites(site) == 1
     site.patch.setattr(worker, "browse", found)
     site.clock[0] += 60
     worker.run_once()
-    assert checked_at(site)
+    assert unchecked_sites(site) == 0
 
-    site.patch.setattr(worker, "browse", broken)
+
+def test_page_that_was_taken_down_no_longer_counts_as_unchecked(site):
+    site.patch.setattr(worker, "browse", lambda *_: None)
     site.clock[0] += 60
     worker.run_once()
-    stopped = checked_at(site)
-    site.clock[0] += 31
-    worker.run_once()
-    assert checked_at(site) == stopped
-    # A page that was taken down no longer waits for its check.
+    assert unchecked_sites(site) == 1
     assert site.control.post(f"/v1/sites/{A}/unpublish", headers=headers("down")).status_code == 200
-    worker.run_once()
-    assert checked_at(site) > stopped
+    assert unchecked_sites(site) == 0
 
 
 def test_repeated_run_changes_nothing(site):

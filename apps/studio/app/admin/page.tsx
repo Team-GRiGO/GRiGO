@@ -319,6 +319,7 @@ export default function AdminPage() {
     setStatus("loading");
     setTab(item);
     setAccessChanged(false);
+    setLoginResult(null);
   }
 
   useEffect(() => {
@@ -496,6 +497,8 @@ export default function AdminPage() {
       </aside>
       <main className={styles.main} inert={signingOut}>
         {logoutError && <p className={styles.error} role="alert">로그아웃하지 못했어요. 다시 시도해 주세요.</p>}
+        {loginResult === "failed" && <p className={styles.error} role="alert">인증 앱 확인을 완료하지 못했어요. 기존 로그인은 유지돼요. 다시 확인해 주세요.</p>}
+        {loginResult === "denied" && <p className={styles.error} role="alert">방금 인증한 계정에는 운영자 접근 권한이 없어요. 기존 로그인은 유지돼요.</p>}
         {status === "ready" && accessChanged && (
           <p className={styles.error} role="alert">변경 권한을 다시 확인했어요. 현재 역할을 확인해 주세요.</p>
         )}

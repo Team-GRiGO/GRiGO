@@ -109,7 +109,7 @@ def run_once():
         incidents.settle(conn)
         found = incidents.due(conn)
         if not found:
-            # With pages to check, only a result shows that the checker works.
+            # With pages to check, only a finished check shows that the checker runs.
             incidents.beat(conn)
     for site, check, views in found:
         try:

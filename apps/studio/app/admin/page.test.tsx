@@ -137,7 +137,7 @@ function mockOperations(
     if (path === "overview") return json(summary);
     if (path === "support/requests") return json([row]);
     if (path === "controls?limit=20" || path === "controls?limit=3" || path === "tasks?limit=200") return json([]);
-    if (path === "incidents") return json({ asOf: time, mfaUntil: null, checkedAt: time, incidents: [] });
+    if (path === "incidents") return json({ asOf: time, mfaUntil: null, checkedAt: time, uncheckedSites: 0, incidents: [] });
     throw new Error("Unexpected request: " + path);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -399,6 +399,7 @@ const incidentFeed = {
   asOf: "2026-12-31T00:02:00Z",
   mfaUntil: "2026-12-31T00:04:00Z" as string | null,
   checkedAt: "2026-12-31T00:02:00Z" as string | null,
+  uncheckedSites: 0,
   incidents: [recovered, incident],
 };
 const restorePath = "incidents/run-a/restore";
@@ -517,7 +518,7 @@ it.each([
 ])("마지막 점검이 %s이면 장애가 없을 때 정상 대신 %s을 표시한다", async (checkedAt, label) => {
   const asOf = "2026-12-31T00:10:00Z";
   mockOperations("admin", (path) =>
-    path === "incidents" ? json({ asOf, mfaUntil: null, checkedAt, incidents: [] }) : undefined);
+    path === "incidents" ? json({ asOf, mfaUntil: null, checkedAt, uncheckedSites: 0, incidents: [] }) : undefined);
   const header = (name: string) => screen.getByRole("heading", { name }).closest("header")?.textContent;
   expect((await screen.findByRole("button", { name: /^진행 중 장애/ })).textContent)
     .toBe("진행 중 장애" + (label ? "–" + label : "0건없음"));
@@ -531,6 +532,30 @@ it.each([
   expect(screen.queryAllByText(/진행 중 0건/)).toHaveLength(label ? 0 : 1);
   expect(screen.queryAllByText(/점검기가 실행 중인지 확인되지 않아/)).toHaveLength(label ? 1 : 0);
   expect(screen.queryAllByText(/마지막 작동 시각은 .*9:04 KST/)).toHaveLength(label === "점검 중단" ? 1 : 0);
+});
+
+it("점검하지 못한 사이트가 있으면 점검 중단이나 정상이 아니라 그 수를 표시한다", async () => {
+  mockOperations("admin", (path) =>
+    path === "incidents" ? json({ ...incidentFeed, uncheckedSites: 2, incidents: [] }) : undefined);
+  expect((await screen.findByRole("button", { name: /^진행 중 장애/ })).textContent).toBe("진행 중 장애–2곳 점검 못 함");
+  expect(pair("공개 사이트 점검")).toBe("공개 사이트 점검2곳 점검 못 함");
+  fireEvent.click(screen.getByRole("button", { name: /^장애 관리/ }));
+  await screen.findByText("현재 상태");
+  expect(pair("현재 상태")).toBe("현재 상태2곳 점검 못 함");
+  expect(screen.getByText(/사이트 2곳을 점검하지 못해/)).toBeTruthy();
+  expect(screen.queryByText(/점검 중단|감지된 장애 없음|점검기가 실행 중인지/)).toBeNull();
+});
+
+it.each([
+  ["failed", /인증 앱 확인을 완료하지 못했어요/],
+  ["denied", /방금 인증한 계정에는 운영자 접근 권한이 없어요/],
+])("로그인된 채 다시 인증한 결과가 %s이면 화면 위에 안내하고 탭을 옮기면 지운다", async (result, message) => {
+  window.history.replaceState(null, "", "/admin?login=" + result);
+  mockOperations("admin");
+  await screen.findByRole("heading", { name: "구성요소 상태" });
+  expect(screen.getByRole("alert").textContent).toMatch(message);
+  fireEvent.click(screen.getByRole("button", { name: "작업 기록" }));
+  await waitFor(() => expect(screen.queryByText(message)).toBeNull());
 });
 
 it("장애 목록을 다시 불러오지 못하면 이전에 장애가 없었어도 정상으로 보이지 않는다", async () => {

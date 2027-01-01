@@ -78,7 +78,7 @@ type Incident = {
     reasons: string[] | null;
   }[];
 };
-export type Feed = { asOf: string; mfaUntil: string | null; checkedAt: string | null; incidents: Incident[] };
+export type Feed = { asOf: string; mfaUntil: string | null; checkedAt: string | null; uncheckedSites: number; incidents: Incident[] };
 
 const mfaMessage = "최근 5분 안에 인증 앱으로 확인해야 복원할 수 있어요.";
 
@@ -104,10 +104,16 @@ export function isOpen(incident: Incident) {
   return incident.status !== "closed";
 }
 
-// 점검기가 최근에 작동했으면 null. 기기 시계가 틀려도 맞게 판단하도록 서버 시각과 비교한다.
-export function checkerPill({ asOf, checkedAt }: Feed) {
-  if (!checkedAt) return <Pill kind="off">점검 기록 없음</Pill>;
-  return Date.parse(asOf) - Date.parse(checkedAt) > 5 * 60_000 ? <Pill kind="off">점검 중단</Pill> : null;
+// 점검기가 최근에 작동했는지. 기기 시계가 틀려도 맞게 판단하도록 서버 시각과 비교한다.
+function checkerRuns({ asOf, checkedAt }: Feed) {
+  return checkedAt !== null && Date.parse(asOf) - Date.parse(checkedAt) <= 5 * 60_000;
+}
+
+// 모든 사이트를 점검할 수 있으면 null
+export function checkerPill(feed: Feed) {
+  if (!feed.checkedAt) return <Pill kind="off">점검 기록 없음</Pill>;
+  if (!checkerRuns(feed)) return <Pill kind="off">점검 중단</Pill>;
+  return feed.uncheckedSites ? <Pill kind="off">{feed.uncheckedSites}곳 점검 못 함</Pill> : null;
 }
 
 function Release({ releaseId, generation }: { releaseId: string; generation: number }) {
@@ -282,8 +288,10 @@ export function Incidents({
       {loadError && <p role="status" className={styles.error}>최신 상태를 불러오지 못했어요. 아래 내용은 이전 정보일 수 있어요.</p>}
       {checker && (
         <p className={styles.notice}>
-          점검기가 실행 중인지 확인되지 않아 공개 사이트가 정상인지 알 수 없어요.
-          {checkedAt && " 마지막 작동 시각은 " + localTime(checkedAt) + " KST예요."}
+          {checkerRuns(feed)
+            ? "사이트 " + feed.uncheckedSites + "곳을 점검하지 못해 정상인지 알 수 없어요. 점검기가 계속 다시 확인해요."
+            : "점검기가 실행 중인지 확인되지 않아 공개 사이트가 정상인지 알 수 없어요."
+              + (checkedAt ? " 마지막 작동 시각은 " + localTime(checkedAt) + " KST예요." : "")}
         </p>
       )}
       {notice && <p role="status" className={styles.notice}>{notice}</p>}
