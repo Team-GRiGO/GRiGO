@@ -117,3 +117,9 @@ limit; the limit of 300 a day per site stays.
 
 Answers are in the `submissions` table of the same SQLite file. Reverting the app keeps
 the table, but pages that carry a `form` do not load in the older version.
+
+## Offline pages on the application host
+
+See [nginx offline pages](nginx/README.md) for the local retry demo, optional
+server setup, deployment hook and rollback. Existing hosts keep their current
+nginx behavior until the operator explicitly installs the include.

@@ -4,7 +4,7 @@ const origin = new URL(process.env.GRIGO_E2E_TARGET_ORIGIN ?? "");
 const sha = process.env.GRIGO_E2E_SHA;
 if (origin.protocol !== "https:" || origin.username || origin.password
   || origin.pathname !== "/" || origin.search || origin.hash
-  || ["grigo.site", "www.grigo.site"].includes(origin.hostname)
+  || ["grigo.site", "www.grigo.site", "api.grigo.site", "origin.grigo.site"].includes(origin.hostname.replace(/\.+$/, ""))
   || !sha || !/^[a-f0-9]{40}$/.test(sha)) {
   throw new Error("An isolated HTTPS deployment origin and exact commit SHA are required");
 }
@@ -31,6 +31,29 @@ test("격리 AWS 배포 커밋과 Studio 화면", async ({ page, request }) => {
   await expect(page.getByPlaceholder("어떤 홈페이지를 만들고 싶으세요?")).toBeVisible();
   await expectRelease(request);
 });
+
+if (origin.origin === "https://staging.grigo.site") {
+  test("스테이징 두 화면과 API가 같은 커밋을 서비스한다", async ({ page, request }) => {
+    for (const path of ["/v1/auth/me", "/auth/me", "/class/release.txt"]) {
+      const reply = await request.get(new URL(path, origin).href, { maxRedirects: 0 });
+      expect(reply.status()).toBe(200);
+      expect(reply.headers()["x-grigo-revision"]).toBe(sha);
+      expect(reply.headers()["x-grigo-environment"]).toBe("staging");
+    }
+    await page.goto(origin.href);
+    await expect(page.locator("[data-grigo-stage]")).toHaveAttribute("data-grigo-stage", sha!);
+    const site = page.waitForResponse((reply) => reply.url() === new URL("/sites/founder-b", origin).href);
+    await page.goto(new URL("/?site=founder-b", origin).href);
+    expect((await site).status()).toBe(200);
+    await expect(page.locator("[data-grigo-stage]")).toHaveAttribute("data-grigo-stage", sha!);
+    await page.getByRole("button", { name: "로그인", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Google");
+    await expect(dialog).toContainText("카카오");
+    await expect(dialog).not.toContainText("네이버");
+    await expectRelease(request);
+  });
+}
 
 if (checkFadmin) {
   test("격리 AWS 운영 화면의 로그인 안내와 익명 접근 차단", async ({ page, request }) => {

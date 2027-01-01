@@ -84,7 +84,8 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
   }
 
   async function restore() {
-    if (!preview || busy || !live || locked) return;
+    // An unresolved restore owns the parent lock; only that request may retry.
+    if (!preview || busy || !live || (locked && !retry)) return;
     const id = ++current.current;
     const key = retry?.key ?? crypto.randomUUID();
     const target = preview.entry;
@@ -194,7 +195,7 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
                     setConfirming(false);
                     setError("");
                   }}>취소</button>
-                  <button className="g-btn g-btn--primary" disabled={busy || locked} onClick={restore}>
+                  <button className="g-btn g-btn--primary" disabled={busy || (locked && !retry)} onClick={restore}>
                     {retry ? "같은 요청 다시 확인" : "복원 승인"}
                   </button>
                 </>
@@ -219,3 +220,4 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
     </section>
   );
 }
+
