@@ -206,7 +206,9 @@ async function request(
   body?: unknown,
   key?: string,
   signal?: AbortSignal,
+  keep = false,
 ) {
+  const json = body ? JSON.stringify(body) : undefined;
   const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
   return fetch(
     control() + "/v1/sites" + (site ? "/founder-" + site + "/" + path : ""),
@@ -223,8 +225,10 @@ async function request(
             }
           : {}),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: json,
       signal,
+      // 탭을 닫아도 보내던 저장은 끝까지 보낸다. 브라우저가 64KB까지만 받아 큰 페이지는 평소처럼 보낸다.
+      keepalive: keep && !!json && new Blob([json]).size < 60_000,
     },
   );
 }
@@ -257,7 +261,8 @@ export const loadDraft = (site: string): Promise<SavedDraft> =>
 export const saveDraft = (
   site: string,
   draft: Omit<SavedDraft, "savedAt">,
-): Promise<SavedDraft> => call(site, "draft", draft, undefined, patience());
+): Promise<SavedDraft> =>
+  call(site, "draft", draft, undefined, patience(), true);
 // 서버가 다른 탭의 저장 때문에 거절했을 때의 이유. 다른 공개나 오래된 revision과 구분한다.
 export const DRAFT_CHANGED = "draft changed elsewhere";
 // site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.

@@ -255,6 +255,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 편집을 마치고 1초 뒤 서버에 초안을 저장한다. 탭을 닫거나 다른 기기에서 열어도 이어 쓴다.
   const saving = useDraftSave({
     site,
+    checking: session !== "ready",
     draft: made,
     paused: working || waiting,
     onExpired: expire,
@@ -1310,8 +1311,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               onRename={(siteName) => {
                 if (!made || locked || busy || !site) return;
                 const next = { ...made, spec: renameSite(made.spec, siteName) };
+                // 직접 고친 것이라 다른 편집처럼 자동 저장한다.
                 editing.replace(next);
-                saving.sync(next);
                 if (extras.pages.length) {
                   extras.save(extras.pages.map((item) => ({
                     ...item, spec: renameSite(item.spec, siteName),
