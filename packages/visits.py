@@ -50,10 +50,21 @@ def split():
 @contextmanager
 def visit_store(scope="control"):
     with db(scope) as conn:
+        if os.getenv("GRIGO_STORAGE") == "rds":
+            yield conn
+            return
         conn.execute(
             """CREATE TABLE IF NOT EXISTS visits (
                 site TEXT, event_id TEXT, day TEXT, release_id TEXT,
                 visitor_id TEXT, type TEXT, block_id TEXT,
+                PRIMARY KEY(site, event_id)
+            )"""
+        )
+        # Keep event hours in a separate table so older releases using positional
+        # 7-column INSERT INTO visits VALUES (...) keep working during rollback.
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS visit_hours (
+                site TEXT, event_id TEXT, hour INTEGER,
                 PRIMARY KEY(site, event_id)
             )"""
         )
@@ -128,15 +139,29 @@ def record(conn, site, event):
         "SELECT 1 FROM visits WHERE site=? AND event_id=?", (site, event.eventId)
     ).fetchone():
         return
-    day = datetime.now(KST).date().isoformat()
+    now = datetime.now(KST)
+    day = now.date().isoformat()
     stored = conn.execute(
         "SELECT COUNT(*) FROM visits WHERE site=? AND day=?", (site, day)
     ).fetchone()[0]
     if stored >= DAILY_EVENTS:
         raise HTTPException(429, "Daily event limit reached")
     conn.execute(
-        "INSERT INTO visits VALUES (?,?,?,?,?,?,?)",
-        (site, event.eventId, day, event.releaseId, event.visitorId, event.type, event.blockId),
+        "INSERT INTO visits (site, event_id, day, release_id, visitor_id, type, block_id) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (
+            site,
+            event.eventId,
+            day,
+            event.releaseId,
+            event.visitorId,
+            event.type,
+            event.blockId,
+        ),
+    )
+    conn.execute(
+        "INSERT INTO visit_hours (site, event_id, hour) VALUES (?,?,?)",
+        (site, event.eventId, now.hour),
     )
 
 
@@ -199,3 +224,140 @@ def visit_report(conn, site):
         # No comparison when this release had no visitor the day before.
         "before": before if known else None,
     }
+
+
+def visit_detail(conn, site, days=7):
+    """Detailed breakdown for 7 or 30 KST days without extra client collection.
+
+    Visitor IDs rotate each KST day, so multi-day totals sum distinct (day, visitor)
+    pairs rather than attempting cross-day identity matching.
+    """
+    page = live_page(conn, site)
+    if not page:
+        return None
+    today = datetime.now(KST).date()
+    period = [(today - timedelta(days=ago)).isoformat() for ago in range(days - 1, -1, -1)]
+    start, end = period[0], period[-1]
+
+    visitors_by_day = dict(
+        conn.execute(
+            "SELECT day, COUNT(DISTINCT visitor_id) FROM visits "
+            "WHERE site=? AND day>=? AND day<=? GROUP BY day",
+            (site, start, end),
+        ).fetchall()
+    )
+    daily = [visitors_by_day.get(day, 0) for day in period]
+
+    cur_id = page["releaseId"]
+    blocks = page["spec"]["blocks"]
+    button_blocks = [b for b in blocks if has_button(b)]
+
+    # Aggregate in SQL so 30-day queries never materialize raw event rows in Python.
+    # visitor_id matches [a-zA-Z0-9-], so day || ':' || visitor_id is collision-free
+    # and works identically in SQLite and PostgreSQL.
+    block_stats = {
+        block_id: (seen_cnt, clicked_cnt)
+        for block_id, seen_cnt, clicked_cnt in conn.execute(
+            "SELECT block_id, "
+            "COUNT(DISTINCT day || ':' || visitor_id), "
+            "COUNT(DISTINCT CASE WHEN type = 'click' THEN day || ':' || visitor_id END) "
+            "FROM visits "
+            "WHERE site=? AND day>=? AND day<=? AND release_id=? AND block_id IS NOT NULL "
+            "GROUP BY block_id",
+            (site, start, end, cur_id),
+        ).fetchall()
+    }
+
+    parts = [b for b in blocks if not b["type"].startswith("SiteHeader")]
+    reach = [{"name": name_of(b), "seen": block_stats.get(b["id"], (0, 0))[0]} for b in parts]
+    buttons = [
+        {
+            "blockId": b["id"],
+            "name": name_of(b),
+            "seen": block_stats.get(b["id"], (0, 0))[0],
+            "clicked": block_stats.get(b["id"], (0, 0))[1],
+        }
+        for b in button_blocks
+    ]
+    if button_blocks:
+        placeholders = ",".join("?" for _ in button_blocks)
+        btn_ids = [b["id"] for b in button_blocks]
+        cta_seen, cta_clicked = conn.execute(
+            f"SELECT COUNT(DISTINCT day || ':' || visitor_id), "
+            f"COUNT(DISTINCT CASE WHEN type = 'click' THEN day || ':' || visitor_id END) "
+            f"FROM visits "
+            f"WHERE site=? AND day>=? AND day<=? AND release_id=? "
+            f"AND block_id IN ({placeholders})",
+            (site, start, end, cur_id, *btn_ids),
+        ).fetchone()
+        cta = {"seen": cta_seen, "clicked": cta_clicked}
+    else:
+        cta = None
+
+    by_hour = {h: 0 for h in range(24)}
+    for hour, count in conn.execute(
+        "SELECT h.hour, COUNT(DISTINCT v.day || ':' || v.visitor_id) "
+        "FROM visits v "
+        "JOIN visit_hours h ON v.site = h.site AND v.event_id = h.event_id "
+        "WHERE v.site=? AND v.day>=? AND v.day<=? AND h.hour IS NOT NULL "
+        "GROUP BY h.hour",
+        (site, start, end),
+    ).fetchall():
+        if 0 <= hour <= 23:
+            by_hour[hour] = count
+    hourly = [{"hour": h, "visitors": by_hour[h]} for h in range(24)]
+    hourly_visitor_days = conn.execute(
+        "SELECT COUNT(DISTINCT v.day || ':' || v.visitor_id) "
+        "FROM visits v "
+        "JOIN visit_hours h ON v.site = h.site AND v.event_id = h.event_id "
+        "WHERE v.site=? AND v.day>=? AND v.day<=? AND h.hour IS NOT NULL",
+        (site, start, end),
+    ).fetchone()[0]
+
+    rel_stats = {
+        rid: (v_cnt, c_cnt, first_day, last_day)
+        for rid, v_cnt, c_cnt, first_day, last_day in conn.execute(
+            "SELECT release_id, "
+            "COUNT(DISTINCT day || ':' || visitor_id), "
+            "COUNT(DISTINCT CASE WHEN type = 'click' THEN day || ':' || visitor_id END), "
+            "MIN(day), MAX(day) "
+            "FROM visits "
+            "WHERE site=? AND day>=? AND day<=? "
+            "GROUP BY release_id",
+            (site, start, end),
+        ).fetchall()
+    }
+
+    release_ids = [cur_id] + sorted(
+        (rid for rid in rel_stats if rid != cur_id),
+        key=lambda rid: (rel_stats[rid][3], rel_stats[rid][0]),
+        reverse=True,
+    )
+    releases = [
+        {
+            "releaseId": rid,
+            "current": rid == cur_id,
+            "visitors": rel_stats[rid][0] if rid in rel_stats else 0,
+            "clicked": rel_stats[rid][1] if rid in rel_stats else 0,
+            "firstDay": rel_stats[rid][2] if rid in rel_stats else None,
+            "lastDay": rel_stats[rid][3] if rid in rel_stats else None,
+        }
+        for rid in release_ids
+    ]
+
+    result = {
+        "days": days,
+        "asOf": end,
+        "timezone": "Asia/Seoul",
+        "baseRelease": cur_id,
+        "totalVisitorDays": sum(daily),
+        "hourlyVisitorDays": hourly_visitor_days,
+        "dailyVisitors": daily,
+        "reach": reach,
+        "buttons": buttons,
+        "hourly": hourly,
+        "releases": releases,
+    }
+    if cta is not None:
+        result["cta"] = cta
+    return result

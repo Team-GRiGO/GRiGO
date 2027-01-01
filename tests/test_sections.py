@@ -10,7 +10,7 @@ from main import app
 from pydantic import ValidationError
 from runtime import app as runtime
 
-from packages.sitespec import PAGE, A, within_edits
+from packages.sitespec import PAGE, A, NotPageRequest, site_name, within_edits
 from workers.ai import provider
 
 COMPONENTS = Path(__file__).resolve().parents[1] / "workers/ai/sections/components"
@@ -79,6 +79,15 @@ def test_section_style(page, fill, space):
     assert not within_edits(styled, dict(styled, space="wide" if space == "normal" else "normal"))
 
 
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [("동네 빵집\n대표 메뉴 세 가지", "동네 빵집 대표 메뉴 세 가지"), ("<b>꽃집</b>", "b 꽃집 /b"), ("<>\n", "내 사이트"), ("가" * 19 + "\n나", "가" * 19)],
+)
+def test_site_name_from_free_text(page, text, name):
+    assert site_name(text) == name
+    assert PAGE.validate_python({**page, "siteName": site_name(text)})
+
+
 @components
 def test_shape(page, monkeypatch):
     from workers.ai.sections import colors
@@ -143,9 +152,10 @@ def test_hand_edits(page):
     props["title"] = "새 수업"
     cards[0]["description"] = "가" * 400
     button["label"] = "신청"
+    edited["siteName"] = "학교"
     assert within_edits(page, edited)
     for obj, key, value in (
-        (edited, "siteName", "학교"),
+        (edited, "siteName", "<학교>"),
         (edited, "brandColor", "#112233"),
         (section, "type", "OtherCards"),
         (section, "variant", "wide"),
@@ -270,7 +280,8 @@ def reply(monkeypatch):
 
 
 @components
-def test_generate(reply, monkeypatch):
+@pytest.mark.parametrize("notices", [[], [{"id": "photo", "title": "사진 확인", "detail": "선택한 사진을 확인해 주세요.", "required": True}], [{"id": "broken"}]])
+def test_generate(reply, monkeypatch, notices):
     from workers.ai.sections.generate import generate, to_page, to_spec
 
     sections = [
@@ -281,9 +292,13 @@ def test_generate(reply, monkeypatch):
         {"type": s["type"], "variant": s["variant"], "required": True} for s in sections
     ]
     monkeypatch.setattr("workers.ai.sections.compose.draw", lambda *_: plan)
-    reply["answer"] = {"theme": "clean-blue", "sections": sections}
+    reply["answer"] = {"theme": "clean-blue", "sections": sections, "notes": notices}
     prompt = json.dumps(sections, ensure_ascii=False)
-    spec = generate(prompt)["spec"]
+    result = generate(prompt)
+    expected = notices if notices and "required" in notices[0] else []
+    assert result.get("notes", []) == expected
+    spec = result["spec"]
+    assert "notes" not in spec
     assert all(spec[key] for key in ("theme", "fill", "space"))
     PAGE.validate_python(spec)
     page = to_page(spec)
@@ -297,6 +312,12 @@ def test_generate(reply, monkeypatch):
     for s in sections:
         _, found, message = message.partition(f"{s['type']}({s['variant']})")
         assert found
+    # 인사나 질문이면 페이지로 만들지 않는다(#93).
+    page = reply["answer"]
+    reply["answer"] = {"pageType": "none", "notes": []}
+    with pytest.raises(NotPageRequest):
+        generate("안녕")
+    reply["answer"] = page
     for bad in (
         sections[:2] + sections[3:],
         sections[:2] + sections[2:4][::-1] + sections[4:],
@@ -438,6 +459,7 @@ def test_brand_preserves_hand_edited_footer(reply, page, prompt):
     page["blocks"] = reply["blocks"]
     page["blocks"][-1]["props"]["copyright"] = "© 공방"
     reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": "#123ABC"}]}
+    page["form"] = {"title": "신청"}  # the model never sees it, and it stays
     result = edit(deepcopy(page), prompt)
     assert result["spec"] == dict(page, brandColor="#123ABC")
 
@@ -445,8 +467,12 @@ def test_brand_preserves_hand_edited_footer(reply, page, prompt):
 @components
 @pytest.mark.parametrize("request_, pick", [("첫 화면을 다른 걸로 바꿔줘", False), ("이거 다른 섹션으로 바꿔줘", True)])
 @pytest.mark.parametrize("kind, header", [("HeroFull", "SiteHeaderCta"), ("HeroStats", "SiteHeaderCta"), ("HeroScreen", "SiteHeaderPill")])
-def test_edit_swaps_hero(reply, page, request_, pick, kind, header):
+def test_edit_swaps_hero(reply, page, request_, pick, kind, header, monkeypatch):
     from workers.ai.sections.edit import edit
+    monkeypatch.setattr("workers.ai.sections.photos.find", lambda _: {
+        "asset_hero-bg": "제품 화면 캡처",
+        "asset_banner-art": "배경",
+    })
 
     page["blocks"] = reply["blocks"]
     old, button = page["blocks"][1], {"label": "자세히 보기", "action": "open-apply"}
@@ -456,7 +482,7 @@ def test_edit_swaps_hero(reply, page, request_, pick, kind, header):
         "HeroScreen": {**text, "backgroundImage": "asset_banner-art", "image": "asset_hero-bg"},
         "HeroStats": {"title": "주말 데이터 수업", "accent": "", "description": "직접 해 봐요.", "button": button, "visual": {"kind": "color"}, "stats": []},
     }[kind]
-    variant = {"HeroFull": "background", "HeroScreen": "photo", "HeroStats": "stats"}[kind]
+    variant = {"HeroFull": "background", "HeroScreen": "screen", "HeroStats": "stats"}[kind]
     section = {"type": kind, "variant": variant, "props": props}
     reply["answer"] = {"changes": [{"op": "replace", "id": old["id"], "section": section}]}
     blocks = edit(deepcopy(page), request_, old["id"] if pick else None)["spec"]["blocks"]
@@ -474,8 +500,12 @@ def center(hero):
 
 
 @components
-def test_selected_hero_limits(reply, page):
+def test_selected_hero_limits(reply, page, monkeypatch):
     from workers.ai.sections.edit import edit
+    monkeypatch.setattr("workers.ai.sections.photos.find", lambda _: {
+        "asset_hero-bg": "제품 화면 캡처",
+        "asset_banner-art": "배경",
+    })
 
     page["blocks"] = reply["blocks"]
     old = page["blocks"][1] = center(page["blocks"][1])
@@ -485,11 +515,11 @@ def test_selected_hero_limits(reply, page):
         "primaryButton": old["props"]["button"], "backgroundImage": "asset_banner-art", "image": "asset_hero-bg",
     }}
     reply["answer"] = {"changes": [{"op": "replace", "id": old["id"], "section": section}]}
-    for invalid in ("screen", "background-photo"):
+    for invalid in ("photo", "background-photo"):
         section["variant"] = invalid
         with pytest.raises(ValueError, match="첫 화면 후보"):
             edit(deepcopy(page), request_, old["id"])
-    section["variant"] = "photo"
+    section["variant"] = "screen"
     changes = reply["answer"]["changes"]
     changes.append({"op": "setBrand", "brandColor": "#123ABC"})
     with pytest.raises(ValueError, match="첫 화면만"):
@@ -537,9 +567,29 @@ def test_edit_keeps_current_hero_variant():
 
     photos = {"a": "예비 사진", "b": "예비 사진"}
     current = {"sections": [{"type": "HeroScreen", "variant": "background-photo"}]}
-    assert set(usable(current, "제목을 바꿔줘", photos)["HeroScreen"]) == {"photo", "background-photo"}
+    assert set(usable(current, "제목을 바꿔줘", photos)["HeroScreen"]) == {"background-photo"}
     current["sections"][0]["variant"] = "photo"
     assert usable(current, "첫 화면 바꿔줘", photos)["HeroScreen"] == ["photo"]
     assert "HeroStats" not in usable(current, "후기를 넣어줘", photos)
     assert "AboutSection" in usable(current, "아래에 섹션을 추가해줘", photos, "HeroScreen")
     assert "AboutSection" not in usable(current, "다른 섹션으로 바꿔줘", photos, "HeroScreen")
+
+
+def test_extra_page_undo_after_main_changed(page, tmp_path, monkeypatch):
+    from packages.local import db, put
+    from sites import AdditionalPage, checked_pages, store_pages
+
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    site = "founder-a"
+    with db() as conn:
+        def save(spec):
+            item = AdditionalPage(path="about", title="About", spec=spec)
+            store_pages(conn, site, checked_pages(conn, site, [item]))
+
+        put(conn, site, "draft", "current", {"spec": page})
+        save(page)
+        put(conn, site, "draft", "current", {"spec": A["spec"]})
+        shortened = deepcopy(page)
+        del shortened["blocks"][3]
+        save(shortened)
+        save(page)

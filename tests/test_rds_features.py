@@ -1,0 +1,197 @@
+"""Live application queries as the two restricted roles on disposable PostgreSQL 17."""
+
+import sqlite3
+from datetime import UTC, datetime, timedelta
+
+import psycopg
+import pytest
+from fastapi import HTTPException
+from jobs import discard_input, release_lease
+from test_rds_oauth import cluster as cluster, install, pytestmark as pytestmark
+
+from infra.postgres.migrate_web import migrate
+from packages import booking, customers, domains, forms, incidents, modules, visits
+from packages.local import db, get, put
+from packages.login import login_store
+from packages.sitespec import A
+
+SITE = "founder-a"
+ANSWER = {"name": "Test", "phone": "010-0000-0000"}
+FORM = booking.CONTACT | {
+    "title": "Contact", "purpose": "Reply", "submitLabel": "Send", "doneMessage": "Thanks"
+}
+
+
+@pytest.fixture
+def web(cluster, monkeypatch):
+    open_db, connect = cluster
+    install(open_db)
+    monkeypatch.setattr(modules, "RECENT", {})
+    return connect
+
+
+def test_transient_cleanup_and_lock_budget(web):
+    with db() as conn:
+        put(conn, SITE, "job", "j", {"status": "succeeded"})
+        for kind in ("draft", "job-lease", "job-run", "job-input", "job-prompt"):
+            put(conn, SITE, kind, "j", "token")
+        put(conn, SITE, "job-call", "j:1", 1)
+        put(conn, "*", "incident", "i", {
+            "siteId": SITE, "id": "i", "status": "closed", "closedAt": "2021-01-01T00:00:00+00:00"
+        })
+        release_lease(conn, SITE, "j", "token")
+        discard_input(conn, SITE, "j")
+        incidents.settle(conn)
+        assert get(conn, "*", "incident", "i") is None
+        put(conn, "*", "incident", "active", {"status": "open"})
+        assert conn.execute("DELETE FROM records RETURNING id").fetchall() == []
+        assert {r[0] for r in conn.execute("SELECT kind FROM records")} == {"draft", "job", "job-prompt", "incident"}
+        # A second connection cannot take the writer lock, and must honour wait.
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            with db(wait=0.05):
+                pytest.fail("a competing writer acquired the lock")
+    with web("runtime") as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DELETE FROM records")
+
+
+def test_existing_operator_flow_keeps_login_boundary(web):
+    with login_store() as conn:
+        for kind in ("cognito-flow", "cognito-session", "cognito-mfa"):
+            conn.execute("INSERT INTO logins VALUES ('admin', ?, 'k', '', 'test', 4102444800)", (kind,))
+        conn.execute("INSERT INTO logins VALUES ('studio', 'session', 's', 'google', 'test', 4102444800)")
+        assert conn.execute("UPDATE logins SET value='touch' RETURNING kind").fetchall() == [("cognito-session",)]
+    with login_store("runtime") as conn:
+        assert conn.execute("SELECT site FROM logins").fetchall() == []
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with login_store("runtime") as conn:
+            conn.execute("INSERT INTO logins VALUES ('other', 'cognito-session', 'k', '', 'test', 4102444800)")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with db("runtime") as conn:
+            put(conn, "admin", "member", "k", "not-a-member")
+
+
+def setup_site():
+    with db() as conn:
+        put(conn, SITE, "active", "current", {
+            "siteId": SITE, "releaseId": "r1", "spec": A["spec"] | {"form": FORM}
+        })
+        put(conn, SITE, "draft", "current", {"hidden": True})
+        put(conn, SITE, "forms", "private", {"hidden": True})
+        put(conn, SITE, "published-pages", "current", [{"path": "about"}])
+        domains.bind(conn, SITE, ["sample"])
+        visits.set_collecting(conn, SITE, False)
+        customers.set_open(conn, SITE, True)
+        forms.set_open(conn, SITE, True)
+        booking.set_open(conn, SITE, True)
+
+
+def take_requests():
+    submission = forms.Submission(formVersion=forms.form_version(FORM), answers=ANSWER, consent=True)
+    with forms.form_store("runtime") as conn:
+        first = forms.receive(conn, SITE, "req", submission, "test")
+        assert first == forms.receive(conn, SITE, "req", submission, "test")
+    with booking.booking_store() as conn:
+        tomorrow = datetime.now(UTC) + timedelta(days=1)
+        session = booking.save(conn, SITE, booking.SessionInput(
+            title="Open day", startsAt=tomorrow, endsAt=tomorrow + timedelta(hours=2), capacity=1
+        ))
+    with booking.booking_store("runtime") as conn:
+        request = booking.Reservation(
+            sessionId=session["sessionId"], sessionVersion=session["sessionVersion"], answers=ANSWER, consent=True,
+        )
+        item = booking.reserve(conn, SITE, "member1", "book", request)
+        assert booking.reserve(conn, SITE, "member1", "book", request) == item
+        assert booking.offered(conn, SITE)["sessions"][0]["left"] == 0
+    return item["bookingId"]
+
+
+def test_visitor_events_host_and_module_permissions(web):
+    setup_site()
+    visit = visits.Event(eventId="v", visitorId="reader", releaseId="r1", type="visit")
+    with visits.visit_store("runtime") as conn:
+        assert get(conn, SITE, "draft", "current") is None
+        assert get(conn, SITE, "forms", "private") is None
+        assert domains.resolve(conn, "sample") == SITE
+        assert domains.published_pages(conn, SITE) == [{"path": "about"}]
+        assert customers.accepting(conn, SITE)
+        with pytest.raises(HTTPException, match="collection is off"):
+            visits.record(conn, SITE, visit)
+    with db() as conn:
+        visits.set_collecting(conn, SITE, True)
+    with visits.visit_store("runtime") as conn:
+        for _ in range(2):
+            visits.record(conn, SITE, visit)
+            visits.record(conn, SITE, visits.Event(
+                eventId="c", visitorId="reader", releaseId="r1", type="click", blockId="details"
+            ))
+    with visits.visit_store() as conn:
+        assert visits.visit_report(conn, SITE)["cta"] == {"seen": 1, "clicked": 1}
+        assert visits.visit_detail(conn, SITE)["hourlyVisitorDays"] == 1
+        assert conn.execute("SELECT COUNT(*) FROM visits").fetchone() == (2,)
+    assert forms.static_origin_allowed(SITE, "https://sample.grigo.site")
+    assert not forms.static_origin_allowed("founder-b", "https://sample.grigo.site")
+    booking_id = take_requests()
+    with forms.form_store() as conn:
+        assert forms.listing(conn, SITE)["items"][0]["answers"][0]["value"] == "Test"
+        assert conn.execute("SELECT count(*) FROM module_notices").fetchone() == (2,)
+    with booking.booking_store("runtime") as conn:
+        assert booking.cancel(conn, SITE, "member1", booking_id)["status"] == "cancelled"
+        assert booking.offered(conn, SITE)["sessions"][0]["left"] == 1
+    assert modules.deliver(lambda *args: True) == 2
+    assert modules.deliver(lambda *args: True) == 0
+    for scope, query in (
+        ("control", "INSERT INTO visits VALUES ('s','k','d','r','v','visit',NULL)"),
+        ("control", "UPDATE bookings SET status='confirmed'"),
+        ("runtime", "SELECT answers FROM submissions"),
+        ("runtime", "SELECT * FROM module_notices"),
+        ("runtime", "UPDATE booking_sessions SET capacity=10"),
+        ("runtime", "UPDATE bookings SET member_id='other'"),
+    ):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with web(scope) as conn:
+                conn.execute(query)
+
+
+def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, monkeypatch):
+    with monkeypatch.context() as original:
+        original.setenv("GRIGO_STORAGE", "sqlite")
+        original.setenv("GRIGO_DATA", str(tmp_path))
+        setup_site()
+        with login_store():
+            pass
+        take_requests()
+        with visits.visit_store("runtime") as conn:
+            conn.execute("INSERT INTO visits VALUES ('s','v','2026-12-30','r','sample','visit',NULL)")
+            conn.execute("INSERT INTO visit_hours VALUES ('s','v',14)")
+    source = sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True)
+    try:
+        migrate(source, web)
+        with web("control") as conn:
+            for table in ("booking_sessions", "visits", "visit_hours", "submissions", "bookings", "module_notices"):
+                assert conn.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+        def interrupt_runtime(scope):
+            if scope == "runtime":
+                raise RuntimeError("simulated interruption")
+            return web(scope)
+
+        with pytest.raises(RuntimeError, match="simulated interruption"):
+            migrate(source, interrupt_runtime, apply=True)
+        migrate(source, web)
+        migrate(source, web, apply=True)
+        migrate(source, web, apply=True)
+        migrate(source, web)
+        with db("runtime") as conn:
+            assert not visits.collecting(conn, SITE)
+            assert forms.accepting(conn, SITE)
+            assert booking.accepting(conn, SITE)
+        with db() as conn:
+            assert conn.execute("SELECT hour FROM visit_hours").fetchall() == [(14,)]
+            assert conn.execute("SELECT COUNT(*) FROM module_notices").fetchone() == (2,)
+            assert len(forms.listing(conn, SITE)["items"]) == 1
+            assert len(booking.listing(conn, SITE)["items"]) == 1
+            conn.execute("UPDATE module_notices SET attempt=2")
+        with pytest.raises(ValueError, match="Target differs: module_notices"):
+            migrate(source, web)
+    finally:
+        source.close()

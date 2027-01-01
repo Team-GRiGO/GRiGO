@@ -30,6 +30,7 @@ def owner(
 ):
     from packages.login import founder_session
     from packages.oauth import real_login
+    from packages.workspaces import approved
 
     real = real_login(True)
     if auth and not real:
@@ -39,8 +40,15 @@ def owner(
     founder = founder_session(request)
     if not founder:
         raise HTTPException(401, "Founder login required")
-    if auth or founder.siteId != siteId:
-        raise HTTPException(403, "Site access denied")
+    if real and not approved(founder.userId):
+        raise HTTPException(403, "Approved team members only")
+    if not auth and founder.siteId:
+        if founder.siteId == siteId:
+            return founder
+        with db() as conn:
+            if get(conn, founder.userId, "owned-site", siteId):
+                return founder
+    raise HTTPException(403, "Site access denied")
 
 
 def app_for(name):
@@ -55,7 +63,7 @@ def app_for(name):
         allow_origins=origins,
         allow_credentials=True,
         allow_methods=["GET", "POST"],
-        allow_headers=["Authorization", "Idempotency-Key", "Content-Type"],
+        allow_headers=["Authorization", "Idempotency-Key", "Content-Type", "X-GRIGO-Background"],
     )
 
     @app.get("/health")
@@ -66,30 +74,34 @@ def app_for(name):
 
 
 @contextmanager
-def db(scope="control"):
+def db(scope="control", wait=None):
     storage = os.getenv("GRIGO_STORAGE", "sqlite")
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and storage != "postgres-test":
         raise RuntimeError("Split test mode requires local PostgreSQL")
     if storage == "postgres-test":
-        with postgres_test_db(scope) as conn:
+        with postgres_test_db(scope, wait) as conn:
             yield conn
         return
     if storage == "rds":
         from packages.rds import transaction
 
-        with transaction(scope) as raw:
+        with transaction(scope, wait) as raw:
             yield PostgresConnection(raw)
         return
     if storage != "sqlite":
         raise RuntimeError("Invalid GRIGO_STORAGE")
     path = ROOT / os.getenv("GRIGO_DATA", ".local-data")
     path.mkdir(exist_ok=True, parents=True)
-    conn = sqlite3.connect(path / "mock.sqlite", timeout=5)
+    timeout = 30 if os.getenv("GRIGO_PUBLISH_STACK") else 5
+    if wait is not None:
+        timeout = wait
+    conn = sqlite3.connect(path / "mock.sqlite", timeout=timeout)
     try:
         with conn:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS records (site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))"
             )
+            conn.execute("CREATE INDEX IF NOT EXISTS records_kind ON records(kind)")
             conn.execute("BEGIN IMMEDIATE")
             yield conn
     finally:
@@ -107,7 +119,7 @@ class PostgresConnection:
 
 
 @contextmanager
-def postgres_test_db(scope="control"):
+def postgres_test_db(scope="control", wait=None):
     """Serialize mock transactions in a disposable loopback PostgreSQL instance.
 
     This preserves the SQLite mock's global write lock. It does not implement
@@ -155,11 +167,14 @@ def postgres_test_db(scope="control"):
     with psycopg.connect(dsn, connect_timeout=5) as raw:
         # SQLite BEGIN IMMEDIATE serializes all mock transactions. Lock before
         # creating/reading rows so missing-row checks and once() stay atomic.
+        if wait is not None:
+            raw.execute(f"SET LOCAL lock_timeout = {int(wait * 1000)}")
         raw.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
         raw.execute(
             "CREATE TABLE IF NOT EXISTS records "
             "(site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))"
         )
+        raw.execute("CREATE INDEX IF NOT EXISTS records_kind ON records(kind)")
         yield PostgresConnection(raw)
 
 

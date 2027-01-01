@@ -63,3 +63,57 @@ continue. Stop is distinct from terminate, which currently deletes the root disk
 `POST /v1/sites/{siteId}/files` takes images up to 5 MB. nginx refuses bodies over 1 MB
 unless its `server` block sets `client_max_body_size 6m;`. The files are kept under
 `$GRIGO_DATA/files`, so back up that folder together with the SQLite file.
+
+## Founder workspaces on SQLite
+
+A signed-in founder without an A/B assignment gets one private workspace on the
+first generation (`POST /v1/auth/site`). It has no public page until the first
+release, and the address stays the same after that. Existing A/B assignments take
+priority. Each provider account has its own user ID, so Google and Kakao logins of
+one person are two workspaces.
+
+For now only the team can use Studio on this server. Add each person's internal userId
+to `GRIGO_TEAM_USER_IDS` in `/etc/grigo/alpha.env` (comma-separated), then restart. Google and Kakao logins of one
+person have different IDs. To find yours, sign in and open `/v1/auth/me`. The A/B founders
+are always allowed. Add the IDs before rollout: without them, everyone else gets a 403 and
+their saved work stays hidden, not deleted. Removing an ID works from the next restart,
+without a new login. Public pages, visitor logins, the operations API and the
+support chat (fixed answers, no AI) are not affected.
+
+To open Studio to everyone, remove the `GRIGO_TEAM_USER_IDS` default from `gateway.py` and
+the line from `alpha.env`, then restart. An empty value still means A/B only.
+Then anyone who can sign in can start AI jobs. Set `GRIGO_DAILY_JOB_LIMIT` before
+rollout: it counts per workspace, and leaving it unset means no limit.
+
+The SQLite records store the account assignment.
+Back up the database before rollout. Reverting the app hides personal workspaces
+and may hide their public URLs. Retain the database and restore the compatible
+Studio, control API and runtime together to bring them back. Existing landing
+pages without `siteName` still load. To rename a site, use the pencil next
+to its name in Studio, save and publish again. The site ID stays fixed.
+
+## Visitor login (customers)
+
+founder-b keeps its visitor login. Other sites stay closed with real login until both
+`GRIGO_CUSTOMERS=1` and `GRIGO_FORWARDED_HOPS` are set. Decide how long member records are
+kept and how they are deleted (#195) first. All sites use the same registered callback.
+
+## Bookings
+
+Booking stays closed with real login until both `GRIGO_BOOKING=1` and `GRIGO_FORWARDED_HOPS`
+are set and visitor login is open on the site. It stores names and phone numbers, so decide
+the privacy notice, the retention period and deletion (#195) first.
+
+## Visitor applications (forms)
+
+Forms stay closed with real login until both `GRIGO_FORMS=1` and `GRIGO_FORWARDED_HOPS`
+are set. Decide the privacy notice, the retention period and the isolated server first.
+
+`GRIGO_FORWARDED_HOPS` is the position of the visitor in `X-Forwarded-For`, counted from
+the right. Check it on the server: with a wrong value many visitors share one limit of
+five applications in ten minutes. The value has not been verified on the EC2 host.
+Anything other than 1 to 9 keeps forms closed. Restarting the runtime resets this
+limit; the limit of 300 a day per site stays.
+
+Answers are in the `submissions` table of the same SQLite file. Reverting the app keeps
+the table, but pages that carry a `form` do not load in the older version.

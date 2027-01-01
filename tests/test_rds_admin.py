@@ -36,7 +36,7 @@ def test_admin_login_boundary(monkeypatch):
     source.close()
 
     @contextmanager
-    def transaction(scope):
+    def transaction(scope, wait=None):
         with connect(scope) as conn:
             yield conn
 

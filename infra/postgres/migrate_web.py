@@ -9,12 +9,72 @@ from pathlib import Path
 import psycopg
 
 
+# Only identifiers from this list enter SQL. Legacy snapshots may have none
+# of these tables. Name the columns so a changed SQLite layout cannot silently
+# swap fields or drop a new one.
+FEATURE_TABLES = {
+    "booking_sessions": ("control", "site,id,title,starts,ends,closes,cancel_until,capacity,open"),
+    "visits": ("runtime", "site,event_id,day,release_id,visitor_id,type,block_id"),
+    "visit_hours": ("runtime", "site,event_id,hour"),
+    "submissions": ("runtime", "site,id,request_key,digest,created,release_id,form,answers,member_id,status"),
+    "bookings": ("runtime", "site,id,request_key,digest,created,session_id,member_id,session,answers,status,cancelled"),
+    "module_notices": ("runtime", "site,module,record_id,created,state,attempt"),
+}
+
+
+def runtime_visible(site, kind, key, _):
+    # Must match the SELECT-only runtime_public policy in web_features.sql.
+    return (
+        kind in ("active", "publication")
+        or (kind in ("collect", "domains", "published-pages") and key == "current")
+        or (kind in ("forms", "customers", "booking") and key == "open")
+        or (kind == "domain" and site == "studio")
+    )
+
+
+def source_rows(source, table, columns):
+    names = {r[1] for r in source.execute(f"PRAGMA table_info({table})")}
+    if not names:
+        return []
+    if names != set(columns.split(",")):
+        raise ValueError("Unexpected source columns: " + table)
+    condition = " WHERE site <> 'admin'" if table == "logins" else ""
+    return source.execute(f"SELECT {columns} FROM {table}{condition}").fetchall()
+
+
+def transfer_features(source, conn, scope):
+    # The public role cannot read submission answers or the notice queue.
+    # Check all existing values through control before attempting either
+    # import, then compare every field again after both roles commit.
+    for table, (writer, columns) in FEATURE_TABLES.items():
+        if scope not in (writer, "control", "verify"):
+            continue
+        rows = source_rows(source, table, columns)
+        if scope == writer:
+            params = ",".join(["%s"] * len(columns.split(",")))
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    f"INSERT INTO {table} ({columns}) VALUES ({params}) ON CONFLICT DO NOTHING",
+                    rows,
+                )
+        if scope in ("control", "verify"):
+            actual = set(conn.execute(f"SELECT {columns} FROM {table}").fetchall())
+            expected = set(rows)
+            if len(expected) != len(rows) or not actual <= expected:
+                raise ValueError("Target differs: " + table)
+            if (scope == "verify" or writer == "control") and actual != expected:
+                raise ValueError("Target incomplete: " + table)
+        print(scope, table, len(rows), "source rows")
+
+
 def migrate(source, connect, apply=False):
     # The public API reads active releases written by the control API.
-    records = source.execute("SELECT site,kind,id,data FROM records").fetchall()
-    logins = source.execute("SELECT site,kind,id,provider,value,expires FROM logins WHERE site <> 'admin'").fetchall()
+    records = source_rows(source, "records", "site,kind,id,data")
+    logins = source_rows(source, "logins", "site,kind,id,provider,value,expires")
     if not records:
         raise ValueError("Unexpected empty source")
+    if any(site == "admin" and kind == "member" for site, kind, _, _ in records):
+        raise ValueError("Unexpected administrator membership in OAuth records")
     for scope in ("control", "runtime"):
         with connect(scope) as conn:
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
@@ -24,7 +84,7 @@ def migrate(source, connect, apply=False):
             ):
                 if table == "records":
                     subset = [row for row in rows if (row[1] != "member" or row[0] == "studio") == (scope == "control")]
-                    visible = [row for row in rows if row[1] in ("active", "publication")] if scope == "runtime" else []
+                    visible = [row for row in rows if runtime_visible(*row)] if scope == "runtime" else []
                 else:
                     subset = [row for row in rows if (row[0] == "studio") == (scope == "control")]
                     visible = []
@@ -59,8 +119,14 @@ def migrate(source, connect, apply=False):
                 if actual != target:
                     raise ValueError("Target differs: " + scope + "/" + table)
                 print(scope, table, len(subset), "matched")
+            transfer_features(source, conn, scope)
             if not apply:
                 conn.rollback()
+    if apply:
+        with connect("control") as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
+            transfer_features(source, conn, "verify")
+            print("All feature tables matched")
 
 
 def connect(scope):
@@ -91,4 +157,3 @@ if __name__ == "__main__":
         if snapshot.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise SystemExit("Source integrity failure")
         migrate(snapshot, connect, args.apply)
-

@@ -48,9 +48,11 @@ export const fixOpening = ({
     },
   ];
 };
-// 한 사이트에서 동시에 만들 수 있는 수를 넘었을 때(429). 새로 만들 때와 고칠 때 같이 쓴다.
+// 한 사이트나 서비스 전체에서 동시에 만들 수 있는 수를 넘었을 때(429). 새로 만들 때와 고칠 때 같이 쓴다.
 export const BUSY =
-  "지금 만들고 있는 작업이 있어요. 끝난 뒤 다시 보내주세요.";
+  "지금 만들고 있는 작업이 많아요. 잠시 뒤 다시 보내주세요.";
+export const DRAINING =
+  "취소한 작업이 아직 AI 응답을 기다리고 있어요. 호출 시작 후 최대 5분 안에 정리되면 다시 보낼 수 있어요.";
 // 받침에 맞춘 목적격 조사
 export const objectOf = (word: string) => {
   const c = word.charCodeAt(word.length - 1) - 0xac00;
@@ -89,7 +91,7 @@ export const FIX_FAILED =
   "잠시 문제가 생겨서 고치지 못했어요. 다시 한번 보내주세요.";
 export const TOO_LONG = `글이 너무 길어요. ${LIMIT}자 안으로 줄여서 다시 보내주세요.`;
 export const NO_SITE =
-  "이 계정에는 아직 연결된 사이트가 없어요. 다른 계정으로 로그인하거나 담당자에게 문의해주세요.";
+  "이 계정의 사이트를 확인하지 못했어요. 다른 계정으로 로그인하거나 담당자에게 문의해주세요.";
 // 파일을 보내는 API가 아직 없다. 생기면 onSend의 개수 대신 파일을 넘기고 지운다.
 export const FILES_UNSENT =
   "첨부한 파일은 아직 전달되지 않아요. 필요한 내용은 글로 적어주세요.";
@@ -98,6 +100,10 @@ export const PUBLISH_REASONS: Record<string, string> = {
   403: "로그인한 계정이 바뀌어서 공개하지 못했어요.\n새로고침한 뒤 계정을 확인해주세요.",
   409: "다른 창에서 이미 공개했어요.\n새로고침해도 안 되면 새로 만들어주세요.",
   422: "지금 페이지에 공개할 수 없는 내용이 있어요.\n내용을 고친 뒤 다시 공개해주세요.",
+};
+// 서버가 공개 전에 기능을 검사해 막은 이유(apps/control-api/releases.py의 publish).
+export const PUBLISH_BLOCKS: Record<string, string> = {
+  UNKNOWN_FEATURE: "아직 지원하지 않는 기능으로 가는 버튼이 있어 공개하지 못했어요.\n채팅으로 그 버튼을 바꿔 달라고 하거나 페이지를 새로 만들어주세요.",
 };
 export const PUBLISH_CHOICE =
   "다른 창에서 이미 공개했어요.\n새로고침하면 어떤 내용을 공개할지 고를 수 있어요.";

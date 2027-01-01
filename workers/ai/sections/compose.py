@@ -104,14 +104,25 @@ def in_order(body, closing, strict):
     )
 
 
+def can_be_hero_background(asset_id):
+    """받은 컴포넌트에 승인 규칙이 있으면 공용 사진은 승인된 것만 첫 화면 배경으로 쓴다."""
+    if not asset_id.startswith("asset_stock_"):
+        return True
+    from . import parts, photos  # 비공개 컴포넌트가 없는 CI에서도 이 파일을 쓴다
+    from .components import build
+
+    policy = parts.catalog().get("x-media-policy")
+    return policy is None or not build.hero_background_errors(asset_id, policy=policy, inventory=photos.inventory())
+
+
 def heroes(photos):
     """{첫 화면: [variant]}. 받은 사진으로 만들 수 있는 것만. 기울인 화면 모양은 캡처를 받았을 때만 쓴다."""
-    photos = [about for about in photos.values() if not LOGO.search(about)]
+    photos = {key: about for key, about in photos.items() if not LOGO.search(about)}
     out = {"HeroStats": ["stats"], "HeroCenter": ["rings", "plain"]}
-    if photos:
+    if any(can_be_hero_background(key) for key in photos):
         out["HeroFull"] = ["background"]
-    if len(photos) > 1:
-        out["HeroScreen"] = ["screen" if any(SCREEN.search(about) for about in photos) else "photo"]
+    if len(photos) > 1 and any(SCREEN.search(about) for about in photos.values()):
+        out["HeroScreen"] = ["screen"]
     return out
 
 

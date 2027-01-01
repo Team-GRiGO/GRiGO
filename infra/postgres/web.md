@@ -1,6 +1,8 @@
 # EC2 앱의 RDS 전환
 
-2026-12-29 · main 2cc5bb4 기준. SQLite 단일 파일의 작업 중복 방지와 OAuth 연결을 보존하면서 서울 PostgreSQL 한 인스턴스로 이전한다. 실제 앱의 site/kind/id 키와 JSON 문자열을 유지한다. 회원은 기존 OAuth 조회 키와 내부 식별자를 그대로 복사한다. Cognito 식별자를 추정하지 않는다. studio·runtime 설계의 UUID 모델과 분리 발행 워커는 후속 작업이다.
+2027-01-02 · #135 · develop 387c9c6 기준. SQLite 단일 파일의 작업 중복 방지와 OAuth 연결을 보존하면서 서울 PostgreSQL 한 인스턴스로 이전하는 절차다. 병합·일반 배포 후에도 기본 저장소는 SQLite다. 실제 전환은 백업과 복구 리허설 후 별도 승인한다. 실제 앱의 site/kind/id 키와 JSON 문자열을 유지한다. 회원은 기존 OAuth 조회 키와 내부 식별자를 그대로 복사한다. 창업자와 방문자는 Google·카카오 로그인을 유지한다. 운영자 인증은 별도로 관리한다.
+
+이 단계는 한 DB 안에서 두 역할로 접근을 분리한다. #107의 관리·체험·공개 DB 분리와 #183의 독립 게시 작업자 및 장애 격리는 추가 작업이다.
 
 * 전용 grigo_web DB, TLS verify-full, 생성 권한 없는 grigo_web_control 및 grigo_web_runtime 역할을 사용한다. web.sql은 초기 설정 전용이다. 운영 역할에 스키마 소유권을 주지 않는다. 관리와 방문자 데이터의 분리는 DB 정책으로, 개별 사이트 권한은 기존 API에서 검사한다.
 * /etc/grigo/rds.env는 root:root 0600으로 관리한다. GRIGO_STORAGE=rds, GRIGO_RDS_HOST, GRIGO_RDS_CONTROL_PASSWORD, GRIGO_RDS_RUNTIME_PASSWORD가 필요하다. /etc/grigo/seoul.pem은 서울 RDS 인증서 묶음이다. 저장소와 명령 로그에 비밀값을 남기지 않는다.
@@ -20,13 +22,14 @@
    ```sh
    psql -X -v ON_ERROR_STOP=1 -d grigo_web --single-transaction -f infra/postgres/web.sql &&
    psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/oauth.sql &&
+   psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/web_features.sql &&
    python -m infra.postgres.migrate_web &&
    python -m infra.postgres.migrate_web --apply &&
    python -m infra.postgres.migrate_web
    ```
 
 2. 최초와 부분 실패 재시도 모두 같은 원본을 사용한다. 원본에는 제공자가 없으므로 NULL만 허용한다. 이미 제공자가 채워지면 일반 재시도를 차단한다. 담당자가 역할과 오류 종류를 확인해 기존 연결의 출처를 조사한다. 제공자 덮어쓰기나 일괄 NULL 초기화를 하지 않는다. 트래픽 개시 뒤에는 초기 이관을 재실행하지 않는다.
-3. #132 운영자 상태는 새로 로그인한다. 기존 관리 세션과 실패 시도는 이관하지 않는다. 공개 역할에서 운영자 기록을 조회·추가·삭제할 수 없는지 확인한다. #120 방문 수집은 별도 테이블·권한과 collect=false 기록 중단을 확인한 후 활성화한다.
+3. #132 운영자는 새로 로그인한다. 기존 운영자 세션과 실패 시도는 이관하지 않는다. 공개 역할에서 운영자 기록을 조회·추가·삭제할 수 없는지 확인한다. #120 방문 수집은 테이블과 권한을 확인하고 수집을 끈 사이트에 기록이 남지 않는지 검사한 뒤 활성화한다.
 
 ### 같은 RDS에서 #135로 복귀할 때
 
@@ -55,7 +58,20 @@ COMMIT;
 
 ### 격리 회귀 시험
 
-PostgreSQL 17 임시 컨테이너에서 grigo_web_control, grigo_web_runtime LOGIN 역할을 생성하고 관리자와 두 역할에 로컬 시험 암호를 설정한다. GRIGO_OAUTH_PG_PORT와 PGPASSWORD를 그 컨테이너에만 지정해 python -m pytest -q tests/test_rds_oauth.py 실행. 매 시험은 임의 이름의 DB만 만들고 정리한다. #132 모듈이 없으면 운영자 라우터 시험은 건너뛴다. 로컬 합성 데이터로 잠금·롤백, 제공자 불일치, 기존 세션 대조·역호환, 일회용 state·만료·로그아웃 및 #132 운영자 제한을 확인했다. 운영 배포 전 실제 소셜 로그인은 별도 확인한다.
+PostgreSQL 17 임시 클러스터를 로컬 루프백에만 연다. grigo_web_control, grigo_web_runtime LOGIN 역할을 생성하고 관리자와 두 역할에 로컬 시험 암호를 설정한다. GRIGO_OAUTH_PG_PORT와 PGPASSWORD를 그 클러스터에만 지정한다. 다음 명령은 임의 이름의 시험 DB를 만들고 정리한다. 포트 설정이 없으면 PostgreSQL 시험은 건너뛰므로 CI 결과와 구분한다.
+
+```sh
+python -m pytest -q tests/test_rds_cutover.py tests/test_rds_oauth.py tests/test_rds_features.py
+```
+
+아래 결과를 확인한 뒤에만 전환 리허설로 넘어간다.
+
+1. 수집을 끄면 방문이 거부되고 켜면 같은 이벤트를 두 번 보내도 방문과 클릭은 각 한 번이다. 시간대별 집계와 기존 7열 방문 기록을 함께 읽는다.
+2. 접수·예약을 재전송해도 각각 한 건만 저장된다. 예약 취소 뒤 좌석이 복구되고 공개 역할은 이전 신청 답변과 운영자 로그인에 접근할 수 없다.
+3. 관리 역할은 종료한 작업의 임대·실행·입력·호출 및 닫힌 장애 정보만 삭제할 수 있다. 작업 결과·초안·열린 장애는 남는다. 호출량 기록의 0.5초 잠금 대기는 공유 잠금을 잡기 전에 설정한다.
+4. 원본과 이관본의 내용이 다르면 전환을 중단한다. 방문·시간·신청·회차·예약·알림 테이블이 없던 과거 스냅샷도 읽을 수 있다. 공개 역할이 신청 답변을 읽지 않도록 전체 값은 관리 역할로 재검사한다. 이관 후 `All feature tables matched`를 확인한다.
+
+별도의 `tests/test_rds_admin.py`를 실행하려면 같은 임시 클러스터에 비어 있는 시험 DB를 하나 더 만들고 위의 세 SQL 파일을 순서대로 적용한다. GRIGO_TEST_PG_PORT와 GRIGO_TEST_PG_DB를 그 시험 DB에만 지정한다. 실제 소셜 로그인, TLS 및 실환경 응답 시간은 승인된 별도 환경에서 확인한다.
 
 
 ## 2026-12-30 · #135 설정 유실 차단과 재검산
@@ -102,5 +118,6 @@ alpha.env의 원본 데이터 폴더와 실제 저장소, 로그인 및 기존 �
 스키마 소유자로 psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/inspect_web.sql 실행. 읽기 전용으로 최상위 테이블 건수와 역할·정책을 확인한다. 오류가 나거나 건수가 다르면 중단한다. 발표 전에는 조회만 허용한다.
 
 * 확인 당시 grigo_web의 grigo.records와 grigo.logins는 각 0건, 로그인 정책은 studio만 관리하고 나머지를 방문자에게 허용하는 구버전이다. accounts, oauth_links, visits는 없었다. 이 결과는 시험용 DB와 구분한다. 재확인 없이 DB를 삭제하거나 web.sql을 다시 실행하지 않는다.
-* 발표 뒤: 쓰기 중단·백업·소유권 및 양 역할 확인 후 다시 검사한다. 동일한 빈 기존 스키마라면 web.sql을 건너뛰고 oauth.sql을 적용한다. 이 스크립트가 기존 logins 권한을 회수하고 새 정책과 운영자 실패 파티션을 만든다. #120의 방문 테이블·인덱스·권한 및 runtime_public의 collect는 별도 증분 SQL을 받은 뒤 적용한다. 신규 대상은 최신 web.sql부터 적용한다.
+* 쓰기 중단·백업·소유권 및 양 역할 확인 후 다시 검사한다. 확인 당시와 동일한 빈 기존 스키마라면 web.sql을 건너뛰고 oauth.sql을 적용한다. 이 스크립트가 기존 logins 권한을 회수하고 새 정책과 운영자 실패 파티션을 만든다. 이어 web_features.sql을 한 번 적용한다. 이미 oauth.sql까지 적용한 빈 대상이라면 web_features.sql만 적용한다. 초기화와 증분 SQL은 재실행하지 않는다.
+* web_features.sql은 #120의 방문·시간대 테이블과 인덱스, 공개 역할의 주소·공개 페이지·수집 및 접수 설정 조회, 신청·예약·알림과 기존 운영자 세션을 추가한다. 정책 변경과 권한 설정은 한 트랜잭션에서 처리한다. 앱 역할에 테이블 생성 권한을 부여하지 않는다.
 * 두 경로 모두 이관 전 운영자 기록의 관리 전용 접근, 수집 중지 설정의 공개 역할 조회와 쓰기 차단을 검증한다. 위 검사를 다시 실행해 전환 전후 건수를 비교한다. SQL이 준비되지 않았거나 대상에 예상 밖의 데이터가 있으면 기존 서비스를 유지한다.

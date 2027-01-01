@@ -154,7 +154,7 @@ def test_variety():
 
     pages = [checked_draw(SHORT, PHOTOS, seed) for seed in range(500)]
     heroes = Counter(page[1] for page in pages[:200])
-    assert heroes.keys() == HEROES and max(heroes.values()) <= 100, heroes
+    assert heroes.keys() == HEROES - {"HeroScreen"} and max(heroes.values()) <= 100, heroes
     expected = TEACHING | {"AboutSection", "AboutSplit", "FeatureCards", "OverviewBand", "TopicCards", "LinkCards", "CtaBanner", "ContactBand", "PhotoStrip"}
     assert expected <= set().union(*pages)
 
@@ -163,13 +163,13 @@ def test_stock_photo_is_not_a_screenshot():
     photos = {"a": "예비 사진: 원데이클래스, 첫 화면용", "b": "예비 사진: 원데이클래스, 카드용"}
     for seed in range(300):
         hero = compose.draw(SHORT, photos, random.Random(seed))[1]
-        assert hero["variant"] not in {"screen", "background-photo"}, seed
+        assert hero["type"] != "HeroScreen", seed
 
 
 @pytest.mark.parametrize("prompt", ["첫 화면에 사진을 크게 보여줘", "꽃꽂이 수업, 큰 사진으로 시작"])
 def test_big_photo_request(prompt):
     drawn = {compose.draw(prompt, PHOTOS, random.Random(seed))[1]["type"] for seed in range(100)}
-    assert drawn == {"HeroFull", "HeroScreen"}
+    assert drawn == {"HeroFull"}
 
 
 @pytest.mark.parametrize("prompt, photos, preferred", [
@@ -181,7 +181,8 @@ def test_big_photo_request(prompt):
 def test_hero_priority_keeps_variety(prompt, photos, preferred):
     rng = random.Random(127)
     counts = Counter(compose.draw_hero(prompt, photos, rng)[1] for _ in range(1000))
-    assert counts.keys() == HEROES
+    expected = HEROES if preferred == "HeroScreen" else HEROES - {"HeroScreen"}
+    assert counts.keys() == expected
     assert counts.most_common(1)[0][0] == preferred, counts
     assert counts[preferred] < 500
 

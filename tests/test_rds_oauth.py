@@ -36,9 +36,9 @@ def cluster(monkeypatch):
         return open_db("grigo_web_" + scope)
 
     @contextmanager
-    def transaction(scope):
+    def transaction(scope, wait=None):
         with connect(scope) as conn:
-            conn.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
+            rds.lock(conn, wait)
             yield conn
 
     monkeypatch.setattr(rds, "transaction", transaction)
@@ -59,6 +59,7 @@ def install(open_db):
     with open_db() as owner:
         owner.autocommit = True
         owner.execute((ROOT / "oauth.sql").read_text(encoding="utf8"))
+        owner.execute((ROOT / "web_features.sql").read_text(encoding="utf8"))
 
 
 @pytest.mark.parametrize("existing", ["session", "member"])

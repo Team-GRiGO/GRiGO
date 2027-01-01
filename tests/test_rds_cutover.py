@@ -15,7 +15,7 @@ def test_rds_backend(monkeypatch, scope):
             calls.append((query, params))
 
     @contextmanager
-    def connect(role):
+    def connect(role, wait=None):
         assert role == scope
         yield Connection()
 
@@ -28,6 +28,34 @@ def test_rds_backend(monkeypatch, scope):
     assert "DELETE FROM logins" in calls[0][0]
     assert "ON CONFLICT" in calls[1][0]
     assert "?" not in calls[1][0]
+
+
+@pytest.mark.parametrize(("wait", "timeout"), [(None, None), (0.5, "500ms"), (0, "1ms")])
+def test_wait_applies_before_advisory_lock(monkeypatch, wait, timeout):
+    calls = []
+
+    class Recorder:
+        def execute(self, query, params):
+            calls.append((query, params))
+
+    @contextmanager
+    def record_connection(**settings):
+        assert settings["sslmode"] == "verify-full"
+        assert "lock_timeout=6000" in settings["options"]
+        yield Recorder()
+
+    monkeypatch.setenv("GRIGO_STORAGE", "rds")
+    monkeypatch.delenv("GRIGO_SPLIT_DB_TEST", raising=False)
+    monkeypatch.setenv("GRIGO_RDS_HOST", "example.example.ap-northeast-2.rds.amazonaws.com")
+    monkeypatch.setenv("GRIGO_RDS_CONTROL_PASSWORD", "fixture")
+    monkeypatch.setattr(rds.psycopg, "connect", record_connection)
+    with local.db(wait=wait):
+        pass
+    assert "pg_advisory_xact_lock" in calls.pop()[0]
+    if timeout is not None:
+        assert calls == [("SELECT set_config('lock_timeout', %s, true)", (timeout,))]
+    else:
+        assert not calls
 
 
 def test_no_rds_fallback(monkeypatch):
