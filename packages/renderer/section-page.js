@@ -220,7 +220,8 @@ function about(name) {
     : has("img, video") ? "사진"
     : e.textContent.trim() ? "텍스트"
     : has("svg") ? "아이콘" : "꾸밈";
-  return { name, kind, text: e?.innerText.replace(/\s+/g, " ").trim().slice(0, 60) ?? "" };
+  // 아이콘(svg)에는 innerText가 없다.
+  return { name, kind, text: (e?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 60) };
 }
 // 이것들을 빼면 섹션에 아무것도 남지 않는지
 function empties(id, names) {

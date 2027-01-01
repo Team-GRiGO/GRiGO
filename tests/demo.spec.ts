@@ -1194,6 +1194,36 @@ test("섹션 페이지 · 여러 부분을 골라 입력창에 담고 한꺼번�
   await expect(picks).toHaveText(["수업 목록", "주말에 만나요"]);
 });
 
+test("섹션 페이지 · 아이콘을 골라서 뺀다", async ({ page }) => {
+  await fakeSections(page);
+  const html =
+    '<section id="courses" style="padding:80px"><svg class="site-icon" width="48" height="48" viewBox="0 0 48 48"><circle cx="24" cy="24" r="24"/></svg><h2>수업 목록</h2></section>';
+  const spec = { ...socialSpec, blocks: socialSpec.blocks.map((b) => (b.id === "courses" ? { ...b, props: { html } } : b)) };
+  let saved: any;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() === "GET") return route.fulfill(answer({ spec, jobId: "icon", revision: 1, version: 1 }));
+    saved = route.request().postDataJSON();
+    return route.fulfill(answer({ ...saved, version: saved.version + 1 }));
+  });
+  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "icon", status: "succeeded", revision: 1, spec })));
+  await signIn(page);
+  await page.goto("http://127.0.0.1:3000/#make");
+  const frame = page.frameLocator("iframe.section-page");
+  const icon = frame.locator("svg.site-icon");
+  const picks = page.getByRole("list", { name: "요청할 부분" }).getByRole("listitem");
+  const bar = page.getByRole("toolbar", { name: "편집 도구" });
+  await expect(frame.locator("body")).toHaveClass(/edit/);
+
+  await icon.click();
+  await expect(picks).toHaveText(["아이콘"]);
+  await bar.getByRole("button", { name: "지우기" }).click();
+  await expect(icon).toHaveCount(0);
+  await expect(frame.getByRole("heading", { name: "수업 목록" })).toBeVisible();
+  await expect.poll(() => saved?.spec.blocks[1].hidden).toEqual(["@site-icon.0"]);
+  await bar.getByRole("button", { name: "되돌리기" }).click();
+  await expect(icon).toBeVisible();
+});
+
 test("섹션 페이지 · 편집 화면과 미리보기에서는 외부 링크로 이동하지 않는다", async ({ page, context }) => {
   await fakeSections(page);
   const saved = { spec: socialSpec, jobId: "social", revision: 1, version: 1 };
