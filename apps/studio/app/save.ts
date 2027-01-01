@@ -373,19 +373,23 @@ export function useDraftSave({
         })
         .finally(() => (syncing.current = undefined));
     },
-    // 탭에 이어 쓸 것이 없을 때 서버의 초안을 연다. 없으면(404) null이다.
-    // 확인하지 못한 것(5xx, 연결 끊김)은 없는 것이 아니라 오류를 그대로 던진다.
+    // 탭에 이어 쓸 것이 없을 때 서버의 초안을 연다. 없거나(404) 이 사이트를 쓸 수 없으면(403) null이다.
+    // 확인하지 못한 것(408, 429, 5xx, 연결 끊김 등)은 없는 것이 아니라 오류를 그대로 던진다.
     // 로그인을 막 확인한 때라 화면의 사이트가 아직 비어 있을 수 있어 사이트를 받는다.
-    async load(of: string): Promise<SavedDraft | null> {
+    // live가 false면 로그아웃했거나 다시 확인한 것이라 늦은 응답으로 아무것도 바꾸지 않는다.
+    async load(of: string, live: () => boolean): Promise<SavedDraft | null> {
       if (offline || !of) return null;
       try {
         const d = await loadDraft(of);
-        keep(d);
+        if (live()) keep(d);
         return d;
       } catch (e) {
         const status = statusOf(e);
-        if (status === 401) onExpired();
-        if (status && status < 500) return null;
+        if (status === 401) {
+          if (live()) onExpired();
+          return null;
+        }
+        if (status === 403 || status === 404) return null;
         throw e;
       }
     },

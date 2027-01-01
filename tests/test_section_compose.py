@@ -12,16 +12,17 @@ LOGOS = {"x": "학교 로고", "y": "로고 이미지"}
 MANY = "후기, 일정, 행사, 공지, 소식, 읽을거리, 단계, 작품을 모두 보여줘"
 HEROES = {"HeroFull", "HeroScreen", "HeroStats", "HeroCenter"}
 OPTIONAL = {"ReviewCards", "ClassCards", "NewsCards", "PostCards", "EventCards", "NoticeList", "ScheduleList", "CaseCards", "LogoMarquee"}
-TEACHING = {"CategoryCards", "ServiceTabs", "ServiceTiles", "ServiceGrid", "ItemCards", "ToolCards", "WorkCards", "StepCards"}
+TEACHING = {"CategoryCards", "ServiceTabs", "ServiceGrid", "ItemCards", "WorkCards", "StepCards"}
+RETIRED = {"ToolCards", "ServiceTiles", "OverviewBand"}
 SIDEWAYS = {"TopicCards", "WorkCards", "ClassCards", "ReviewCards", "NewsCards", "CaseCards"}
 CARDS = SIDEWAYS | {
-    "FeatureCards", "CategoryCards", "ServiceGrid", "ServiceTiles", "ItemCards",
-    "ToolCards", "StepCards", "PlusCards", "LinkCards", "EventCards", "PostCards",
+    "FeatureCards", "CategoryCards", "ServiceGrid", "ItemCards",
+    "StepCards", "PlusCards", "LinkCards", "EventCards", "PostCards",
 }
 EXCLUSIVE = [
-    {"AboutSection", "AboutSplit"}, {"ServiceGrid", "ServiceTiles"},
+    {"AboutSection", "AboutSplit"},
     {"FeatureCards", "TopicCards"}, {"CategoryCards", "ServiceTabs"},
-    {"ItemCards", "ToolCards"},
+    {"ItemCards", "ServiceRows"},
 ]
 
 
@@ -40,6 +41,7 @@ def checked_draw(prompt, photos, seed, allowed=()):
 
     types = tuple(item["type"] for item in page)
     seen = set(types)
+    assert seen.isdisjoint(RETIRED), msg
     assert len(seen) == len(types), msg
     header, hero, *body, footer = types
     assert not any(t.startswith(("SiteHeader", "SiteFooter", "Hero", "SlideHero")) for t in body), msg
@@ -66,7 +68,7 @@ def checked_draw(prompt, photos, seed, allowed=()):
     }, msg
     assert not {"CtaBanner", "ContactBand"}.intersection(body[:-1]), msg
     assert TEACHING.intersection(body), msg
-    assert body[0] != "LinkCards" and "OverviewBand" not in body[:2], msg
+    assert body[0] != "LinkCards", msg
     for pair in EXCLUSIVE:
         assert not pair <= seen, msg
     required = [t for t in body if t not in OPTIONAL]
@@ -155,8 +157,15 @@ def test_variety():
     pages = [checked_draw(SHORT, PHOTOS, seed) for seed in range(500)]
     heroes = Counter(page[1] for page in pages[:200])
     assert heroes.keys() == HEROES - {"HeroScreen"} and max(heroes.values()) <= 100, heroes
-    expected = TEACHING | {"AboutSection", "AboutSplit", "FeatureCards", "OverviewBand", "TopicCards", "LinkCards", "CtaBanner", "ContactBand", "PhotoStrip"}
+    expected = TEACHING | {"AboutSection", "AboutSplit", "FeatureCards", "TopicCards", "LinkCards", "CtaBanner", "ContactBand", "PhotoStrip"}
     assert expected <= set().union(*pages)
+
+
+@pytest.mark.parametrize("prompt", ["공방 도구와 준비물을 한눈에", "여행 프로그램 소개, 아이콘 타일과 요약"])
+def test_retired_types_never_enter_new_plans(prompt):
+    assert RETIRED.isdisjoint(compose.FREE.keys() | compose.GIVEN.keys() | set(compose.LEARN))
+    for seed in range(100):
+        checked_draw(prompt, PHOTOS, seed)
 
 
 def test_stock_photo_is_not_a_screenshot():

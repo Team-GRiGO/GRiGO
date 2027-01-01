@@ -7,7 +7,7 @@ import { DOWN, Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
 import { lines } from "./questions";
-import { RetryButton } from "./studio";
+import { FINDING, RetryButton } from "./studio";
 
 const EXAMPLE = "온라인으로 옷을 파는 쇼핑몰을 만들어줘";
 const CHIPS = [
@@ -144,6 +144,7 @@ export function Home({
   busy,
   founder,
   session,
+  finding,
   hasDraft,
   onRetry,
   onLogin,
@@ -156,6 +157,8 @@ export function Home({
   founder: Founder | null;
   // ready가 아닐 때 founder의 null은 비로그인이 아니라 아직 모르는 것이다.
   session: "checking" | "failed" | "ready";
+  // 비어 있지 않으면 서버에 만들던 초안이 있는지 아직 모르는 것이라 보내지 않는다.
+  finding: "" | "checking" | "failed";
   hasDraft: boolean;
   onRetry: () => Promise<void>;
   onLogin: () => void;
@@ -187,6 +190,10 @@ export function Home({
       ? "로그인 상태를 확인하지 못했어요. 잠시 후 다시 시도해 주세요."
       : "";
   const auto = motion && !focused && !value;
+  const again = () => {
+    retry(true);
+    onRetry().finally(() => retry(false));
+  };
   return (
     <div className="g-home g-hero-bg">
       <header className="g-nav">
@@ -204,13 +211,7 @@ export function Home({
               }}
             />
           ) : session === "failed" ? (
-            <RetryButton
-              checking={retrying}
-              onClick={() => {
-                retry(true);
-                onRetry().finally(() => retry(false));
-              }}
-            />
+            <RetryButton checking={retrying} onClick={again} />
           ) : session === "ready" ? (
             <button
               className="g-btn g-btn--live"
@@ -251,7 +252,7 @@ export function Home({
           return true;
         }}
         // 로그인 상태를 알기 전에는 글만 쓸 수 있고 보내지 않는다.
-        busy={busy || !known}
+        busy={busy || !known || !!finding}
         onBlocked={known && !founder ? onLogin : undefined}
         attachable={known}
         typer={auto && <Typer />}
@@ -272,10 +273,29 @@ export function Home({
           </button>
         ))}
       </PromptBox>
-      {trouble && (
-        <p className="g-home-error g-lines" role="alert">
-          {lines(trouble)}
-        </p>
+      {(trouble || finding) && (
+        <div className="g-home-note">
+          {trouble && (
+            <p className="g-home-error g-lines" role="alert">
+              {lines(trouble)}
+            </p>
+          )}
+          {finding === "checking" && (
+            <p className="g-wait" role="status">
+              {FINDING}
+            </p>
+          )}
+          {finding === "failed" && (
+            <>
+              <p className="g-home-error g-lines" role="alert">
+                {lines(
+                  "만들던 사이트가 있는지 확인하지 못했어요. 다시 시도한 뒤 만들어 주세요.",
+                )}
+              </p>
+              <RetryButton plain checking={retrying} onClick={again} />
+            </>
+          )}
+        </div>
       )}
       <Confirm
         pop={ask}
