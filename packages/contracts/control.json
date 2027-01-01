@@ -6002,6 +6002,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "Idempotency conflict or SITE_IMAGE_LIMIT"
+          },
           "422": {
             "content": {
               "application/json": {

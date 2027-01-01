@@ -334,6 +334,93 @@ def test_upload_requires_owner_and_image_slot(manual_draft):
     assert save(draft).status_code == 422
 
 
+def test_published_image_revalidates_after_read_transaction(manual_draft, monkeypatch, tmp_path):
+    import hashlib
+    import sqlite3
+    import files
+
+    from packages import section_images
+
+    photo = upload_image()
+    select_photo(manual_draft, photo)
+    assert save(manual_draft).status_code == 200
+    assert post("releases", manual_draft).status_code == 202
+    url = "/sites/founder-a/images/" + photo
+    public = TestClient(runtime)
+    calls = []
+    lookup, read = section_images.image_digest, section_images._read
+
+    def snapshot(conn, *args, **kwargs):
+        assert conn.execute("PRAGMA query_only").fetchone()[0] == 1
+        calls.append(conn)
+        return lookup(conn, *args, **kwargs)
+
+    def outside_transaction(*args):
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            calls[-1].execute("SELECT 1")
+        return read(*args)
+
+    monkeypatch.setattr(section_images, "image_digest", snapshot)
+    monkeypatch.setattr(files, "image_digest", snapshot)
+    monkeypatch.setattr(section_images, "_read", outside_transaction)
+    first = public.get(url)
+    assert first.status_code == 200 and first.headers["cache-control"] == "private, no-cache"
+    etag = '"' + hashlib.sha256(first.content).hexdigest() + '"'
+    assert first.headers["etag"] == etag
+    assert public.get(url, headers={"If-None-Match": '"old"'}).content == first.content
+    conditional = {"If-None-Match": etag}
+    preview = control.get(SITE + "editor-images/" + photo, headers={**AUTH, **conditional})
+    assert preview.content == first.content and "etag" not in preview.headers
+    assert preview.headers["cache-control"] == "private, no-store"
+
+    monkeypatch.setattr(section_images, "_read", lambda *_: pytest.fail("read on a cache hit"))
+    for value in (etag, '"other", W/' + etag, "*"):
+        cached = public.get(url, headers={"If-None-Match": value})
+        assert cached.status_code == 304 and cached.content == b""
+        assert cached.headers["etag"] == etag and cached.headers["cache-control"] == "private, no-cache"
+    path = tmp_path / "files" / "founder-a" / photo.removeprefix("asset_upload_")
+    path.rename(path.with_suffix(".away"))
+    assert public.get(url, headers=conditional).status_code == 404
+    path.with_suffix(".away").rename(path)
+    monkeypatch.setattr(section_images, "_read", read)
+    assert post("unpublish", {}).status_code == 200
+    assert public.get(url, headers=conditional).status_code == 404
+
+
+def test_editor_photo_limit_preserves_pins_and_inflight_files(manual_draft, monkeypatch, tmp_path):
+    from packages import section_images
+    from packages.local import db
+
+    assert section_images.MAX_PINNED == 50
+    monkeypatch.setattr(section_images, "MAX_PINNED", 1)
+    photo = upload_image()
+    pending = upload_image(key="pending")
+    select_photo(manual_draft, photo)
+    assert save(manual_draft).status_code == 200
+    folder = tmp_path / "files" / "founder-a"
+    initial = {item.name: item.read_bytes() for item in folder.iterdir()}
+    assert len(initial) == 2
+    select_photo(manual_draft, pending)
+    rejected = save(manual_draft)
+    assert rejected.status_code == 409 and rejected.json()["detail"] == "SITE_IMAGE_LIMIT"
+    assert post("pages", dict(version=0, pages=[dict(path="more", title="More", spec=manual_draft["spec"])])).status_code == 409
+    # The stored idempotency result still works, but no additional image is written.
+    assert upload_image() == photo
+    rejected = control.post(
+        SITE + "files", headers={**AUTH, "Idempotency-Key": "overflow"},
+        params={"name": "new.webp"}, content=next(iter(initial.values())),
+    )
+    assert rejected.status_code == 409 and rejected.json()["detail"] == "SITE_IMAGE_LIMIT"
+    assert {item.name: item.read_bytes() for item in folder.iterdir()} == initial
+    with db() as conn:
+        assert set(section_images.pinned(conn, "founder-a")) == {photo}
+    select_photo(manual_draft, photo)
+    assert post("releases", manual_draft).status_code == 202
+    assert TestClient(runtime).get("/sites/founder-a/images/" + photo).status_code == 200
+    assert upload_image(owner="b")
+    assert upload_image(key="notes", text=True)
+
+
 def test_photo_visibility_and_restore(manual_draft, monkeypatch, tmp_path):
     from packages.sitespec import spec_hash
     import files
@@ -658,6 +745,8 @@ def test_photo_protection_does_not_guess_people_or_restore_withheld_photos():
     "초록으로 바꿔줘", "전체 톤을 파랗게 해줘", "더 따뜻한 느낌으로", "한 단계 밝게 해줘",
     "첫 화면 배경을 바꿔줘", "그림 바꿔줘", "제목과 배경을 함께 바꿔줘", "제목을 고치고 사진도 바꿔줘",
     "두 번째 카드를 삭제해줘", "두 카드 순서를 바꿔줘", "문구와 색상을 바꿔줘",
+    "문구는 그대로 두고 보라로 바꿔줘", "텍스트는 유지하고 바꿔줘", "제목 건드리지 말고 고쳐줘",
+    "Keep the copy and use violet", "Make the title blue",
 ])
 def test_visual_request_can_change_appearance(prompt):
     from workers.ai.sections.appearance import copy_only
@@ -665,7 +754,8 @@ def test_visual_request_can_change_appearance(prompt):
     assert not copy_only(prompt)
 
 
-@pytest.mark.parametrize("prompt", ["제목을 새 소식으로 바꿔줘", "문구를 ‘그림 전시’로 변경", "오타 수정", "Fix the title"])
+@pytest.mark.parametrize("prompt", ["제목을 새 소식으로 바꿔줘", "문구를 ‘그림 전시’로 변경",
+                                    "제목을 ‘보라’로 바꿔줘", "오타 수정", "Fix the title"])
 def test_copy_request_preserves_appearance(prompt):
     from workers.ai.sections.appearance import copy_only
 
@@ -678,6 +768,14 @@ def test_copy_request_preserves_appearance(prompt):
     ("전체 톤을 파랗게 해줘", "#204E9C"),
     ("더 따뜻한 느낌으로", "#9B3A18"),
     ("더 밝게 해줘", "#407154"),
+    ("문구는 그대로 두고 보라로 바꿔줘", "#591180"),
+    ("제목을 유지하고 분홍으로 바꿔줘", "#A01356"),
+    ("문구를 핑크로 해줘", "#961549"),
+    ("텍스트 주황으로 바꿔줘", "#9B3A18"),
+    ("제목 검정으로 해줘", "#101010"),
+    ("설명을 파랑으로 바꿔줘", "#204E9C"),
+    ("제목 빨강으로 바꿔줘", "#9F1212"),
+    ("문구를 노랑으로 바꿔줘", "#705800"),
 ])
 def test_brand_change_without_color_keyword(reply, page, prompt, color):
     from workers.ai.sections.edit import edit
@@ -685,7 +783,8 @@ def test_brand_change_without_color_keyword(reply, page, prompt, color):
     page["blocks"] = reply["blocks"]
     page["brandColor"] = "#101820"
     reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": color}]}
-    assert edit(page, prompt)["spec"]["brandColor"] == color
+    edited = edit(page, prompt)["spec"]
+    assert edited["brandColor"] == color and edited["blocks"] == page["blocks"]
 
 
 @components

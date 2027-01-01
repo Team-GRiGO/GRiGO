@@ -125,21 +125,33 @@ if trial_available("GRIGO_TRIAL_CONNECTIONS", "packages.trial_integration_api"):
     app.include_router(connections)
 
 
-@app.get("/sites/{siteId}/images/{assetId}", response_class=Response, responses={200: section_images.WEBP})
-def published_image(siteId: str, assetId: str):
+IMAGE_HEADERS = {"ETag": {"schema": {"type": "string"}, "description": "Quoted WebP digest"}}
+
+
+@app.get(
+    "/sites/{siteId}/images/{assetId}",
+    response_class=Response,
+    responses={
+        200: {**section_images.WEBP, "headers": IMAGE_HEADERS},
+        304: {"description": "Public image unchanged", "headers": IMAGE_HEADERS},
+        404: {"description": "Image not in the current public release or unavailable"},
+    },
+)
+def published_image(siteId: str, assetId: str, if_none_match: str = Header(default="")):
     """Only photos referenced by the current public generation are visible."""
     from packages.domains import published_pages
 
     if split():
         raise HTTPException(501, "Image delivery requires shared storage")
-    with db("runtime") as conn:
+    with db("runtime", read_only=True) as conn:
         active = live_page(conn, siteId)
         if not active:
             raise HTTPException(404)
         pages = published_pages(conn, siteId)
         if assetId not in section_images.selected(active["spec"], *(p["spec"] for p in pages)):
             raise HTTPException(404)
-        return section_images.serve(conn, siteId, assetId)
+        digest = section_images.image_digest(conn, siteId, assetId)
+    return section_images.serve(siteId, assetId, digest, if_none_match=if_none_match)
 
 
 @app.get(

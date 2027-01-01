@@ -139,7 +139,10 @@ def create_app():
             response.headers["X-GRiGO-Environment"] = "staging"
             response.headers["X-GRiGO-Revision"] = revision
             response.headers["X-Robots-Tag"] = "noindex, nofollow"
-        response.headers["Cache-Control"] = "private, no-store"
+        # Revalidate only currently published media. Preview and error responses stay private.
+        if not (request.scope.get("endpoint") is runtime.published_image
+                and response.status_code in (200, 304) and response.headers.get("ETag")):
+            response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"

@@ -11,6 +11,7 @@ from packages.sitespec import IMAGE_KEYS, ROOT, within_edits
 
 UPLOAD = re.compile(r"asset_upload_([a-f0-9]{32})")
 STOCK = re.compile(r"asset_stock_[A-Za-z0-9_-]+")
+MAX_PINNED = 50  # Independent of the sliding window of temporary attachments.
 WEBP = {"content": {"image/webp": {"schema": {"type": "string", "format": "binary"}}}}
 
 
@@ -62,25 +63,46 @@ def pinned(c, site):
     return get(c, site, "files", "editor") or {}
 
 
-def _read(site, asset, saved):
+def _read(site, asset, digest):
     try:
         data = photo_path(site, asset).read_bytes()
     except OSError:
         raise HTTPException(404) from None
     if (data[:4] != b"RIFF" or data[8:12] != b"WEBP"
-            or (saved and hashlib.sha256(data).hexdigest() != saved["digest"])):
+            or (digest is not None and hashlib.sha256(data).hexdigest() != digest)):
         raise HTTPException(404)
     return data
 
 
-def serve(c, site, asset, *, preview=False):
+def image_digest(c, site, asset, *, preview=False):
+    """Authorize within the same snapshot as the page, before touching any files."""
     saved = pinned(c, site).get(asset)
-    if not saved and not (preview and asset in _uploads(c, site)):
-        raise HTTPException(404)
-    return Response(
-        _read(site, asset, saved), media_type="image/webp",
-        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
-    )
+    if saved:
+        return saved["digest"]
+    if preview and asset in _uploads(c, site):
+        return None
+    raise HTTPException(404)
+
+
+def serve(site, asset, digest, *, preview=False, if_none_match=""):
+    """Only public, immutable WebP files may be revalidated by the browser."""
+    headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+    if not preview:
+        if not digest:
+            raise HTTPException(404)
+        etag = f'"{digest}"'
+        headers.update({"Cache-Control": "private, no-cache", "ETag": etag})
+        tags = {item.strip().removeprefix("W/") for item in if_none_match.split(",")}
+        if etag in tags or if_none_match.strip() == "*":
+            photo_path(site, asset)  # A missing or unsafe file must not yield a 304.
+            return Response(status_code=304, headers=headers)
+    return Response(_read(site, asset, digest), media_type="image/webp", headers=headers)
+
+
+def check_pin_limit(saved, additional):
+    # Never evict a published, restorable or in-progress asset to admit another.
+    if additional and len(saved) + additional > MAX_PINNED:
+        raise HTTPException(409, "SITE_IMAGE_LIMIT")
 
 
 def require_uploads(c, site, spec, pages=(), *, pin=False):
@@ -92,12 +114,14 @@ def require_uploads(c, site, spec, pages=(), *, pin=False):
         raise HTTPException(501, "Image delivery requires shared storage")
     saved = pinned(c, site)
     current = _uploads(c, site) if pin else {}
+    additional = assets.difference(saved)
+    if not additional.issubset(current):
+        raise HTTPException(422, "UNKNOWN_SITE_IMAGE")
+    check_pin_limit(saved, len(additional))
     changed = False
     for asset in assets:
-        if asset not in saved and asset not in current:
-            raise HTTPException(422, "UNKNOWN_SITE_IMAGE")
         try:
-            data = _read(site, asset, saved.get(asset))
+            data = _read(site, asset, saved[asset]["digest"] if asset in saved else None)
         except HTTPException:
             raise HTTPException(409, "SITE_IMAGE_UNAVAILABLE") from None
         if asset not in saved:

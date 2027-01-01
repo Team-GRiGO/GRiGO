@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from PIL import Image, ImageOps
 
 from packages.local import db, get, once, owner, put
-from packages.section_images import WEBP, choices, folder, pinned, serve
+from packages.section_images import WEBP, check_pin_limit, choices, folder, image_digest, pinned, serve
 from packages.sitespec import Strict
 
 IMAGES = (".jpg", ".jpeg", ".png", ".webp")
@@ -53,14 +53,15 @@ class EditorImages(Strict):
 @router.get("/editor-images", response_model=EditorImages)
 def editor_images(siteId: str, response: Response):
     response.headers["Cache-Control"] = "private, no-store"
-    with db() as c:
+    with db(read_only=True) as c:
         return {"images": choices(c, siteId)}
 
 
 @router.get("/editor-images/{assetId}", response_class=Response, responses={200: WEBP})
 def preview(siteId: str, assetId: str):
-    with db() as c:
-        return serve(c, siteId, assetId, preview=True)
+    with db(read_only=True) as c:
+        digest = image_digest(c, siteId, assetId, preview=True)
+    return serve(siteId, assetId, digest, preview=True)
 
 
 def as_webp(data):
@@ -101,12 +102,14 @@ def store(site, key, name, kind, data):
     new, old = [], []
 
     def create(file):
+        retained = pinned(c, site)
+        if kind == "image":
+            check_pin_limit(retained, 1)
         path.mkdir(parents=True, exist_ok=True)
         new.append(file)
         (path / file).write_bytes(clean)
         saved = dict(fileId=file, name=name, kind=kind, size=len(clean))
         files = [*(get(c, site, "files", "current") or []), saved]
-        retained = pinned(c, site)
         old.extend(f["fileId"] for f in files[:-KEEP] if "asset_upload_" + f["fileId"] not in retained)
         put(c, site, "files", "current", files[-KEEP:])
         return saved
@@ -142,6 +145,7 @@ def attached(c, site, ids):
     "/files",
     status_code=201,
     response_model=Uploaded,
+    responses={409: {"description": "Idempotency conflict or SITE_IMAGE_LIMIT"}},
     openapi_extra={
         "requestBody": {
             "required": True,
