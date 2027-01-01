@@ -179,8 +179,10 @@ export function SupportRequest({
           <h4>담당자</h4>
           <p>{detail.assignee ?? "미배정"}</p>
           <div className={styles.actions}>
-            <button disabled={busy || detail.assigned} onClick={() => void update({ action: "assign" })}>나에게 배정</button>
-            <button disabled={busy || detail.assignee !== operatorId} onClick={() => void update({ action: "unassign" })}>배정 해제</button>
+            <button disabled={busy || detail.assignee === operatorId} onClick={() => void update({ action: "assign" })}>
+              {detail.assigned && detail.assignee !== operatorId ? "담당 넘겨받기" : "나에게 배정"}
+            </button>
+            <button disabled={busy || !detail.assigned} onClick={() => void update({ action: "unassign" })}>배정 해제</button>
           </div>
           <h4>처리 상태</h4>
           <p>현재 상태 · {supportStatuses[detail.status]}</p>
@@ -325,10 +327,12 @@ export function WorkControls({
     setError("");
     setNotice("");
     try {
-      await post("controls", pending.body, pending.key);
+      const change = await post<ControlChange>("controls", pending.body, pending.key);
       setPending(null);
       setReason("");
-      setNotice("작업 제어를 적용했습니다.");
+      setNotice(change.before === change.blocked
+        ? `이미 ${change.blocked ? "중지된" : "재개된"} 상태라 바뀐 내용이 없습니다. 입력한 사유는 이력에 남지 않았습니다.`
+        : "작업 제어를 적용했습니다.");
       await reload();
     } catch (error) {
       if (isAccessError(error)) {

@@ -13,5 +13,8 @@ REVOKE ALL ON ALL TABLES IN SCHEMA grigo_forms FROM PUBLIC;
 GRANT USAGE ON SCHEMA grigo_forms TO grigo_runtime_api;
 GRANT INSERT ON grigo_forms.submissions TO grigo_runtime_api;
 GRANT SELECT (site, id, request_key, digest, created) ON grigo_forms.submissions TO grigo_runtime_api;
--- It stores the notice with the submission. The sender (#192) gets its own role.
-GRANT INSERT ON grigo_forms.notices TO grigo_runtime_api;
+-- It stores the notice with the record. The sender (#192) gets its own role.
+REVOKE ALL ON SCHEMA grigo_modules FROM PUBLIC;
+REVOKE ALL ON ALL TABLES IN SCHEMA grigo_modules FROM PUBLIC;
+GRANT USAGE ON SCHEMA grigo_modules TO grigo_runtime_api;
+GRANT INSERT ON grigo_modules.module_notices TO grigo_runtime_api;
