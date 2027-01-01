@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Apply, Landing, isSections, offline, Sections, Spec } from "@grigo/renderer";
+import { stagingRevision } from "../../../packages/renderer/staging-mark";
 import demo from "../../../fixtures/demo.json";
 import { Booking, comeBack } from "./booking";
 import { Closed } from "./closed";
@@ -92,7 +93,9 @@ export default function Runtime() {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const host = /^([a-z0-9-]+)[.]grigo[.]site$/.exec(location.hostname)?.[1];
-    if (!staticPublish && host && !["api", "www", "origin", "studio"].includes(host)) {
+    const staging = host === "staging" && api === "https://staging.grigo.site"
+      && location.origin === api && stagingRevision();
+    if (!staticPublish && !staging && host && !["api", "www", "origin", "studio"].includes(host)) {
       show("missing");
       return;
     }
