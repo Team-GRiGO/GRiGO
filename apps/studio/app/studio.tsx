@@ -1,6 +1,6 @@
 "use client";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
-import { Avatar, HomeLink, nameOf } from "./logo";
+import { Avatar, HomeLink, nameOf, Star } from "./logo";
 import { LOGOUT_FAILED, ownerUrl, type Founder } from "./api";
 import { Confirm } from "./confirm";
 import { Ask, Find } from "./find";
@@ -268,6 +268,7 @@ export function SessionCheck({
           </div>
         ) : (
           <p className="g-wait" role="status">
+            <Star className="g-wait-star" />
             {draft ? FINDING : "로그인 상태를 확인하고 있어요"}
           </p>
         )}
