@@ -529,6 +529,9 @@ def parse(raw: bytes, prompt: str) -> dict:
     data = read(raw)
     if data == {"pageType": "none"}:  # RULES asks for exactly this
         raise NotPageRequest("not a page request")
+    # Landing allows a form for saved pages, but a new page must not bring its own.
+    if isinstance(data, dict) and data.get("form") is not None:
+        raise ValueError("form은 쓸 수 없는 필드")
     page = validate(data)
     check_numbers(page, prompt)
     return page.model_dump(exclude_none=True)
