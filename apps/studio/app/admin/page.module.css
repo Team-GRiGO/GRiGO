@@ -77,7 +77,7 @@
 .card .cardNote { margin-top: 2px; }
 .card .note { margin-top: 12px; }
 
-.kpi { display: block; width: 100%; color: var(--g-ink); font-weight: 400; text-align: left; }
+.kpi { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; color: var(--g-ink); font-weight: 400; text-align: left; }
 button.kpi { cursor: pointer; }
 button.kpi:hover { background: var(--g-fill-panel); box-shadow: 0 0 0 1px var(--g-line-strong); color: var(--g-ink); }
 .kpiLabel { display: flex; align-items: center; gap: 8px; color: var(--g-text-sub); font-size: 14px; font-weight: 600; }
