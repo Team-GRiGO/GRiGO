@@ -177,6 +177,24 @@ def test_hand_edits(page):
     assert not within_edits(page, A["spec"])
 
 
+def test_hidden_parts(page):
+    """뺀 부분은 이름만 적는다. 다시 넣는 것도 손으로 고친 것이다."""
+    def hide(*parts):
+        edited = deepcopy(page)
+        edited["blocks"][2]["hidden"] = list(parts)
+        return edited
+
+    edited = hide("title", "cards.0", "cards.0@site-icon.1", "@site-visual.0")
+    assert PAGE.validate_python(edited).blocks[2].hidden == edited["blocks"][2]["hidden"]
+    assert within_edits(page, edited)
+    assert within_edits(edited, page)
+    for bad in ("", "<b>", "제목", "cards.0@site-icon", "a" * 121):
+        with pytest.raises(ValidationError):
+            PAGE.validate_python(hide(bad))
+    with pytest.raises(ValidationError):
+        PAGE.validate_python(hide())
+
+
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
@@ -398,6 +416,38 @@ def test_edit(reply):
     with pytest.raises(ValueError):
         run()
     assert run(reason="불가능") == {"spec": page, "reason": "불가능"}
+
+
+@components
+def test_edit_keeps_hidden_parts(reply):
+    """AI가 글만 고치면 뺀 부분은 그대로 빠져 있고, 모양을 바꾸면 이어 쓰지 않는다."""
+    from workers.ai.sections.edit import edit, keep_hidden
+
+    page = {
+        "schemaVersion": 2,
+        "pageType": "landing",
+        "siteName": "주말데이터",
+        "theme": "clean-blue",
+        "blocks": deepcopy(reply["blocks"]),
+    }
+    banner, classes = page["blocks"][4], page["blocks"][3]
+    banner["hidden"], classes["hidden"] = ["title"], ["cards.0"]
+
+    def run(section):
+        change = {"op": "replace", "id": banner["id"], "section": section}
+        reply["answer"] = {"changes": [change], "reason": None}
+        return edit(deepcopy(page), "수업 수정")["spec"]["blocks"]
+
+    section = {k: deepcopy(banner[k]) for k in ("type", "variant", "props")}
+    section["props"]["title"] = "새 수업"
+    after = run(section)
+    assert after[4]["hidden"] == ["title"]
+    assert after[3]["hidden"] == ["cards.0"]
+    changed = deepcopy(page)
+    del changed["blocks"][4]["hidden"], changed["blocks"][3]["hidden"]
+    changed["blocks"][4]["variant"] = "other"
+    changed["blocks"][3]["props"]["cards"].pop()
+    assert not any("hidden" in b for b in keep_hidden(page, changed)["blocks"])
 
 
 @components

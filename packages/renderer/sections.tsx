@@ -14,6 +14,7 @@ type Frame = Window & {
       still: boolean;
       tool?: string;
       selected?: string;
+      parts?: string[];
       // 고치는 섹션. 빈 글자면 페이지 전체
       fixing?: string;
     },
@@ -21,6 +22,8 @@ type Frame = Window & {
       pick: (id: string) => void;
       text: (id: string, text: string, path: Path) => void;
       move: (id: string, to: string) => void;
+      parts: (parts: string[]) => void;
+      restore: (id: string) => void;
       key: (e: KeyboardEvent) => void;
       apply?: () => void;
     },
@@ -65,19 +68,22 @@ export function Sections({
         still: !!fixing || (!full && !editor),
         tool: editor?.tool,
         selected: editor?.selected,
+        parts: editor?.parts,
         fixing: fixing && (fixing.id ?? ""),
       },
       {
         pick: (id) => now.current.editor?.onPick(id),
         text: (id, text, path) => now.current.editor?.onText(id, text, path),
         move: (id, to) => now.current.editor?.onMove(id, to),
+        parts: (parts) => now.current.editor?.onParts?.(parts),
+        restore: (id) => now.current.editor?.onRestore?.(id),
         // 편집 막대의 단축키는 바깥 문서에서 듣는다.
         key: (e) =>
           document.body.dispatchEvent(new KeyboardEvent("keydown", e)),
         apply: () => now.current.onApply?.(),
       },
     );
-  }, [state, spec, editor?.selected, editor?.tool, !!editor, fixing, full]);
+  }, [state, spec, editor?.selected, editor?.parts, editor?.tool, !!editor, fixing, full]);
   useEffect(() => {
     if (state !== "ready") return;
     const page = frame.current!.contentDocument!;

@@ -97,6 +97,7 @@ const view = {
   "site.css":
     local.map((x) => `/* ${x} */\n${read(x).replace(IMPORT, "")}`).join("\n"),
   "page.js": readFileSync(join(root, "packages/renderer/section-page.js"), "utf8"),
+  "page-parts.js": readFileSync(join(root, "packages/renderer/section-parts.js"), "utf8"),
   "start.js":
     scripts.map(([, name, path]) => `import { ${name} } from "./${path}";\n`).join("") +
     `export const start = [${scripts.map((m) => m[1]).join(", ")}];\n` +

@@ -112,6 +112,11 @@ class Landing(Strict):
         return self
 
 
+# A part the founder took off: a place in props ("cards.0.title") or a decoration ("cards.0@site-icon.0").
+# packages/renderer/section-parts.js names them. One that no longer matches is ignored.
+PartKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]*(@[A-Za-z0-9_-]+\.[0-9]+)?$", min_length=1, max_length=120)]
+
+
 class Section(Strict):
     """One section of a component page. The component catalog defines its props."""
 
@@ -119,6 +124,7 @@ class Section(Strict):
     type: Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Za-z]{2,39}$")]
     variant: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z-]{1,39}$")]
     props: dict[str, Any]
+    hidden: list[PartKey] | None = Field(default=None, min_length=1, max_length=200)
 
 
 class Sections(Strict):
@@ -169,7 +175,7 @@ def reworded(old, new, key=""):
 
 
 def section_edits(original: dict, spec: dict) -> bool:
-    """The header and hero stay on top and the footer at the bottom."""
+    """The header and hero stay on top and the footer at the bottom. Any part may be hidden or shown again."""
     old, new = original["blocks"], spec["blocks"]
     top = [b["id"] for b in old if b["type"].startswith(("SiteHeader", "Hero", "SlideHero"))]
     end = [b["id"] for b in old if b["type"].startswith("SiteFooter")]
@@ -192,7 +198,7 @@ def section_edits(original: dict, spec: dict) -> bool:
 
 
 def within_edits(original: dict, spec: dict) -> bool:
-    """Whether spec only moves, removes or rewords blocks of original."""
+    """Whether spec only moves, removes, rewords or hides parts of blocks of original."""
     if "siteName" in spec:
         name = spec["siteName"]
         if (not isinstance(name, str) or not name.strip() or len(name) > 20

@@ -61,6 +61,8 @@ export function useEditor({
   const [tool, setTool] = useState<Tool>("select"),
     [selected, setSelected] = useState(""),
     [editing, setEditing] = useState(""),
+    // 섹션 안에서 고른 부분: "섹션 id/부분 이름"
+    [parts, setParts] = useState<string[]>([]),
     [past, setPast] = useState<Draft[]>([]),
     [future, setFuture] = useState<Draft[]>([]);
   const spec = draft?.spec;
@@ -70,6 +72,7 @@ export function useEditor({
   function clear() {
     setSelected("");
     setEditing("");
+    setParts([]);
   }
   function replace(next: Draft) {
     if (!draft) return;
@@ -89,10 +92,31 @@ export function useEditor({
   const change = (next: Spec) => draft && replace({ ...draft, spec: next });
   function use(next: Tool, id: string) {
     setSelected(id);
+    setParts([]);
     setEditing(next === "text" ? id : "");
     // 채팅에 담고 나면 다시 고를 수 있게 선택으로 돌아온다.
     setTool(next === "ask" && id ? "select" : next);
     if (next === "ask" && id) onAsk(id);
+  }
+  // 고른 부분을 한 번에 뺀다. 내용은 지우지 않아 되돌리거나 다시 넣을 수 있다.
+  function hide() {
+    if (!spec) return;
+    const whole = parts.filter((p) => p.endsWith("/")).map((p) => p.slice(0, -1));
+    const blocks = spec.blocks
+      .filter((b) => !whole.includes(b.id))
+      .map((b) => {
+        const own = parts
+          .filter((p) => p.startsWith(b.id + "/"))
+          .map((p) => p.slice(b.id.length + 1));
+        return own.length
+          ? { ...b, hidden: [...new Set([...(b.hidden ?? []), ...own])] }
+          : b;
+      });
+    if (!blocks.some((b) => !FIXED.test(b.type)))
+      return say("페이지에는 내용이 하나 이상 있어야 해요.");
+    change({ ...spec, blocks });
+    say(`${parts.length}개를 뺐어요. 되돌리기를 누르면 다시 나와요.`);
+    clear();
   }
   const editor: Editor = {
     selected,
@@ -104,6 +128,23 @@ export function useEditor({
       setEditing(id);
     },
     tool,
+    parts,
+    onParts: (next) => {
+      const ids = [...new Set(next.map((p) => p.slice(0, p.indexOf("/"))))];
+      setEditing("");
+      // 섹션 하나를 통째로 고른 것은 섹션을 누른 것과 같다.
+      setSelected(ids.length === 1 ? ids[0] : "");
+      setParts(next.length === 1 && next[0].endsWith("/") ? [] : next);
+    },
+    onRestore: (id) => {
+      if (!spec) return;
+      change({
+        ...spec,
+        blocks: spec.blocks.map(({ hidden, ...b }) =>
+          b.id === id || !hidden ? b : { ...b, hidden },
+        ),
+      });
+    },
     onMove: (id, to) => {
       if (!spec) return;
       const blocks = [...spec.blocks];
@@ -158,7 +199,9 @@ export function useEditor({
     // 고른 것이 있으면 바로 그 부분에 적용한다.
     pickTool: (next: Tool) => use(next, selected),
     remove() {
-      if (!spec || !selected) return;
+      if (!spec) return;
+      if (parts.length) return hide();
+      if (!selected) return;
       // 이동할 곳이 없는 버튼이 남으면 공개할 때 거절된다.
       if (spec.blocks.some((b) => b.targetId === selected))
         return say(
@@ -211,7 +254,10 @@ export function EditBar({
       }
       if (at !== document.body && !at.closest(".g-sheet")) return;
       if (e.key === "Escape") on.clear();
-      if ((e.key === "Delete" || e.key === "Backspace") && on.editor.selected) {
+      if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        (on.editor.selected || on.editor.parts?.length)
+      ) {
         e.preventDefault();
         on.remove();
       }
@@ -257,7 +303,17 @@ export function EditBar({
             </button>
           ))}
           <i aria-hidden="true" />
-          {action("지우기", TRASH, on.remove, !!on.editor.selected)}
+          {!!on.editor.parts?.length && (
+            <span className="g-edit-count" role="status">
+              {on.editor.parts.length}개 골랐어요
+            </span>
+          )}
+          {action(
+            "지우기",
+            TRASH,
+            on.remove,
+            !!(on.editor.selected || on.editor.parts?.length),
+          )}
           {action("되돌리기", UNDO, on.undo, on.canUndo)}
           {action("다시 하기", REDO, on.redo, on.canRedo)}
         </>

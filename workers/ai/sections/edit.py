@@ -235,6 +235,23 @@ def check_scope(page, new, request, selected, hero_request, changes):
             raise ValueError("setBrand로 디자인 속성만 바꾸세요. 문구와 구성은 그대로 두세요.")
 
 
+def shape(value):
+    """글은 빼고 칸 이름과 개수만 남긴 모양."""
+    if isinstance(value, dict):
+        return {k: value[k] if k == "kind" else shape(value[k]) for k in value}
+    return [shape(v) for v in value] if isinstance(value, list) else None
+
+
+def keep_hidden(old, new):
+    """창업자가 뺀 부분을 다시 보이지 않게 한다. 모양이 바뀐 섹션은 가리키던 자리가 달라져 이어 쓰지 않는다."""
+    was = {b["id"]: b for b in old["blocks"] if b.get("hidden")}
+    for block in new["blocks"]:
+        before = was.get(block["id"])
+        if before and [before[k] for k in ("type", "variant")] == [block[k] for k in ("type", "variant")] and shape(before["props"]) == shape(block["props"]):
+            block["hidden"] = before["hidden"]
+    return new
+
+
 def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=()):
     """{"spec", "reason"}. spec은 고친 페이지, reason은 하지 못한 것이다."""
     if not request.strip():
@@ -253,7 +270,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
         if not isinstance(section["props"].get("title"), str):
             return {"spec": spec, "reason": "모의 모드에서는 이 부분을 고치지 않아요."}
         section["props"]["title"] = request.strip()[:20]
-        return {"spec": {**to_spec(page), **form_part}, "reason": None}
+        return {"spec": {**keep_hidden(spec, to_spec(page)), **form_part}, "reason": None}
     before = [s["type"] for s in page["sections"]]
     used = re.findall(r"asset_[\w-]+", " ".join(texts(page["sections"])))
     images = {**dict.fromkeys(used, "페이지에 있는 이미지"), **photos.find(f"{prompt}\n{request}")}
@@ -301,7 +318,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
             errors.append("바뀐 내용이 없다. 요청대로 고치거나 못 하는 이유를 reason에 쓴다")
         if errors:
             raise ValueError("\n".join(errors))
-        made = {"spec": {**to_spec(new), **form_part}, "reason": data.get("reason")}
+        made = {"spec": {**keep_hidden(spec, to_spec(new)), **form_part}, "reason": data.get("reason")}
         return {**made, "form": True} if data.get("form") is True else made
 
     rules = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8") + RULES + FORM + json.dumps(form, ensure_ascii=False)

@@ -48,6 +48,7 @@ def release(tmp_path, monkeypatch):
     page = tmp_path / "packages/renderer/section-page.js"
     page.parent.mkdir(parents=True)
     page.write_bytes(b"// page\n")
+    page.with_name("section-parts.js").write_bytes(b"// parts\n")
     spec = importlib.util.spec_from_file_location("components", scripts / "components.py")
     c = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(c)

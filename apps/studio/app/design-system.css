@@ -182,6 +182,7 @@
 .g-edit button[aria-pressed=true]{background:var(--g-ink);color:#fff}
 .g-edit button:disabled{color:var(--g-icon-disabled);cursor:default}
 .g-edit button:focus-visible{outline:2px solid var(--g-focus);outline-offset:2px}
+.g-edit-count{padding:0 6px;font-size:13px;font-weight:600;white-space:nowrap;color:var(--g-ink)}
 .g-edit i{width:1px;height:20px;margin:0 4px;background:var(--g-line-strong)}
 /* PC는 채팅이 바로 옆에 있어 채팅으로 가는 버튼이 필요 없다. */
 @media(min-width:860.02px){.g-edit .g-edit-ask{display:none}}
