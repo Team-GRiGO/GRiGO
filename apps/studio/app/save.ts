@@ -165,6 +165,9 @@ export function useDraftSave({
           version: version.current,
         }),
       );
+      // 서버가 지금 내용을 확인해 줬다. 더 늦게 닿는 내 저장과 다른 탭의 같은 편집은 가릴 수 없으므로,
+      // 확실하지 않으면 덮어쓰지 않고 묻는다.
+      keepSaves([]);
       fails.current = 0;
       setTrouble("");
     } catch (e) {
@@ -250,11 +253,11 @@ export function useDraftSave({
   }
   // 편집을 마치고 1초 뒤에 저장한다. 그사이 또 고치면 다시 1초를 기다린다.
   useEffect(() => {
-    if (!on || !draft || paused || halted.current) return;
+    if (!on || !draft || paused) return;
     const key = keyOf(draft.jobId, draft.spec);
-    // 저장한 내용으로 되돌렸으면 남은 편집이 없다. 보내는 중에는 saved가 비어 있다.
+    // 저장한 내용으로 되돌렸으면 저장을 멈춘 때에도 남은 편집이 없다. 보내는 중이거나 충돌로 멈춘 때는 saved가 비어 있다.
     if (key === saved.current) return sessionStorage.removeItem(TAB.unsaved);
-    if (key === rejected.current) return;
+    if (halted.current || key === rejected.current) return;
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
   }, [on, draft, paused]);
