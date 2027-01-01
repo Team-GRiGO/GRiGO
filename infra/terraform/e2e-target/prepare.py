@@ -167,7 +167,9 @@ def main():
         # A long Windows checkout can exceed MAX_PATH inside npm's dependency
         # tree. Keep the private transient build short; export only reviewed files.
         with tempfile.TemporaryDirectory(prefix="grigo-e2e-") as fresh:
-            assets, manifest = build(args.sha, args.origin, Path(fresh), args.offline)
+            # Normalize only the OS-provided root, before any build files exist.
+            # read() must keep rejecting links inside the export.
+            assets, manifest = build(args.sha, args.origin, Path(fresh).resolve(strict=True), args.offline)
         destination.mkdir()
         for name, value in assets.items():
             path = destination / "files" / name

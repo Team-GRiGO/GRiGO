@@ -4,6 +4,7 @@ mock_provider "aws" {}
 variables {
   account_id    = "000000000000"
   target_origin = "https://dexampleonly1.cloudfront.net/"
+  release_sha   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 }
 
 run "one_parameter_for_the_distribution" {
@@ -19,19 +20,35 @@ run "one_parameter_for_the_distribution" {
   }
   assert {
     condition = (
-      length(aws_codebuild_project.e2e.environment[0].environment_variable) == 2 &&
-      length([for v in aws_codebuild_project.e2e.environment[0].environment_variable : v if(
-        v.name == "GRIGO_E2E_VIEWER" && v.type == "PARAMETER_STORE" && v.value == "/grigo/e2e/viewer/dexampleonly1"
-      )]) == 1
+      length(aws_codebuild_project.e2e.environment[0].environment_variable) == 1 &&
+      one(aws_codebuild_project.e2e.environment[0].environment_variable).name == "GRIGO_E2E_TARGET_ORIGIN" &&
+      output.github_e2e_release_sha == var.release_sha
     )
-    error_message = "Only the dedicated SSM name may be included in the project."
+    error_message = "The viewer must not be injected before revision verification."
   }
+}
+
+run "signed_target_requires_a_release" {
+  command = plan
+  variables {
+    release_sha = ""
+  }
+  expect_failures = [aws_codebuild_project.e2e]
+}
+
+run "signed_target_rejects_a_short_sha" {
+  command = plan
+  variables {
+    release_sha = "abcdef0"
+  }
+  expect_failures = [var.release_sha]
 }
 
 run "no_secret_for_other_hosts" {
   command = plan
   variables {
     target_origin = "https://isolated.example:8443"
+    release_sha   = ""
   }
   assert {
     condition = (
@@ -47,6 +64,7 @@ run "invalid_distribution_name" {
   command = plan
   variables {
     target_origin = "https://extra.dexampleonly1.cloudfront.net"
+    release_sha   = ""
   }
   expect_failures = [var.target_origin]
 }
@@ -55,6 +73,7 @@ run "no_port_override" {
   command = plan
   variables {
     target_origin = "https://dexampleonly1.cloudfront.net:8443"
+    release_sha   = ""
   }
   expect_failures = [var.target_origin]
 }
@@ -63,6 +82,7 @@ run "production_remains_blocked" {
   command = plan
   variables {
     target_origin = "https://API.grigo.site.:443"
+    release_sha   = ""
   }
   expect_failures = [var.target_origin]
 }
@@ -75,6 +95,8 @@ run "buildspec_only_exports_the_test_count" {
         report_group_arn = "example-report"
         target_origin    = var.target_origin
         signed           = true
+        release_sha      = var.release_sha
+        viewer_parameter = local.viewer_parameter
       })).env["exported-variables"]) == "GRIGO_E2E_TOTAL"
     )
     error_message = "The rendered buildspec must export only the browser test count."

@@ -5,13 +5,17 @@ The usual three GitHub browser shards and required `checks` job stay in
 `AWS E2E smoke` workflow for a trusted `main` or `develop` revision.
 
 1. Before enabling the AWS role, protect GitHub environment `e2e-aws`
-   with required team review and a branch allowlist for those two branches.
+   with required independent review and a branch allowlist for those two
+   branches. Exclude tags. The OIDC trust identifies the environment, so
+   its protection must apply to every workflow using it.
 2. Review the isolated HTTPS target, DNS, redirects and `/release.txt`.
    The first field must contain the full SHA deployed there. The checks for
    known production hostnames cannot prove that another host is isolated.
 3. Review the Terraform plan and apply only after approval. Refresh existing
    projects too, as the buildspec is embedded in the project configuration.
    Set `AWS_E2E_ROLE_ARN` and `AWS_E2E_PROJECT` in the protected environment.
+   For CloudFront also set `AWS_E2E_RELEASE_SHA` to the module's
+   `github_e2e_release_sha` output before enabling the workflow.
 4. Select the matching branch in Actions and inspect the GitHub job summary.
    It shows the commit and run attempt with a link to that specific build.
    A green result requires the release markers, project, build ID and ARN,
@@ -28,16 +32,34 @@ The usual three GitHub browser shards and required `checks` job stay in
 
 Use the [separate target module](../e2e-target/README.md) for an anonymous
 Studio landing-page check. Set `target_origin` to the distribution's own
-HTTPS address. This runner never signs cookies or provisions the target.
+HTTPS address and pin `release_sha` to the full reviewed target revision.
+Use the approved target and runner states. From the repository root with the
+isolated account input configured, review a plan using the target outputs.
+
+```powershell
+$origin = terraform -chdir=infra/terraform/e2e-target output -raw target_origin
+if ($LASTEXITCODE -ne 0 -or $origin -cnotmatch '^https://d[a-z0-9]{6,50}\.cloudfront\.net$') { throw 'Check isolated target' }
+$revision = terraform -chdir=infra/terraform/e2e-target output -raw release_sha
+if ($LASTEXITCODE -ne 0 -or $revision -cnotmatch '^[a-f0-9]{40}$') { throw 'Check approved release' }
+terraform -chdir=infra/terraform/e2e plan "-var=target_origin=$origin" "-var=release_sha=$revision"
+```
+
+The GitHub workflow checks a configured environment SHA before checkout
+and OIDC. Keep the variable empty only on legacy non-CloudFront projects.
+The signed CodeBuild project independently requires its pinned revision,
+even if the environment variable is missing. This runner never signs
+cookies or provisions the target.
 
 - Before enabling the project, the release owner (Snoopykid) stores a
   short-lived cookie set as a **SecureString** in Seoul. For a host of the
   form `dexampleonly1.cloudfront.net`, the exact parameter name is
   `/grigo/e2e/viewer/dexampleonly1`. Use the dedicated distribution's host
-  prefix, not its distribution ID. The project uses [PARAMETER_STORE](https://docs.aws.amazon.com/codebuild/latest/APIReference/API_EnvironmentVariable.html)
-  with that name. Only its build role receives [ssm:GetParameters](https://docs.aws.amazon.com/systems-manager/latest/userguide/sysman-paramstore-access.html)
-  on that single ARN. No KMS grant is added. Use the default SSM key or
-  review any separate key access before proceeding.
+  prefix. Only the build role receives [ssm:GetParameters](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_GetParameters.html)
+  on that single ARN. Use the default SSM key. The project has no viewer
+  environment injection. Remove any old `GRIGO_E2E_VIEWER` project variable
+  when reviewing the embedded buildspec update. After source verification
+  the AWS CLI reads one version-1 SecureString into memory. A missing or
+  replaced parameter fails the run without logging its value.
 - The JSON object has four string fields, `CloudFront-Policy`,
   `CloudFront-Signature`, `CloudFront-Key-Pair-Id` and
   `CloudFront-Hash-Algorithm` (`SHA256`). Use one custom policy statement
@@ -47,11 +69,13 @@ HTTPS address. This runner never signs cookies or provisions the target.
   overrides, GitHub variables, command arguments, or reports. Other hosts
   receive neither a viewer parameter nor a grant.
 - The project fetches only the current tips of `main` and `develop`.
-  A stale SHA stops before installation. If the branch has moved, review
-  and deploy the new head before launching a new workflow. Keep both
-  branches, the CodeBuild project, and the ability to override a buildspec
-  restricted to trusted maintainers. CodeBuild substitutes the secret at
-  runtime, so the project and reviewed test source are trusted.
+  A mismatched SHA stops before installation. After setup, signed runs
+  recheck the embedded pin, HEAD, tracked files and remote tips before
+  requesting decryption. If the branch has moved, review and deploy the
+  new head, then update both the project pin and protected variable.
+  Restrict both branches and the ability to start builds or override their
+  buildspec to trusted maintainers. Reviewers must check the workflow and
+  runner code at the exact approved commit.
 - Git, dependency installation and Chrome setup run with an explicit
   environment allowlist and npm lifecycle scripts disabled. Only the two
   Playwright invocations receive the viewer among child commands. Counters

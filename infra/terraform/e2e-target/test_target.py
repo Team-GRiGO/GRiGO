@@ -2,6 +2,8 @@
 
 import json
 import subprocess
+import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import prepare
@@ -40,6 +42,41 @@ def test_only_referenced_home_files_and_anonymous_guest_are_exported(studio):
     assert manifest["origin"] == ORIGIN and manifest["sha"] == SHA
     assert len(manifest["scripts"]) == 1
     assert all(prepare.digest(data) == manifest["files"][path] for path, data in files.items())
+
+
+def test_only_the_os_temp_root_is_normalized_before_building(studio, monkeypatch):
+    fresh = studio / "fresh"
+    fresh.mkdir()
+    alias = fresh / ".." / "fresh"
+    monkeypatch.setattr(prepare.tempfile, "TemporaryDirectory", lambda **kw: nullcontext(str(alias)))
+    monkeypatch.setattr(prepare, "REVIEW", studio / "local-review")
+    monkeypatch.setattr(sys, "argv", ["prepare.py", "--sha", SHA, "--origin", ORIGIN, "--offline"])
+
+    def fake_build(sha, origin, temp, offline):
+        assert temp == fresh.resolve(strict=True) and offline
+        return prepare.bundle(studio, sha, origin)
+
+    monkeypatch.setattr(prepare, "build", fake_build)
+    prepare.main()
+    assert prepare.check(prepare.REVIEW / SHA, SHA, ORIGIN)[0] == 5
+
+
+def test_link_inside_the_build_is_still_rejected(studio, monkeypatch):
+    linked = studio / PAGE
+    source = studio / "another.js"
+    source.write_bytes(linked.read_bytes())
+    linked.unlink()
+    try:
+        linked.symlink_to(source)
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:
+            raise
+        # Windows without the symlink privilege: model the same resolve result.
+        linked.write_bytes(source.read_bytes())
+        resolve = Path.resolve
+        monkeypatch.setattr(Path, "resolve", lambda path, **kw: source if path == linked else resolve(path, **kw))
+    with pytest.raises(ValueError, match="Linked or missing asset"):
+        prepare.bundle(studio, SHA, ORIGIN)
 
 
 def test_export_ignores_only_known_font_preload_and_stylesheet(studio):

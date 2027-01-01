@@ -12,30 +12,37 @@ from scripts import codebuild_e2e as e2e
 
 SPEC = Path(__file__).resolve().parents[1] / "infra/terraform/e2e/buildspec.yml"
 TARGET = "https://dexampleonly1.cloudfront.net"
+PARAMETER = "/grigo/e2e/viewer/dexampleonly1"
 
 
-def spec_script(tmp_path, phase, origin, signed):
+def spec_script(tmp_path, phase, origin, signed, approved="a" * 40):
     command = SPEC.read_text(encoding="utf8").split(f"\n  {phase}:\n", 1)[1]
     script = command.split("<<'PY'\n", 1)[1].split("\n        PY", 1)[0]
     target = tmp_path / (phase + ".py")
-    target.write_text(dedent(script).replace("${signed}", str(signed).lower()).replace("${target_origin}", origin),
-                      encoding="utf8")
+    rendered = dedent(script).replace("${signed}", str(signed).lower()).replace("${target_origin}", origin)
+    rendered = rendered.replace("${release_sha}", approved if signed else "")
+    target.write_text(rendered.replace("${viewer_parameter}", PARAMETER if signed else ""), encoding="utf8")
     return str(target)
 
 
-@pytest.mark.parametrize(("revision", "checkout", "failure"), [
-    ("a" * 40, "a" * 40, None),
-    ("b" * 40, "b" * 40, None),
-    ("c" * 40, "", "not a current"),
-    ("a" * 40 + "\n", "", "Invalid smoke"),
-    ("a" * 40, "b" * 40, "Checkout does not match"),
+@pytest.mark.parametrize(("revision", "approved", "checkout", "failure"), [
+    ("a" * 40, "a" * 40, "a" * 40, None),
+    ("b" * 40, "b" * 40, "b" * 40, None),
+    ("c" * 40, "c" * 40, "", "not a current"),
+    ("a" * 40 + "\n", "a" * 40, "", "Invalid smoke"),
+    ("a" * 40, "a" * 40, "b" * 40, "Checkout does not match"),
+    ("b" * 40, "a" * 40, "b" * 40, "reviewed release"),
+    ("a" * 40, "", "a" * 40, "reviewed release"),
+    ("a" * 40, "a" * 40, "a" * 40, "Viewer overrides"),
 ])
-def test_install_only_sees_a_branch_tip_and_no_viewer(tmp_path, monkeypatch, revision, checkout, failure):
+def test_install_only_sees_a_branch_tip_and_no_viewer(tmp_path, monkeypatch, revision, approved, checkout, failure):
     """Exercise the embedded installation code with fake git, npm and Chrome."""
     monkeypatch.setenv("GRIGO_E2E_SHA", revision)
     monkeypatch.setenv("GRIGO_E2E_RUN", "23-1")
     monkeypatch.setenv("GRIGO_E2E_TARGET_ORIGIN", TARGET)
-    monkeypatch.setenv("GRIGO_E2E_VIEWER", "example-viewer")
+    monkeypatch.delenv("GRIGO_E2E_VIEWER", raising=False)
+    if failure == "Viewer overrides":
+        monkeypatch.setenv("GRIGO_E2E_VIEWER", "example-viewer")
     monkeypatch.setenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "example-credential")
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(shutil, "which", lambda _: None)
@@ -55,10 +62,12 @@ def test_install_only_sees_a_branch_tip_and_no_viewer(tmp_path, monkeypatch, rev
 
     monkeypatch.setattr(subprocess, "run", child)
     monkeypatch.setattr(subprocess, "check_output", child)
-    script = spec_script(tmp_path, "pre_build", TARGET, True)
+    script = spec_script(tmp_path, "pre_build", TARGET, True, approved)
     if failure:
         with pytest.raises(SystemExit, match=failure):
             runpy.run_path(script)
+        if failure in {"reviewed release", "Viewer overrides"}:
+            assert not calls
         assert not any(c[0] in ("npm", "node", "google-chrome") for c in calls)
     else:
         runpy.run_path(script)
@@ -68,31 +77,69 @@ def test_install_only_sees_a_branch_tip_and_no_viewer(tmp_path, monkeypatch, rev
             "refs/heads/main:refs/remotes/e2e/main", "refs/heads/develop:refs/remotes/e2e/develop",
         )
         assert ("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund") in calls
+        assert any(cmd[:3] == ("git", "ls-files", "--error-unmatch") for cmd in calls)
         assert calls[-2][:3] == ("node", "node_modules/@playwright/test/cli.js", "install")
 
 
-@pytest.mark.parametrize(("signed", "provided", "valid"), [
-    (True, True, True), (False, False, True), (True, False, False), (False, True, False),
+@pytest.mark.parametrize("case", [
+    "signed", "legacy", "override", "legacy-override", "wrong-revision", "moved-tip",
+    "changed-head", "dirty", "missing", "wrong-type", "wrong-path", "new-version",
+    "empty", "malformed", "unavailable", "operator", "missing-runner",
 ])
-def test_only_the_cloudfront_runner_inherits_the_viewer(monkeypatch, tmp_path, capsys, signed, provided, valid):
+def test_only_the_verified_cloudfront_runner_inherits_the_viewer(monkeypatch, tmp_path, capsys, case):
+    signed = not case.startswith("legacy")
+    valid = case in {"signed", "legacy"}
     origin = TARGET if signed else "https://isolated.example"
     monkeypatch.chdir(tmp_path)
     for name, value in {
-        "GRIGO_E2E_SHA": "a" * 40, "GRIGO_E2E_RUN": "123-1", "GRIGO_E2E_TARGET_ORIGIN": origin,
+        "GRIGO_E2E_SHA": ("b" if case == "wrong-revision" else "a") * 40,
+        "GRIGO_E2E_RUN": "123-1", "GRIGO_E2E_TARGET_ORIGIN": origin,
         "CODEBUILD_BUILD_ID": "sample:build", "HOME": str(tmp_path), "AWS_SESSION_TOKEN": "example-token",
     }.items():
         monkeypatch.setenv(name, value)
-    if provided:
+    if case.endswith("override"):
         monkeypatch.setenv("GRIGO_E2E_VIEWER", "example-viewer")
     else:
         monkeypatch.delenv("GRIGO_E2E_VIEWER", raising=False)
+    monkeypatch.setenv("GRIGO_E2E_FADMIN", "1" if case == "operator" else "0")
     viewer_module = tmp_path / "infra/terraform/e2e/viewer.ts"
     viewer_module.parent.mkdir(parents=True)
-    viewer_module.touch()
+    if case != "missing-runner":
+        viewer_module.touch()
     runner = spec_script(tmp_path, "build", origin, signed)
-    calls = []
+    calls, stages = [], []
 
     def child(args, *, env, **kwargs):
+        if args[0] == "git":
+            assert "AWS_SESSION_TOKEN" not in env and "GRIGO_E2E_VIEWER" not in env
+            stages.append(args[1])
+            if args[1] == "rev-parse":
+                return (b"b" if case == "changed-head" else b"a") * 40
+            if args[1] == "diff":
+                if case == "dirty":
+                    raise subprocess.CalledProcessError(1, args)
+                return None
+            assert args[1] == "ls-remote"
+            return (b"b" if case == "moved-tip" else b"a") * 40 + b"\trefs/heads/develop\n"
+        if args[0] == "aws":
+            assert signed and stages == ["rev-parse", "diff", "ls-remote"]
+            assert args[:3] == ["aws", "ssm", "get-parameters"]
+            assert args[args.index("--names") + 1] == PARAMETER and "--with-decryption" in args
+            assert "GRIGO_E2E_VIEWER" not in env and "example-viewer" not in str(args)
+            assert kwargs["stdout"] == subprocess.PIPE and kwargs["stderr"] == subprocess.DEVNULL
+            stages.append("ssm")
+            if case == "unavailable":
+                raise subprocess.TimeoutExpired(args, 20, output="example-viewer")
+            if case == "malformed":
+                return subprocess.CompletedProcess(args, 0, b"example-viewer")
+            row = {
+                "Name": PARAMETER if case != "wrong-path" else "/different",
+                "Value": "example-viewer" if case != "empty" else "",
+                "Type": "SecureString" if case != "wrong-type" else "String",
+                "Version": 2 if case == "new-version" else 1,
+            }
+            response = {"Parameters": [] if case == "missing" else [row], "InvalidParameters": []}
+            return subprocess.CompletedProcess(args, 0, json.dumps(response).encode())
         assert "AWS_SESSION_TOKEN" not in env and "example-viewer" not in str(args)
         browser = args[1] == "node_modules/@playwright/test/cli.js"
         assert ("GRIGO_E2E_VIEWER" in env) == (signed and browser)
@@ -107,14 +154,25 @@ def test_only_the_cloudfront_runner_inherits_the_viewer(monkeypatch, tmp_path, c
     if valid:
         runpy.run_path(runner)
         assert calls == [True, False, True, False]
+        assert stages == (["rev-parse", "diff", "ls-remote", "ssm"] if signed else [])
     else:
-        with pytest.raises(SystemExit, match="Target and viewer"):
+        with pytest.raises((SystemExit, subprocess.CalledProcessError)) as failure:
             runpy.run_path(runner)
-        assert not calls
+        assert not calls and "example-viewer" not in str(failure.value)
+        if case in {"wrong-revision", "moved-tip", "changed-head", "dirty", "operator", "missing-runner",
+                    "legacy-override", "override"}:
+            assert "ssm" not in stages
     captured = capsys.readouterr()
-    assert "example-viewer" not in captured.out + captured.err
+    assert "example-viewer" not in captured.out + captured.err and "example-token" not in captured.out + captured.err
     if valid:
         assert captured.out.strip() == "2"
+
+
+def test_environment_pin_is_checked_before_checkout_or_oidc():
+    workflow = (SPEC.parents[3] / ".github/workflows/aws-e2e.yml").read_text(encoding="utf8")
+    guard = workflow.index('"$E2E_RELEASE_SHA" != "$GITHUB_SHA"')
+    assert workflow.index("vars.AWS_E2E_RELEASE_SHA") < guard
+    assert guard < workflow.index("actions/checkout@") < workflow.index("aws-actions/configure-aws-credentials@")
 
 
 def test_report_must_pass_every_case():

@@ -30,6 +30,16 @@ variable "target_origin" {
   }
 }
 
+variable "release_sha" {
+  description = "Approved release_sha from the signed Studio target. Leave empty only for other origins."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.release_sha == "" || can(regex("^[a-f0-9]{40}$", var.release_sha))
+    error_message = "Use the complete reviewed Git commit SHA."
+  }
+}
+
 provider "aws" {
   region              = "ap-northeast-2"
   allowed_account_ids = [var.account_id]
@@ -108,14 +118,6 @@ resource "aws_codebuild_project" "e2e" {
       name  = "GRIGO_E2E_TARGET_ORIGIN"
       value = var.target_origin
     }
-    dynamic "environment_variable" {
-      for_each = local.viewer_parameter == null ? [] : [local.viewer_parameter]
-      content {
-        name  = "GRIGO_E2E_VIEWER"
-        type  = "PARAMETER_STORE"
-        value = environment_variable.value
-      }
-    }
   }
   source {
     type = "NO_SOURCE"
@@ -123,7 +125,15 @@ resource "aws_codebuild_project" "e2e" {
       report_group_arn = aws_codebuild_report_group.e2e.arn
       target_origin    = var.target_origin
       signed           = local.viewer_parameter != null
+      release_sha      = var.release_sha
+      viewer_parameter = local.viewer_parameter == null ? "" : local.viewer_parameter
     })
+  }
+  lifecycle {
+    precondition {
+      condition     = (local.viewer_parameter != null) == (var.release_sha != "")
+      error_message = "Pin release_sha for the CloudFront target only."
+    }
   }
   logs_config {
     cloudwatch_logs {
@@ -174,4 +184,8 @@ output "github_e2e_role_arn" {
 
 output "github_e2e_project" {
   value = aws_codebuild_project.e2e.name
+}
+
+output "github_e2e_release_sha" {
+  value = var.release_sha
 }
