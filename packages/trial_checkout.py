@@ -76,7 +76,18 @@ def buyer_view(item):
 @checkout.get("")
 def catalog(siteId: str, request: Request, response: Response):
     with db("runtime") as c:
-        result = payments.offer(c, siteId)
+        oid = (
+            get(c, siteId, "trial-visit", visit(request))
+            if request.cookies.get(COOKIE)
+            else None
+        )
+        try:
+            result = payments.offer(c, siteId)
+        except HTTPException as error:
+            if not oid or error.detail != "TRIAL_UNAVAILABLE":
+                raise
+            # Closing the store must not remove outstanding buyers' receipts.
+            result = {"items": [], "mode": "test", "closed": True}
         if not request.cookies.get(COOKIE):
             response.set_cookie(
                 COOKIE,
@@ -86,10 +97,8 @@ def catalog(siteId: str, request: Request, response: Response):
                 samesite="strict",
                 path="/sites/",
             )
-        else:
-            oid = get(c, siteId, "trial-visit", visit(request))
-            if oid:
-                result["last"] = buyer_view(payments.order(c, siteId, oid))
+        elif oid:
+            result["last"] = buyer_view(payments.order(c, siteId, oid))
         return result
 
 

@@ -156,7 +156,8 @@ def test_frozen_price_and_local_only(shop, monkeypatch):
     assert TestClient(shop.app).get(BUY).status_code == 404
     with db() as conn:
         put(conn, "founder-a", "publication", "reopenUntil", "2099-01-01")
-    assert shop.get(BUY).status_code == 404
+    assert shop.get(BUY).json()["closed"]
+    assert browser(shop.app).get(BUY).status_code == 404
     assert buy(shop, key="fresh").status_code == 404
     for flag, value in (
         ("GRIGO_FOUNDER_AUTH_MODE", "oauth"),
@@ -167,6 +168,28 @@ def test_frozen_price_and_local_only(shop, monkeypatch):
         with monkeypatch.context() as patch:
             patch.setenv(flag, value)
             assert shop.get(OPS, headers=OWNER).status_code == 404
+
+
+def test_receipt_survives_closure_and_expired_cookie_cannot_duplicate(shop):
+    original = buy(shop, "lost", simulate="timeout").json()
+    shop.cookies.clear()
+    assert shop.get(BUY).status_code == 200
+    assert buy(shop, "lost", simulate="timeout").json()["detail"] == "VISITOR_CHANGED"
+    assert count("trial-order") == 1
+    assert "last" not in shop.get(BUY).json()
+    order = buy(shop, "other", simulate="timeout").json()
+    assert order["orderId"] != original["orderId"]
+    assert (
+        shop.post(
+            OPS + "/connection", json=LINK | {"enabled": False}, headers=OWNER
+        ).status_code
+        == 200
+    )
+    closed = shop.get(BUY).json()
+    assert closed["closed"] and closed["items"] == [] and closed["last"] == order
+    assert shop.post(BUY + "/reconcile").json()["state"] == "PAID"
+    assert buy(shop, "new").status_code == 404
+    assert browser(shop.app).get(BUY).status_code == 404
 
 
 def test_uncertain_request_does_not_return_an_unrelated_receipt(shop):

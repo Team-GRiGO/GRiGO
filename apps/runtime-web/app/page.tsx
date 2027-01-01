@@ -70,6 +70,7 @@ function PageMenu({ site }: { site?: PublicSite }) {
 }
 
 export default function Runtime() {
+  const [trialSite, setTrialSite] = useState("");
   const [site, set] = useState<PublicSite>();
   const form = useRef<HTMLDialogElement>(null),
     loginPop = useRef<HTMLDialogElement>(null),
@@ -138,6 +139,8 @@ export default function Runtime() {
       show("missing");
       return;
     }
+    if (process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && !offline && !staticPublish && params.get("checkout") === "trial")
+      setTrialSite(id);
     markOwner(id);
     if (params.has("denied")) say("로그인 동의를 취소했습니다.");
     if (offline) {
@@ -277,7 +280,10 @@ export default function Runtime() {
       )}
     </>
   );
-  if (instead === "closed") return <Closed />;
+  if (instead === "closed") return <>
+    <Closed />
+    {trialSite && <TrialCheckout key={trialSite} api={api} site={trialSite} />}
+  </>;
   if (instead === "missing") return <Missing />;
   if (instead === "broken") return <Broken />;
   const isDemo = !staticPublish && site?.current === undefined && !realLogin;

@@ -17,6 +17,7 @@ type Catalog = {
   items: Line[];
   connection: number;
   last?: Order;
+  closed?: boolean;
 };
 const won = (v: number) => v.toLocaleString("ko-KR") + "원";
 const status = {
@@ -67,26 +68,61 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
     return () => controller.abort();
   }, [url, storage]);
 
+  async function freshCatalog() {
+    lock(true);
+    try {
+      const res = await fetch(url, {
+        credentials: "include",
+        cache: "no-store",
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!res.ok) throw Error();
+      const latest: Catalog = await res.json();
+      set(latest);
+      show(
+        latest.closed || latest.last?.state === "UNKNOWN"
+          ? latest.last
+          : undefined,
+      );
+      if (latest.items.length && !latest.items.some((i) => i.sku === sku))
+        pick(latest.items[0].sku);
+      fail(
+        latest.closed
+          ? "새 주문을 받지 않아요. 이전 결제는 계속 확인할 수 있어요."
+          : "",
+      );
+    } catch {
+      fail("상품을 다시 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
+    } finally {
+      lock(false);
+    }
+  }
+
   async function send(read: boolean) {
-    if (busy || !product || !catalog) return;
+    if (busy || !catalog) return;
     lock(true);
     fail("");
     try {
       const saved = sessionStorage.getItem(storage);
       const request = saved
         ? JSON.parse(saved)
-        : {
-            key: crypto.randomUUID(),
-            body: {
-              sku,
-              quantity: qty,
-              expectedAmount: product.unitPrice * qty,
-              currency: "KRW",
-              connection: catalog.connection,
-              releaseId: catalog.releaseId,
-              simulate: scenario,
-            },
-          };
+        : read
+          ? {}
+          : product
+            ? {
+                key: crypto.randomUUID(),
+                body: {
+                  sku,
+                  quantity: qty,
+                  expectedAmount: product.unitPrice * qty,
+                  currency: "KRW",
+                  connection: catalog.connection,
+                  releaseId: catalog.releaseId,
+                  simulate: scenario,
+                },
+              }
+            : null;
+      if (!request) return;
       if (!read) {
         sessionStorage.setItem(storage, JSON.stringify(request));
         uncertain("retry");
@@ -115,6 +151,13 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
           fail("이전 결제의 결과 확인이 필요해요.");
           return;
         }
+        if (message === "VISITOR_CHANGED" || message === "VISIT_REQUIRED") {
+          uncertain("check");
+          fail(
+            "방문 세션이 바뀌었어요. 중복 주문을 막기 위해 재주문을 중지했어요. 제작자에게 원거래 확인을 요청하세요.",
+          );
+          return;
+        }
         if (read && saved && result.status === 404) {
           fail(
             "서버가 이 주문을 아직 받지 못했어요. 같은 요청으로 재시도해 주세요.",
@@ -124,6 +167,11 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
         if (!read) {
           sessionStorage.removeItem(storage);
           uncertain("");
+        }
+        if (!read && message === "QUOTE_CHANGED") {
+          await freshCatalog();
+          fail("주문 조건이 바뀌었어요. 새 금액을 확인한 뒤 다시 선택하세요.");
+          return;
         }
         fail(
           message === "NOT_ENOUGH_STOCK"
@@ -152,6 +200,7 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
         <h2 id="trial-title">주문 · 결제</h2>
       </div>
       <p>가상 주문으로 연습해요. 실제 청구는 없습니다.</p>
+      {catalog?.closed && <p>현재는 이전 결제 결과만 확인할 수 있어요.</p>}
       {error && <p role="alert">{error}</p>}
       {receipt && (
         <div className="g-trial-receipt" role="status">
@@ -217,14 +266,9 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
             </button>
           ) : (
             receipt &&
+            !catalog?.closed &&
             receipt.state !== "UNKNOWN" && (
-              <button
-                disabled={busy}
-                onClick={() => {
-                  show(undefined);
-                  fail("");
-                }}
-              >
+              <button disabled={busy} onClick={freshCatalog}>
                 새 주문
               </button>
             )

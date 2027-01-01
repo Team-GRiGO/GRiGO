@@ -177,7 +177,14 @@ def attempt_key(token):
 
 
 def place(conn, site, visitor, key, body):
+    # A retry cannot migrate an already used request key to a replacement
+    # browser cookie, even if the response never reached the original tab.
+    claim = attempt_key(key)
+    if get(conn, site, "trial-buyer", claim) not in (None, visitor):
+        raise HTTPException(409, "VISITOR_CHANGED")
+
     def create(oid):
+        put(conn, site, "trial-buyer", claim, visitor)
         previous = get(conn, site, "trial-visit", visitor)
         if previous and order(conn, site, previous)["state"] == "UNKNOWN":
             raise HTTPException(409, "RECONCILE_FIRST")
