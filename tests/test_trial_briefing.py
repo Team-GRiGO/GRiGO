@@ -163,6 +163,21 @@ def test_visit_evidence_is_site_specific_and_respects_collection(client):
         assert public.post(f"/sites/founder-{site}/events", json=event).status_code == 204
     recorded = act(client, save(client), "preview")
     assert recorded["metrics"]["visitors"] == 2
+    event = {"eventId": "four", "visitorId": "four", "type": "visit", "releaseId": "v1"}
+    assert public.post("/sites/founder-a/events", json=event).status_code == 204
+    updated = save(client, recorded["version"], frequency="weekly")
+    assert updated["metrics"]["visitors"] == 3
+    assert updated["cards"][0]["preview"] == recorded["cards"][0]["preview"]
+    assert updated["cards"][0]["preview"]
+    # A refresh on the next day changes the observation date only.
+    with db() as conn:
+        state = get(conn, A["siteId"], "trial-briefing", "current")
+        state["metrics"]["asOf"] = "2001-01-01"
+        put(conn, A["siteId"], "trial-briefing", "current", state)
+    assert client.get(PATH).json()["stale"]
+    recorded = save(client, updated["version"], frequency="daily")
+    assert recorded["metrics"]["asOf"] != "2001-01-01"
+    assert recorded["cards"][0]["preview"] == updated["cards"][0]["preview"]
     assert client.post("/v1/sites/founder-a/collect", json={"collect": False}).status_code == 200
     stale = client.get(PATH).json()
     assert stale["stale"] and not stale["cards"] and not stale["metrics"]

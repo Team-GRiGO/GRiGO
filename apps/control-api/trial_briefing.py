@@ -217,7 +217,9 @@ def save(siteId: str, body: Save):
         previous = state.get("profile")
         if not previous or {**previous, "frequency": profile["frequency"]} != profile:
             state["cards"] = {}
-        elif state["metrics"] != metrics:
+        # These suggestions use catalog copy, not the changing visitor count.
+        # Keep their provenance tied to the release and collection permission.
+        elif any(state["metrics"].get(k) != metrics.get(k) for k in ("state", "release")):
             for card in state["cards"].values():
                 card["preview"] = None
         state.update(profile=profile, metrics=metrics)
