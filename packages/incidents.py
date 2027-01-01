@@ -17,6 +17,7 @@ CHECK = "release-check"
 INCIDENT = "incident"
 RETRY = 15
 WATCH = 60
+COMPARISONS = 3
 KEEP = timedelta(days=90)
 PAGES = TypeAdapter(Page | ExistingPage)
 
@@ -175,11 +176,12 @@ def switching(conn, site):
 
 
 def views(conn, site):
-    """Every public page of the site: its address, release and content."""
+    """Every public page of the site: its address, delivery path, release and content."""
     page = live_page(conn, site)
     slugs = domains.addresses(conn, site)
     pages = [("", page["spec"])]
-    if slugs and os.getenv("GRIGO_PUBLISH_STACK"):
+    static = bool(slugs and os.getenv("GRIGO_PUBLISH_STACK"))
+    if static:
         url = domains.url(slugs[0])
         pages += [(p["path"], p["spec"]) for p in domains.published_pages(conn, site)]
     else:
@@ -187,7 +189,8 @@ def views(conn, site):
         origin = os.getenv("GRIGO_PUBLIC_ORIGIN", "http://127.0.0.1:3001").removesuffix("/")
         url = f"{origin}/?site={site}"
     return [
-        {"url": url + path, "releaseId": page["releaseId"], "spec": spec} for path, spec in pages
+        {"url": url + path, "static": static, "releaseId": page["releaseId"], "spec": spec}
+        for path, spec in pages
     ]
 
 
@@ -235,17 +238,28 @@ def due(conn):
     return sorted(found, key=lambda item: item[1]["dueAt"])
 
 
-def comparison(conn, site):
-    """(site, view) of another live site that passed its check, or None."""
-    for other, check in rows(conn, CHECK):
+def comparison(conn, site, failed):
+    """(site, view) of other live sites that passed their check, latest first.
+
+    Only views delivered and rendered like the failed one can show a shared failure.
+    """
+    found = []
+    for other, check in sorted(rows(conn, CHECK), key=lambda row: row[1]["dueAt"], reverse=True):
         if (
             other != site
             and check["status"] == "passed"
             and not switching(conn, other)
             and not moved(conn, other, check)
         ):
-            return other, views(conn, other)[0]
-    return None
+            found += [
+                (other, view)
+                for view in views(conn, other)
+                if view["static"] == failed["static"]
+                and view["spec"]["schemaVersion"] == failed["spec"]["schemaVersion"]
+            ][:1]
+            if len(found) == COMPARISONS:
+                break
+    return found
 
 
 def good_version(conn, site, generation):
@@ -293,7 +307,7 @@ def record(conn, site, seen, run_id, reasons, comparison_ok=None):
     """Store one result of the check read by due().
 
     reasons: [] passed, None the checker itself failed.
-    comparison_ok: whether the comparison site works, None without one.
+    comparison_ok: whether any comparison site works, None without one.
     """
     key = str(seen["generation"])
     check = get(conn, site, CHECK, key)
@@ -318,7 +332,10 @@ def record(conn, site, seen, run_id, reasons, comparison_ok=None):
         pass  # The broken page is about to be replaced. Its check must not undo the approval.
     elif reasons is None:
         if incident and incident["events"][-1]["kind"] != "checker_error":
-            change(conn, incident, "checker_error")
+            waiting = incident["status"] == "awaiting_approval"
+            # No approval on evidence the checker can no longer confirm.
+            fields = {"status": "checking", "target": None} if waiting else {}
+            change(conn, incident, "checker_error", **fields)
     elif not reasons:
         check["status"] = "passed"
         if incident:
@@ -346,8 +363,7 @@ def record(conn, site, seen, run_id, reasons, comparison_ok=None):
             if incident:
                 change(conn, incident, "check_failed", reasons=reasons)
         elif restored:
-            check["status"] = "failed"
-            if incident:
+            if incident and incident["reason"] != "RESTORE_FAILED":
                 change(
                     conn,
                     incident,
@@ -356,6 +372,6 @@ def record(conn, site, seen, run_id, reasons, comparison_ok=None):
                     status="manual",
                     reason="RESTORE_FAILED",
                 )
-        elif incident and incident["reason"] != "RESTORE_FAILED":
+        elif incident:
             judge(conn, incident, reasons, comparison_ok)
     put(conn, site, CHECK, key, check)
