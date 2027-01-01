@@ -33,17 +33,19 @@ CREATE TABLE grigo_forms.submissions (
     PRIMARY KEY (site, id),
     UNIQUE (site, request_key)
 );
-CREATE TABLE grigo_forms.notices (
+-- packages/modules.py, shared by every module. record_id is an id in the module's own table.
+CREATE SCHEMA grigo_modules;
+CREATE TABLE grigo_modules.module_notices (
     site text NOT NULL,
-    submission_id text NOT NULL,
+    module text NOT NULL,
+    record_id text NOT NULL,
     created text NOT NULL,
     state text NOT NULL CHECK (state IN ('waiting', 'sending', 'sent')),
     attempt integer NOT NULL CHECK (attempt >= 0),
-    PRIMARY KEY (site, submission_id),
-    FOREIGN KEY (site, submission_id) REFERENCES grigo_forms.submissions (site, id)
+    PRIMARY KEY (site, module, record_id)
 );
-ALTER TABLE grigo_forms.notices ENABLE ROW LEVEL SECURITY;
-CREATE POLICY site_scope ON grigo_forms.notices
+ALTER TABLE grigo_modules.module_notices ENABLE ROW LEVEL SECURITY;
+CREATE POLICY site_scope ON grigo_modules.module_notices
     USING (site = NULLIF(current_setting('grigo.tenant_id', true), ''))
     WITH CHECK (site = NULLIF(current_setting('grigo.tenant_id', true), ''));
 ALTER TABLE grigo_forms.submissions ENABLE ROW LEVEL SECURITY;

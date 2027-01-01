@@ -189,7 +189,9 @@ it("작업 상세에서 사이트 설정을 검토하고 미확인 변경은 같
       kind: "job", id: "job-a", type: "edit", siteId: "site-a", createdAt: time, outcome: "failed",
     }]);
     if (path === "controls") {
-      if (applied) return json({});
+      if (applied) return json({
+        target: "ai", blocked: false, siteId: "site-a", reason: "점검 종료", before: true, userId: "operator-a", at: time,
+      });
       applied = true;
       return { ok: false, status: 503 };
     }
@@ -213,6 +215,7 @@ it("작업 상세에서 사이트 설정을 검토하고 미확인 변경은 같
     .getByText("사이트 자체 설정").parentElement?.textContent).toContain("정상"));
   expect(within(screen.getByRole("region", { name: "AI 생성" }))
     .getByText("실제 적용").parentElement?.textContent).toContain("중지");
+  expect(screen.getByText("작업 제어를 적용했어요.")).toBeTruthy();
   const posts = fetchMock.mock.calls.filter(([url]) => url.endsWith("/controls"));
   expect(posts).toHaveLength(2);
   expect(posts[0][1]).toEqual(posts[1][1]);
@@ -252,6 +255,45 @@ it("지원 답변이 충돌하면 새 버전과 이력을 조회하고 명시적
   fireEvent.click(screen.getByRole("button", { name: "답변 등록" }));
   expect(await screen.findByText("답변 등록 · 접수")).toBeTruthy();
   expect(postBodies()[1]).toEqual({ action: "reply", reply: "확인했습니다.", version: 2 });
+});
+
+it("다른 관리자가 배정된 요청은 담당을 넘겨받거나 해제할 수 있다", async () => {
+  let latest = { ...detail, assigned: true, assignee: "operator-b" };
+  const fetchMock = mockOperations("admin", (path, init) => {
+    if (path !== "support/requests/request-a") return;
+    if (init.method === "POST") latest = { ...latest, version: 2, assignee: "operator-a" };
+    return json(latest);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "고객지원" }));
+  fireEvent.click(await screen.findByRole("button", { name: "요청 상세 request-a" }));
+  const release = await screen.findByRole<HTMLButtonElement>("button", { name: "배정 해제" });
+  expect(release.disabled).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "담당 넘겨받기" }));
+  const mine = await screen.findByRole<HTMLButtonElement>("button", { name: "나에게 배정" });
+  expect(mine.disabled).toBe(true);
+  expect(screen.getByText("operator-a")).toBeTruthy();
+  const posts = fetchMock.mock.calls.filter(([, init]) => init.method === "POST");
+  expect(posts.map(([, init]) => JSON.parse(String(init.body)))).toEqual([{ action: "assign", version: 1 }]);
+});
+
+it("이미 같은 상태이면 적용됐다고 하지 않고 이력에 남지 않았음을 알린다", async () => {
+  let posted = false;
+  mockOperations("admin", (path) => {
+    if (path === "controls") {
+      posted = true;
+      return json({
+        target: "publish", blocked: true, siteId: null, reason: "전환 점검", before: true, userId: "operator-a", at: time,
+      });
+    }
+    if (path === "overview" && posted) return json({ ...summary, blocked: { ai: true, publish: true } });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "작업 제어" }));
+  fireEvent.click(await screen.findByRole("button", { name: "게시 중지" }));
+  fireEvent.change(screen.getByLabelText("변경 사유"), { target: { value: "전환 점검" } });
+  fireEvent.click(screen.getByRole("button", { name: "확인 · 중지" }));
+  expect(await screen.findByText("이미 중지된 상태라 바뀐 내용이 없어요. 입력한 사유는 이력에 남지 않았어요.")).toBeTruthy();
+  expect(screen.queryByText("작업 제어를 적용했어요.")).toBeNull();
+  expect(await screen.findByRole("button", { name: "게시 재개" })).toBeTruthy();
 });
 
 it("전체 게시 변경이 409이면 새 설정을 조회하고 같은 요청을 자동 전송하지 않는다", async () => {

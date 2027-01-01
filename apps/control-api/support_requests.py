@@ -1,7 +1,7 @@
 """Explicit support requests from signed-in founders and the operations inbox."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -18,6 +18,8 @@ from packages.sitespec import Strict
 from packages.workspaces import approved
 
 KIND = "support-request"
+# New requests one founder can send per day in Korea. Retries do not count.
+DAILY_LIMIT = 10
 Status = Literal["open", "in_progress", "resolved"]
 Action = Literal["assign", "unassign", "reply", "status"]
 Message = Annotated[str, Field(min_length=1, max_length=2000)]
@@ -121,7 +123,13 @@ def record(conn, id):
 @router.post("/v1/support/requests", response_model=FounderSupportRequest)
 def submit_support_request(body: SupportSubmission, scope: FounderScope):
     def create(id):
-        now = datetime.now(UTC).isoformat()
+        time = datetime.now(UTC)
+        day = time.astimezone(timezone(timedelta(hours=9))).date().isoformat()
+        count = get(conn, scope, KIND + "-count", day) or 0
+        if count >= DAILY_LIMIT:
+            raise HTTPException(429, "Daily support request limit reached")
+        put(conn, scope, KIND + "-count", day, count + 1)
+        now = time.isoformat()
         put(conn, "*", KIND, id, {
             "id": id,
             "message": body.message,
@@ -181,14 +189,15 @@ def change_support_request(id: str, body: SupportChange, caller: Admin):
 
         match body.action:
             case "assign":
-                if ticket["assigned"]:
-                    raise HTTPException(409, "Support request already assigned")
+                # Any admin can take over, so a request never stays with someone who left.
+                if ticket["assignee"] == caller.userId:
+                    raise HTTPException(409, "Support request already assigned to you")
                 ticket["assignee"] = caller.userId
                 ticket["assigned"] = True
                 action = "assigned"
             case "unassign":
-                if ticket["assignee"] != caller.userId:
-                    raise HTTPException(409, "Support request is not assigned to you")
+                if not ticket["assigned"]:
+                    raise HTTPException(409, "Support request is not assigned")
                 ticket["assignee"] = None
                 ticket["assigned"] = False
                 action = "unassigned"

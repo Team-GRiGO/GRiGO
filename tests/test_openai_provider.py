@@ -46,7 +46,7 @@ def test_openai_generation_and_retry(openai_env, monkeypatch):
     assert requests[0][0].full_url == "https://api.openai.com/v1/responses"
     assert first["model"] == "gpt-6.1-terra"
     assert first["store"] is False
-    assert first["max_output_tokens"] == 4096
+    assert first["max_output_tokens"] == 8192
     assert "이전 응답" in second["input"]
     assert "synthetic-key" not in json.dumps(first)
 

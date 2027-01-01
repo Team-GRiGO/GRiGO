@@ -293,9 +293,9 @@ def test_delivery_role_permissions(isolated_databases):
         public.execute("SELECT set_config('grigo.tenant_id', 'site-a', false)")
         public.execute(add, ("site-a", "0" * 64))
         assert public.execute("SELECT id FROM grigo_forms.submissions WHERE request_key='k1'").fetchone() == ("s1",)
-        public.execute("INSERT INTO grigo_forms.notices VALUES ('site-a','s1','2027-01-01','waiting',0)")
+        public.execute("INSERT INTO grigo_modules.module_notices VALUES ('site-a','forms','s1','2027-01-01','waiting',0)")
         for denied, values in (("SELECT answers FROM grigo_forms.submissions", ()),
-                               ("UPDATE grigo_forms.notices SET state='sent'", ()),
+                               ("UPDATE grigo_modules.module_notices SET state='sent'", ()),
                                ("DELETE FROM grigo_forms.submissions", ()),
                                (add, ("site-b", "0" * 64))):
             with pytest.raises(psycopg.errors.InsufficientPrivilege), public.transaction():
