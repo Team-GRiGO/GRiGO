@@ -276,6 +276,35 @@
         "title": "Blocks",
         "type": "object"
       },
+      "ButtonStat": {
+        "additionalProperties": false,
+        "properties": {
+          "blockId": {
+            "title": "Blockid",
+            "type": "string"
+          },
+          "clicked": {
+            "title": "Clicked",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "seen": {
+            "title": "Seen",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "blockId",
+          "name",
+          "seen",
+          "clicked"
+        ],
+        "title": "ButtonStat",
+        "type": "object"
+      },
       "Call": {
         "additionalProperties": false,
         "properties": {
@@ -1500,6 +1529,25 @@
         "title": "HistoryEntry",
         "type": "object"
       },
+      "HourStat": {
+        "additionalProperties": false,
+        "properties": {
+          "hour": {
+            "title": "Hour",
+            "type": "integer"
+          },
+          "visitors": {
+            "title": "Visitors",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hour",
+          "visitors"
+        ],
+        "title": "HourStat",
+        "type": "object"
+      },
       "Incident": {
         "additionalProperties": false,
         "properties": {
@@ -2393,6 +2441,57 @@
         "title": "ReceivedList",
         "type": "object"
       },
+      "ReleaseStat": {
+        "additionalProperties": false,
+        "properties": {
+          "clicked": {
+            "title": "Clicked",
+            "type": "integer"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "firstDay": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Firstday"
+          },
+          "lastDay": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastday"
+          },
+          "releaseId": {
+            "title": "Releaseid",
+            "type": "string"
+          },
+          "visitors": {
+            "title": "Visitors",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "releaseId",
+          "current",
+          "visitors",
+          "clicked"
+        ],
+        "title": "ReleaseStat",
+        "type": "object"
+      },
       "Report": {
         "additionalProperties": false,
         "properties": {
@@ -2503,6 +2602,105 @@
           "baseRelease"
         ],
         "title": "Report",
+        "type": "object"
+      },
+      "ReportDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "title": "Asof",
+            "type": "string"
+          },
+          "baseRelease": {
+            "title": "Baserelease",
+            "type": "string"
+          },
+          "buttons": {
+            "items": {
+              "$ref": "#/components/schemas/ButtonStat"
+            },
+            "title": "Buttons",
+            "type": "array"
+          },
+          "cta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dailyVisitors": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Dailyvisitors",
+            "type": "array"
+          },
+          "days": {
+            "enum": [
+              7,
+              30
+            ],
+            "title": "Days",
+            "type": "integer"
+          },
+          "hourly": {
+            "items": {
+              "$ref": "#/components/schemas/HourStat"
+            },
+            "title": "Hourly",
+            "type": "array"
+          },
+          "hourlyVisitorDays": {
+            "title": "Hourlyvisitordays",
+            "type": "integer"
+          },
+          "reach": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Part"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reach"
+          },
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/ReleaseStat"
+            },
+            "title": "Releases",
+            "type": "array"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "totalVisitorDays": {
+            "title": "Totalvisitordays",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "asOf",
+          "timezone",
+          "baseRelease",
+          "totalVisitorDays",
+          "hourlyVisitorDays",
+          "dailyVisitors",
+          "buttons",
+          "hourly",
+          "releases"
+        ],
+        "title": "ReportDetail",
         "type": "object"
       },
       "Restore": {
@@ -5949,6 +6147,60 @@
           }
         ],
         "summary": "Report"
+      }
+    },
+    "/v1/sites/{siteId}/report/detail": {
+      "get": {
+        "operationId": "report_detail_v1_sites__siteId__report_detail_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Report Detail"
       }
     },
     "/v1/sites/{siteId}/reports/{reportId}/proposal": {

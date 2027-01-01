@@ -12,6 +12,7 @@ import {
   cancel,
   poll,
   report,
+  reportDetail,
   proposal,
   publish,
   collects,
@@ -1416,6 +1417,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   url={open ? published?.url : undefined}
                   proposing={busy}
                   onProposal={openProposal}
+                  onDetail={
+                    !offline && r.synthetic === false && site
+                      ? (days) => reportDetail(site, days)
+                      : undefined
+                  }
                   onStop={open ? () => record(false) : undefined}
                 />
               ) : (
