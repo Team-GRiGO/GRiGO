@@ -28,7 +28,9 @@ import {
   logout,
   statusOf,
   GIVE_UP_MS,
+  MAX_UPLOAD_FILES,
   RETRY_MS,
+  uploadFile,
   Founder,
   Job,
   Report,
@@ -73,7 +75,6 @@ import {
   BUSY,
   DRAINING,
   finish,
-  FILES_UNSENT,
   Fix,
   FIX_FAILED,
   FIX_CHOICE,
@@ -210,7 +211,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         : undefined;
   // 이전 초안이 있는데 새로 만들게 되는 글. 팝업에서 고를 때까지 보내지 않는다.
   const renew = useRef<HTMLDialogElement>(null),
-    pending = useRef({ text: "", attached: 0 }),
+    pending = useRef({ text: "", files: [] as File[] }),
     [sent, clearFiles] = useState(0);
   // 다른 창에서 공개한 내용과 이 창에서 고친 내용. 고를 때까지 탭에 남은 초안을 바꾸지 않는다.
   const [choice, choose] = useState<{ mine: Draft; mineJob: Built; job: Built }>();
@@ -701,7 +702,35 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
     return () => clearInterval(timer);
   }, [id, waiting, phase]);
-  async function generate(text: string, fresh = false) {
+  function uploadReason(e: unknown) {
+    if (e instanceof Error && e.message.startsWith("첨부 파일은 ")) return e.message;
+    const code = statusOf(e);
+    if (code === 413)
+      return "첨부 파일이 너무 커요(이미지는 5MB, 글 파일은 100KB 이하). 크기를 줄인 뒤 다시 보내 주세요.";
+    if (code === 415)
+      return "지원하지 않는 파일 형식이에요(JPG·PNG·WebP 이미지 또는 UTF-8 글 파일). 다른 파일로 다시 보내 주세요.";
+    if (code === 422)
+      return "빈 파일은 보낼 수 없어요. 내용을 확인한 뒤 다시 보내 주세요.";
+    if (code === 410)
+      return "첨부 파일 보관 기간이 지났어요. 파일을 다시 첨부해서 보내 주세요.";
+    if (code === 429)
+      return "지금 업로드 요청이 많아요. 잠시 후 다시 보내 주세요.";
+    return "첨부 파일을 올리지 못했어요. 잠시 후 다시 보내 주세요.";
+  }
+  async function uploadAttachments(targetSite: string, files: File[]) {
+    if (!files.length) return [];
+    if (files.length > MAX_UPLOAD_FILES)
+      throw Error(
+        `첨부 파일은 한 번에 ${MAX_UPLOAD_FILES}개까지 보낼 수 있어요. 파일 수를 줄여서 다시 보내 주세요.`,
+      );
+    const ids: string[] = [];
+    for (const file of files) {
+      const saved = await uploadFile(targetSite, file, crypto.randomUUID());
+      ids.push(saved.fileId);
+    }
+    return ids;
+  }
+  async function generate(text: string, fresh = false, files: File[] = []) {
     if (fresh) setMessages([]);
     let target = site;
     const turn = ++run.current;
@@ -726,16 +755,18 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     editing.clear();
     questions.close();
     setStep(0);
+    let fileIds: string[] = [];
     const bodyOf = (asked: boolean) => ({
       prompt: text,
       ...(asked && { asked: true as const }),
+      ...(fileIds.length ? { fileIds } : {}),
     });
     const hashOf = (asked: boolean) =>
       JSON.stringify({ site: target, ...bodyOf(asked) });
     // 접수됐는지 모르는 같은 요청이 남아 있으면 다시 묻지 않고 그때 본문 그대로 보낸다.
-    const unsure = [true, false].find((asked) =>
-      writes.current.has(hashOf(asked)),
-    );
+    const unsure = !files.length
+      ? [true, false].find((asked) => writes.current.has(hashOf(asked)))
+      : undefined;
     let answered =
       unsure ??
       (phase === "failed" && !!told.current && text.includes(told.current));
@@ -755,6 +786,17 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           if (status === 401) return expire();
           lock(false);
           return failed(text, status === 403 ? NO_SITE : undefined);
+        }
+      }
+      if (files.length) {
+        try {
+          fileIds = await uploadAttachments(target, files);
+          if (turn !== run.current) return;
+        } catch (e) {
+          if (turn !== run.current) return;
+          lock(false);
+          if (statusOf(e) === 401) return expire();
+          return failed(text, uploadReason(e));
         }
       }
       const found = await askFirst(target, text).catch(() => undefined);
@@ -786,7 +828,26 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       answered = !!found;
       told.current = answered ? text : "";
       add(...opening(""));
-    } else add(...opening(text));
+    } else {
+      add(...opening(text));
+      if (files.length) {
+        try {
+          if (!target) {
+            const who = await openSite();
+            if (turn !== run.current) return;
+            sign(who);
+            target = who.siteId?.replace(/^founder-/, "") || "";
+          }
+          fileIds = await uploadAttachments(target, files);
+          if (turn !== run.current) return;
+        } catch (e) {
+          if (turn !== run.current) return;
+          lock(false);
+          if (statusOf(e) === 401) return expire();
+          return failed(text, uploadReason(e));
+        }
+      }
+    }
     setPhase("making");
     const body = bodyOf(answered);
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
@@ -836,7 +897,27 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     editing.clear();
     add(...fixOpening(next));
     const { spec, jobId, revision } = from;
-    const body = { revision, spec, baseRelease: from.baseRelease, request: next.text, selected: next.id };
+    const { files: attachedFiles, ...savedFix } = next;
+    let fileIds: string[] = [];
+    if (attachedFiles?.length) {
+      try {
+        fileIds = await uploadAttachments(site, attachedFiles);
+        if (turn !== run.current) return;
+      } catch (e) {
+        if (turn !== run.current) return;
+        lock(false);
+        if (statusOf(e) === 401) return expire();
+        return unfixed(next, uploadReason(e));
+      }
+    }
+    const body = {
+      revision,
+      spec,
+      baseRelease: from.baseRelease,
+      request: next.text,
+      selected: next.id,
+      ...(fileIds.length ? { fileIds } : {}),
+    };
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = JSON.stringify({ jobId, ...body });
     const key = keyFor(hash);
@@ -857,7 +938,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       wait(true);
       sessionStorage.setItem(
         TAB.fix,
-        JSON.stringify({ job: j.jobId, fix: next, from }),
+        JSON.stringify({ job: j.jobId, fix: savedFix, from }),
       );
     } catch (e) {
       const status = statusOf(e);
@@ -894,7 +975,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     }
     chat.current?.focus();
   }
-  function ask(text: string, attached: number) {
+  function ask(text: string, files: File[]) {
     if (answering ? questions.over(text) : text.length > LIMIT) {
       setDraft(text);
       add({ who: "ai", text: TOO_LONG });
@@ -903,22 +984,20 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 이전 초안이 있으면 새로 만들기 전에 묻는다. 닫으면 쓴 글과 첨부가 그대로 남는다.
     if (!answering && made && renews(text)) {
       setDraft(text);
-      pending.current = { text, attached };
+      pending.current = { text, files };
       renew.current?.showModal();
       return false;
     }
-    submit(text);
-    if (attached) add({ who: "ai", text: FILES_UNSENT });
+    submit(text, files);
     return true;
   }
   // 팝업에서 고른 대로 보낸다.
-  function answerRenew(run: (text: string) => void) {
-    const { text, attached } = pending.current;
+  function answerRenew(run: (text: string, files: File[]) => void) {
+    const { text, files } = pending.current;
     renew.current?.close();
     setDraft("");
     clearFiles((now) => now + 1);
-    run(text);
-    if (attached) add({ who: "ai", text: FILES_UNSENT });
+    run(text, files);
   }
   // 보내면 새로 만들게 되는 글인지
   function renews(text: string) {
@@ -932,7 +1011,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
   }
   // 남아 있는 초안을 채팅 요청대로 고친다.
-  function revise(from: Draft, text: string) {
+  function revise(from: Draft, text: string, files: File[] = []) {
     // 만들지 못한 요청이 아니라 남아 있는 초안의 요청으로 되돌린다.
     if (phase === "failed") asked.current = keptDraft()?.prompt ?? "";
     return improve(from, {
@@ -940,12 +1019,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       id: picked?.id,
       kind,
       about: picked && [kind, textOf(picked)].filter(Boolean).join(" · "),
+      ...(files.length ? { files } : {}),
     });
   }
-  function submit(text: string) {
+  function submit(text: string, files: File[] = []) {
     if (answering) return questions.answer(text);
-    if (renews(text) || (view === "a" && !spec)) return generate(text);
-    if (made && !analysis) return revise(made, text);
+    if (renews(text) || (view === "a" && !spec)) return generate(text, false, files);
+    if (made && !analysis) return revise(made, text, files);
     // 분석에 대한 질문은 아직 받는 API가 없다.
     add(
       { who: "me", text, stage: "분석" },
@@ -1099,12 +1179,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           // 좁은 화면에서는 계정 페이지가 화면 쪽에 열린다.
           location.hash = narrow ? "view" : "make";
         }}
-        onStart={(text, attached) => {
+        onStart={(text, files) => {
           setView("a");
           setDraft("");
           location.hash = "make";
-          generate(text, true);
-          if (attached) add({ who: "ai", text: FILES_UNSENT });
+          generate(text, true, files);
         }}
       />
     );
@@ -1487,12 +1566,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         title="새로 만들까요?"
         cancel="지금 사이트 고치기"
         onCancel={() =>
-          answerRenew((text) => {
-            if (made) revise(made, text);
+          answerRenew((text, files) => {
+            if (made) revise(made, text, files);
           })
         }
         action="새로 만들기"
-        onAction={() => answerRenew((text) => generate(newTopic(text) || text))}
+        onAction={() =>
+          answerRenew((text, files) => generate(newTopic(text) || text, false, files))
+        }
       >
         <p>지금 만들던 사이트가 새 사이트로 바뀌어요.</p>
       </Confirm>

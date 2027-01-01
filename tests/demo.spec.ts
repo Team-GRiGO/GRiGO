@@ -954,29 +954,55 @@ test("만들기 · 2000자를 넘으면 보내지 않고, 사이트가 없으면
   expect(opened).toBe(1);
 });
 
-test("파일 첨부 · 보내면 아직 전달되지 않는다고 알린다", async ({ page }) => {
+test("파일 첨부 · 업로드 후 생성과 수정 요청에 fileIds를 함께 보내고 실패 시 안내한다", async ({ page }) => {
   await signIn(page);
-  const notice = page.getByText("첨부한 파일은 아직 전달되지 않아요.");
-  const attach = () =>
+  const uploaded: string[] = [];
+  const sentFileIds: (string[] | undefined)[] = [];
+  page.on("response", async (res) => {
+    if (res.request().method() === "POST" && /\/files\?/.test(res.url()) && res.status() === 201) {
+      const data = await res.json();
+      uploaded.push(data.fileId);
+    }
+  });
+  page.on("request", (req) => {
+    if (req.method() === "POST" && /\/(generations|edits)$/.test(new URL(req.url()).pathname)) {
+      sentFileIds.push(req.postDataJSON()?.fileIds);
+    }
+  });
+  const attachText = (name: string, body: string) =>
     page.locator('.g-prompt input[type="file"]').setInputFiles({
-      name: "메뉴판.png",
-      mimeType: "image/png",
-      buffer: Buffer.from("x"),
+      name,
+      mimeType: "text/plain",
+      buffer: Buffer.from(body, "utf8"),
     });
-  await attach();
+  await attachText("메뉴판.txt", "아메리카노 4500원");
   const chat = await make(page);
   await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
-  await expect(notice).toHaveCount(1);
+  expect(uploaded).toHaveLength(1);
+  expect(sentFileIds[0]).toEqual([uploaded[0]]);
+
   const ask = page.getByLabel("바꾸고 싶은 점");
   await ask.fill("첨부 없이 고치기");
   await ask.press("Enter");
   await expect(chat.getByText("페이지를 바꿨어요.")).toHaveCount(1);
-  await expect(notice).toHaveCount(1);
-  await attach();
+  expect(sentFileIds[1]).toBeUndefined();
+
+  await attachText("추가메뉴.txt", "라떼 5000원");
   await ask.fill("첨부하고 고치기");
   await ask.press("Enter");
   await expect(chat.getByText("페이지를 바꿨어요.")).toHaveCount(2);
-  await expect(notice).toHaveCount(2);
+  expect(uploaded).toHaveLength(2);
+  expect(sentFileIds[2]).toEqual([uploaded[1]]);
+
+  // 지원하지 않는 파일은 업로드를 막고 재시도 방법을 안내한다.
+  await page.locator('.g-prompt input[type="file"]').setInputFiles({
+    name: "bad.exe",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from("MZ"),
+  });
+  await ask.fill("잘못된 파일 첨부");
+  await ask.press("Enter");
+  await expect(chat.getByText(/지원하지 않는 파일 형식이에요/)).toBeVisible();
 });
 
 test("방문자 화면 · 없는 사이트, 서버 오류, 점검 중을 구분한다", async ({ page }) => {

@@ -5776,6 +5776,12 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "Same Idempotency-Key used for a different file"
+          },
+          "410": {
+            "description": "Previously uploaded file expired; re-upload with a new Idempotency-Key"
+          },
           "422": {
             "content": {
               "application/json": {
