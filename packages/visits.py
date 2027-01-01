@@ -10,7 +10,7 @@ from pydantic import StringConstraints, model_validator
 
 from packages.hidden import gone
 from packages.local import db, get, put
-from packages.sitespec import B, ID, Strict
+from packages.sitespec import B, ID, WORDS, Strict
 
 KST = timezone(timedelta(hours=9))
 # shortcut: anyone can post events, so one site stores at most this many a day.
@@ -88,10 +88,28 @@ def set_collecting(conn, site, on):
     put(conn, site, "collect", "current", on)
 
 
+def _texts(value, path):
+    if isinstance(value, str):
+        return [(path, value)] if value.strip() else []
+    items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    return [found for k, v in items for found in _texts(v, [*path, str(k)])]
+
+
 def has_button(block):
     """Whether pressing something in it counts as a click. collect.ts sends the same ones."""
 
     hidden = set(block.get("hidden") or [])
+
+    def unlinked(value, path):
+        """Whether a card lost its link: its drawn button, or all that shows in it, was taken off."""
+        at = ".".join(path) + "@"
+        if any(key.startswith(at + "site-button.") for key in hidden):
+            return True
+        shown = [(p, text.startswith("asset_")) for p, text in _texts(value, path)]
+        shown = [(p, photo) for p, photo in shown if p[-1] != "tab" and (photo or p[-1] in WORDS)]
+        # A card without a photo has something the page draws, like an arrow. The link stays until that goes too.
+        pictured = any(photo for _, photo in shown) or any(key.startswith(at) for key in hidden)
+        return pictured and bool(shown) and all(gone(hidden, p) for p, _ in shown)
 
     def applies(value, path):
         # A plain button goes away with its label. A card keeps its link.
@@ -99,7 +117,7 @@ def has_button(block):
             isinstance(value, dict)
             and not value.keys() - {"action", "icon", "kind", "label", "target"}
             and gone(hidden, [*path, "label"])
-        ):
+        ) or (isinstance(value, dict) and value.keys() & {"action", "target"} and unlinked(value, path)):
             return False
         if isinstance(value, dict):
             return any(

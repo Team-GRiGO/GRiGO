@@ -237,6 +237,33 @@ def save(draft):
     return post("draft", dict(draft, version=version))
 
 
+def test_keys_sent_before_hidden_existed_still_match(page):
+    """배포 전에 접수된 수정과 공개 요청을 같은 키로 다시 보내면 409가 아니라 처음 결과가 온다."""
+    from packages.local import db, put
+    from packages.sitespec import spec_hash
+
+    unset = dict.fromkeys(("tone", "font", "brandColor", "fill", "space", "form"))
+    before = {**unset, **deepcopy(page)}  # hidden이 없던 서버가 계산하던 모양
+    edit = {"revision": 1, "spec": page, "request": "제목 바꿔줘"}
+    publish = {"jobId": "job", "revision": 1, "spec": page, "pages": [{"path": "about", "title": "소개", "spec": page}]}
+    with db() as c:
+        put(c, "founder-a", "job-key", "generations/job/edits", {
+            "digest": spec_hash({"jobId": "job", **edit, "selected": None, "spec": before}),
+            "result": {"jobId": "first", "status": "running"}})
+        put(c, "founder-a", "release-key", "releases", {
+            "digest": spec_hash({**publish, "spec": before, "pages": [{**publish["pages"][0], "spec": before}]}),
+            "result": {"requestId": "first", "status": "pending"}})
+    again = post("generations/job/edits", edit)
+    assert (again.status_code, again.json().get("jobId")) == (202, "first")
+    again = post("releases", publish)
+    assert (again.status_code, again.json().get("requestId")) == (202, "first")
+    # 뺀 부분이 든 요청은 다른 요청이다.
+    changed = deepcopy(page)
+    changed["blocks"][2]["hidden"] = ["title"]
+    assert post("generations/job/edits", {**edit, "spec": changed}).status_code == 409
+    assert post("releases", {**publish, "spec": changed}).status_code == 409
+
+
 @components
 def test_publish(draft):
     draft["spec"]["blocks"][1]["props"]["title"]["line1"] = "새 수업"

@@ -15,6 +15,15 @@ def spec_hash(spec) -> str:
     return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
 
 
+def as_sent_before(fields):
+    """Request fields without an unset "hidden", so that keys sent before it existed still match."""
+    for holder in (fields, *(fields.get("pages") or [])):
+        for block in holder["spec"]["blocks"]:
+            if block.get("hidden", ...) is None:
+                del block["hidden"]
+    return fields
+
+
 def release_hash(spec, pages) -> str:
     # Preserve hashes of historical single-page versions.
     return spec_hash({"spec": spec, "pages": pages}) if pages else spec_hash(spec)

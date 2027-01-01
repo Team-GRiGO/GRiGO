@@ -280,6 +280,26 @@ def test_hidden_buttons_are_not_expected():
     assert not visits.has_button({**block, "hidden": ["button.label", "cards.0.button.label"]})
 
 
+def test_card_taken_off_piece_by_piece_has_no_button():
+    """카드 안의 것을 하나씩 모두 빼면 화면에서 링크도 사라진다."""
+    card = {"title": "신청하세요", "description": "", "cover": {"kind": "white"}, "target": "open-apply"}
+    block = {"id": "a", "type": "LinkCards", "props": {"cards": [card]}}
+    arrow = "cards.0@site-link-card__arrow.0"
+    assert visits.has_button({**block, "hidden": ["cards.0.title"]})  # 화살표가 남아 눌린다
+    assert visits.has_button({**block, "hidden": [arrow]})
+    assert not visits.has_button({**block, "hidden": ["cards.0.title", arrow]})
+    two = {**block, "props": {"cards": [card, card]}}
+    assert visits.has_button({**two, "hidden": ["cards.0.title", arrow]})
+    photo = {"title": "입문반", "price": {"kind": "price", "amount": "9,000원"}, "visual": {"image": "asset_photo"}, "target": "open-apply"}
+    block = {"id": "b", "type": "OfferBoard", "props": {"course": photo}}
+    assert visits.has_button({**block, "hidden": ["course.title", "course.price.amount"]})
+    assert not visits.has_button({**block, "hidden": ["course.title", "course.price.amount", "course.visual.image"]})
+    # 글은 남기고 페이지가 그린 버튼만 뺀 카드
+    slide = {"tab": "기초", "title": "기초 문법", "target": "open-apply"}
+    block = {"id": "c", "type": "FocusTabs", "props": {"slides": [slide]}}
+    assert not visits.has_button({**block, "hidden": ["slides.0@site-button.0"]})
+
+
 def test_detail_aggregates_buttons_hours_and_releases(monkeypatch):
     # Day 1 (10 days before end): old release r1 on a plain page (industry 1)
     at(monkeypatch, "2026-12-19T09:15:00+09:00")
