@@ -15,7 +15,8 @@ def test_rds_backend(monkeypatch, scope):
             calls.append((query, params))
 
     @contextmanager
-    def connect(role, wait=None):
+    def connect(role, wait=None, *, read_only=False):
+        assert not read_only
         assert role == scope
         yield Connection()
 

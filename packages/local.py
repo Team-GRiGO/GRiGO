@@ -96,7 +96,7 @@ def db(scope="control", wait=None, *, read_only=False):
     if storage == "rds":
         from packages.rds import transaction
 
-        with transaction(scope, wait) as raw:
+        with transaction(scope, wait, read_only=read_only) as raw:
             yield PostgresConnection(raw)
         return
     if storage != "sqlite":

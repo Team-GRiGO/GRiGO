@@ -44,12 +44,17 @@ def connection_settings(scope):
 
 
 @contextmanager
-def transaction(scope, wait=None):
+def transaction(scope, wait=None, *, read_only=False):
     with psycopg.connect(
         **connection_settings(scope),
         connect_timeout=5, options="-c search_path=pg_catalog,grigo -c lock_timeout=6000 -c statement_timeout=12000",
     ) as conn:
-        lock(conn, wait)
+        if read_only:
+            # Admin lists use one consistent snapshot without queuing behind
+            # publication. Let PostgreSQL reject writes on this connection.
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        else:
+            lock(conn, wait)
         yield conn
 
 

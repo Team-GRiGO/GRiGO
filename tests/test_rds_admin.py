@@ -36,7 +36,8 @@ def test_admin_login_boundary(monkeypatch):
     source.close()
 
     @contextmanager
-    def transaction(scope, wait=None):
+    def transaction(scope, wait=None, *, read_only=False):
+        assert not read_only
         with connect(scope) as conn:
             yield conn
 

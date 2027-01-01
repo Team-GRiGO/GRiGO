@@ -35,6 +35,20 @@ def web(cluster, monkeypatch):
     return connect
 
 
+def test_admin_snapshot_is_read_only_and_does_not_wait_for_writer(web):
+    from packages import rds
+
+    with web("control") as writer:
+        rds.lock(writer)
+        with db(read_only=True, wait=0.1) as reader:
+            assert reader.execute("SHOW transaction_read_only").fetchone() == ("on",)
+            assert reader.execute("SHOW transaction_isolation").fetchone() == ("repeatable read",)
+            assert reader.execute("SELECT count(*) FROM records").fetchone()[0] >= 0
+        with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+            with db(read_only=True, wait=0.1) as reader:
+                put(reader, SITE, "draft", "trial", {})
+
+
 def test_existing_records_and_partitions_use_byte_order_after_upgrade(cluster):
     open_db, _ = cluster
     with open_db() as owner:
