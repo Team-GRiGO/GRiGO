@@ -1376,7 +1376,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 founder={founder}
                 onLogout={signOut}
                 siteName={spec ? nameOfSite(spec) : "내 사이트"}
-                onTab={onTab}
+                onTab={(next) => {
+                  if (next === "site" && !founder.siteId) {
+                    go("a");
+                    openChat();
+                    return;
+                  }
+                  onTab(next);
+                }}
               >
                 {domainPublishing && <SitePicker founder={founder}
                   flush={async () => !locked && !busy && !choice && !saving.trouble && !(await saving.flush()) && saving.isSaved() && await extras.saved()}/>}

@@ -479,12 +479,12 @@ export function Account({
           로그아웃
         </button>
       </div>
+      <SiteCard founder={founder} name={siteName} onTab={onTab} />
       {failed && (
         <p className="g-account-error" role="alert">
           {LOGOUT_FAILED}
         </p>
       )}
-      <SiteCard founder={founder} name={siteName} onTab={onTab} />
       {children}
       <h2>로그인 정보</h2>
       <dl className="g-account-list">
