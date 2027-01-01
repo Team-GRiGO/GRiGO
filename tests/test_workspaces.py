@@ -387,6 +387,72 @@ def test_owner_shares_daily_and_running_limits(monkeypatch):
     assert generate(independent, "other").status_code == 202
 
 
+@pytest.mark.parametrize("accounts", [5, 10])
+def test_generation_capacity_and_replays_across_owners(monkeypatch, accounts):
+    """Hold real API jobs at a synthetic provider, then replay each from another tab."""
+    from threading import Event, Lock
+    from time import perf_counter
+
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "1")
+    waiting, release, lock = Event(), Event(), Lock()
+    entered, sent = {}, {}
+
+    def generate(prompt, **kwargs):
+        with lock:
+            entered.setdefault(prompt, []).append(perf_counter())
+            if len(entered[prompt]) > 1:
+                raise AssertionError("replay reached the provider twice")
+            if len(entered) == accounts:
+                waiting.set()
+        if not release.wait(60):
+            raise TimeoutError("synthetic provider was not released")
+        return A["spec"]
+
+    monkeypatch.setattr("workers.ai.provider.generate", generate)
+    clients = [signed(f"owner-{i}") for i in range(accounts)]
+    tabs = [signed(f"owner-{i}", "retry") for i in range(accounts)]
+    paths = [f"/v1/sites/{open_site(c).json()['siteId']}/generations" for c in clients]
+    assert len(set(paths)) == accounts
+    prompts = [f"trial page {i}" for i in range(accounts)]
+
+    def request(client, i, key="same"):
+        return client.post(paths[i], json={"prompt": prompts[i]}, headers={"Idempotency-Key": key})
+
+    def first(i):
+        sent[prompts[i]] = perf_counter()
+        return request(clients[i], i)
+
+    with ThreadPoolExecutor(accounts) as pool:
+        original = [pool.submit(first, i) for i in range(accounts)]
+        try:
+            assert waiting.wait(30)
+            public = TestClient(runtime)
+            start = perf_counter()
+            page = public.get("/sites/founder-b")
+            public_ms = (perf_counter() - start) * 1000
+            assert page.status_code == 200 and page.json()["releaseId"] == "v1"
+            replay = [request(tab, i) for i, tab in enumerate(tabs)]
+            assert all(r.status_code == 202 for r in replay)
+            limited = [request(tab, i, "other") for i, tab in enumerate(tabs)]
+            assert all(r.status_code == 429 and r.json()["detail"] == "Daily generation limit reached"
+                       for r in limited)
+        finally:
+            release.set()
+
+    assert all(len(entered[prompt]) == 1 for prompt in prompts)
+    for i, future in enumerate(original):
+        response = future.result()
+        assert response.status_code == 202
+        job = response.json()["jobId"]
+        assert replay[i].json()["jobId"] == job
+        assert clients[i].get(f"{paths[i]}/{job}").json()["status"] == "succeeded"
+    assert len({r.json()["jobId"] for r in replay}) == accounts
+    max_ms = max(entered[p][0] - sent[p] for p in prompts) * 1000
+    print(f"mock accounts={accounts} calls={sum(map(len, entered.values()))} "
+          f"replays={len(replay)} daily_429={len(limited)} "
+          f"max_request_to_provider_ms={max_ms:.1f} public_200_ms={public_ms:.1f}")
+
+
 def test_reopen_stages_without_lock_and_rechecks_state(monkeypatch):
     import packages
     from types import SimpleNamespace
