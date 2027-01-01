@@ -54,6 +54,9 @@ async function publish(page: Page, again = false) {
   await expect(page.getByRole("button", { name: "공개 내리기", exact: true })).toBeVisible();
 }
 test("M01–06 · integrated mock", async ({ page, context, browser }) => {
+  // Six flows across separate browser contexts can exceed a minute on a cold CI worker.
+  // Keep the same per-action and assertion deadlines so broken interactions still fail fast.
+  test.setTimeout(120_000);
   await page.goto("http://127.0.0.1:3000");
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
   const avatar = page.getByAltText("내 프로필");

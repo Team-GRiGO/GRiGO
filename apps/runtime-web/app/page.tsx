@@ -5,6 +5,7 @@ import { stagingRevision } from "../../../packages/renderer/staging-mark";
 import demo from "../../../fixtures/demo.json";
 import { Booking, comeBack } from "./booking";
 import { Closed } from "./closed";
+import { TrialCheckout } from "./trial-checkout";
 import { markOwner, useCollect } from "./collect";
 import { Login } from "./login";
 import { Broken, Loading, Missing } from "./status";
@@ -70,6 +71,7 @@ function PageMenu({ site }: { site?: PublicSite }) {
 }
 
 export default function Runtime() {
+  const [trialSite, setTrialSite] = useState("");
   const [site, set] = useState<PublicSite>();
   const form = useRef<HTMLDialogElement>(null),
     loginPop = useRef<HTMLDialogElement>(null),
@@ -140,6 +142,8 @@ export default function Runtime() {
       show("missing");
       return;
     }
+    if (process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && !offline && !staticPublish && params.get("checkout") === "trial")
+      setTrialSite(id);
     markOwner(id);
     if (params.has("denied")) say("로그인 동의를 취소했습니다.");
     if (offline) {
@@ -235,6 +239,9 @@ export default function Runtime() {
     return !!found.formVersion;
   }
   const submitOrigin = formsOrigin(site?.formsApi);
+  const checkout = process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && !offline && !staticPublish && site && (
+    <TrialCheckout key={site.siteId} api={api} site={site.siteId} color={site.spec.brandColor} />
+  );
   const dialog = site?.formVersion && site.spec.form && (
     <Apply
       pop={form}
@@ -276,7 +283,10 @@ export default function Runtime() {
       )}
     </>
   );
-  if (instead === "closed") return <Closed />;
+  if (instead === "closed") return <>
+    <Closed />
+    {trialSite && <TrialCheckout key={trialSite} api={api} site={trialSite} />}
+  </>;
   if (instead === "missing") return <Missing />;
   if (instead === "broken") return <Broken />;
   // 모의 모드는 기다리지 않는다. 편집본을 읽지 못하면 아래에서 그 안내만 보여준다.
@@ -285,6 +295,7 @@ export default function Runtime() {
     return (
       <>
         <PageMenu site={site} />
+        {checkout}
         {login}
         <Sections spec={site.spec} full onApply={apply} onReady={ready} />
         {dialog}
@@ -298,6 +309,7 @@ export default function Runtime() {
   return (
     <>
       <PageMenu site={site} />
+      {checkout}
       {login}
       <main>
         <div className="center">
