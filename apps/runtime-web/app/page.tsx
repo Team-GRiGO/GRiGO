@@ -4,6 +4,7 @@ import { Apply, Landing, Brand, isSections, offline, Sections, Spec } from "@gri
 import demo from "../../../fixtures/demo.json";
 import { Booking, comeBack } from "./booking";
 import { Closed } from "./closed";
+import { TrialCheckout } from "./trial-checkout";
 import { markOwner, useCollect } from "./collect";
 import { Login } from "./login";
 import { Broken, Missing } from "./status";
@@ -232,6 +233,9 @@ export default function Runtime() {
     return !!found.formVersion;
   }
   const submitOrigin = formsOrigin(site?.formsApi);
+  const checkout = process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && !offline && !staticPublish && site && (
+    <TrialCheckout key={site.siteId} api={api} site={site.siteId} />
+  );
   const dialog = site?.formVersion && site.spec.form && (
     <Apply
       pop={form}
@@ -281,6 +285,7 @@ export default function Runtime() {
     return (
       <>
         <PageMenu site={site} />
+        {checkout}
         {login}
         <Sections spec={site.spec} full onApply={apply} onReady={ready} />
         {dialog}
@@ -294,6 +299,7 @@ export default function Runtime() {
   return (
     <>
       <PageMenu site={site} />
+      {checkout}
       {login}
       {site?.current === undefined && !staticPublish && site && (
         <nav>

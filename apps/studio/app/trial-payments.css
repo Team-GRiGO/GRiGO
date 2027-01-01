@@ -1,0 +1,82 @@
+.g-test-pay {
+  border: 1px solid var(--g-line);
+  border-radius: var(--g-r-panel);
+  margin-block: 20px;
+  font-size: 15px;
+  color: var(--g-ink);
+  text-align: left;
+}
+.g-test-pay .g-test-summary,
+.g-test-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.g-test-pay .g-test-summary {
+  width: 100%;
+  padding: 18px;
+  font: inherit;
+  font-weight: 700;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.g-test-summary span:last-child {
+  font-size: 14px;
+  color: #375653;
+}
+.g-test-body {
+  padding: 0 18px 16px;
+}
+.g-test-body p,
+.g-test-order small {
+  display: block;
+  margin: 8px 0 14px;
+  color: var(--g-weak);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.g-test-body p[role="alert"] {
+  color: #912910;
+}
+.g-test-body p[role="status"] {
+  background: #f1fade;
+  color: #334625;
+  border-radius: 10px;
+  padding: 10px;
+}
+.g-test-body a {
+  text-decoration: underline;
+  color: #135240;
+  font-weight: 600;
+}
+.g-test-body label {
+  display: block;
+  font: inherit;
+  margin-block: 10px;
+}
+.g-test-body select,
+.g-test-order input:not([type="checkbox"]) {
+  max-width: 140px;
+  min-height: 40px;
+  border: 1px solid var(--g-line);
+  font: inherit;
+  background: white;
+  color: inherit;
+  padding-inline: 7px;
+  border-radius: 9px;
+}
+.g-test-order {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--g-line);
+}
+.g-test-order label input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+}

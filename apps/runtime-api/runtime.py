@@ -319,3 +319,8 @@ def cancel(siteId: str, bookingId: str, member: MemberId):
 
 
 app.include_router(booking_router)
+
+if os.getenv("GRIGO_TRIAL_PAYMENTS") == "1":
+    from packages.trial_checkout import checkout
+
+    app.include_router(checkout)

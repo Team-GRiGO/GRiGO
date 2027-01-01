@@ -1,0 +1,196 @@
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from packages import trial_payments as pay
+from packages.local import db, get, put
+from packages.trial_checkout import checkout, management
+
+OPS = "/v1/sites/founder-a/trial-payments"
+BUY = "/sites/founder-a/trial-payments"
+OWNER = {"Authorization": "Bearer dev-a"}
+LINK = {"merchant": "test-1", "mode": "test", "enabled": True}
+ORDER = {
+    "sku": "kit",
+    "quantity": 2,
+    "expectedAmount": 24000,
+    "currency": "KRW",
+    "releaseId": "r1",
+    "connection": 1,
+}
+
+
+def browser(app):
+    return TestClient(app, base_url="http://127.0.0.1:8001", client=("127.0.0.1", 5001))
+
+
+@pytest.fixture
+def shop(monkeypatch):
+    monkeypatch.setenv("GRIGO_TRIAL_PAYMENTS", "1")
+    for name in (
+        "GRIGO_OAUTH_SECRET_ARN",
+        "GRIGO_PUBLISH_STACK",
+        "GRIGO_STORAGE",
+        "GRIGO_SPLIT_DB_TEST",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    with db() as conn:
+        put(conn, "founder-a", "active", "current", {"spec": {}, "releaseId": "r1"})
+    app = FastAPI()
+    app.include_router(management)
+    app.include_router(checkout)
+    c = browser(app)
+    assert c.get(BUY).status_code == 404
+    assert c.post(OPS + "/connection", json=LINK, headers=OWNER).json()["version"] == 1
+    assert c.get(BUY).status_code == 200
+    return c
+
+
+def buy(c, key="buy", **changes):
+    return c.post(
+        BUY + "/orders", json=ORDER | changes, headers={"Idempotency-Key": key}
+    )
+
+
+def do_refund(c, oid, key, amount, lost=False, expected=0):
+    return c.post(
+        f"{OPS}/{oid}/refund",
+        headers=OWNER | {"Idempotency-Key": key},
+        json={"amount": amount, "expectedRefunded": expected, "lostResponse": lost},
+    )
+
+
+def count(kind):
+    with db() as conn:
+        return conn.execute(
+            "SELECT count(*) FROM records WHERE kind=?", (kind,)
+        ).fetchone()[0]
+
+
+def test_lost_approval_replay_and_republish(shop):
+    first = buy(shop, simulate="timeout").json()
+    assert first["state"] == "UNKNOWN"
+    assert buy(shop, key="new").status_code == 409
+    assert buy(shop, simulate="timeout").json() == first
+    assert shop.get(BUY).json()["items"][0]["stock"] == 23
+    with db() as conn:
+        put(conn, "founder-a", "active", "current", {"spec": {}, "releaseId": "r2"})
+    shop.post(OPS + "/connection", json=LINK | {"merchant": "test-2"}, headers=OWNER)
+    assert buy(shop, key="fresh").status_code == 409
+    for _ in range(10):
+        current = shop.post(BUY + "/reconcile").json()
+        assert current["state"] == "PAID" and current["releaseId"] == "r1"
+    assert buy(shop, simulate="timeout").json() == current
+    assert count("trial-order") == count("trial-ledger") == count("trial-outbox") == 1
+    assert shop.get(OPS, headers=OWNER).json()["orders"][0]["merchant"] == "test-1"
+    assert browser(shop.app).post(BUY + "/reconcile").status_code == 403
+    assert shop.get(OPS).status_code == 401
+    assert shop.get(OPS, headers={"Authorization": "Bearer dev-b"}).status_code == 403
+
+
+def test_refund_limits_query_and_reconcile(shop):
+    oid = buy(shop).json()["orderId"]
+    assert do_refund(shop, oid, "part", 10000).json()["state"] == "PARTIAL"
+    assert do_refund(shop, oid, "part", 10000).json()["refunded"] == 10000
+    assert do_refund(shop, oid, "part", 500).status_code == 409
+    assert do_refund(shop, oid, "stale-tab", 1000).json()["detail"] == "REFUND_CHANGED"
+    assert do_refund(shop, oid, "extra", 14001, expected=10000).status_code == 409
+    assert (
+        do_refund(shop, oid, "finish", 14000, True, expected=10000).json()["state"]
+        == "UNKNOWN"
+    )
+    assert do_refund(shop, oid, "again", 500).status_code == 409
+    for _ in range(2):
+        assert (
+            shop.post(f"{OPS}/{oid}/reconcile", headers=OWNER).json()["state"]
+            == "CANCELLED"
+        )
+    assert count("trial-ledger") == count("trial-outbox") == 3
+    assert shop.get(BUY).json()["items"][0]["stock"] == 25
+    assert do_refund(shop, oid, "more", 1).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("orderId", "other"),
+        ("currency", "USD"),
+        ("merchant", "test-2"),
+        ("connection", 2),
+        ("amount", 1),
+        ("refunded", -1),
+        ("mode", "live"),
+        ("decision", "invalid"),
+    ],
+)
+def test_inconsistent_receipt_is_not_settled(shop, field, value):
+    oid = buy(shop, simulate="timeout").json()["orderId"]
+    with db() as conn:
+        receipt = get(conn, "founder-a", "trial-provider", oid)
+        put(conn, "founder-a", "trial-provider", oid, receipt | {field: value})
+    assert shop.post(BUY + "/reconcile").status_code == 409
+    assert count("trial-ledger") == count("trial-outbox") == 0
+    assert shop.get(BUY).json()["last"]["state"] == "UNKNOWN"
+
+
+def test_frozen_price_and_local_only(shop, monkeypatch):
+    assert buy(shop, expectedAmount=1).status_code == 409
+    assert buy(shop, currency="USD").status_code == 422
+    assert buy(shop, quantity=True).status_code == 422
+    assert buy(shop, mode="live").status_code == 422
+    assert count("trial-order") == 0
+    assert buy(shop, simulate="decline").json()["state"] == "FAILED"
+    assert shop.get(BUY).json()["items"][0]["stock"] == 25
+    assert (
+        shop.post(
+            OPS + "/connection", json=LINK | {"mode": "live"}, headers=OWNER
+        ).status_code
+        == 422
+    )
+    assert (
+        shop.get(BUY, headers={"Origin": "https://untrusted.example"}).status_code
+        == 403
+    )
+    assert TestClient(shop.app).get(BUY).status_code == 404
+    with db() as conn:
+        put(conn, "founder-a", "publication", "reopenUntil", "2099-01-01")
+    assert shop.get(BUY).status_code == 404
+    assert buy(shop, key="fresh").status_code == 404
+    for flag, value in (
+        ("GRIGO_FOUNDER_AUTH_MODE", "oauth"),
+        ("GRIGO_TRIAL_PAYMENTS", "0"),
+        ("GRIGO_STORAGE", "postgres-test"),
+        ("GRIGO_PUBLISH_STACK", "real"),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setenv(flag, value)
+            assert shop.get(OPS, headers=OWNER).status_code == 404
+
+
+def test_uncertain_request_does_not_return_an_unrelated_receipt(shop):
+    known = buy(shop, "earlier").json()
+    path = BUY + "/reconcile"
+    key = {"Idempotency-Key": "interrupted"}
+    assert shop.post(path, headers=key).status_code == 404
+    recovered = buy(shop, "interrupted", simulate="timeout").json()
+    assert recovered["orderId"] != known["orderId"]
+    assert shop.post(path, headers=key).json()["state"] == "PAID"
+    assert shop.post(path, headers={"Idempotency-Key": "earlier"}).json() == known
+    other = browser(shop.app)
+    other.get(BUY)
+    assert other.post(path, headers=key).status_code == 404
+
+
+def test_concurrent_same_order_reserves_once(shop):
+    def repeat(_):
+        with db("runtime") as c:
+            return pay.place(c, "founder-a", "visitor", "once", pay.Purchase(**ORDER))[
+                "orderId"
+            ]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert len(set(pool.map(repeat, range(10)))) == 1
+    assert shop.get(BUY).json()["items"][0]["stock"] == 23
+    assert count("trial-provider") == 1

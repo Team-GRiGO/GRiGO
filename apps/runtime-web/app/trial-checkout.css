@@ -1,0 +1,88 @@
+.g-trial-checkout {
+  max-width: 480px;
+  box-sizing: border-box;
+  margin: 24px auto;
+  padding: 24px;
+  text-align: left;
+  background: white;
+  border-radius: 20px;
+  border: 1px solid #dfe4e8;
+  color: #151a22;
+  font:
+    15px/1.55 system-ui,
+    sans-serif;
+  letter-spacing: -0.02em;
+}
+.g-trial-heading,
+.g-trial-buttons {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.g-trial-heading span {
+  background: #ddfc71;
+  color: #142000;
+  border-radius: 8px;
+  font: 700 13px/24px system-ui;
+  padding: 0 9px;
+}
+.g-trial-checkout h2 {
+  margin: 0;
+  font-size: 20px;
+  color: inherit;
+}
+.g-trial-checkout p {
+  font-size: 14px;
+  color: #536078;
+  margin: 8px 0 15px;
+}
+.g-trial-checkout label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.g-trial-checkout select {
+  font: inherit;
+  max-width: 100%;
+  border: 1px solid #cbd3da;
+  border-radius: 10px;
+  min-height: 42px;
+  padding: 0 10px;
+  color: inherit;
+  background: white;
+}
+.g-trial-checkout button {
+  background: #131822;
+  color: #fff;
+  cursor: pointer;
+  min-height: 46px;
+  border-radius: 12px;
+  border: 0;
+  font: 600 15px/1.35 system-ui;
+  padding: 10px 16px;
+}
+.g-trial-checkout button + button {
+  background: #e8edf2;
+  color: #172035;
+}
+.g-trial-checkout > button {
+  width: 100%;
+  margin: 8px 0 0;
+}
+.g-trial-checkout button:disabled {
+  opacity: 0.55;
+}
+.g-trial-receipt {
+  background: #f5f7fa;
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+  padding: 16px;
+  margin: 12px 0;
+}
+.g-trial-checkout [role="alert"] {
+  color: #973421;
+}

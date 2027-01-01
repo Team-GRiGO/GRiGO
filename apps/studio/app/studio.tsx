@@ -7,6 +7,7 @@ import { Ask, Find } from "./find";
 import { DOWN, Icon, RETRY } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
+import { TrialPayments } from "./trial-payments";
 import type { Release } from "./release";
 import { SupportRequests } from "./support-requests";
 import {
@@ -443,6 +444,9 @@ export function Account({
           <dd>{site}</dd>
         </div>
       </dl>
+      {process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && founder.siteId && (
+        <TrialPayments key={founder.userId + "/" + founder.siteId} site={founder.siteId} />
+      )}
       <SupportRequests key={founder.userId} />
       {/* 회원탈퇴는 로그아웃과 떨어뜨려 잘못 누르지 않게 한다. */}
       <div className="g-account-acts">
