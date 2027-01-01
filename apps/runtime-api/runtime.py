@@ -1,6 +1,6 @@
-from typing import Annotated, Literal
-from datetime import datetime
 import os
+from datetime import datetime
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -108,6 +108,7 @@ def published_page(slug: str, response: Response, path: str = ""):
         form = spec.get("form") if not path else None
         return PublishedPage(
             formVersion=form_version(form) if form and accepting(conn, site) else None,
+            login=customers.accepting(conn, site) or None,
             siteId=site,
             releaseId=active["releaseId"],
             spec=spec,
