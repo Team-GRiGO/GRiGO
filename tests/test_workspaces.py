@@ -252,6 +252,189 @@ def test_two_owners_publish_and_rename():
         assert len(client.get(root + "releases").json()) == 2
 
 
+def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
+    from types import SimpleNamespace
+
+    import packages
+    from packages import domains
+    from packages.local import db
+
+    deployments = []
+
+    def prepare(site, release, spec, pages, slugs):
+        with db() as other:
+            assert domains.unavailable(other, "other", slugs[0]) == "taken"
+        if "broken" in slugs:
+            raise RuntimeError("missing required asset")
+        deployments.append((site, release, pages, slugs))
+
+    monkeypatch.setattr(
+        packages,
+        "publish_assets",
+        SimpleNamespace(
+            available=lambda site, slug: True,
+            prepare=prepare,
+            stage=lambda site, release, spec, pages, slugs: (release, spec, pages),
+            switch=lambda site, slugs, data: prepare(site, *data, slugs),
+            withdraw=lambda site, slugs: None,
+            PublishError=RuntimeError,
+        ),
+        raising=False,
+    )
+    owner, other = signed("first"), signed("other")
+    original = open_site(owner).json()["siteId"]
+    create = {"json": {"name": "작업실"}, "headers": {"Idempotency-Key": "workspace"}}
+    second = owner.post("/v1/sites", **create).json()
+    assert owner.post("/v1/sites", **create).json() == second
+    site = second["siteId"]
+    assert site != original
+    assert {s["siteId"] for s in owner.get("/v1/sites").json()} == {original, site}
+    root = f"/v1/sites/{site}/"
+    assert other.get(root + "domains").status_code == 403
+    assert other.post(root + "pages", json={"pages": []}).status_code == 403
+    assert owner.get(root + "domains/api").json()["reason"] == "reserved"
+    assert owner.get(root + "domains/name.grigo.site").json()["reason"] == "invalid"
+
+    def post(path, key, data):
+        return owner.post(root + path, headers={"Idempotency-Key": key}, json=data)
+
+    assert post("generations", "create", {"prompt": A["prompt"]}).status_code == 202
+    draft = owner.get(root + "draft").json()
+    fields = {k: draft[k] for k in ("spec", "revision", "jobId")}
+    page = {"path": "about", "title": "소개", "spec": draft["spec"]}
+    assert post("pages", "duplicate", {"version": 0, "pages": [page, page]}).status_code == 422
+    assert post("pages", "save", {"version": 0, "pages": [page]}).json()["changed"]
+    retry = post("pages", "retry", {"version": 0, "pages": [page]})
+    assert retry.status_code == 200 and retry.json()["version"] == 1
+    excess = [dict(page, path=f"path-{index}") for index in range(13)]
+    assert post("pages", "limit", {"version": 1, "pages": excess}).status_code == 422
+    assert post("pages", "stale", {"version": 0, "pages": []}).status_code == 409
+    stale = dict(fields, slug="test-atelier", pages=[], pagesVersion=0)
+    assert post("releases", "stale", stale).status_code == 409
+    payload = dict(fields, slug="test-atelier")
+    first = post("releases", "same", payload).json()
+    assert post("releases", "same", payload).json() == first
+    assert len(deployments) == 1
+    assert owner.get(root + "pages").json()["changed"] is False
+    other_root = f"/v1/sites/{original}/"
+    assert owner.get(other_root + "domains/test-atelier").json()["reason"] == "taken"
+    assert (
+        owner.post(
+            other_root + "releases", headers={"Idempotency-Key": "other"}, json=payload
+        ).status_code
+        == 409
+    )
+    assert (
+        owner.get(root + "releases/" + first["requestId"]).json()["publicUrl"]
+        == "https://test-atelier.grigo.site/"
+    )
+
+    fields["revision"] += 1
+    failed = post("releases", "bad", dict(fields, slug="broken", pages=[], pagesVersion=1)).json()
+    assert (
+        owner.get(root + "releases/" + failed["requestId"]).json()["status"] == "failed"
+    )
+    with db() as conn:
+        assert domains.resolve(conn, "broken") is None
+        assert domains.published_pages(conn, site) == [page]
+    assert len(owner.get(root + "releases").json()) == 1
+    assert (
+        post("releases", "live", dict(fields, slug="new-atelier", pages=[], pagesVersion=1)).status_code
+        == 202
+    )
+    history = owner.get(root + "releases").json()
+    assert len(history) == 2
+    assert history[0]["specHash"] == history[1]["mainSpecHash"]
+    restore = {
+        "expectedGeneration": 2,
+        "targetGeneration": 1,
+        "targetHash": history[1]["specHash"],
+    }
+    assert post("releases", "restore", restore).status_code == 202
+    assert deployments[-1][2:] == ([page], ["new-atelier", "test-atelier"])
+    assert post("unpublish", "off", {}).status_code == 200
+    assert post("reopen", "fail", {"slug": "broken"}).status_code == 503
+    assert owner.get(root + "publication").json()["status"] == "unpublished"
+    assert post("reopen", "on", {"slug": "atelier"}).status_code == 200
+    assert owner.get(root + "domains").json()["primary"] == "atelier"
+
+
+def test_owner_shares_daily_and_running_limits(monkeypatch):
+    import jobs
+
+    user, other = signed("user"), signed("other")
+    first = open_site(user).json()["siteId"]
+    second = user.post("/v1/sites", json={"name": "Second"}).json()["siteId"]
+    third = user.post("/v1/sites", json={"name": "Third"}).json()["siteId"]
+    independent = open_site(other).json()["siteId"]
+    monkeypatch.setattr(jobs, "finish", lambda *args: None)
+
+    def generate(site, key):
+        client = other if site == independent else user
+        return client.post(
+            f"/v1/sites/{site}/generations",
+            headers={"Idempotency-Key": key},
+            json={"prompt": A["prompt"]},
+        )
+
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "1")
+    assert generate(first, "one").status_code == 202
+    assert generate(first, "one").status_code == 202
+    assert generate(second, "two").status_code == 429
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "10")
+    assert generate(second, "two").status_code == 202
+    assert generate(third, "three").status_code == 429
+    assert generate(independent, "other").status_code == 202
+
+
+def test_reopen_stages_without_lock_and_rechecks_state(monkeypatch):
+    import packages
+    from types import SimpleNamespace
+    from packages.local import db, put
+
+    client = signed("owner")
+    site = open_site(client).json()["siteId"]
+    root = f"/v1/sites/{site}/"
+    switched = []
+    staged = []
+    deadline = time() + 120
+
+    def stage(*args):
+        # This would time out if reopen still held the global writer lock.
+        with db() as conn:
+            if not staged:
+                put(conn, site, "publication", "reopenUntil", deadline + 1)
+        staged.append(args)
+        return "ready"
+
+    monkeypatch.setattr(
+        packages,
+        "publish_assets",
+        SimpleNamespace(
+            stage=stage,
+            switch=lambda *args: switched.append(args),
+            PublishError=RuntimeError,
+        ),
+        raising=False,
+    )
+    with db() as conn:
+        put(conn, site, "active", "current", {"releaseId": "r1", "spec": A["spec"]})
+        put(conn, site, "publication", "reopenUntil", deadline)
+
+    def reopen():
+        return client.post(
+            root + "reopen",
+            headers={"Idempotency-Key": "same"},
+            json={"slug": "example"},
+        )
+
+    assert reopen().status_code == 409
+    assert not switched
+    assert reopen().status_code == 200
+    assert reopen().status_code == 200
+    assert len(staged) == 2 and len(switched) == 1
+
+
 def test_only_the_approved_team_uses_the_management_api(monkeypatch):
     member, outsider, founder = signed("member"), signed("outsider"), signed("founder")
     kept = open_site(outsider).json()["siteId"]  # had a workspace before the rule
@@ -263,6 +446,8 @@ def test_only_the_approved_team_uses_the_management_api(monkeypatch):
     # Others can still sign in and read the ID to send to the operator.
     assert outsider.get("/v1/auth/me").json()["userId"] == "outsider"
     assert open_site(outsider).status_code == 403
+    assert outsider.get("/v1/sites").status_code == 403
+    assert outsider.post("/v1/sites", json={"name": "studio"}).status_code == 403
     assert outsider.get(f"/v1/sites/{kept}/collect").status_code == 403
     job = outsider.post(f"/v1/sites/{kept}/generations", headers={"Idempotency-Key": "k"}, json={"prompt": A["prompt"]})
     assert job.status_code == 403
@@ -272,3 +457,108 @@ def test_only_the_approved_team_uses_the_management_api(monkeypatch):
     assert founder.get("/v1/sites/founder-a/collect").status_code == 200
     monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "outsider")
     assert open_site(outsider).json()["siteId"] == kept
+
+
+def test_interrupted_switch_rolls_back_before_retry(monkeypatch, caplog):
+    from packages import edge_recovery, publish_assets
+    from packages.local import db, get, put
+    from releases import edge_switch, pending_request, ensure_idle
+
+    site = "founder-test"
+    monkeypatch.setenv("GRIGO_PUBLISH_STACK", "test")
+    live = {"old": "before"}
+    target = publish_assets._json({"owner": publish_assets._owner(site), "data": "new"}).decode()
+
+    def store(action, **args):
+        if action == "describe-key-value-store":
+            return {"ETag": "etag"}
+        if action == "get-key":
+            return {"Value": live[args["Key"]]} if args["Key"] in live else None
+        assert action == "update-keys" and args["IfMatch"] == "etag"
+        for item in args.get("Puts", []):
+            live[item["Key"]] = item["Value"]
+        for item in args.get("Deletes", []):
+            live.pop(item["Key"])
+
+    monkeypatch.setattr(publish_assets, "_store", store)
+    names = ["old", "new"]
+    batch = ("etag", [{"Key": slug, "Value": target} for slug in names], {"old": "before", "new": None})
+    with pytest.raises(RuntimeError, match="archive"):
+        with db() as conn:
+            put(conn, site, "release-pending", "current", "job")
+            put(conn, site, "release", "job", {"status": "pending"})
+            edge_switch(conn, site, names, "job", lambda: publish_assets.switch(site, names, batch))
+            raise RuntimeError("archive")
+    assert live == dict.fromkeys(names, target)
+    with pytest.raises(RuntimeError, match="five minutes"):
+        edge_recovery.recover(site)
+    monkeypatch.setattr(edge_recovery.time, "time", lambda: 9999999999)
+    edge_recovery.recover(site, automatic=True)
+    assert "EDGE_RECOVERY_REQUIRED" in caplog.text and "state=target" in caplog.text
+    assert live == dict.fromkeys(names, target)
+    edge_recovery.recover(site)
+    edge_recovery.recover(site)
+    assert live == {"old": "before"}
+    with db() as conn:
+        ensure_idle(conn, site)
+        assert pending_request(conn, site) is None
+        assert get(conn, "studio", "edge-reservation", "new") is None
+
+
+def test_workspace_and_alias_limits(monkeypatch):
+    from packages import domains, workspaces, edge_recovery
+    from packages.local import db, put
+    from fastapi import HTTPException
+
+    monkeypatch.delenv("GRIGO_PUBLISH_STACK", raising=False)
+    with db() as conn:
+        for i in range(9):
+            workspaces.create_workspace(conn, "person", "default", str(i))
+        with pytest.raises(HTTPException, match="SITE_LIMIT"):
+            workspaces.create_workspace(conn, "person", "default", "excess")
+        for slug in ["one", "two", "three", "four", "five"]:
+            domains.bind(conn, "default", domains.requested(conn, "default", slug))
+        assert domains.unavailable(conn, "default", "six") == "limit"
+        assert domains.requested(conn, "default", "one")[0] == "one"
+        put(conn, "default", "publication", "reopenUntil", 100)
+    edge_recovery.release_alias("default", "one")
+    with db() as conn:
+        assert domains.unavailable(conn, "other", "one") is None
+        assert domains.unavailable(conn, "default", "six") is None
+
+
+def test_rejected_switch_releases_site_but_timeout_retains_reservation(monkeypatch):
+    import subprocess
+    from packages import publish_assets
+    from packages.local import db, get
+    from releases import edge_switch
+
+    site = "founder-conditional"
+    value = publish_assets._json({"owner": publish_assets._owner(site)}).decode()
+    plan = ("etag", [{"Key": "slug", "Value": value}], {"slug": None})
+
+    def store(action, **kwargs):
+        if action == "describe-key-value-store":
+            return {"ETag": "etag"}
+        if action == "update-keys":
+            raise problem
+
+    monkeypatch.setattr(publish_assets, "_store", store)
+    for problem in [publish_assets.PublishError("rejected"), subprocess.TimeoutExpired("aws", 25)]:
+        from fastapi import HTTPException
+
+        with pytest.raises((publish_assets.PublishError, HTTPException)):
+            with db() as conn:
+                edge_switch(conn, site, ["slug"], "job", lambda: publish_assets.switch(site, ["slug"], plan))
+        with db() as conn:
+            reserved = get(conn, "studio", "edge-reservation", "slug")
+            assert reserved == (site if isinstance(problem, subprocess.TimeoutExpired) else None)
+
+    from packages.edge_recovery import recover
+    with db() as conn:
+        journal = get(conn, site, "edge-switch", "current")
+    monkeypatch.setattr("time.time", lambda: journal["started"] + 301)
+    recover(site, automatic=True)
+    with db() as conn:
+        assert get(conn, site, "edge-switch", "current") is None
+        assert get(conn, "studio", "edge-reservation", "slug") is None
