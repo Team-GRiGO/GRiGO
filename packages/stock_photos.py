@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +61,52 @@ def edit_choices(images):
                 continue
         allowed[key] = description
     return allowed
+
+
+def check_page_changes(before, after):
+    """An existing draft can be repaired one page or one block at a time.
+
+    Within the same page, never treat a reference in another section or a
+    deleted original as approval. Publication always checks the entire set.
+    """
+    if after.get("schemaVersion") == 1:
+        return
+    if before is None:
+        require_available(after)
+        return
+    previous = {b["id"]: b for b in before["blocks"]}
+    for block in after["blocks"]:
+        added = Counter(references(block)) - Counter(references(previous.get(block["id"])))
+        if added:
+            require_available(["/sections/photos/" + name for name in added])
+
+
+def check_photo_edit(page, request, selected):
+    """Don't spend quota on an edit which cannot repair every held photo."""
+    from fastapi import HTTPException
+
+    try:
+        require_available(page)
+        return
+    except HTTPException as error:
+        if error.detail != "STOCK_PHOTO_UNAVAILABLE":
+            raise
+
+    affected = []
+    for index, block in enumerate(page["blocks"], start=1):
+        try:
+            require_available(block)
+        except HTTPException as error:
+            if error.detail != "STOCK_PHOTO_UNAVAILABLE":
+                raise
+            affected.append(index)
+    # Only an explicit, unrestricted replacement can fix a held image through
+    # AI. No prompt construction or private component files are needed here.
+    replace = re.search(r"사진|이미지|\b(?:photo|image)s?\b", request, re.I)
+    scoped = selected or re.search(r"첫\s*화면|히어로|메인|hero|제목|컬러|색상|title|colou?r", request, re.I)
+    if not affected or not replace or scoped:
+        positions = ",".join(map(str, affected))
+        raise HTTPException(409, "STOCK_PHOTO_REPLACE_FIRST:" + positions)
 
 
 def require_available(*pages):

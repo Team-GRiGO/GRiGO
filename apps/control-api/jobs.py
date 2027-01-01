@@ -17,7 +17,7 @@ from files import attached
 from packages.generation import Notes, checked as checked_notes
 from packages.job_runs import active as execution_active, execution, owns, running
 from packages.login import Founder
-from packages.stock_photos import require_available
+from packages.stock_photos import check_photo_edit, require_available
 from packages.workspaces import owned_ids
 from packages.local import blocked, db, get, put, once, owner
 from releases import current_generation, proposal_pages, spec_hash
@@ -784,11 +784,7 @@ def edit(
         # A draft may predate the stock-photo review. Let the owner replace
         # a withheld image. A missing receipt instead needs an operator fix:
         # stop before the job consumes quota or sends anything to the model.
-        try:
-            require_available(page)
-        except HTTPException as error:
-            if error.detail != "STOCK_PHOTO_UNAVAILABLE":
-                raise
+        check_photo_edit(page, body.request, body.selected)
         files = attached(c, siteId, body.fileIds or [])
         sites = quota_sites(c, siteId, caller)
         claim(c, siteId, new, sites)

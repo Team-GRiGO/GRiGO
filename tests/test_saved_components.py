@@ -9,6 +9,7 @@ from shutil import copyfile
 
 import pytest
 import releases
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from main import app
 
@@ -162,6 +163,53 @@ def test_offline_pages_warn_but_live_sites_still_block(release, kind, deadline, 
         conn.execute("UPDATE records SET data='null' WHERE kind='publication'")
     with pytest.raises(SystemExit, match=f"{kind}=2"):
         saved.main()
+
+
+def test_two_withheld_pages_can_be_renamed_then_removed_separately(release, tmp_path, monkeypatch):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "offline-pages"))
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    pages = [dict(path=path, title=path, spec=section("stock_held")) for path in ("one", "two")]
+    with db() as conn:
+        put(conn, "founder-a", "page-drafts", "current", pages)
+        put(conn, "founder-a", "draft", "current", {"spec": section("stock_held")})
+    auth = {"Authorization": "Bearer dev-a"}
+    url = "/v1/sites/founder-a/pages"
+    with TestClient(app) as client:
+        pages[1]["title"] = "Updated"
+        pages[1]["spec"]["siteName"] = "Updated"
+        renamed = client.post(url, json=dict(pages=pages, version=0), headers=auth)
+        assert renamed.status_code == 200, renamed.text
+        deleted = client.post(url, json=dict(pages=pages[1:], version=1), headers=auth)
+        assert deleted.status_code == 200 and deleted.json()["pages"] == pages[1:]
+        with pytest.raises(HTTPException) as error:
+            stock_photos.require_available(deleted.json()["pages"])
+        assert error.value.detail == "STOCK_PHOTO_UNAVAILABLE"
+        denied = client.post(url, json=dict(pages=pages, version=2), headers=auth)
+        assert denied.status_code == 409 and denied.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
+        assert client.post(url, json=dict(pages=[], version=2), headers=auth).status_code == 200
+
+
+@pytest.mark.parametrize(("request_text", "selected"), [
+    ("제목만 바꿔줘", None), ("대표 색상을 바꿔줘", None), ("첫 화면 사진을 바꿔줘", None),
+    ("사진을 바꿔줘", "cards"),
+])
+def test_narrow_edits_stop_before_charge(release, tmp_path, monkeypatch, request_text, selected):
+    import jobs
+
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "blocked-edit"))
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    monkeypatch.setattr(jobs, "consume_generation", lambda *args, **kwargs: pytest.fail("charged"))
+    page = section("stock_held")
+    with db() as conn:
+        put(conn, "founder-a", "job", "prior", dict(jobId="prior", revision=1, status="succeeded", spec=page))
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/sites/founder-a/generations/prior/edits",
+            headers={"Authorization": "Bearer dev-a", "Idempotency-Key": "narrow"},
+            json=dict(spec=page, revision=1, request=request_text, selected=selected),
+        )
+        assert response.status_code == 409
+        assert response.json()["detail"] == "STOCK_PHOTO_REPLACE_FIRST:1"
 
 
 def test_withheld_photos_are_not_edit_candidates(release):

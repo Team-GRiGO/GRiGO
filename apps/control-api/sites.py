@@ -10,7 +10,7 @@ from packages import domains, workspaces, oauth
 from packages.local import db, get, once, owner, put
 from packages.login import Founder, founder_session
 from packages.sitespec import Page, SiteName, Strict, within_edits
-from packages.stock_photos import require_available
+from packages.stock_photos import check_page_changes
 
 router = APIRouter(prefix="/v1/sites")
 owned = APIRouter(prefix="/{siteId}", dependencies=[Depends(owner)])
@@ -163,7 +163,8 @@ def checked_pages(conn, site, pages):
     # Section properties may include destinations and image sources. Only
     # permit text edits of sections generated for this specific workspace.
     draft = get(conn, site, "draft", "current") or {}
-    originals = {item["path"]: item["spec"] for item in current_pages(conn, site)}
+    current = {item["path"]: item["spec"] for item in current_pages(conn, site)}
+    originals = dict(current)
     originals.update(get(conn, site, "page-originals", "current") or {})
     result = []
     for page in pages:
@@ -172,7 +173,7 @@ def checked_pages(conn, site, pages):
         original = originals.get(page.path) or draft.get("spec")
         if spec["schemaVersion"] == 2 and (not original or not within_edits(original, spec)):
             raise HTTPException(422, "unexpected section edit")
-        require_available(spec)
+        check_page_changes(current.get(page.path), spec)
         result.append(item)
     return result
 

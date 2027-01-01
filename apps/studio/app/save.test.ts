@@ -78,6 +78,14 @@ it("보류 사진은 공개 충돌로 처리하지 않고 교체한 뒤 자동 �
   expect(result.current.trouble).toBe("");
 });
 
+it("공용 사진 수정이 필요한 섹션 번호를 보여 준다", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({ detail: "STOCK_PHOTO_REPLACE_FIRST:2,4" }, { status: 409 }),
+  );
+  const failure = await api.reopen("a", "test", "request").catch((e) => e);
+  expect(api.stockPhotoIssue(failure)).toContain("2, 4번째 섹션");
+});
+
 it.each([
   [409, "STOCK_PHOTO_UNAVAILABLE", "다른 사진"],
   [503, "STOCK_PHOTO_CHECK_FAILED", "잠시 후"],

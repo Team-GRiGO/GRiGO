@@ -200,6 +200,11 @@ export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
 
 // A photo rejected before saving or publishing isn't a version conflict.
 export function stockPhotoIssue(error: unknown) {
+  const held = /^STOCK_PHOTO_REPLACE_FIRST:([0-9,]*)$/.exec(detailOf(error));
+  if (statusOf(error) === 409 && held) {
+    const where = held[1] ? held[1].split(",").join(", ") + "번째 섹션에 " : "";
+    return where + "사용할 수 없는 공용 사진이 있어요. 선택을 풀고 ‘공용 사진을 모두 바꿔줘’라고 요청해 주세요.";
+  }
   if (statusOf(error) === 409 && detailOf(error) === "STOCK_PHOTO_UNAVAILABLE")
     return "사용할 수 없는 공용 사진이 있어요. 다른 사진으로 바꿔 주세요.";
   if (statusOf(error) === 503 && detailOf(error) === "STOCK_PHOTO_CHECK_FAILED")
