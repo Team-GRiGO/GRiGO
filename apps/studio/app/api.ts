@@ -380,7 +380,7 @@ export const isApplied = (site: string, candidate: Spec) =>
     ([now, next]) => now === next,
     () => false,
   );
-// 서버의 spec_hash(apps/control-api/releases.py)와 같은 값. Python json.dumps(sort_keys=True)의 표기를 따른다.
+// 서버의 spec_hash(packages/sitespec)와 같은 값. Python json.dumps(sort_keys=True)의 표기를 따른다.
 export async function hashOf(spec: Spec) {
   const dump = (v: unknown): string =>
     Array.isArray(v)

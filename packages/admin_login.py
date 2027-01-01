@@ -7,6 +7,7 @@ import logging
 import re
 import sys
 from asyncio import Semaphore
+from datetime import UTC, datetime
 from getpass import getpass
 from hashlib import scrypt
 from ipaddress import ip_address
@@ -108,6 +109,14 @@ def operator(request: Request, response: Response):
     if not account or digest(account[0]) != entry:
         raise HTTPException(401, "Login required")
     return Operator(userId=user, role=account[2])
+
+
+def mfa_until(request: Request):
+    """Until when the login of operator() counts as recent MFA. Passwords alone never do."""
+    if not admin_cognito.enabled():
+        return None
+    expires = admin_cognito.mfa_expiry(request.cookies.get(COOKIE, ""))
+    return None if expires is None else datetime.fromtimestamp(expires, UTC)
 
 
 def limits(request, user):
@@ -215,7 +224,7 @@ def cognito_callback(request: Request):
 def logout(request: Request, response: Response):
     with login_store() as conn:
         conn.execute(
-            "DELETE FROM logins WHERE site='admin' AND kind IN ('session', 'cognito-session') AND id=?",
+            "DELETE FROM logins WHERE site='admin' AND kind IN ('session', 'cognito-session', 'cognito-mfa') AND id=?",
             (digest(request.cookies.get(COOKIE, "")),),
         )
     response.delete_cookie(
