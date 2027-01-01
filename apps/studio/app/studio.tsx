@@ -436,6 +436,14 @@ export function SiteCard({ founder, name, onTab }: {
     };
   }, [founder.userId, founder.siteId, revision]);
 
+  useEffect(() => {
+    if (failed || loading || info?.result?.status !== "pending") return;
+    const timer = window.setTimeout(() => {
+      if (!document.hidden) refresh(value => value + 1);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [failed, loading, info]);
+
   if (!founder.siteId) return onTab ? (
     <section className="g-owned-site" aria-label="사이트 관리">
       <p>아직 만든 사이트가 없어요.</p>
@@ -464,7 +472,7 @@ export function SiteCard({ founder, name, onTab }: {
               <strong>{{ live: "공개 중", never: "미공개", unpublished: "공개 내림" }[info.state]}</strong>
               {info.url ? (
                 <p>대표 주소 · {info.state === "live" ?
-                  <a href={info.url} target="_blank" rel="noopener noreferrer">{info.url}</a> : info.url}</p>
+                  <a href={ownerUrl(info.url)} target="_blank" rel="noopener noreferrer">{info.url}</a> : info.url}</p>
               ) : !info.incomplete && <p>등록한 대표 주소가 없어요.</p>}
               {info.result?.status === "pending" && <p>새 공개 요청을 처리하고 있어요.</p>}
               {info.result?.status === "failed" && (

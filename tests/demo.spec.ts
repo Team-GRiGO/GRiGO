@@ -1241,18 +1241,22 @@ test("마이페이지 · 응답 유실 후 같은 게시 요청만 조회하고 
   await page.route("**/sites/founder-a/publication?includeRequest=true", route =>
     route.fulfill(answer({ status: "live", latestRequestId: "lost", reopenUntil: null })));
   await page.route("**/sites/founder-a/releases/lost", route =>
-    ++reads === 1 ? route.abort() : route.fulfill(answer({
+    ++reads === 1 ? route.abort() : reads === 2
+      ? route.fulfill(answer({ requestId: "lost", status: "pending" }))
+      : route.fulfill(answer({
       requestId: "lost", status: "failed", errorCode: "PUBLISH_TIMEOUT",
     })));
   await page.getByRole("button", { name: /계정 메뉴$/ }).click();
   await page.getByRole("button", { name: "계정", exact: true }).click();
   const card = page.getByRole("region", { name: "사이트 관리" });
   await expect(card.getByRole("alert")).toBeVisible();
-  await expect(card.getByRole("link")).toHaveAttribute("href", "https://shop.example.org/");
+  await expect(card.getByRole("link")).toHaveAttribute("href", "https://shop.example.org/?owner=1");
   await card.getByRole("button", { name: "다시 확인" }).click();
-  await expect(card).toContainText("기존 공개본은 계속 볼 수 있어요");
-  await expect(card.getByRole("link")).toHaveAttribute("href", "https://shop.example.org/");
-  expect(reads).toBe(2);
+  await expect(card).toContainText("새 공개 요청을 처리하고 있어요");
+  await expect(card).toContainText("기존 공개본은 계속 볼 수 있어요", { timeout: 12000 });
+  await expect(card.getByRole("link")).toHaveText("https://shop.example.org/");
+  await expect(card.getByRole("link")).toHaveAttribute("href", "https://shop.example.org/?owner=1");
+  expect(reads).toBe(3);
   expect(writes).toEqual([]);
 });
 
@@ -1309,7 +1313,7 @@ test("마이페이지 · 공개 상태 조회를 재시도하고 방문 분석�
   await card.getByRole("button", { name: "다시 확인" }).click();
   await expect(card.getByText("공개 중", { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 375, height: 800 });
-  await expect(card.getByRole("link")).toHaveAttribute("href", /\?site=founder-a$/);
+  await expect(card.getByRole("link")).toHaveAttribute("href", /\?site=founder-a&owner=1$/);
   const pending = page.waitForRequest(req => req.url().endsWith("/publication?includeRequest=true"));
   let resume!: () => void;
   const delay = new Promise<void>(resolve => { resume = resolve; });
