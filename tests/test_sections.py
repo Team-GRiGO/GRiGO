@@ -387,6 +387,51 @@ def test_published_image_revalidates_after_read_transaction(manual_draft, monkey
     assert public.get(url, headers=conditional).status_code == 404
 
 
+def test_batch_reclaims_unreferenced_before_limit_and_keeps_other_pages(manual_draft, monkeypatch):
+    from packages import section_images
+    from packages.local import db, put
+
+    monkeypatch.setattr(section_images, "MAX_PINNED", 3)
+    spare, preserved, first, second = [upload_image(key=f"img-{i}") for i in range(4)]
+    with db() as conn:
+        for asset in (spare, preserved):
+            select_photo(manual_draft, asset)
+            section_images.require_uploads(conn, "founder-a", manual_draft["spec"], pin=True)
+        put(conn, "founder-a", "draft", "current", {"jobId": manual_draft["jobId"], "spec": manual_draft["spec"]})
+    pages = []
+    for index, asset in enumerate((first, second, preserved)):
+        select_photo(manual_draft, asset)
+        pages.append(dict(path=f"p{index}", title="A page", spec=deepcopy(manual_draft["spec"])))
+    result = post("pages", dict(version=0, pages=pages))
+    assert result.status_code == 200, result.text
+    with db() as conn:
+        assert set(section_images.pinned(conn, "founder-a")) == {first, second, preserved}
+
+
+def test_expired_unused_pin_can_be_replaced_and_discarded_after_commit(manual_draft, monkeypatch):
+    import files
+    from packages import section_images
+    from packages.local import db
+
+    monkeypatch.setattr(files, "KEEP", 1)
+    monkeypatch.setattr(section_images, "MAX_PINNED", 1)
+    first = upload_image()
+    select_photo(manual_draft, first)
+    with db() as conn:
+        section_images.require_uploads(conn, "founder-a", manual_draft["spec"], pin=True)
+    monkeypatch.setattr(section_images, "MAX_PINNED", 2)
+    second = upload_image(key="second")
+    original = section_images.photo_path("founder-a", first)
+    monkeypatch.setattr(section_images, "MAX_PINNED", 1)
+    select_photo(manual_draft, second)
+    assert save(manual_draft).status_code == 200
+    with db() as conn:
+        assert set(section_images.pinned(conn, "founder-a")) == {second}
+    assert original.exists()
+    upload_image(key="note", text=True)
+    assert not original.exists()
+
+
 def test_draft_return_to_original_recovers_capacity(manual_draft, monkeypatch):
     from packages import section_images
     from packages.local import db
@@ -562,12 +607,13 @@ def test_static_build_only_stages_selected_images(manual_draft, monkeypatch, tmp
     select_photo(manual_draft, asset)
     assert save(manual_draft).status_code == 200
     monkeypatch.setenv("GRIGO_PUBLISH_STACK", "isolated")
-    monkeypatch.setattr(assets, "_aws", lambda: ({"Bucket": "fake"}, None, None))
+    monkeypatch.setattr(assets, "_aws", lambda: ({"Bucket": "fake", "PhotoLayout": "site-set-v1"}, None, None))
     stored = {}
     monkeypatch.setattr(assets, "_verify_or_upload", lambda s3, bucket, key, data: stored.update({key: data}))
-    build = assets._stage(root, [manual_draft["spec"]], "founder-a")
+    build, photos = assets._stage(root, [manual_draft["spec"]], "founder-a")
     images = {k: v for k, v in stored.items() if k.endswith(".webp")}
-    assert list(images) == [f"build/{build}/sections/photos/{asset[6:]}.webp"]
+    assert f"build/{build}/index.html" in stored
+    assert list(images) == [f"public/{assets._owner('founder-a')}/photos/{photos}/{asset[6:]}.webp"]
     assert next(iter(images.values())) == control.get(SITE + "editor-images/" + asset, headers=AUTH).content
     select_photo(manual_draft, "asset_stock_missing")
     with pytest.raises(assets.PublishError, match="stock_missing.webp"):

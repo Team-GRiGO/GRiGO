@@ -829,7 +829,9 @@ def publish(
                 check_version(c, siteId, body.pagesVersion)
             extra_pages = (
                 current_pages(c, siteId) if body.pages is None
-                else checked_pages(c, siteId, body.pages)
+                else checked_pages(
+                    c, siteId, body.pages, keep=section_images.selected(body.spec.model_dump(exclude_none=True)),
+                )
             )
             job = get(c, siteId, "job", body.jobId)
             if (
@@ -853,7 +855,8 @@ def publish(
             ):
                 raise HTTPException(409, "invalid job or revision")
             spec = body.spec.model_dump(exclude_none=True)
-            if not section_images.editable(c, siteId, job["spec"], spec):
+            keep = section_images.selected(*(page["spec"] for page in extra_pages))
+            if not section_images.editable(c, siteId, job["spec"], spec, keep=keep):
                 raise HTTPException(422, "unexpected edit")
             if spec.get("siteName"):
                 for page in extra_pages:

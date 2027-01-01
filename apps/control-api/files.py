@@ -12,7 +12,9 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from PIL import Image, ImageOps
 
 from packages.local import db, get, once, owner, put
-from packages.section_images import WEBP, check_pin_limit, choices, folder, free_unused_pins, image_digest, pinned, serve
+from packages.section_images import (
+    WEBP, check_pin_limit, choices, folder, free_unused_pins, image_digest, pending_cleanup, pinned, serve,
+)
 from packages.sitespec import Strict
 
 IMAGES = (".jpg", ".jpeg", ".png", ".webp")
@@ -105,6 +107,7 @@ def store(site, key, name, kind, data):
         retained = free_unused_pins(c, site, expired=old) if kind == "image" else pinned(c, site)
         if kind == "image":
             check_pin_limit(retained, 1)
+        old.extend(pending_cleanup(c, site, retained))
         path.mkdir(parents=True, exist_ok=True)
         new.append(file)
         (path / file).write_bytes(clean)

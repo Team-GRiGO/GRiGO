@@ -159,18 +159,19 @@ def store_pages(conn, site, pages):
     section_images.free_unused_pins(conn, site)
 
 
-def checked_pages(conn, site, pages):
+def checked_pages(conn, site, pages, *, keep=()):
     # Section properties may include destinations and image sources. Only
     # permit supported edits of sections generated for this specific workspace.
     draft = get(conn, site, "draft", "current") or {}
     originals = {item["path"]: item["spec"] for item in current_pages(conn, site)}
     originals.update(get(conn, site, "page-originals", "current") or {})
     result = []
-    for page in pages:
-        item = page.model_dump(exclude_none=True)
+    items = [page.model_dump(exclude_none=True) for page in pages]
+    protected = section_images.selected(*(item["spec"] for item in items)).union(keep)
+    for page, item in zip(pages, items, strict=True):
         spec = item["spec"]
         original = originals.get(page.path) or draft.get("spec")
-        if spec["schemaVersion"] == 2 and (not original or not section_images.editable(conn, site, original, spec)):
+        if spec["schemaVersion"] == 2 and (not original or not section_images.editable(conn, site, original, spec, keep=protected)):
             raise HTTPException(422, "unexpected section edit")
         result.append(item)
     return result

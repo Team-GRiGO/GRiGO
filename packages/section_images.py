@@ -99,20 +99,19 @@ def serve(site, asset, digest, *, preview=False, if_none_match=""):
     return Response(_read(site, asset, digest), media_type="image/webp", headers=headers)
 
 
-def free_unused_pins(c, site, *, expired=None):
+def free_unused_pins(c, site, *, incoming=frozenset(), expired=None):
     """At capacity, release only unused photos within the writer transaction.
 
-    A pin outside the temporary list can only be released on upload, where
-    files are discarded after commit. Draft writes can unpin temporary files
-    without touching the filesystem. Never collect while validating each
-    page separately: other pages in that write may still need their pins.
+    Reserve the union of every page in this request, including unsaved ones.
+    Unlinked file IDs outside the temporary list wait for the next committed
+    upload before filesystem cleanup; failed writes therefore lose nothing.
     """
     saved = pinned(c, site)
-    if len(saved) < MAX_PINNED:
+    if len(saved) + max(1, len(incoming.difference(saved))) <= MAX_PINNED:
         return saved
     temporary = set(_uploads(c, site))
-    candidates = {asset for asset in saved if UPLOAD.fullmatch(asset)}
-    if expired is None:
+    candidates = {asset for asset in saved if asset not in incoming and UPLOAD.fullmatch(asset)}
+    if expired is None and not incoming:
         candidates.intersection_update(temporary)
     if not candidates:
         return saved
@@ -128,10 +127,14 @@ def free_unused_pins(c, site, *, expired=None):
         candidates.difference_update(m.group(0) for m in UPLOAD.finditer(data))
         if not candidates:
             return saved
+    deferred = []
     for asset in candidates:
         if asset not in temporary:
-            expired.append(asset.removeprefix("asset_upload_"))
+            (expired if expired is not None else deferred).append(asset.removeprefix("asset_upload_"))
         del saved[asset]
+    if deferred:
+        waiting = get(c, site, "files", "expired") or []
+        put(c, site, "files", "expired", waiting + deferred)
     put(c, site, "files", "editor", saved)
     return saved
 
@@ -142,7 +145,20 @@ def check_pin_limit(saved, additional):
         raise HTTPException(409, "SITE_IMAGE_LIMIT")
 
 
-def require_uploads(c, site, spec, pages=(), *, pin=False):
+def pending_cleanup(c, site, retained):
+    """Dequeue only valid, still unreachable file names before upload commits."""
+    waiting = get(c, site, "files", "expired")
+    if not waiting:
+        return []
+    active = set(retained).union(_uploads(c, site))
+    put(c, site, "files", "expired", [])
+    return [
+        key for key in waiting if re.fullmatch(r"[a-f0-9]{32}", key)
+        and "asset_upload_" + key not in active
+    ]
+
+
+def require_uploads(c, site, spec, pages=(), *, pin=False, keep=()):
     """Only explicit, authenticated edits can pin a sanitized image for future restores."""
     assets = selected(spec, *(page["spec"] for page in pages))
     if not assets:
@@ -154,6 +170,8 @@ def require_uploads(c, site, spec, pages=(), *, pin=False):
     additional = assets.difference(saved)
     if not additional.issubset(current):
         raise HTTPException(422, "UNKNOWN_SITE_IMAGE")
+    if additional and len(saved) + len(additional) > MAX_PINNED:
+        saved = free_unused_pins(c, site, incoming=assets.union(keep))
     check_pin_limit(saved, len(additional))
     changed = False
     for asset in assets:
@@ -199,7 +217,7 @@ def choices(c, site):
     return images
 
 
-def editable(c, site, original, spec):
+def editable(c, site, original, spec, *, keep=()):
     stock = None
 
     def allowed(asset, *, hero, personal):
@@ -218,5 +236,5 @@ def editable(c, site, original, spec):
 
     if not within_edits(original, spec, allow_image=allowed):
         return False
-    require_uploads(c, site, spec, pin=True)
+    require_uploads(c, site, spec, pin=True, keep=keep)
     return True
