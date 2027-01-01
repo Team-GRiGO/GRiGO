@@ -13,7 +13,17 @@ from sites import check_version, store_pages, AdditionalPage, Pages, checked_pag
 from packages import domains
 from packages.incidents import queue_check, settle
 from packages.local import blocked, db, get, once, owner, put
-from packages.sitespec import ROOT, A, B, Page, Strict, release_hash, spec_hash, within_edits
+from packages.sitespec import (
+    ROOT,
+    A,
+    B,
+    Page,
+    Strict,
+    has_unknown_feature,
+    release_hash,
+    spec_hash,
+    within_edits,
+)
 
 site_releases = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 RELEASE_TTL = 30
@@ -685,6 +695,9 @@ def publish(
             if spec.get("siteName"):
                 for page in extra_pages:
                     page["spec"]["siteName"] = spec["siteName"]
+            # An apply button without a form is allowed: Studio tells the founder before publishing.
+            if has_unknown_feature([spec["blocks"], *(page["spec"]["blocks"] for page in extra_pages)]):
+                raise HTTPException(422, "UNKNOWN_FEATURE")
             version = "a-" + request_id
         else:
             if siteId != B["siteId"]:

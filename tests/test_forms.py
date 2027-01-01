@@ -222,6 +222,48 @@ def test_apply_button_needs_a_form():
         PAGE.validate_python(page)
 
 
+def sections(*buttons):
+    return {"schemaVersion": 2, "pageType": "landing", "siteName": "가게", "theme": "clean-blue", "blocks": [
+        {"id": "el_001", "type": "HeroFull", "variant": "basic", "props": {
+            "title": "open-apply", "menu": [{"label": "수업", "target": "ClassCards"}, {"label": "맨 위", "target": "none"}],
+            "cards": [{"button": b} for b in buttons]}},
+        {"id": "el_002", "type": "ClassCards", "variant": "basic", "props": {}},
+        {"id": "el_003", "type": "SiteFooter", "variant": "basic", "props": {"links": ["terms"]}},
+    ]}
+
+
+@pytest.mark.parametrize("button,unknown", [
+    ({"label": "신청", "action": "open-apply"}, False),
+    ({"label": "신청", "target": "open-apply"}, False),
+    ({"label": "", "action": ""}, False),
+    ({"label": "결제", "target": "open-payment"}, True),
+    ({"label": "결제", "action": "pay"}, True),
+])
+def test_publish_refuses_buttons_to_unknown_features(monkeypatch, button, unknown):
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    live()
+    before = public.get("/sites/founder-a").json()
+    page = sections(button)
+    with db() as conn:
+        put(conn, "founder-a", "job", "j", {
+            "jobId": "j", "revision": 1, "status": "succeeded", "spec": page, "baseRelease": "r1"})
+    sent = control.post("/v1/sites/founder-a/releases", json={"jobId": "j", "revision": 1, "spec": page},
+                        headers={"Authorization": "Bearer dev-a", "Idempotency-Key": "one"})
+    if unknown:
+        assert (sent.status_code, sent.json()["detail"]) == (422, "UNKNOWN_FEATURE")
+        assert public.get("/sites/founder-a").json() == before
+    else:  # no form here: that alone does not stop a page
+        assert sent.status_code == 202
+        assert public.get("/sites/founder-a").json()["spec"]["blocks"] == page["blocks"]
+
+
+def test_extra_pages_are_checked_too():
+    from packages.sitespec import has_unknown_feature
+
+    page = lambda target: {"path": "more", "spec": sections({"label": "이동", "target": target})}
+    assert has_unknown_feature([page("open-payment")]) and not has_unknown_feature([page("ClassCards")])
+
+
 def test_founder_edits_and_words_keep_the_form():
     from workers.ai.edit import edit
 

@@ -66,7 +66,9 @@ function problemOf({ fields, ...words }: FormConfig) {
 // 블록은 20개까지라 신청 버튼을 더 넣을 수 없는 페이지.
 const full = (spec: Spec) =>
   !isSections(spec) && spec.blocks.length >= 20 && !opens(spec);
-const opens = (spec: Spec) => JSON.stringify(spec.blocks).includes(`"${APPLY}"`);
+// 글에 같은 말이 있어도 버튼으로 보지 않게 버튼이 가리키는 칸만 본다.
+export const opens = (spec: Spec) =>
+  new RegExp(`"(action|target|targetId)":"${APPLY}"`).test(JSON.stringify(spec.blocks));
 
 // 폼을 넣거나 뺀 페이지. 글 블록 페이지에는 폼을 여는 버튼도 함께 넣고 뺀다.
 export function withForm(spec: Spec, form?: FormConfig): Spec {

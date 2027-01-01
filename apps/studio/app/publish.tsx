@@ -11,6 +11,7 @@ import {
   domainPublishing,
   type ExtraPage,
 } from "./api";
+import { opens } from "./forms";
 import { nameOfSite } from "./proposal";
 import { Confirm } from "./confirm";
 import type { Release } from "./release";
@@ -37,6 +38,7 @@ export function PublishCheck({
   onCollect,
   saving,
   onPublish,
+  onForm,
   onBack,
   onTakeDown,
 }: {
@@ -53,6 +55,7 @@ export function PublishCheck({
   // 방문 기록 설정을 저장하는 중. 끈 것이 저장되기 전에 공개하지 않는다.
   saving: boolean;
   onPublish: (slug?: string) => void;
+  onForm: () => void;
   onBack: () => void;
   onTakeDown: () => void;
 }) {
@@ -135,6 +138,9 @@ export function PublishCheck({
   const again = release === "edited",
     fresh = release === "new";
   const title = useTitle();
+  // 알리기만 하고 막지 않는다. 섹션 페이지의 첫 화면은 신청 버튼을 뺄 수 없다.
+  const formless =
+    !reopening && !!spec && !spec.form && [spec, ...pages.map((p) => p.spec)].some(opens);
   return (
     <div className="g-pub">
       <h1 ref={title} tabIndex={-1}>
@@ -267,6 +273,16 @@ export function PublishCheck({
             내용을 모두 확인했어요
           </label>
         </>
+      )}
+      {formless && (
+        <div className="g-pub-form" role="status">
+          <p>
+            신청 버튼이 있지만 신청 폼이 없어요. 이대로 공개하면 버튼을 눌러도 신청할 수 없어요.
+          </p>
+          <button type="button" className="g-btn" disabled={busy} onClick={onForm}>
+            신청 폼 만들기
+          </button>
+        </div>
       )}
       <div className="g-pub-acts">
         <button
