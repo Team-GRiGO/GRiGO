@@ -1,4 +1,4 @@
-import type { Block, Spec } from "@grigo/renderer";
+import { textOf, type Block, type Spec } from "@grigo/renderer";
 import type { Proposal, Report } from "./api";
 import { ctaOf, isExample } from "./example";
 
@@ -16,6 +16,22 @@ export const nameOfSite = (spec: Spec) =>
   spec.blocks.find((b) => b.type === "heading")?.text ??
   "내 사이트";
 
+// 사이트 이름을 바꾼 페이지. 푸터의 "© 이전 이름"도 함께 바꾼다. 이름이 짧아도 다른 낱말은 건드리지 않는다.
+export function renameSite(spec: Spec, siteName: string): Spec {
+  const old = spec.siteName;
+  return {
+    ...spec,
+    siteName,
+    blocks: spec.blocks.map((b) => {
+      const line = b.props?.copyright;
+      if (!old || typeof line !== "string") return b;
+      const copyright = line.replace("© " + old, () => "© " + siteName);
+      // 서버는 400자를 넘는 문구를 거절한다.
+      return copyright.length > 400 ? b : { ...b, props: { ...b.props, copyright } };
+    }),
+  };
+}
+
 // 시안의 공개 번호. 기준 번호가 v1, v2 모양일 때만 안다.
 export const versionsOf = (p: Proposal) => {
   const at = /^v(\d+)$/.exec(p.baseRelease ?? "")?.[1];
@@ -23,6 +39,10 @@ export const versionsOf = (p: Proposal) => {
 };
 
 export type Change = { name: string; from: string; to: string };
+
+// 섹션은 같은 화면에 표시하는 제목으로 비교한다.
+const label = (block: Block) => block.props ? "섹션 제목" : KIND[block.type] ?? "내용";
+const wording = (block: Block) => textOf(block) || "제목 없음";
 
 // 두 화면에서 달라진 점. 블록은 id로 짝을 맞춘다.
 export function changesOf(current: Spec, candidate: Spec): Change[] {
@@ -58,21 +78,22 @@ export function changesOf(current: Spec, candidate: Spec): Change[] {
     kept.has(button.id) &&
     side(was, moved[0].id) !== side(now, moved[0].id);
   const place = (list: Block[], id: string) => {
-    if (crossed) return `‘${button.text}’ 버튼 ${side(list, id)}`;
+    if (crossed) return `‘${wording(button)}’ 버튼 ${side(list, id)}`;
     const above = list
       .slice(0, at(list, id))
       .filter((b) => kept.has(b.id))
-      .at(-1)?.text;
+      .at(-1);
     if (!above) return "맨 위";
-    return `‘${above.length > 20 ? above.slice(0, 20) + "…" : above}’ 아래`;
+    const text = wording(above);
+    return `‘${text.length > 20 ? text.slice(0, 20) + "…" : text}’ 아래`;
   };
   const list: Change[] = [];
   for (const b of candidate.blocks) {
     const old = before.get(b.id),
-      name = KIND[b.type] ?? "내용";
-    if (!old) list.push({ name, from: "없음", to: b.text });
-    else if (old.text !== b.text)
-      list.push({ name, from: old.text, to: b.text });
+      name = label(b);
+    if (!old) list.push({ name, from: "없음", to: wording(b) });
+    else if (textOf(old) !== textOf(b))
+      list.push({ name, from: wording(old), to: wording(b) });
     if (moved.includes(b))
       list.push({
         name: name + " 위치",
@@ -82,7 +103,7 @@ export function changesOf(current: Spec, candidate: Spec): Change[] {
   }
   for (const b of current.blocks)
     if (!after.has(b.id))
-      list.push({ name: KIND[b.type] ?? "내용", from: b.text, to: "없음" });
+      list.push({ name: label(b), from: wording(b), to: "없음" });
   return list;
 }
 

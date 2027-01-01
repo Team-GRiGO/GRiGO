@@ -117,20 +117,31 @@ def test_expired_job_does_not_call_the_model(monkeypatch):
     assert job["errorCode"] == "GENERATION_TIMEOUT"
 
 
-def test_late_result_is_discarded(monkeypatch):
+def test_live_job_keeps_running_and_saves_late_result(monkeypatch):
+    from jobs import current
+
     calls = []
 
     def slow(prompt, **_):
         calls.append(prompt)
-        monkeypatch.setenv("GRIGO_TIMEOUT", "0")
+        site = "founder-a"
+        with db() as c:
+            [(job,)] = c.execute("SELECT id FROM records WHERE kind='job-lease'").fetchall()
+        with db() as c:
+            stored = get(c, site, "job", job)
+            stored["startedAt"] = time.time() - 131
+            put(c, site, "job", job, stored)
+            assert current(c, site, job)["status"] == "running"
         return A["spec"]
 
     monkeypatch.setattr("workers.ai.provider.generate", slow)
     for _ in range(2):
-        assert generation("late")["errorCode"] == "GENERATION_TIMEOUT"
-    monkeypatch.setenv("GRIGO_TIMEOUT", "60")
-    assert generation("late")["errorCode"] == "GENERATION_TIMEOUT"
+        assert generation("late")["status"] == "succeeded"
+    with db() as c:
+        assert get(c, "founder-a", "draft", "current")["spec"] == A["spec"]
     assert len(calls) == 1
+    with db() as c:
+        assert c.execute("SELECT COUNT(*) FROM records WHERE kind='job-lease'").fetchone() == (0,)
 
 
 def test_proposal():
@@ -194,11 +205,15 @@ def test_landing():
 @pytest.mark.parametrize("role", ["be1", "be2"])
 def test_independent_roles(monkeypatch, role):
     import json, runpy
+    from packages.local import db, get
     from packages.sitespec import ROOT
 
     monkeypatch.setenv("GRIGO_ROLE", role)
     requests = json.loads((ROOT / "fixtures/requests.json").read_text("utf8"))
     api = TestClient(runpy.run_path(str(ROOT / "apps/control-api/main.py"))["app"])
+    with api, db() as conn:
+        assert get(conn, "*", "ai-call-since", "current")  # token counting began, without a request
+    assert api.get("/v1/admin/usage").status_code == (404 if role == "be1" else 401)
     if role == "be1":
         assert (
             api.post(a + "releases", headers=ha, json=requests["publishA"]).status_code

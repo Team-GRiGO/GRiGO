@@ -3,7 +3,7 @@ import { Fragment, RefObject, useRef, useState } from "react";
 import { offline } from "@grigo/renderer";
 import { DOWN, Icon } from "./icons";
 
-// 만든 뒤 AI가 알리는 확인할 점과 더 채우기 위한 질문. 확인할 점(notes)은 API에 아직 없고 이름은 FE 제안이다.
+// 생성 결과의 확인할 점과 더 채우기 위한 질문. notes는 공개 페이지 내용과 분리한다.
 export type Note = {
   id: string;
   title: string;
@@ -124,9 +124,12 @@ export function useQuestions({
     );
   }
   function finish(answers: string[]) {
+    const { first, done } = state!.before!;
+    if (withAnswers(first, state!.list, answers).length > LIMIT)
+      return onTooLong();
     set(undefined);
     setDraft("");
-    state!.before!.done(answers);
+    done(answers);
   }
   // 질문을 옮기면 입력창에는 그 질문에 써 둔 답을 보여준다.
   function move(at: number, answers: string[], editing = false) {
@@ -169,7 +172,6 @@ export function useQuestions({
     // 남은 질문을 모두 건너뛴다. 쓰던 답은 함께 보낸다.
     make: () => {
       const text = draft.trim();
-      if (text && over(text)) return onTooLong();
       finish(text ? put(text) : state!.answers);
     },
     close: () => set(undefined),

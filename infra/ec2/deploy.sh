@@ -93,11 +93,11 @@ install -m 644 "$dir/infra/ec2/grigo-web@.service" "$unit_file"
 if [ "$old_unit" = grigo-web-alpha ]; then
   # Its default stop limit (90 s) is shorter than an AI job.
   install -d /etc/systemd/system/grigo-web-alpha.service.d
-  printf '[Service]\nTimeoutStopSec=180\n' > /etc/systemd/system/grigo-web-alpha.service.d/stop.conf
+  printf '[Service]\nTimeoutStopSec=1200\n' > /etc/systemd/system/grigo-web-alpha.service.d/stop.conf
 fi
 systemctl daemon-reload
 systemctl enable --now "grigo-web@$new"
-for path in / "/?site=founder-b"; do
+for path in / "/?site=founder-b" /admin; do
   curl -fsS --max-time 10 --retry 15 --retry-delay 2 --retry-connrefused -o /dev/null "http://127.0.0.1:$new$path"
 done
 # Login must return to this site. This also proves that the OAuth secret and the database work.
@@ -108,6 +108,32 @@ for path in /v1/auth/google /v1/auth/kakao /auth/google /auth/kakao; do
   reply=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new$path/start?_root=1")
   [[ $reply == "307 https://"*"redirect_uri=$callback"* ]]
 done
+# Keep the existing release live if Cognito settings, policy or IAM access are missing.
+callback=$(sed 's|:|%3A|g; s|/|%2F|g' <<<"$origin/v1/admin/cognito/callback")
+if ! reply=$(curl -s --max-time 75 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new/v1/admin/cognito/start") ||
+   [[ $reply != "307 https://"*.auth.*.amazoncognito.com/oauth2/authorize\?*"&redirect_uri=$callback&"* ]]; then
+  echo "Operator Cognito preflight failed. Check alpha.env, the Cognito pool and the EC2 role."
+  false  # The ERR trap preserves the old release.
+fi
+
+# Only a server with the reviewed document locations installed opts in.
+# Stage both files away from the active symlink and the recycled app ports.
+offline_root=/var/www/grigo-offline
+offline_slot=
+if nginx -T 2>/dev/null | grep -Fx '# configuration file /etc/nginx/grigo/offline-pages.inc:' >/dev/null; then
+  case $(readlink "$offline_root/current") in
+    blue) offline_slot=green ;;
+    green) offline_slot=blue ;;
+    *) echo "Check the offline page installation"; false ;;
+  esac
+  [[ ! -L "$offline_root/$offline_slot" ]]
+  install -d -m 755 "$offline_root/$offline_slot"
+  for app in studio runtime-web; do
+    page="$dir/apps/$app/offline/unavailable.html"
+    [[ -f "$page" && -s "$page" && $(realpath "$page") == "$page" ]]
+    install -m 644 "$page" "$offline_root/$offline_slot/$app.html"
+  done
+fi
 point_nginx "$old" "$new"
 # Stop the old release only after the public address serves this release.
 live=
@@ -117,6 +143,10 @@ for _ in {1..10}; do
   sleep 2
 done
 [ "$live" = "$rev $new" ]
+if [[ -n "$offline_slot" ]]; then
+  ln -sfnT "$offline_slot" "$offline_root/next"
+  mv -Tf "$offline_root/next" "$offline_root/current"
+fi
 trap - ERR
 
 # Let old nginx workers pass on their last requests. The stop then waits for running AI jobs.

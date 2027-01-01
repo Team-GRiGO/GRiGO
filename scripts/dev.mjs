@@ -35,7 +35,7 @@ const selected = {
 if (!selected) throw Error("Unknown role");
 if (role !== "fe" && !existsSync(python))
   throw Error("Run uv sync --frozen first");
-const demoEnv = demo ? demoEnvironment() : {};
+const demoEnv = demo ? demoEnvironment() : { NEXT_PUBLIC_LOCAL_DEMO: "0" };
 const { result } = concurrently(
   selected.map((name) => ({
     name,

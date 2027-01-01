@@ -2,22 +2,26 @@
 
 import json
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from jobs import overdue
-from pydantic import Field
+from incidents import router as incidents
+from jobs import expired
+from pydantic import Field, StringConstraints
 from releases import RELEASE_TTL, Publication, active_version, publication_state
+from support_requests import router as support_requests
+from usage import router as usage
 
 from packages.admin_login import Operator, operator
 from packages.admin_login import router as login
 from packages.local import blocked, db, get, once, put
 from packages.sitespec import A, B, Strict
+from packages.workspaces import personal_sites
 
 SITES = (A["siteId"], B["siteId"])
-SiteId = Literal["founder-a", "founder-b"]
+SiteId = Annotated[str, StringConstraints(pattern=r"^founder-([ab]|[0-9a-f]{32})$")]
 Target = Literal["ai", "publish"]
 
 
@@ -37,9 +41,24 @@ class SiteOverview(Strict):
     releaseId: str | None
     # In effect for this site, by its own block or the one for all sites.
     blocked: Blocks
+    siteBlocked: Blocks
     # Keyed by status, or by errorCode for failures.
     jobs: dict[str, int]
     releases: dict[str, int]
+
+
+class BlockedCounts(Strict):
+    ai: int
+    publish: int
+
+
+class OverviewPage(Strict):
+    offset: int
+    limit: int
+    total: int
+    nextOffset: int | None
+    # Individual control switches on all sites, independent of a global stop.
+    blockedCounts: BlockedCounts
 
 
 class Overview(Strict):
@@ -48,6 +67,7 @@ class Overview(Strict):
     # Blocks set for all sites.
     blocked: Blocks
     sites: list[SiteOverview]
+    page: OverviewPage | None = None
 
 
 class Task(Strict):
@@ -84,27 +104,38 @@ def blocks(conn, site):
     return Blocks(**{name: blocked(conn, site, name) for name in ("ai", "publish")})
 
 
-def tasks(conn):
-    # shortcut: reads every job under the write lock, page in SQL when jobs reach thousands.
-    rows = conn.execute(
-        "SELECT site, kind, id, data FROM records WHERE kind IN ('job', 'release')"
-    ).fetchall()
-    for site, kind, key, data in rows:
+def outcomes(conn, sites=None, *, details=False):
+    """Read each selected task once. Finished tasks need no metadata for counts."""
+    query = "SELECT site,kind,id,data FROM records WHERE kind IN ('job','release')"
+    if sites is not None:
+        if not sites:
+            return
+        query += " AND site IN (" + ",".join("?" for _ in sites) + ")"
+    for site, kind, key, data in conn.execute(query, sites or ()):
         item = json.loads(data)
         outcome = item.get("errorCode") or item["status"]
-        job_id = None
+        snapshot = None
         # Report what the owner's next read would store, without writing it here.
+        if kind == "job":
+            if outcome == "running" and expired(conn, site, key, item):
+                outcome = "GENERATION_TIMEOUT"
+        elif details or outcome == "pending":
+            snapshot = get(conn, site, "release-input", key)
+            if outcome == "pending" and time.time() >= snapshot["deadline"]:
+                outcome = "PUBLISH_TIMEOUT"
+        yield site, kind, key, outcome, snapshot
+
+
+def tasks(conn):
+    for site, kind, key, outcome, snapshot in outcomes(conn, details=True):
+        job_id = None
         if kind == "job":
             meta = get(conn, site, "job-meta", key) or {}
             created, type_ = meta.get("createdAt"), meta.get("type")
-            if outcome == "running" and overdue(item):
-                outcome = "GENERATION_TIMEOUT"
         else:
-            snapshot = get(conn, site, "release-input", key)
-            created, type_ = snapshot["deadline"] - RELEASE_TTL, "publish"
+            created = snapshot.get("createdAt", snapshot["deadline"] - RELEASE_TTL)
+            type_ = "publish"
             job_id = snapshot["source"].get("jobId")
-            if outcome == "pending" and time.time() >= snapshot["deadline"]:
-                outcome = "PUBLISH_TIMEOUT"
         yield Task(
             siteId=site,
             kind=kind,
@@ -121,28 +152,63 @@ def me(caller: Caller):
     return caller
 
 
-@api.get("/overview", response_model=Overview)
-def overview(caller: Caller):
-    with db() as conn:
-        counts = Counter((t.siteId, t.kind, t.outcome) for t in tasks(conn))
-
-        def outcomes(site, kind):
-            return {o: n for (s, k, o), n in counts.items() if (s, k) == (site, kind)}
-
+@api.get("/overview", response_model=Overview, response_model_exclude_unset=True)
+def overview(
+    caller: Caller,
+    limit: int | None = Query(None, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    siteId: SiteId | None = None,
+):
+    """Omit limit for the legacy list. siteId selects the page containing that site."""
+    if limit is None and (offset or siteId):
+        raise HTTPException(422, "Provide limit when paging sites")
+    with db(read_only=True) as conn:
+        all_sites = [*SITES, *personal_sites(conn)]
+        known = set(all_sites)
+        stopped = {"ai": set(), "publish": set()}
+        for site, target, data in conn.execute(
+            "SELECT site,id,data FROM records WHERE kind='control' AND id IN ('ai','publish')"
+        ):
+            if site in known and json.loads(data):
+                stopped[target].add(site)
+        global_blocks = blocks(conn, None)
+        selected = all_sites
+        extra = {}
+        if limit is not None:
+            if siteId:
+                if siteId not in known:
+                    raise HTTPException(404, "Unknown site")
+                offset = all_sites.index(siteId) // limit * limit
+            selected = all_sites[offset:offset + limit]
+            extra["page"] = OverviewPage(
+                offset=offset, limit=limit, total=len(all_sites),
+                nextOffset=offset + limit if offset + limit < len(all_sites) else None,
+                blockedCounts=BlockedCounts(ai=len(stopped["ai"]), publish=len(stopped["publish"])),
+            )
+        counts = defaultdict(Counter)
+        for site, kind, _, outcome, _ in outcomes(conn, selected if limit is not None else None):
+            counts[site, kind][outcome] += 1
         return Overview(
             asOf=datetime.now(UTC),
             role=caller.role,
-            blocked=blocks(conn, None),
+            blocked=global_blocks,
+            **extra,
             sites=[
                 SiteOverview(
                     siteId=site,
                     publication=publication_state(conn, site),
                     releaseId=active_version(conn, site),
-                    blocked=blocks(conn, site),
-                    jobs=outcomes(site, "job"),
-                    releases=outcomes(site, "release"),
+                    blocked=Blocks(
+                        ai=global_blocks.ai or site in stopped["ai"],
+                        publish=global_blocks.publish or site in stopped["publish"],
+                    ),
+                    siteBlocked=Blocks(
+                        ai=site in stopped["ai"], publish=site in stopped["publish"],
+                    ),
+                    jobs=counts[site, "job"],
+                    releases=counts[site, "release"],
                 )
-                for site in SITES
+                for site in selected
             ],
         )
 
@@ -155,7 +221,7 @@ def task_list(
     limit: int = Query(50, ge=1, le=200),
 ):
     """AI jobs and releases, newest first."""
-    with db() as conn:
+    with db(read_only=True) as conn:
         found = [
             t
             for t in tasks(conn)
@@ -177,14 +243,16 @@ def control(
     scope = body.siteId or "*"
 
     def change(entry_id):
+        before = bool(get(conn, scope, "control", body.target))
         entry = ControlEntry(
             **body.model_dump(),
-            before=get(conn, scope, "control", body.target) or False,
+            before=before,
             userId=caller.userId,
             at=datetime.now(UTC),
         ).model_dump(mode="json")
-        put(conn, scope, "control", body.target, body.blocked)
-        put(conn, "*", "control-log", entry_id, entry)
+        if before != body.blocked:
+            put(conn, scope, "control", body.target, body.blocked)
+            put(conn, "*", "control-log", entry_id, entry)
         return entry
 
     with db() as conn:
@@ -206,3 +274,6 @@ def control_log(limit: int = Query(50, ge=1, le=200)):
 router = APIRouter()
 router.include_router(login)
 router.include_router(api)
+router.include_router(incidents)
+router.include_router(support_requests)
+router.include_router(usage)

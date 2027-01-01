@@ -9,42 +9,69 @@ export type Block = {
   // 섹션 페이지(schemaVersion 2)에만 있다. 이때는 text가 없다.
   variant?: string;
   props?: Record<string, unknown>;
+  background?: "white" | "gray" | "tint" | `#${string}`;
 };
 export type Spec = {
   blocks: Block[];
   schemaVersion: number;
   pageType?: string;
-  // 섹션 페이지에만 있다.
   siteName?: string;
+  // 섹션 페이지에만 있다.
   theme?: string;
   tone?: string;
   font?: string;
   fill?: string;
   space?: string;
   brandColor?: string;
+  set?: "photo";
+  form?: FormConfig;
 };
+// 방문자가 채우는 신청 폼. 형식은 packages/sitespec의 FormConfig다.
+export type FormConfig = {
+  title: string;
+  purpose: string;
+  submitLabel: string;
+  doneMessage: string;
+  fields: {
+    id: string;
+    type: "text" | "long" | "phone" | "email" | "choice";
+    label: string;
+    required: boolean;
+    options?: string[];
+  }[];
+};
+export { Apply } from "./apply";
+export { actionColors, isHex, inkFor, backgroundOf } from "./appearance";
+export { SectionPhotos } from "./sections";
+export { when } from "./when";
 export { Sections };
 export const isSections = (spec: Spec) => spec.schemaVersion === 2;
 // 서버는 필드 순서가 다를 수 있어 값만 비교한다.
 export const contentOf = (s: Spec) =>
   JSON.stringify([
-    [s.siteName, s.theme, s.tone, s.font, s.brandColor, s.fill, s.space],
-    s.blocks.map((b) => [b.id, b.type, b.text, b.targetId, b.variant, b.props]),
+    [s.siteName, s.theme, s.tone, s.font, s.brandColor, s.fill, s.space, ...(s.set ? [s.set] : [])],
+    s.blocks.map((b) => [b.id, b.type, b.text, b.targetId, b.variant, b.props,
+      ...(b.background ? [b.background] : [])]),
+    s.form && [
+      [s.form.title, s.form.purpose, s.form.submitLabel, s.form.doneMessage],
+      s.form.fields.map((f) => [f.id, f.type, f.label, f.required, f.options]),
+    ],
   ]);
-// 요소를 부르는 글. 섹션은 제목을 쓴다.
+// 방문 집계와 같은 순서로 섹션 제목을 찾고 두 줄은 공백으로 잇는다.
 export function textOf(b: Block) {
   if (!b.props) return b.text;
-  const { title, heading } = b.props as { title?: unknown; heading?: { title?: string } };
-  return typeof title === "string" ? title : (heading?.title ?? "");
+  for (const group of [b.props, b.props.heading, b.props.lead]) {
+    if (!group || typeof group !== "object" || !("title" in group)) continue;
+    const { title } = group;
+    if (typeof title === "string" && title.trim()) return title;
+    if (!title || typeof title !== "object") continue;
+    const { line1, line2 } = title as Record<string, unknown>;
+    const words = [line1, line2].filter((part) => typeof part === "string" && part.trim());
+    if (words.length) return words.join(" ");
+  }
+  return "";
 }
 export const offline = process.env.NEXT_PUBLIC_OFFLINE === "1";
-export function Brand() {
-  return (
-    <div className="brand">
-      GR<span>i</span>GO <small> / {offline ? "FE MOCK" : "LOCAL MOCK"}</small>
-    </div>
-  );
-}
 // 제작 화면에서만 넘긴다. 없으면 공개 화면처럼 보여주기만 한다.
 export type Editor = {
   selected: string;
@@ -170,7 +197,7 @@ function Blocks({
   // 만드는 화면에서는 버튼이 동작하지 않는다.
   function press(b: Block) {
     if (editor || fixing) return;
-    if (!b.targetId) return onApply?.();
+    if (!b.targetId || (spec.form && b.targetId === "open-apply")) return onApply?.();
     Array.from(container.current!.querySelectorAll<HTMLElement>("[data-block]"))
       .find((x) => x.dataset.block === b.targetId)
       ?.scrollIntoView({ behavior: "smooth" });
@@ -178,12 +205,8 @@ function Blocks({
   return (
     <section className="landing" ref={container}>
       <div className="poster">
-        <b>
-          WEEKEND
-          <br />
-          CLASS
-        </b>
-        <span>{label}</span>
+        {spec.siteName && <b>{spec.siteName}</b>}
+        {label && label !== spec.siteName && <span>{label}</span>}
         <div className="orbit" />
       </div>
       {spec.blocks.map((b, i) => (

@@ -23,8 +23,16 @@ css.textContent = `
 body { margin: 0; }
 .site-page { --site-font: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
 /* 실제 사진을 넣은 첫 화면은 글이 읽히게 어둡게 하거나 옅게 한다. */
-.site-hero-full__bg img[src*="/photos/"] { filter: brightness(0.55); }
-.site-hero-screen:not(.site-hero-screen--photo) .site-hero-screen__bg:has(img[src*="/photos/"]) { opacity: 0.18; }
+.site-hero-full__bg img:is([src*="/photos/"],[data-upload]) { filter: brightness(0.55); }
+.site-hero-screen:not(.site-hero-screen--photo) .site-hero-screen__bg:has(img:is([src*="/photos/"],[data-upload])) { opacity: 0.18; }
+[data-painted] :is(.site-hero-screen__bg,.site-hero-full__bg) { opacity: 0.18; }
+[data-painted] :is(.site-hero-screen__bg,.site-hero-full__bg)::after { background: none; }
+[data-brand] :is(.site-hero-full,.site-band--brand-photo,.site-band--cover):not([data-painted]) { --site-color-on-band: #fff; }
+[data-painted]:is(.site-band--brand-photo,.site-band--cover,.site-contact-band--photo)::after {
+  background: color-mix(in srgb, var(--site-color-band) 75%, transparent);
+}
+[data-painted].site-band--brand-photo .site-brand-hero__panel { background: var(--site-color-band); }
+[data-brand] .site-button--hero { box-shadow: 0 0 0 1px currentColor; }
 /* 회색 구역이 이어지면 둘째를 흰색으로 나눈다. */
 :where(.site-section--surface) + .site-section--surface { background: var(--site-color-bg); }
 .site-logo { text-decoration: none; }
@@ -62,7 +70,7 @@ const motion = () =>
   matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 
 function build() {
-  brand.textContent = spec.brandColor
+  brand.textContent = /^#[a-f0-9]{6}$/i.test(spec.brandColor)
     ? `:root{--brand:${spec.brandColor};${Object.entries(COLORS)
         .map(([name, value]) => `--site-color-${name}:${value}`)
         .join(";")}}`
@@ -87,9 +95,15 @@ function build() {
   }
   for (const img of page.querySelectorAll('img[src^="assets/"]')) {
     const name = img.getAttribute("src").slice(7, -4);
-    img.src = name.startsWith("stock_")
-      ? `/sections/photos/${name}.webp`
-      : `/sections/assets/${name}.svg`;
+    if (/^upload_[a-f0-9]{32}$/.test(name)) {
+      // 소유자 인증이 필요한 원본 주소는 iframe에 넘기지 않는다.
+      img.removeAttribute("src");
+      img.dataset.upload = "asset_" + name;
+    } else {
+      img.src = name.startsWith("stock_")
+        ? `/sections/photos/${name}.webp`
+        : `/sections/assets/${name}.svg`;
+    }
     img.draggable = false;
   }
   // 가리키던 섹션을 지웠으면 메뉴와 버튼은 빼고, 카드는 링크만 뺀다.
@@ -99,6 +113,11 @@ function build() {
     if (a.closest("nav") || a.matches(".site-button, .site-more-link, .site-round-link"))
       (a.closest("li") ?? a).remove();
     else a.removeAttribute("href");
+  }
+  // 바깥 링크는 새 탭에서 열어 이 페이지를 남긴다.
+  for (const a of page.querySelectorAll('a[href^="http:"], a[href^="https:"]')) {
+    a.target = "_blank";
+    a.rel = "noopener";
   }
   document.documentElement.lang = "ko";
   document.body.dataset.siteTheme = spec.theme;
@@ -209,10 +228,9 @@ function write(target) {
 // ---------------------------------------------------------------- 누르기와 옮기기
 document.addEventListener("click", (e) => {
   const link = e.target.closest("a");
-  // iframe이 다른 주소로 바뀌지 않게 링크의 이동은 모두 여기서 한다.
-  if (link && !/^(tel|https?):/.test(link.getAttribute("href") ?? "")) e.preventDefault();
+  // iframe이 다른 주소로 바뀌지 않게 한다. 전화와 바깥 링크만 공개 화면에서 기본 동작에 맡긴다.
+  if (link && (view.edit || view.still || !/^(tel|https?):/.test(link.getAttribute("href") ?? ""))) e.preventDefault();
   if (view.edit) {
-    if (link) e.preventDefault();
     if (writing?.contains(e.target)) return;
     const block = blockOf(e.target);
     if (!block) return;
@@ -223,6 +241,10 @@ document.addEventListener("click", (e) => {
   if (link.dataset.action) return on.apply?.();
   const id = link.getAttribute("href")?.slice(1);
   if (id) (id === "top" ? document.body : document.getElementById(id))?.scrollIntoView({ behavior: motion() });
+});
+// 가운데 버튼은 click이 아니라 auxclick으로 온다.
+document.addEventListener("auxclick", (e) => {
+  if ((view.edit || view.still) && e.target.closest("a")) e.preventDefault();
 });
 document.addEventListener("dblclick", (e) => {
   if (view.edit && !writing) write(e.target);

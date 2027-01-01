@@ -14,6 +14,11 @@ test("demo overrides inherited publication settings and local origins", () => {
     NEXT_PUBLIC_STATIC_PUBLISH: "1",
     NEXT_PUBLIC_DOMAIN_PUBLISH: "1",
     GRIGO_CONTROL_ORIGIN: "https://configured.example.test",
+    GRIGO_FORMS_API_ORIGIN: "https://configured.example.test",
+    GRIGO_STUDIO_ORIGIN: "https://configured.example.test",
+    GRIGO_ADMIN_AUTH_MODE: "cognito",
+    GRIGO_FOUNDER_AUTH_MODE: "oauth",
+    GRIGO_AUTH_MODE: "oauth",
   };
   const child = { ...inherited, ...demoEnvironment() };
   for (const key of ["STACK", "ACCOUNT", "DIR", "DOMAIN"])
@@ -21,6 +26,12 @@ test("demo overrides inherited publication settings and local origins", () => {
   for (const key of ["GRIGO_PUBLISH_LOCAL", "NEXT_PUBLIC_STATIC_PUBLISH", "NEXT_PUBLIC_DOMAIN_PUBLISH"])
     assert.equal(child[key], "0");
   assert.equal(child.GRIGO_CONTROL_ORIGIN, "http://127.0.0.1:8000");
+  assert.equal(child.GRIGO_FORMS_API_ORIGIN, "http://127.0.0.1:8001");
+  assert.equal(child.GRIGO_STUDIO_ORIGIN, "http://127.0.0.1:3000");
+  assert.equal(child.GRIGO_ADMIN_AUTH_MODE, "");
+  assert.equal(child.GRIGO_ADMIN_ACCOUNTS, "");
+  assert.equal(child.GRIGO_FOUNDER_AUTH_MODE, "mock");
+  assert.equal(child.GRIGO_AUTH_MODE, "mock");
   assert.equal(inherited.GRIGO_PUBLISH_STACK, "configured-live-stack");
 });
 
@@ -37,7 +48,7 @@ test("each demo uses a separate SQLite data directory", () => {
 async function commandsFor(role) {
   let captured;
   const source = readFileSync(new URL("./dev.mjs", import.meta.url), "utf8")
-    .replace(/^import .*;\n/gm, "");
+    .replace(/^import .*;\r?\n/gm, "");
   const context = vm.createContext({
     process: { argv: ["node", "dev.mjs", role], platform: "linux" },
     existsSync: () => true,
@@ -51,7 +62,10 @@ async function commandsFor(role) {
 test("all four demo services receive publication guards", async () => {
   const commands = await commandsFor("demo");
   assert.equal(commands.length, 4);
+  assert.equal(new Set(commands.map(({ env }) => env.GRIGO_DATA)).size, 1);
   for (const command of commands) {
+    assert.equal(command.env.NEXT_PUBLIC_LOCAL_DEMO, "1");
+    assert.equal(command.env.NEXT_PUBLIC_OFFLINE, "0");
     assert.equal(command.env.GRIGO_PUBLISH_STACK, "");
     assert.equal(command.env.GRIGO_PUBLISH_ACCOUNT, "");
     assert.equal(command.env.GRIGO_PUBLISH_DIR, "");
@@ -65,5 +79,6 @@ test("normal development launcher does not override publish configuration", asyn
   for (const command of await commandsFor("all")) {
     assert.equal(Object.hasOwn(command.env, "GRIGO_PUBLISH_STACK"), false);
     assert.equal(Object.hasOwn(command.env, "NEXT_PUBLIC_STATIC_PUBLISH"), false);
+    assert.equal(command.env.NEXT_PUBLIC_LOCAL_DEMO, "0");
   }
 });

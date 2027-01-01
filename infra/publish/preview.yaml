@@ -1,0 +1,153 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: GRiGO isolated publication plane. Deploy in us-east-1.
+Parameters:
+  ZoneId:
+    Type: AWS::Route53::HostedZone::Id
+  ExistingCertificate:
+    Type: String
+    Default: ""
+Conditions:
+  IssueCertificate: !Equals [!Ref ExistingCertificate, ""]
+Resources:
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Condition: IssueCertificate
+    Properties:
+      DomainName: "*.grigo.site"
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: "*.grigo.site"
+          HostedZoneId: !Ref ZoneId
+  Objects:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration: {Status: Enabled}
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+  Access:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-reader"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  Hosts:
+    Type: AWS::CloudFront::KeyValueStore
+    Properties:
+      Name: !Sub "${AWS::StackName}-hosts"
+  Router:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "${AWS::StackName}-router"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Select a verified snapshot before cache lookup
+        Runtime: cloudfront-js-2.0
+        KeyValueStoreAssociations:
+          - KeyValueStoreARN: !GetAtt Hosts.Arn
+      FunctionCode: |
+        import cf from 'cloudfront';
+        const hosts = cf.kvs();
+        async function handler(event) {
+          const request = event.request;
+          const match = /^([a-z0-9-]+)\.grigo\.site$/.exec(request.headers.host.value);
+          const missing = {statusCode:404, headers:{'cache-control':{value:'no-store'}}};
+          if (!match) return missing;
+          let live;
+          try {
+            live = await hosts.get(match[1], {format:'json'});
+          } catch (e) {
+            return missing;
+          }
+          if (!live || !live.data) return missing;
+          const uri = request.uri;
+          if (uri === '/__published.json') {
+            request.uri = '/public/' + live.owner + '/' + live.data + '.json';
+          } else if (uri.startsWith('/sections/photos/upload_')) {
+            const photo = /^\/sections\/photos\/(upload_[a-f0-9]{32}\.webp)$/.exec(uri);
+            if (!photo || !/^[a-f0-9]{64}$/.test(live.owner)) return missing;
+            if (live.photos === undefined) {
+              // Previous releases stored only the selected uploads in their unique build.
+              if (!/^[a-f0-9]{64}$/.test(live.build)) return missing;
+              request.uri = '/build/' + live.build + uri;
+            } else {
+              if (!/^[a-f0-9]{64}$/.test(live.photos)) return missing;
+              request.uri = '/public/' + live.owner + '/photos/' + live.photos + '/' + photo[1];
+            }
+          } else if (/^\/(?:_next\/static|sections)\/[A-Za-z0-9_.@/%+-]+$/.test(uri)) {
+            if (uri.includes('..') || uri.includes('%')) return missing;
+            request.uri = '/build/' + live.build + uri;
+          } else if (/^\/(?:[a-z0-9-]+\/?)?$/.test(uri)) {
+            request.uri = '/build/' + live.build + '/index.html';
+          } else {
+            return missing;
+          }
+          return request;
+        }
+  ArtifactCache:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: !Sub "${AWS::StackName}-artifacts"
+        DefaultTTL: 0
+        MinTTL: 0
+        MaxTTL: 31536000
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
+          CookiesConfig: {CookieBehavior: none}
+          HeadersConfig: {HeaderBehavior: none}
+          QueryStringsConfig: {QueryStringBehavior: none}
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        IPV6Enabled: true
+        Aliases: ["*.grigo.site"]
+        Origins:
+          - Id: private
+            DomainName: !GetAtt Objects.RegionalDomainName
+            OriginAccessControlId: !Ref Access
+            S3OriginConfig: {OriginAccessIdentity: ""}
+        DefaultCacheBehavior:
+          TargetOriginId: private
+          AllowedMethods: [GET, HEAD]
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: !Ref ArtifactCache
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt Router.FunctionARN
+        ViewerCertificate:
+          AcmCertificateArn: !If [IssueCertificate, !Ref Certificate, !Ref ExistingCertificate]
+          SslSupportMethod: sni-only
+          MinimumProtocolVersion: TLSv1.2_2021
+  OriginPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Objects
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: cloudfront.amazonaws.com}
+            Action: s3:GetObject
+            Resource: !Sub "${Objects.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+Outputs:
+  PhotoLayout: {Value: "site-set-v1"}
+  Bucket: {Value: !Ref Objects}
+  Domain: {Value: !GetAtt Distribution.DomainName}
+  Store: {Value: !GetAtt Hosts.Arn}
+  Zone: {Value: !Ref ZoneId}

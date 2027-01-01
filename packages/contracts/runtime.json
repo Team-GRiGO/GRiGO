@@ -1,6 +1,26 @@
 {
   "components": {
     "schemas": {
+      "Accepted": {
+        "additionalProperties": false,
+        "properties": {
+          "receivedAt": {
+            "format": "date-time",
+            "title": "Receivedat",
+            "type": "string"
+          },
+          "submissionId": {
+            "title": "Submissionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submissionId",
+          "receivedAt"
+        ],
+        "title": "Accepted",
+        "type": "object"
+      },
       "Block": {
         "additionalProperties": false,
         "properties": {
@@ -44,6 +64,115 @@
           "text"
         ],
         "title": "Block",
+        "type": "object"
+      },
+      "Booked": {
+        "additionalProperties": false,
+        "properties": {
+          "bookedAt": {
+            "format": "date-time",
+            "title": "Bookedat",
+            "type": "string"
+          },
+          "bookingId": {
+            "title": "Bookingid",
+            "type": "string"
+          },
+          "cancelUntil": {
+            "format": "date-time",
+            "title": "Canceluntil",
+            "type": "string"
+          },
+          "cancelledAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelledat"
+          },
+          "endsAt": {
+            "format": "date-time",
+            "title": "Endsat",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "title": "Phone",
+            "type": "string"
+          },
+          "sessionId": {
+            "title": "Sessionid",
+            "type": "string"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "title": "Startsat",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "confirmed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bookingId",
+          "bookedAt",
+          "status",
+          "cancelledAt",
+          "sessionId",
+          "title",
+          "startsAt",
+          "endsAt",
+          "cancelUntil",
+          "name",
+          "phone"
+        ],
+        "title": "Booked",
+        "type": "object"
+      },
+      "BookedList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Booked"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "title": "BookedList",
         "type": "object"
       },
       "Event": {
@@ -119,6 +248,117 @@
         "title": "ExistingPage",
         "type": "object"
       },
+      "FormConfig": {
+        "additionalProperties": false,
+        "description": "What visitors fill in to ask, get advice, request a quote or join. packages/forms.py takes the answers.",
+        "properties": {
+          "doneMessage": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Donemessage",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FormField"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Fields",
+            "type": "array"
+          },
+          "purpose": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Purpose",
+            "type": "string"
+          },
+          "submitLabel": {
+            "maxLength": 20,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Submitlabel",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 40,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "purpose",
+          "submitLabel",
+          "doneMessage",
+          "fields"
+        ],
+        "title": "FormConfig",
+        "type": "object"
+      },
+      "FormField": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "long",
+              "phone",
+              "email",
+              "choice"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "label",
+          "required"
+        ],
+        "title": "FormField",
+        "type": "object"
+      },
       "Guest": {
         "additionalProperties": false,
         "properties": {},
@@ -150,6 +390,16 @@
             "title": "Blocks",
             "type": "array"
           },
+          "form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pageType": {
             "const": "landing",
             "title": "Pagetype",
@@ -159,6 +409,20 @@
             "const": 1,
             "title": "Schemaversion",
             "type": "integer"
+          },
+          "siteName": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 1,
+                "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sitename"
           }
         },
         "required": [
@@ -211,6 +475,100 @@
         "title": "Member",
         "type": "object"
       },
+      "Offered": {
+        "additionalProperties": false,
+        "properties": {
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/OfferedSession"
+            },
+            "title": "Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "open",
+          "sessions"
+        ],
+        "title": "Offered",
+        "type": "object"
+      },
+      "OfferedSession": {
+        "additionalProperties": false,
+        "properties": {
+          "cancelUntil": {
+            "format": "date-time",
+            "title": "Canceluntil",
+            "type": "string"
+          },
+          "closesAt": {
+            "format": "date-time",
+            "title": "Closesat",
+            "type": "string"
+          },
+          "endsAt": {
+            "format": "date-time",
+            "title": "Endsat",
+            "type": "string"
+          },
+          "left": {
+            "title": "Left",
+            "type": "integer"
+          },
+          "sessionId": {
+            "title": "Sessionid",
+            "type": "string"
+          },
+          "sessionVersion": {
+            "title": "Sessionversion",
+            "type": "string"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "title": "Startsat",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionId",
+          "sessionVersion",
+          "title",
+          "startsAt",
+          "endsAt",
+          "closesAt",
+          "cancelUntil",
+          "left"
+        ],
+        "title": "OfferedSession",
+        "type": "object"
+      },
+      "PageLink": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "title"
+        ],
+        "title": "PageLink",
+        "type": "object"
+      },
       "Public": {
         "additionalProperties": false,
         "properties": {
@@ -224,6 +582,29 @@
               }
             ],
             "title": "Collect"
+          },
+          "formVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formversion"
+          },
+          "login": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login"
           },
           "releaseId": {
             "title": "Releaseid",
@@ -267,10 +648,141 @@
         "title": "Public",
         "type": "object"
       },
+      "PublishedPage": {
+        "additionalProperties": false,
+        "properties": {
+          "collect": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collect"
+          },
+          "formVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formversion"
+          },
+          "login": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/PageLink"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "releaseId": {
+            "title": "Releaseid",
+            "type": "string"
+          },
+          "siteId": {
+            "title": "Siteid",
+            "type": "string"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "1": "#/components/schemas/Landing",
+                    "2": "#/components/schemas/Sections"
+                  },
+                  "propertyName": "schemaVersion"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Landing"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Sections"
+                  }
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/ExistingPage"
+              }
+            ],
+            "title": "Spec"
+          }
+        },
+        "required": [
+          "siteId",
+          "releaseId",
+          "spec",
+          "pages"
+        ],
+        "title": "PublishedPage",
+        "type": "object"
+      },
+      "Reservation": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Answers",
+            "type": "object"
+          },
+          "consent": {
+            "title": "Consent",
+            "type": "boolean"
+          },
+          "sessionId": {
+            "title": "Sessionid",
+            "type": "string"
+          },
+          "sessionVersion": {
+            "title": "Sessionversion",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionId",
+          "sessionVersion",
+          "answers",
+          "consent"
+        ],
+        "title": "Reservation",
+        "type": "object"
+      },
       "Section": {
         "additionalProperties": false,
         "description": "One section of a component page. The component catalog defines its props.",
         "properties": {
+          "background": {
+            "anyOf": [
+              {
+                "pattern": "^(?:white|gray|tint|#[0-9A-F]{6})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background"
+          },
           "id": {
             "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
             "title": "Id",
@@ -304,12 +816,29 @@
       "Sections": {
         "additionalProperties": false,
         "description": "A page made of component sections. workers/ai/sections checks the props.",
+        "else": {
+          "properties": {
+            "blocks": {
+              "maxItems": 9
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "set": {
+              "const": "photo"
+            }
+          },
+          "required": [
+            "set"
+          ]
+        },
         "properties": {
           "blocks": {
             "items": {
               "$ref": "#/components/schemas/Section"
             },
-            "maxItems": 9,
+            "maxItems": 12,
             "minItems": 1,
             "title": "Blocks",
             "type": "array"
@@ -359,6 +888,16 @@
             ],
             "title": "Font"
           },
+          "form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pageType": {
             "const": "landing",
             "title": "Pagetype",
@@ -369,9 +908,22 @@
             "title": "Schemaversion",
             "type": "integer"
           },
+          "set": {
+            "anyOf": [
+              {
+                "const": "photo",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set"
+          },
           "siteName": {
             "maxLength": 20,
             "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
             "title": "Sitename",
             "type": "string"
           },
@@ -426,6 +978,33 @@
         "title": "Sections",
         "type": "object"
       },
+      "Submission": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Answers",
+            "type": "object"
+          },
+          "consent": {
+            "title": "Consent",
+            "type": "boolean"
+          },
+          "formVersion": {
+            "title": "Formversion",
+            "type": "string"
+          }
+        },
+        "required": [
+          "formVersion",
+          "answers",
+          "consent"
+        ],
+        "title": "Submission",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -477,6 +1056,19 @@
     "/auth/logout": {
       "post": {
         "operationId": "logout_auth_logout_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "site",
+            "required": false,
+            "schema": {
+              "default": "founder-b",
+              "pattern": "^founder-(a|b|[0-9a-f]{32})$",
+              "title": "Site",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -491,6 +1083,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Logout"
@@ -499,6 +1101,19 @@
     "/auth/me": {
       "get": {
         "operationId": "me_auth_me_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "site",
+            "required": false,
+            "schema": {
+              "default": "founder-b",
+              "pattern": "^founder-(a|b|[0-9a-f]{32})$",
+              "title": "Site",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -517,6 +1132,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Me"
@@ -625,6 +1250,17 @@
               "title": "Deny",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "site",
+            "required": false,
+            "schema": {
+              "default": "founder-b",
+              "pattern": "^founder-(a|b|[0-9a-f]{32})$",
+              "title": "Site",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -659,6 +1295,105 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/hosts/{slug}": {
+      "get": {
+        "description": "Read the address, navigation and page from one published generation.",
+        "operationId": "published_page_hosts__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Published Page"
+      }
+    },
+    "/hosts/{slug}/{path}": {
+      "get": {
+        "description": "Read the address, navigation and page from one published generation.",
+        "operationId": "published_page_hosts__slug___path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Published Page"
       }
     },
     "/sites/{siteId}": {
@@ -711,6 +1446,248 @@
           }
         },
         "summary": "Public"
+      }
+    },
+    "/sites/{siteId}/booking": {
+      "get": {
+        "description": "The sessions a visitor can choose from, with the seats left.",
+        "operationId": "offered_sites__siteId__booking_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Offered"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No public page"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "summary": "Offered"
+      }
+    },
+    "/sites/{siteId}/bookings": {
+      "get": {
+        "description": "The member's own bookings, the newest first. Its name and phone can fill in the next one.",
+        "operationId": "my_bookings_sites__siteId__bookings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookedList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in to this site"
+          },
+          "404": {
+            "description": "Unknown before"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "summary": "My Bookings"
+      },
+      "post": {
+        "description": "Take one seat. Sending the same key and answers again returns the first booking.",
+        "operationId": "reserve_sites__siteId__bookings_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Reservation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booked"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in to this site"
+          },
+          "403": {
+            "description": "The founder closed booking"
+          },
+          "404": {
+            "description": "No public page or no such session"
+          },
+          "409": {
+            "description": "SESSION_FULL, SESSION_CLOSED, SESSION_CHANGED, ALREADY_BOOKED, or the key was used for another booking"
+          },
+          "422": {
+            "description": "Invalid request, or detail.fields with a message for each wrong answer"
+          },
+          "429": {
+            "description": "Too many bookings from this member"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "summary": "Reserve"
+      }
+    },
+    "/sites/{siteId}/bookings/{bookingId}/cancel": {
+      "post": {
+        "description": "Give the seat back. Repeating it returns the same cancelled booking.",
+        "operationId": "cancel_sites__siteId__bookings__bookingId__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bookingId",
+            "required": true,
+            "schema": {
+              "title": "Bookingid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booked"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in to this site"
+          },
+          "404": {
+            "description": "Not a booking of this member"
+          },
+          "409": {
+            "description": "CANCEL_CLOSED: past the time it could be cancelled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "summary": "Cancel"
       }
     },
     "/sites/{siteId}/events": {
@@ -769,6 +1746,157 @@
           }
         },
         "summary": "Events"
+      }
+    },
+    "/sites/{siteId}/images/{assetId}": {
+      "get": {
+        "description": "Only photos referenced by the current public generation are visible.",
+        "operationId": "published_image_sites__siteId__images__assetId__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "title": "Assetid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-none-match",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "If-None-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Quoted WebP digest",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Public image unchanged",
+            "headers": {
+              "ETag": {
+                "description": "Quoted WebP digest",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Image not in the current public release or unavailable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Published Image"
+      }
+    },
+    "/sites/{siteId}/submissions": {
+      "post": {
+        "description": "Store one application. Sending the same key and answers again returns the first result.",
+        "operationId": "submit_sites__siteId__submissions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Submission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The founder closed the form"
+          },
+          "404": {
+            "description": "No public page with a form"
+          },
+          "409": {
+            "description": "The form changed, or the key was used for other answers"
+          },
+          "422": {
+            "description": "Invalid request, or detail.fields with a message for each wrong answer"
+          },
+          "429": {
+            "description": "Too many submissions from this visitor or on this site today"
+          },
+          "501": {
+            "description": "Forms unavailable in split DB test mode"
+          }
+        },
+        "summary": "Submit"
       }
     }
   }

@@ -1,4 +1,6 @@
 import "../../../packages/renderer/style.css";
+import { StagingMark } from "../../../packages/renderer/staging-mark";
+import "../../../packages/renderer/apply.css";
 import "./design-system.css";
 import "./home.css";
 import "./login.css";
@@ -21,7 +23,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
         />
       </head>
-      <body>{children}</body>
+      <body>{children}<StagingMark /></body>
     </html>
   );
 }
