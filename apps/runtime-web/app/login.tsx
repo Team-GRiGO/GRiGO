@@ -1,0 +1,124 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { offline } from "@grigo/renderer";
+
+const NAMES: Record<string, string> = {
+  kakao: "카카오",
+  google: "Google",
+  naver: "네이버",
+};
+const providers = ["kakao", "google"].concat(
+  process.env.NEXT_PUBLIC_ENABLE_NAVER === "1" ? "naver" : [],
+);
+
+// 방문자 로그인을 켠 사이트의 맨 위 줄과 로그인 창. 로그인은 사이트마다 따로다.
+export function Login({
+  api,
+  site,
+  color = "#17181c",
+  real,
+  say,
+}: {
+  api: string;
+  site: string;
+  color?: string;
+  // 진짜 계정으로 로그인하는 서버인지
+  real: boolean;
+  say: (message: string) => void;
+}) {
+  const id = useId();
+  const pop = useRef<HTMLDialogElement>(null);
+  // 로그인한 제공자. 확인하기 전에는 undefined, 로그아웃 상태면 빈 글자
+  const [member, set] = useState<string>();
+  const at = (path: string) => `${api}/auth/${path}?site=${site}`;
+
+  useEffect(() => {
+    if (offline) return set("");
+    fetch(at("me"), { credentials: "include", cache: "no-store" })
+      .then((r) => {
+        if (!r.ok) throw Error();
+        return r.json();
+      })
+      .then((m) => set(m.provider || ""))
+      .catch(() => {
+        set("");
+        say("로그인 상태를 확인하지 못했어요.");
+      });
+  }, []);
+
+  async function logout() {
+    say("");
+    try {
+      if (!offline) {
+        const res = await fetch(at("logout"), {
+          method: "POST",
+          credentials: "include",
+        });
+        if (!res.ok) throw Error();
+      }
+      set("");
+    } catch {
+      say("로그아웃하지 못했어요.\n잠시 후 다시 눌러 주세요.");
+    }
+  }
+
+  function login(provider: string) {
+    if (!offline) return location.assign(at(provider + "/start"));
+    set(provider);
+    pop.current?.close();
+  }
+
+  return (
+    <>
+      <div className="login-bar">
+        {member ? (
+          <>
+            <span>{NAMES[member]} 계정으로 로그인했어요</span>
+            <button type="button" onClick={logout}>
+              로그아웃
+            </button>
+          </>
+        ) : (
+          member === "" && (
+            <button type="button" onClick={() => pop.current?.showModal()}>
+              로그인
+            </button>
+          )
+        )}
+      </div>
+      <dialog
+        ref={pop}
+        className="apply"
+        aria-labelledby={id}
+        style={{ "--apply": color } as React.CSSProperties}
+      >
+        <header>
+          <h2 id={id}>로그인</h2>
+          <button
+            type="button"
+            aria-label="닫기"
+            onClick={() => pop.current?.close()}
+          >
+            ✕
+          </button>
+        </header>
+        {!real && (
+          <p className="apply-note">
+            연습용 로그인이에요. 실제 계정을 쓰지 않아요.
+          </p>
+        )}
+        <div className="login-choices">
+          {providers.map((p) => (
+            <button
+              key={p}
+              type="button"
+              className="login-with"
+              onClick={() => login(p)}
+            >
+              {NAMES[p]} 로그인
+            </button>
+          ))}
+        </div>
+      </dialog>
+    </>
+  );
+}
