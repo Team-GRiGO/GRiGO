@@ -23,7 +23,7 @@ it("401이면 운영자 등록과 세션 복구를 안내한다", async () => {
   render(<AdminPage />);
 
   const login = await screen.findByRole("link", {
-    name: "운영자 계정으로 로그인",
+    name: "로그인하기",
   });
   expect(login.getAttribute("href")).toBe("/v1/admin/cognito/start");
   expect(
@@ -33,7 +33,7 @@ it("401이면 운영자 등록과 세션 복구를 안내한다", async () => {
   ).toBeTruthy();
   expect(
     screen.getByText(
-      /만료되면 다시 로그인.*접속할 수 없거나 인증 기기를 잃어버렸다면 지정 관리자/,
+      /접속할 수 없거나 인증 기기를 잃어버렸다면 지정 관리자/,
     ),
   ).toBeTruthy();
   expect(
@@ -46,8 +46,8 @@ it("401이면 운영자 등록과 세션 복구를 안내한다", async () => {
 });
 
 it.each([
-  ["failed", "인증을 완료하지 못했습니다. 다시 로그인해 주세요."],
-  ["denied", "이 계정에 운영자 접근 권한이 없습니다."],
+  ["failed", "인증을 완료하지 못했어요. 다시 로그인해 주세요."],
+  ["denied", "이 계정에는 운영자 접근 권한이 없어요."],
 ])("로그인 결과 %s를 안내하고 주소에서 제거한다", async (result, message) => {
   mockAdminResponse(401);
   window.history.replaceState(null, "", `/admin?login=${result}&keep=1`);
@@ -64,11 +64,21 @@ it("403이면 접근 권한 오류를 표시하고 보호된 데이터를 요청
   render(<AdminPage />);
 
   expect((await screen.findByRole("alert")).textContent).toBe(
-    "이 운영 화면에 접근할 권한이 없습니다.",
+    "지정된 운영자 계정만 접근할 수 있어요.",
   );
   expect(screen.queryByRole("navigation", { name: "운영 메뉴" })).toBeNull();
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(fetchMock).toHaveBeenCalledWith("/v1/admin/me", expect.any(Object));
+});
+
+it("로그인한 뒤 401이면 세션 만료를 안내한다", async () => {
+  let expired = false;
+  mockOperations("admin", () => expired ? { ok: false, status: 401 } : undefined);
+  await screen.findByRole("heading", { name: "구성요소 상태" });
+  expired = true;
+  fireEvent.click(screen.getByRole("button", { name: "새로고침" }));
+  expect(await screen.findByRole("heading", { name: "세션 만료" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "로그인하기" })).toBeTruthy();
 });
 
 it("서비스 오류 후 다시 시도하면 운영자 접근 권한을 다시 확인한다", async () => {
@@ -80,7 +90,7 @@ it("서비스 오류 후 다시 시도하면 운영자 접근 권한을 다시 �
 
   fireEvent.click(await screen.findByRole("button", { name: "다시 시도" }));
   expect(
-    await screen.findByRole("link", { name: "운영자 계정으로 로그인" }),
+    await screen.findByRole("link", { name: "로그인하기" }),
   ).toBeTruthy();
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
     "/v1/admin/me",
@@ -126,7 +136,8 @@ function mockOperations(
     if (path === "me") return json({ role, userId: "operator-a" });
     if (path === "overview") return json(summary);
     if (path === "support/requests") return json([row]);
-    if (path === "controls?limit=20") return json([]);
+    if (path === "controls?limit=20" || path === "controls?limit=3" || path === "tasks?limit=200") return json([]);
+    if (path === "incidents") return json({ asOf: time, mfaUntil: null, incidents: [] });
     throw new Error("Unexpected request: " + path);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -134,9 +145,32 @@ function mockOperations(
   return fetchMock;
 }
 
+// 카드 안의 "이름 - 값" 한 줄
+const pair = (name: string) => screen.getByText(name).parentElement?.textContent;
+
+it("현황은 실제 값만 세고 조회하지 못한 값은 0으로 보이지 않는다", async () => {
+  mockOperations("admin", (path) => {
+    if (path === "tasks?limit=200") return json([
+      { kind: "job", id: "a", type: "edit", siteId: "site-a", createdAt: time, outcome: "succeeded" },
+      { kind: "release", id: "b", type: null, siteId: "site-a", createdAt: time, outcome: "live" },
+      { kind: "job", id: "c", type: "edit", siteId: "site-a", createdAt: "2026-12-30T14:59:59Z", outcome: "succeeded" },
+    ]);
+    if (path === "support/requests") return json([row, { ...row, id: "request-b", status: "resolved" }]);
+    if (path === "incidents") return { ok: false, status: 503 };
+  });
+  const card = async (name: RegExp) => (await screen.findByRole("button", { name })).textContent;
+  expect(await card(/^오늘 AI 작업/)).toContain("1건");
+  expect(await card(/^지원 요청/)).toContain("1건");
+  expect(await card(/^진행 중 장애/)).toMatch(/–조회 실패$/);
+  expect(await card(/^AI 추정 비용/)).toMatch(/–수집 전$/);
+  expect(screen.getByRole("heading", { name: "현황" }).closest("header")?.textContent).not.toContain("정상");
+  expect(pair("공개 사이트")).toBe("공개 사이트조회 실패");
+  expect(pair("AI 생성")).toBe("AI 생성중지");
+});
+
 it("현황에서 지원 목록을 열고 조회 전용에는 상세와 변경을 노출하지 않는다", async () => {
   const fetchMock = mockOperations("viewer");
-  fireEvent.click(await screen.findByRole("button", { name: "지원 요청 미해결 1건" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^지원 요청/ }));
   expect(await screen.findByText("request-a")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /요청 상세/ })).toBeNull();
   expect(screen.queryByText("고객 요청 원문")).toBeNull();
@@ -168,17 +202,17 @@ it("작업 상세에서 사이트 설정을 검토하고 미확인 변경은 같
   fireEvent.click(await screen.findByRole("button", { name: "작업 상세 job-a" }));
   fireEvent.click(screen.getByRole("button", { name: "이 사이트 작업 제어" }));
   expect((await screen.findByLabelText<HTMLSelectElement>("적용 범위")).value).toBe("site-a");
-  expect(screen.getByText("사이트 자체 설정 · 중지")).toBeTruthy();
+  expect(within(screen.getByRole("region", { name: "AI 생성" }))
+    .getByText("사이트 자체 설정").parentElement?.textContent).toContain("중지");
   fireEvent.change(screen.getByLabelText("변경 사유"), { target: { value: "점검 종료" } });
-  fireEvent.click(screen.getByRole("button", { name: "AI 생성 재개 검토" }));
-  const confirm = within(screen.getByRole("region", { name: "작업 제어 확인" }));
-  expect(confirm.getByText("이 사이트의 자체 설정을 재개합니다. 전체 중지는 계속 적용됩니다.")).toBeTruthy();
-  expect(confirm.getByText("범위 · site-a")).toBeTruthy();
-  expect(confirm.getByText("사유 · 점검 종료")).toBeTruthy();
-  fireEvent.click(confirm.getByRole("button", { name: "AI 생성 재개 실행" }));
+  const confirm = within(screen.getByRole("form", { name: "AI 생성 재개 확인" }));
+  expect(confirm.getByText("이 사이트의 자체 설정을 재개해요. 전체 중지는 계속 적용돼요.")).toBeTruthy();
+  fireEvent.click(confirm.getByRole("button", { name: "확인 · 재개" }));
   fireEvent.click(await screen.findByRole("button", { name: "같은 요청 다시 시도" }));
-  expect(await screen.findByText("사이트 자체 설정 · 허용")).toBeTruthy();
-  expect(screen.getByText("사이트에 적용 중 · 중지")).toBeTruthy();
+  await waitFor(() => expect(within(screen.getByRole("region", { name: "AI 생성" }))
+    .getByText("사이트 자체 설정").parentElement?.textContent).toContain("정상"));
+  expect(within(screen.getByRole("region", { name: "AI 생성" }))
+    .getByText("실제 적용").parentElement?.textContent).toContain("중지");
   const posts = fetchMock.mock.calls.filter(([url]) => url.endsWith("/controls"));
   expect(posts).toHaveLength(2);
   expect(posts[0][1]).toEqual(posts[1][1]);
@@ -233,13 +267,17 @@ it("전체 게시 변경이 409이면 새 설정을 조회하고 같은 요청�
     });
   });
   fireEvent.click(await screen.findByRole("button", { name: "작업 제어" }));
-  fireEvent.change(await screen.findByLabelText("작업 종류"), { target: { value: "publish" } });
+  fireEvent.click(await screen.findByRole("button", { name: "AI 생성 재개" }));
+  fireEvent.change(screen.getByLabelText("변경 사유"), { target: { value: "다른 대상의 사유" } });
+  fireEvent.click(screen.getByRole("button", { name: "게시 중지" }));
+  const publish = within(screen.getByRole("region", { name: "게시" }));
+  expect(publish.getByText(/^전체 범위/)).toBeTruthy();
+  expect(publish.getByLabelText<HTMLTextAreaElement>("변경 사유").value).toBe("");
   fireEvent.change(screen.getByLabelText("변경 사유"), { target: { value: "전환 점검" } });
-  fireEvent.click(screen.getByRole("button", { name: "게시 중지 검토" }));
-  expect(screen.getByText("범위 · 전체 사이트")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "게시 중지 실행" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("변경이 충돌했습니다");
-  expect(await screen.findByRole("button", { name: "게시 재개 검토" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "확인 · 중지" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("변경이 충돌했어요");
+  expect(await screen.findByRole("button", { name: "게시 재개" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^확인/ })).toBeNull();
   const posts = fetchMock.mock.calls.filter(([url]) => url.endsWith("/controls"));
   expect(posts).toHaveLength(1);
   expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/controls?limit=20"))).toHaveLength(2);
@@ -261,7 +299,7 @@ it("조회 전용에도 변경 이력을 보여 주고 조회 실패는 다시 �
     }]);
   });
   fireEvent.click(await screen.findByRole("button", { name: "작업 제어" }));
-  expect((await screen.findByRole("alert")).textContent).toBe("변경 이력을 불러오지 못했습니다.");
+  expect((await screen.findByRole("alert")).textContent).toBe("조치 기록을 불러오지 못했어요.");
   expect(screen.getByLabelText<HTMLSelectElement>("적용 범위").disabled).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "이력 다시 조회" }));
   expect(await screen.findByText("AI 생성 중지 · 전체 사이트")).toBeTruthy();
@@ -323,27 +361,29 @@ const incidentFeed = {
 const restorePath = "incidents/run-a/restore";
 
 async function openIncidents() {
-  fireEvent.click(await screen.findByRole("button", { name: "장애" }));
-  return screen.findByRole("list", { name: "장애 기록" });
+  fireEvent.click(await screen.findByRole("button", { name: /^장애 관리/ }));
+  return screen.findByRole("region", { name: "장애 이력" });
 }
 
-it("장애 이벤트를 최신순으로 섞어 보여 주고 승인에 버전과 키를 보낸다", async () => {
+it("승인을 기다리는 장애를 먼저 보여 주고 승인에 버전과 키를 보낸다", async () => {
   const fetchMock = mockOperations("admin", (path) => {
     if (path === "incidents") return json(incidentFeed);
     if (path === restorePath) return json({ ...incident, status: "restoring", version: 5 });
   });
-  const entries = within(await openIncidents()).getAllByRole("listitem");
-  expect(entries.map((item) => item.querySelector("strong")?.textContent)).toEqual([
-    "정상 복구 확인", "복원 승인 요청", "공개 페이지 확인 실패", "공개 페이지 확인 실패",
-  ]);
-  expect(entries[0].textContent).toContain("복구까지 1분 15초");
-  expect(entries[1].textContent).toContain("현재 상태 · 승인 대기");
-  expect(entries[3].textContent).toContain("페이지가 열리지 않음");
-  expect(screen.getByText("승인 대기 1건 · 진행 중 1건")).toBeTruthy();
+  const history = await openIncidents();
+  const region = (name: string) => screen.getByRole("region", { name }).textContent;
+  expect(region("선택한 장애")).toContain("승인 대기");
+  expect(region("장애 타임라인")).toMatch(/공개 페이지 확인 실패.*페이지가 열리지 않음.*복원 승인 요청/);
+  expect(screen.getByText("진행 중 1건 · 승인 대기 1건")).toBeTruthy();
+  fireEvent.click(within(history).getByRole("button", { name: "site-b 장애 보기" }));
+  expect(region("선택한 장애")).toContain("복구 완료 · 1분 15초");
+  expect(region("장애 타임라인")).toContain("정상 복구 확인");
+  fireEvent.click(within(history).getByRole("button", { name: "site-a 장애 보기" }));
   fireEvent.click(screen.getByRole("button", { name: "site-a 복원 검토" }));
-  expect(screen.getByText("버전 5 → 버전 3")).toBeTruthy();
+  expect(screen.getByText("세대 5 → 세대 3")).toBeTruthy();
+  expect(within(history).getByRole<HTMLButtonElement>("button", { name: "site-b 장애 보기" }).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "site-a 복원 승인" }));
-  expect(await screen.findByText(/복원을 승인했습니다/)).toBeTruthy();
+  expect(await screen.findByText(/복원을 승인했어요/)).toBeTruthy();
   const posts = fetchMock.mock.calls.filter(([url]) => url.endsWith("/restore"));
   expect(posts).toHaveLength(1);
   expect(posts[0][1].headers).toMatchObject({ "Idempotency-Key": expect.any(String) });
@@ -363,14 +403,14 @@ it("인증 앱 확인이 만료되면 승인 대신 재확인 링크를 보이�
   fireEvent.click(link);
   cleanup();
   mockOperations("admin", handler);
-  expect(await screen.findByRole("list", { name: "장애 기록" })).toBeTruthy();
+  expect(await screen.findByRole("region", { name: "장애 이력" })).toBeTruthy();
   expect(sessionStorage.length).toBe(0);
 });
 
 it("조회 전용에는 장애 기록만 보이고 복원 검토가 없다", async () => {
   mockOperations("viewer", (path) => path === "incidents" ? json(incidentFeed) : undefined);
   await openIncidents();
-  expect(screen.getByText("복원할 버전 3 · release-3")).toBeTruthy();
+  expect(pair("검증된 복원 대상")).toContain("release-3 · 세대 3");
   expect(screen.queryByRole("button", { name: /복원/ })).toBeNull();
 });
 
@@ -383,12 +423,13 @@ it.each([
     if (path === restorePath) return { ok: false, status };
   });
   await openIncidents();
+  const feeds = () => fetchMock.mock.calls.filter(([url]) => url.endsWith("/incidents")).length;
+  const before = feeds();
   fireEvent.click(screen.getByRole("button", { name: "site-a 복원 검토" }));
   fireEvent.click(screen.getByRole("button", { name: "site-a 복원 승인" }));
   expect((await screen.findByRole("alert")).textContent).toContain(message);
   expect(screen.queryByRole("region", { name: "site-a 복원 확인" })).toBeNull();
-  await waitFor(() =>
-    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/incidents"))).toHaveLength(2));
+  await waitFor(() => expect(feeds()).toBe(before + 1));
 });
 
 it("복원 승인 결과를 모르면 같은 키로 다시 시도한다", async () => {
@@ -404,7 +445,7 @@ it("복원 승인 결과를 모르면 같은 키로 다시 시도한다", async 
   fireEvent.click(screen.getByRole("button", { name: "site-a 복원 검토" }));
   fireEvent.click(screen.getByRole("button", { name: "site-a 복원 승인" }));
   fireEvent.click(await screen.findByRole("button", { name: "site-a 같은 요청 다시 시도" }));
-  expect(await screen.findByText(/복원을 승인했습니다/)).toBeTruthy();
+  expect(await screen.findByText(/복원을 승인했어요/)).toBeTruthy();
   const posts = fetchMock.mock.calls.filter(([url]) => url.endsWith("/restore"));
   expect(posts).toHaveLength(2);
   expect(posts[0][1]).toEqual(posts[1][1]);
@@ -416,16 +457,17 @@ it("15초마다 배경 조회하고 확인 중에는 멈추며 실패하면 이�
     if (path === "incidents") return failing ? { ok: false, status: 500 } : json(incidentFeed);
   });
   const feeds = () => fetchMock.mock.calls.filter(([url]) => url.endsWith("/incidents"));
-  await screen.findByRole("button", { name: "장애" });
+  await screen.findByRole("heading", { name: "구성요소 상태" });
+  fetchMock.mockClear();
   vi.useFakeTimers();
   try {
-    fireEvent.click(screen.getByRole("button", { name: "장애" }));
+    fireEvent.click(screen.getByRole("button", { name: /^장애 관리/ }));
     await act(() => vi.advanceTimersByTimeAsync(0));
     failing = true;
     await act(() => vi.advanceTimersByTimeAsync(15_000));
     expect(feeds()).toHaveLength(2);
     expect(feeds()[1][1].headers).toEqual({ "X-GRIGO-Background": "1" });
-    expect(screen.getByText(/이전 정보일 수 있습니다/)).toBeTruthy();
+    expect(screen.getByText(/이전 정보일 수 있어요/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "site-a 복원 검토" }));
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(feeds()).toHaveLength(2);
