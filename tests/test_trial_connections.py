@@ -1,5 +1,7 @@
 """Connection exercises use disposable data and never consume live notices."""
 
+import hashlib
+import json
 from concurrent.futures import ThreadPoolExecutor
 from inspect import signature
 from xml.etree import ElementTree
@@ -414,6 +416,139 @@ def test_reviewing_the_transition_releases_new_id_and_detail_defaults(client, la
     renewed = published_catalog(client, "r5", moved, extra, detail)
     assert_search_urls(renewed, [""])
     assert renewed["pages"][1]["reviewRequired"]
+
+
+def legacy_page(text):
+    return {
+        "path": "about", "title": "소개",
+        "spec": {"schemaVersion": 1, "pageType": "landing",
+                 "blocks": [{"id": "copy", "type": "text", "text": text}]},
+    }
+
+
+def test_legacy_body_edits_keep_text_and_the_latest_search_decision(client, monkeypatch):
+    from main import app
+
+    from packages.sitespec import A as sample
+
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    monkeypatch.setenv("GRIGO_PAGE_LINKS", "0")
+    control = browser(app)
+    root = "/v1/sites/founder-a/"
+
+    def release(key, body):
+        response = control.post(root + "releases", json=body, headers=AUTH | {"Idempotency-Key": key})
+        assert response.status_code == 202, response.text
+        return client.get(A, headers=AUTH).json()["search"]
+
+    def publish_body(version, text):
+        created = control.post(
+            root + "generations", json={"prompt": sample["prompt"]},
+            headers=AUTH | {"Idempotency-Key": f"generate-{version}"},
+        )
+        job = control.get(root + "generations/" + created.json()["jobId"], headers=AUTH).json()
+        draft = {field: job[field] for field in ("jobId", "revision", "spec")}
+        return release(f"publish-{version}", dict(draft, pages=[legacy_page(text)], pagesVersion=version))
+
+    first = publish_body(0, "처음")["pages"][1]["releaseId"]
+    saved = save_search(client, first, "about").json()["search"]
+    edited = publish_body(1, "본문 수정")
+    assert_search_urls(edited, [""])
+    assert edited["pages"][1]["head"] == saved["pages"][1]["head"]
+    assert "reviewRequired" not in edited["pages"][1]
+    assert edited["revision"] != saved["revision"]
+    second = edited["pages"][1]["releaseId"]
+    included = save_search(client, second, "about", listed=True, title="확인한 제목").json()["search"]
+    changed = publish_body(2, "다시 수정")
+    history = control.get(root + "releases", headers=AUTH).json()
+    assert len(history) == 3
+    restored = release("restore", {
+        "expectedGeneration": 3, "targetGeneration": 1, "targetHash": history[-1]["specHash"]
+    })
+    assert restored["pages"][1]["releaseId"] not in (first, second, changed["pages"][1]["releaseId"])
+    for current in [changed, restored]:
+        assert_search_urls(current, ["", "about"])
+        assert current["pages"][1]["head"] == included["pages"][1]["head"]
+        assert "reviewRequired" not in current["pages"][1]
+    assert save_search(client, second, "about").status_code == 409
+
+
+@pytest.mark.parametrize("old_format", ["path", "snapshot"])
+def test_legacy_metadata_migrates_only_matching_publications(client, old_format):
+    with db() as c:
+        for decision, text in [(2, "두 번째"), (1, "첫 번째")]:
+            if old_format == "path" and decision == 1:
+                continue
+            page = legacy_page(text)
+            key = "about"
+            if old_format == "snapshot":
+                digest = hashlib.sha256(json.dumps(page, sort_keys=True).encode()).hexdigest()
+                key = f"legacy:about:{digest}"
+            release = f"old-{decision}"
+            put(c, "founder-a", "release-history", str(decision), {"releaseId": release, "pages": [page]})
+            put(c, "founder-a", "trial-seo", key, {
+                "path": "about", "title": text, "description": "당시 설정", "releaseId": release,
+                "listed": decision == 2, "decision": decision,
+            })
+    for release, text in [("new", "수정"), ("restored", "첫 번째")]:
+        current = published_catalog(client, release, legacy_page(text))
+        assert_search_urls(current, ["", "about"])
+        page = current["pages"][1]
+        assert (page["title"], page["description"]) == ("두 번째", "당시 설정")
+    replacement = published_catalog(client, "different", legacy_page("수정") | {"title": "다른 안내"})
+    assert_search_urls(replacement, ["", "about"])
+    assert replacement["pages"][1]["description"] == "다른 안내"
+    assert save_search(client, "different", "about", title="새 안내").status_code == 200
+    restored = published_catalog(client, "previous", legacy_page("재공개"))
+    assert_search_urls(restored, [""])
+    assert restored["pages"][1]["title"] == "두 번째"
+    assert restored["pages"][1]["reviewRequired"]
+
+
+def test_mixed_search_exclusions_do_not_change_unrelated_legacy_pages(client):
+    about = legacy_page("소개글")
+    news = {"path": "news", "title": "소식", "pageId": "p_news", "kind": "article"}
+    detail = {"path": "info", "title": "상세", "pageId": "p_info", "kind": "detail",
+              "entries": [{"id": "item_one", "name": "오전"}]}
+    published_catalog(client, "mix", about, news, detail)
+    first = save_search(client, "mix", "news").json()["search"]
+    assert_search_urls(first, ["", "about", "info?item=item_one"])
+    assert save_search(client, "mix", "about", listed=True, title="소개글 설정").status_code == 200
+    second = save_search(client, "mix", "info?item=item_one").json()["search"]
+    assert_search_urls(second, ["", "about"])
+    assert "reviewRequired" not in second["pages"][1]
+    for version, rest in [("edit", [news, detail]), ("restore", []), ("again", [detail, news])]:
+        current = published_catalog(client, version, legacy_page("수정"), *rest)
+        assert_search_urls(current, ["", "about"])
+        assert current["pages"][1]["title"] == "소개글 설정"
+
+
+def test_existing_id_exclusion_in_a_mixed_release_is_not_a_rollback(client):
+    # Older decisions didn't record which legacy pages were present.
+    with db() as c:
+        put(c, "founder-a", "trial-seo", "id:p_news", {
+            "path": "news", "title": "기존 검색 정보", "description": "소식",
+            "releaseId": "prior", "listed": False, "decision": 3,
+        })
+    news = {"path": "new-address", "title": "소식", "pageId": "p_news"}
+    current = published_catalog(client, "mixed", legacy_page("본문"), news)
+    assert_search_urls(current, ["", "about"])
+    assert current["pages"][1]["title"] == "소개"
+    assert current["pages"][2]["title"] == "기존 검색 정보"
+
+
+def test_legacy_exclusion_skips_known_peers_but_does_not_approve_a_later_conversion(client):
+    known = {"pageId": "p_known", "path": "news", "title": "소식"}
+    published_catalog(client, "mix", legacy_page("본문"), known)
+    saved = save_search(client, "mix", "about").json()["search"]
+    assert_search_urls(saved, ["", "news"])
+    assert save_search(client, "mix", "news", listed=True).status_code == 200
+    converted = {"pageId": "p_new", "path": "about", "title": "새 소개"}
+    changed = published_catalog(client, "converted", known, converted)
+    assert_search_urls(changed, ["", "news"])
+    assert changed["pages"][2]["reviewRequired"]
 
 
 def test_legacy_path_reuse_does_not_copy_prior_text_or_opt_in(client):
