@@ -626,8 +626,10 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     if draft:
         put(conn, site, "job", draft["jobId"], {
             **draft_job, "baseRelease": version, "revision": draft_job["revision"] + 1,
+            "restoredRevision": draft_job["revision"] + 1,
         })
     if job:
+        job.pop("restoredRevision", None)
         put(
             conn,
             site,
@@ -778,6 +780,8 @@ def confirmed_draft(conn, site, draft):
 
 def restore_page(conn, site, body: Restore, generation, request_id):
     """The stored page and additional pages to restore, and their new release ID."""
+    if publication_state(conn, site).status != "live":
+        raise HTTPException(409, "site is unpublished")
     if body.expectedGeneration != generation or body.targetGeneration >= generation:
         raise HTTPException(409, "stale generation or invalid target")
     if body.draft and not confirmed_draft(conn, site, body.draft.model_dump()):

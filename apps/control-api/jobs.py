@@ -357,6 +357,7 @@ class Asked(Strict):
 
 class Done(Strict):
     notes: Notes | None = None
+    restoredRevision: int | None = None
     conflict: PublishedDraft | None = None
     jobId: str
     status: Literal["succeeded"]

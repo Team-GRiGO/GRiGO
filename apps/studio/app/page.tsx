@@ -102,6 +102,8 @@ type Built = Job & { spec: Spec };
 function whose(kept: Draft | null, job: Built) {
   if (!kept || kept.jobId !== job.jobId) return "server";
   if (kept.revision === job.revision) return "kept";
+  // 복원은 초안의 내용이 아니라 공개 기준만 변경한다.
+  if (job.restoredRevision === job.revision && kept.revision < job.revision) return "kept";
   // 응답을 받지 못했지만 이 탭의 공개가 끝난 것이면 그 뒤에 고친 내용을 새 번호로 이어 쓴다.
   const shipped =
     kept.revision + 1 === job.revision &&

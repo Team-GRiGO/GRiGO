@@ -127,6 +127,7 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
         setError("초안을 확인하지 못했어요. 다시 확인해 주세요.");
         return;
       }
+      if (status === 501) return load("이 환경에서는 복원할 수 없어요.");
       if (status === 503 && detailOf(e) === "Publishing is paused by operators")
         return load("게시가 일시 중지되어 복원하지 못했어요. 게시가 재개된 뒤 다시 시도해 주세요.");
       if (status === 409 && detailOf(e) === DRAFT_CHANGED)

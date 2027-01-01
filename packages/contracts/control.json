@@ -868,6 +868,17 @@
             ],
             "title": "Reason"
           },
+          "restoredRevision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restoredrevision"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"

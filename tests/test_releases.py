@@ -464,6 +464,10 @@ def test_restore_continues_only_confirmed_draft(clients):
     target = control.get(path, headers=headers("read")).json()[-1]
     ref = {key: saved[key] for key in ("jobId", "revision", "version")}
     body = dict(expectedGeneration=2, targetGeneration=1, targetHash=target["specHash"], draft=ref)
+    assert control.post(SITE + "/unpublish", headers=headers("hide")).status_code == 200
+    assert control.post(path, headers=headers("hidden"), json=body).status_code == 409
+    assert public.get(VISITOR).status_code == 503
+    assert control.post(SITE + "/reopen", headers=headers("reopen")).status_code == 200
     for field in ("revision", "version"):
         stale = {**body, "draft": {**ref, field: ref[field] + 1}}
         assert control.post(path, headers=headers("stale"), json=stale).status_code == 409
@@ -475,11 +479,14 @@ def test_restore_continues_only_confirmed_draft(clients):
     assert control.post(path, headers=headers("old-tab"), json={**second, "revision": saved["revision"]}).status_code == 409
     draft_now = control.get(SITE + "/draft", headers=headers("read")).json()
     assert draft_now == {**saved, "revision": saved["revision"] + 1}
+    job_url = SITE + "/generations/" + saved["jobId"]
+    assert control.get(job_url, headers=key).json()["restoredRevision"] == draft_now["revision"]
     draft_now.pop("savedAt")
     draft_now["spec"]["blocks"][0]["text"] = "edited after restore"
     assert control.post(SITE + "/draft", headers=key, json=draft_now).status_code == 200
     draft_now.pop("version")
     assert control.post(path, headers=headers("again"), json=draft_now).status_code == 202
+    assert "restoredRevision" not in control.get(job_url, headers=key).json()
     assert public.get(VISITOR).json()["spec"] == draft_now["spec"]
 
 
