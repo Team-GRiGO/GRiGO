@@ -1,9 +1,10 @@
 import json
 import sqlite3
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
+from subprocess import CompletedProcess
 from time import monotonic
 from urllib.error import URLError
 from uuid import uuid4
@@ -68,6 +69,23 @@ def record(at=AT, **fields):
         "siteId": "founder-a", "taskId": JOB, "jobId": None, "kind": "generate", "model": "fake",
         "startedAt": usage.stamp(at), "attemptId": uuid4().hex, "order": 1,
     } | fields
+
+
+def refuse(monkeypatch, *failing):
+    """Refuse these uses of the usage database, counted from 1."""
+    uses = []
+
+    def db(**wait):
+        uses.append(1)
+        if len(uses) in failing:
+            raise sqlite3.OperationalError(LEAK)
+        return local.db(**wait)
+
+    monkeypatch.setattr(usage, "db", db)
+
+
+def reject(raw):
+    raise ValueError
 
 
 def detail(api, task=JOB):
@@ -208,27 +226,83 @@ def test_access(monkeypatch):
         assert browser.get(URL + "/calls?taskId=bad").status_code == 422
 
 
-@pytest.mark.parametrize("fail", ["both", "start", "result"])
-def test_save_failure(api, fake_model, monkeypatch, caplog, fail):
-    save = usage.save
-
-    def broken(row):
-        if fail in ("both", "result" if "result" in row else "start"):
-            raise RuntimeError(LEAK)
-        save(row)
-
-    monkeypatch.setattr(usage, "save", broken)
-    fake_model[1].append(VALID)
+@pytest.mark.parametrize("failing", [(1,), (2,), (1, 2)], ids=["start", "result", "both"])
+def test_refused_saves_are_filled_in(api, fake_model, monkeypatch, caplog, failing):
+    refuse(monkeypatch, *failing)
+    fake_model[1].append(usage_reply(VALID, inputTokens=7, cacheReadInputTokens=0, outputTokens=3))
     with provider.usage_task(JOB):
         assert provider.generate(PROMPT) == PAGE
-    assert caplog.text.count("token usage not saved: RuntimeError") == (2 if fail == "both" else 1)
+    assert caplog.text.count("token usage not saved: OperationalError") == len(failing)
     assert LEAK not in caplog.text
-    states = {"both": [], "start": ["partial"], "result": ["running"]}[fail]
-    assert [call["status"] for call in detail(api)] == states
-    if fail == "result":
-        monkeypatch.setattr(usage, "now", lambda: CALLED + timedelta(minutes=10))
-        assert [call["status"] for call in detail(api)] == ["unknown"]
-        assert api.get(URL).json()["total"]["unconfirmed"] == 1
+    total = api.get(URL).json()["total"]
+    assert (total["calls"], total["tokens"]["total"], total["unconfirmed"]) == (1, 10, 0)
+    assert [(call["result"], call["status"]) for call in detail(api)] == [("ok", "confirmed")]
+    assert usage.waiting == {}
+
+
+def test_late_start_waits_behind_the_result():
+    start = record()
+    with local.db():
+        for row in (start | {"result": "ok"}, start):
+            with pytest.raises(sqlite3.OperationalError):
+                usage.save(row)
+    _, [row] = usage.task(JOB)
+    assert row["result"] == "ok"
+
+
+def test_since_covers_refused_saves():
+    with local.db(), pytest.raises(sqlite3.OperationalError):
+        usage.save(record(AT - TICK))
+    usage.save(record())
+    assert usage.period(AT - TICK, AT + TICK)[0] == AT - TICK
+
+
+def test_result_during_a_flush_is_kept(monkeypatch):
+    start = record()
+
+    @contextmanager
+    def busy(wait=None):
+        with local.db(wait=wait) as conn:
+            yield conn
+            monkeypatch.setattr(usage, "db", local.db)
+            with pytest.raises(sqlite3.OperationalError):  # the start is not committed yet
+                usage.save(start | {"result": "ok"})
+
+    monkeypatch.setattr(usage, "db", busy)
+    usage.save(start)
+    _, [row] = usage.task(JOB)
+    assert row["result"] == "ok"
+
+
+def test_shutdown_stores_the_rest(monkeypatch, caplog):
+    with ExitStack() as locked, ExitStack() as server:
+        server.enter_context(TestClient(app))
+        locked.enter_context(local.db())
+        with pytest.raises(sqlite3.OperationalError):
+            usage.save(record())
+        server.pop_all().close()
+    assert caplog.text.count("token usage not saved: OperationalError") == 1
+    with TestClient(app):
+        pass
+    with local.db() as conn:
+        assert conn.execute("SELECT count(*) FROM records WHERE kind='ai-call'").fetchone() == (1,)
+    refuse(monkeypatch, 1, 2)
+    with TestClient(app):
+        pass
+    assert caplog.text.count("token usage not saved: OperationalError") == 2  # only the startup
+
+
+def test_cache_counts_without_an_input_count(api, fake_model):
+    fake_model[1].append(usage_reply(VALID, cacheReadInputTokens=5, outputTokens=1))
+    with provider.usage_task(JOB):
+        provider.generate(PROMPT)
+    total = api.get(URL).json()["total"]
+    assert total["tokens"] == {
+        "input": 5, "cacheRead": 5, "cacheWrite": 0, "output": 1, "total": 6,
+    }
+    assert total["unconfirmed"] == 1
+    [call] = detail(api)
+    assert (call["input"], call["cacheRead"], call["status"]) == (None, 5, "partial")
 
 
 def test_locked_database(fake_model, caplog):
@@ -238,6 +312,8 @@ def test_locked_database(fake_model, caplog):
         assert provider.generate(PROMPT) == PAGE
         assert monotonic() - start < 3
     assert caplog.text.count("token usage not saved: OperationalError") == 2
+    _, [row] = usage.period(AT, AT + timedelta(days=1))
+    assert row["result"] == "ok"
 
 
 @pytest.mark.parametrize("failure, error, message", [
@@ -272,6 +348,29 @@ def test_slow_save_leaves_retry_time(fake_model, monkeypatch, caplog):
     fake_model[1].append(lambda: spend(6, "no"))  # the model itself still runs out of time
     with pytest.raises(provider.GenerationTimeout):
         provider.ask("", PROMPT, json.loads, lambda: False, "other", seconds=5)
+
+
+def test_failed_second_stop_check_keeps_the_work(api, fake_model, monkeypatch, caplog):
+    clock, checks = [0], []
+    monkeypatch.setattr(provider, "monotonic", lambda: clock[0])
+
+    def stopped():
+        checks.append(1)
+        if len(checks) % 2 == 0:  # the check after the start is saved: the DB stays locked
+            clock[0] += 10
+            raise sqlite3.OperationalError(LEAK)
+        return False
+
+    def reply(text):
+        clock[0] += 2
+        return BytesIO(text.encode())
+
+    fake_model[1].extend([lambda: reply("no"), lambda: reply("{}")])
+    with provider.usage_task(JOB):
+        assert provider.ask("", PROMPT, json.loads, stopped, "other", seconds=5) == {}
+    assert [timeout for _, timeout in fake_model[0]] == [5, 3]  # waiting for the DB is not counted
+    assert [call["result"] for call in detail(api)] == ["invalid", "ok"]
+    assert LEAK not in caplog.text
 
 
 def test_start_runs_once(monkeypatch):
@@ -339,6 +438,57 @@ def test_default_wait(monkeypatch):
     usage.period(AT, AT + TICK)
     usage.task(JOB)
     assert timeouts == [5, 0.5, 30, 30]  # reading waits like everything else
+
+
+@pytest.mark.parametrize("sent", [0, 1], ids=["first", "retry"])
+@pytest.mark.parametrize("mode", ["real", "openai", "cli"])
+def test_cancelled_while_start_is_saved(api, fake_model, monkeypatch, caplog, mode, sent):
+    caplog.set_level("INFO")
+    monkeypatch.setenv("GRIGO_AI_MODE", mode)
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    monkeypatch.delenv("GRIGO_OPENAI_SECRET_ARN", raising=False)
+    monkeypatch.setattr(provider.shutil, "which", lambda name: name)
+    requests, cancelled, save = [], [], usage.save
+    text = {"type": "output_text", "text": "no"}
+    reply = json.dumps({"status": "completed", "output": [{"type": "message", "content": [text]}]})
+
+    def cancel_after(row):
+        save(row)
+        if "result" not in row and row["order"] > sent:
+            cancelled.append(True)
+
+    monkeypatch.setattr(usage, "save", cancel_after)
+    monkeypatch.setattr(provider, "send", lambda *_: requests.append(1) or reply)
+    monkeypatch.setattr(provider.subprocess, "run", lambda *_, **__: requests.append(1) or
+                        CompletedProcess([], 0, test_ai_provider.cli_reply("no"), ""))
+    with provider.usage_task(JOB), pytest.raises(RuntimeError, match="^stopped$"):
+        provider.ask("", PROMPT, reject, lambda: bool(cancelled), "other")
+    assert cancelled and len(requests) == sent
+    payload = api.get(URL).json()
+    assert (payload["total"]["calls"], payload["total"]["running"]) == (sent, 0)
+    assert len(payload["kinds"]) == len(payload["days"]) == len(payload["sites"]) == sent
+    assert len(detail(api)) == len(token_lines(caplog)) == sent
+    with local.db() as conn:
+        rows = [json.loads(data) for (data,) in conn.execute(
+            "SELECT data FROM records WHERE kind='ai-call'")]
+    assert sorted(row["result"] for row in rows) == ["invalid", "stopped"][1 - sent:]
+    assert all(row.keys() == FIELDS for row in rows)  # older code can read them too
+
+
+@pytest.mark.parametrize("failing", [(1,), (2,), (1, 2)], ids=["start", "stopped", "both"])
+def test_cancelled_after_refused_save(api, fake_model, monkeypatch, failing):
+    refuse(monkeypatch, *failing)
+    answers = iter([False, True])
+    with provider.usage_task(JOB), pytest.raises(RuntimeError, match="^stopped$"):
+        provider.ask("", PROMPT, reject, lambda: next(answers), "other")
+    assert fake_model[0] == [] and detail(api) == []
+    payload = api.get(URL).json()
+    assert payload["kinds"] == payload["days"] == payload["sites"] == []
+    total = payload["total"]
+    assert total["calls"] == total["tasks"] == total["running"] == total["unconfirmed"] == 0
+    with local.db() as conn:
+        [(data,)] = conn.execute("SELECT data FROM records WHERE kind='ai-call'").fetchall()
+    assert json.loads(data)["result"] == "stopped"  # stored, not lost
 
 
 def test_unsent_and_mock(api, fake_model, monkeypatch):

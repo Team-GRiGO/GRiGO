@@ -27,6 +27,7 @@ jobs:
       - run: npm run setup
       - run: npm run check:contracts
       - run: npm test
+      - run: npm run test:unit
       - run: npm run typecheck
       - run: npm run build
       - name: Count browser tests

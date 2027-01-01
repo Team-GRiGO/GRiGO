@@ -25,6 +25,7 @@ class Site(NewSite):
 
 
 class Addresses(Strict):
+    primaryUrl: str | None = None
     primary: str | None
     slugs: list[str]
 
@@ -112,7 +113,8 @@ def create_site(
 def domains_for_site(siteId: str):
     with db() as conn:
         slugs = domains.addresses(conn, siteId)
-        return Addresses(slugs=slugs, primary=slugs[0] if slugs else None)
+        primary = slugs[0] if slugs else None
+        return Addresses(slugs=slugs, primary=primary, primaryUrl=domains.url(primary) if primary else None)
 
 
 @owned.get(

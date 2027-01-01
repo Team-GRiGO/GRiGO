@@ -135,6 +135,24 @@
   letter-spacing: normal;
   color: var(--g-weak);
 }
+.g-owned-site {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 24px;
+  padding: 20px;
+  border: 1px solid var(--g-line);
+  border-radius: var(--g-r-panel);
+}
+.g-owned-site > div:first-child { flex: 1 1 180px; min-width: 0; }
+.g-owned-site h2 { font-size: 18px; margin: 6px 0 0; overflow-wrap: anywhere; }
+.g-owned-site p { margin: 6px 0 0; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
+.g-owned-site strong { display: inline-block; margin-top: 8px; font-size: 14px; }
+.g-owned-site a { color: inherit; text-underline-offset: 3px; }
+.g-owned-site + .g-data { margin-top: 20px; }
+.g-owned-site small { color: var(--g-text-sub); }
+.g-owned-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .g-account-page > h2 {
   margin: 26px 0 8px;
   font-size: 13px;
