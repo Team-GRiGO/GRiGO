@@ -2,7 +2,7 @@ import os
 
 from fastapi import APIRouter
 
-from packages.local import app_for
+from packages.local import app_for, trial_available
 from support_chat import router as support_chat
 
 app = app_for("control")
@@ -25,7 +25,7 @@ if role in ("all", "be1"):
 
     app.include_router(booking)
 
-    if os.getenv("GRIGO_TRIAL_PAYMENTS") == "1":
+    if trial_available("GRIGO_TRIAL_PAYMENTS", "packages.trial_checkout"):
         from packages.trial_checkout import management
 
         app.include_router(management)

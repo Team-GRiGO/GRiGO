@@ -16,7 +16,7 @@ from packages.forms import (
     static_origin_allowed,
     submission_site_id,
 )
-from packages.local import app_for, db, get
+from packages.local import app_for, db, get, trial_available
 from packages.login import login_router, member_session
 from packages.modules import sender_of
 from packages.sitespec import B, ExistingPage, Page, Strict
@@ -321,7 +321,7 @@ def cancel(siteId: str, bookingId: str, member: MemberId):
 
 app.include_router(booking_router)
 
-if os.getenv("GRIGO_TRIAL_PAYMENTS") == "1":
+if trial_available("GRIGO_TRIAL_PAYMENTS", "packages.trial_checkout"):
     from packages.trial_checkout import checkout
 
     app.include_router(checkout)
