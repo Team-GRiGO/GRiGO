@@ -6,10 +6,19 @@ import time
 from datetime import UTC, datetime
 from typing import Literal
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, model_validator
-from sites import check_version, store_pages, AdditionalPage, Pages, checked_pages, current_pages, router as sites
+from sites import (
+    AdditionalPage,
+    Pages,
+    check_version,
+    checked_pages,
+    current_pages,
+    store_pages,
+)
+from sites import router as sites
 
 from packages import domains
 from packages.incidents import queue_check, settle
@@ -28,6 +37,7 @@ from packages.sitespec import (
 
 site_releases = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 RELEASE_TTL = 30
+LOCAL_PUBLISHER = uuid4().hex
 
 
 class Pending(Strict):
@@ -181,7 +191,7 @@ def proposal_pages(conn) -> dict:
     if first and first["spec"] != B["current"]:
         legacy = legacy_b()
         if first["spec"] == legacy["v1"] and first["specHash"] == spec_hash(legacy["v1"]):
-            return dict(proposalId="legacy-b-01", current=legacy["v1"], candidate=legacy["v2"])
+            return {"proposalId": "legacy-b-01", "current": legacy["v1"], "candidate": legacy["v2"]}
     return B
 
 
@@ -327,7 +337,6 @@ def edge_switch(conn, site, slugs, operation, send):
     # Reserve the site and aliases durably, then release the global writer lock.
     # A crash after CDN acknowledgement leaves a fence for reconciliation.
     ensure_idle(conn, site)
-    from uuid import uuid4
     from packages.publish_assets import reservation
 
     nonce = uuid4().hex
@@ -404,10 +413,21 @@ def publication_state(conn, site):
     )
 
 
-@site_releases.get("/publication", response_model=Publication)
-def publication(siteId: str):
+class PublicationDetails(Publication):
+    latestRequestId: str | None = None
+
+
+@site_releases.get("/publication", response_model=PublicationDetails, response_model_exclude_unset=True)
+def publication(siteId: str, includeRequest: bool = False):
     with db() as conn:
-        return publication_state(conn, siteId)
+        state = publication_state(conn, siteId)
+        if not includeRequest:
+            return state.model_dump()
+        # The last accepted request stays here even after it finishes or fails.
+        return PublicationDetails(
+            **state.model_dump(),
+            latestRequestId=get(conn, siteId, "release-pending", "current"),
+        )
 
 
 def go_live(conn, site):
@@ -574,9 +594,8 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     domains.bind(conn, site, slugs)
     put(conn, site, "published-pages", "current", pages)
     # Do not roll back a newer tab's edits when publishing an explicit page set.
-    if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)):
-        if pages != current_pages(conn, site):
-            store_pages(conn, site, pages)
+    if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)) and pages != current_pages(conn, site):
+        store_pages(conn, site, pages)
     archive(
         conn,
         site,
@@ -758,6 +777,30 @@ def accept(conn, site, request_id, background, *, spec, pages, source, **fields)
     return result
 
 
+def local_publication():
+    """Only the single-store path has an in-process task with no external worker or edge."""
+    return (
+        os.getenv("GRIGO_STORAGE", "sqlite") == "sqlite"
+        and not os.getenv("GRIGO_PUBLISH_STACK")
+        and not os.getenv("GRIGO_PUBLISH_DIR")
+        and not os.getenv("GRIGO_CONTROL_ORIGIN", "").startswith("https://")
+    )
+
+
+def retry_local_publication(conn, site, request_id, background):
+    # Called only after owner and idempotency checks, inside the same writer
+    # transaction. A restarted server may have lost the post-response task.
+    if not local_publication() or get(conn, site, "release-pending", "current") != request_id:
+        return
+    snapshot = get(conn, site, "release-input", request_id)
+    if not snapshot or snapshot.get("localPublisher") in (None, LOCAL_PUBLISHER):
+        return
+    if get(conn, site, "edge-switch", "current") or pending_request(conn, site) != request_id:
+        return
+    put(conn, site, "release-input", request_id, {**snapshot, "localPublisher": LOCAL_PUBLISHER})
+    background.add_task(finish_publish, site, request_id)
+
+
 @site_releases.post("/releases", status_code=202, response_model=Pending)
 def publish(
     siteId: str,
@@ -831,15 +874,17 @@ def publish(
             ):
                 raise HTTPException(409, "stale or unapproved proposal")
             version = f"v{generation + 1}"
-        drafts = (
+        metadata = (
             {"draftPagesHash": spec_hash(current_pages(c, siteId))}
             if isinstance(body, Edited) and body.pages is not None
             else {}
         )
+        if local_publication():
+            metadata["localPublisher"] = LOCAL_PUBLISHER
         return accept(
             c, siteId, request_id, background,
             spec=spec, pages=extra_pages, source=body.model_dump(exclude={"spec", "pages"}),
-            baseRelease=base, baseGeneration=generation, releaseId=version, **drafts,
+            baseRelease=base, baseGeneration=generation, releaseId=version, **metadata,
         )
 
     with db() as c:
@@ -848,7 +893,9 @@ def publish(
             for field in ("baseRelease", "slug", "pages", "pagesVersion"):
                 if fields[field] is None:
                     fields.pop(field)
-        return once(c, siteId, "release", idempotency_key, fields, create)
+        result = once(c, siteId, "release", idempotency_key, fields, create)
+        retry_local_publication(c, siteId, result["requestId"], background)
+        return result
 
 
 @site_releases.get("/releases/{requestId}", response_model=Pending | Live | Failed)

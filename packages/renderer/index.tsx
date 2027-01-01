@@ -61,13 +61,6 @@ export function textOf(b: Block) {
   return typeof title === "string" ? title : (heading?.title ?? "");
 }
 export const offline = process.env.NEXT_PUBLIC_OFFLINE === "1";
-export function Brand() {
-  return (
-    <div className="brand">
-      GR<span>i</span>GO <small> / {offline ? "FE MOCK" : "LOCAL MOCK"}</small>
-    </div>
-  );
-}
 // 제작 화면에서만 넘긴다. 없으면 공개 화면처럼 보여주기만 한다.
 // 섹션 안에서 고른 부분. name은 "섹션 id/부분 이름", text는 그 부분의 글이다.
 // last는 고른 것을 모두 빼면 그 섹션이 비는지다.
