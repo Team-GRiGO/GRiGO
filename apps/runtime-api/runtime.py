@@ -16,7 +16,7 @@ from packages.forms import (
     static_origin_allowed,
     submission_site_id,
 )
-from packages.local import app_for, db, get
+from packages.local import app_for, db, get, trial_available
 from packages.login import login_router, member_session
 from packages.modules import sender_of
 from packages.sitespec import B, ExistingPage, Page, Strict
@@ -119,7 +119,7 @@ def published_page(slug: str, response: Response, path: str = ""):
 
 app.include_router(host_router)
 
-if os.getenv("GRIGO_TRIAL_CONNECTIONS") == "1":
+if trial_available("GRIGO_TRIAL_CONNECTIONS", "packages.trial_integration_api"):
     from packages.trial_integration_api import visitor as connections
 
     app.include_router(connections)

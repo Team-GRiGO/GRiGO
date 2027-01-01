@@ -2,7 +2,7 @@ import os
 
 from fastapi import APIRouter
 
-from packages.local import app_for
+from packages.local import app_for, trial_available
 from support_chat import router as support_chat
 
 app = app_for("control")
@@ -44,7 +44,7 @@ if role in ("all", "be2"):
     app.include_router(releases)
     app.include_router(admin)
 
-    if os.getenv("GRIGO_TRIAL_CONNECTIONS") == "1":
+    if trial_available("GRIGO_TRIAL_CONNECTIONS", "packages.trial_integration_api"):
         from packages.trial_integration_api import management as connections
 
         app.include_router(connections)
