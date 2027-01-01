@@ -1,4 +1,4 @@
-import { offline, Spec } from "@grigo/renderer";
+import { type FormConfig, offline, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
 import { ANSWERS, Note, Question } from "./questions";
 import { NOTES, QUESTIONS } from "./sample";
@@ -38,6 +38,8 @@ export type Job = {
   revision: number;
   // AI 수정에서 처리하지 못한 내용
   reason?: string;
+  // 신청을 받게 해 달라는 요청이었다. 폼은 신청 받기 화면에서 만든다.
+  form?: boolean;
   // 만든 뒤 알리는 확인할 점과 질문. 서버는 아직 보내지 않는다.
   notes?: Note[];
   questions?: Question[];
@@ -166,7 +168,7 @@ export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
 
 // 응답이 없으면 계속 기다리지 않는다.
 const patience = () => AbortSignal.timeout(10_000);
-async function call(
+async function request(
   site: string | null,
   path: string,
   body?: unknown,
@@ -174,7 +176,7 @@ async function call(
   signal?: AbortSignal,
 ) {
   const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
-  const res = await fetch(
+  return fetch(
     control() + "/v1/sites" + (site ? "/founder-" + site + "/" + path : ""),
     {
       method: body ? "POST" : "GET",
@@ -193,6 +195,9 @@ async function call(
       signal,
     },
   );
+}
+async function call(...args: Parameters<typeof request>) {
+  const res = await request(...args);
   if (!res.ok)
     throw new ApiError(
       res.status,
@@ -430,6 +435,37 @@ export async function setCollects(site: string, on: boolean) {
     // 저장할 수 없는 브라우저에서는 이 화면을 닫을 때까지만 기억한다.
   }
 }
+// 방문자의 신청을 받고 있는지. 처음에는 꺼져 있다. FE 모의 실행에는 이 API가 없어 늘 꺼져 있다.
+// 바꾸는 중에 화면을 나갔다 오면 바꾸기 전 값을 읽지 않게 끝날 때까지 기다린다.
+let turning: Promise<unknown> = Promise.resolve();
+export async function takesForms(site: string): Promise<boolean> {
+  if (offline) return false;
+  await turning;
+  return (await call(site, "forms", undefined, undefined, patience())).open;
+}
+export async function setTakesForms(site: string, open: boolean): Promise<boolean> {
+  if (offline) return open;
+  const sent = call(site, "forms", { open }, undefined, patience());
+  turning = sent.catch(() => {});
+  return (await sent).open;
+}
+// AI가 쓴 폼. 저장하지 않으므로 창업자가 확인하고 페이지에 넣는다. 서버는 AI의 답을 25초까지 기다린다.
+export const proposeForm = (
+  site: string,
+  request: string,
+  spec: Spec,
+): Promise<{ form?: FormConfig; reason?: string }> =>
+  offline
+    ? Promise.resolve({ reason: "모의 실행에서는 AI가 폼을 만들지 않아요. 직접 만들어 주세요." })
+    : call(site, "forms/proposal", { request, spec }, undefined, AbortSignal.timeout(35_000));
+// 신청해 보기. 서버는 실제 신청처럼 검사만 하고 저장하거나 알리지 않는다.
+export const tryForm = (
+  site: string,
+  body: { form: FormConfig; answers: Record<string, string>; consent: boolean },
+): Promise<Response> =>
+  offline
+    ? Promise.resolve(new Response(null, { status: 200 }))
+    : request(site, "forms/trial", body, undefined, patience());
 type Publication = {
   status: "never" | "live" | "unpublished";
   reopenUntil: string | null;
