@@ -27,6 +27,38 @@ export type Report = Pick<
   siteName?: string;
   before?: Reaction;
 } & Reaction;
+export type ButtonStat = {
+  blockId: string;
+  name: string;
+  seen: number;
+  clicked: number;
+};
+export type HourStat = {
+  hour: number;
+  visitors: number;
+};
+export type ReleaseStat = {
+  releaseId: string;
+  current: boolean;
+  visitors: number;
+  clicked: number;
+  firstDay?: string;
+  lastDay?: string;
+};
+export type ReportDetail = {
+  days: 7 | 30;
+  asOf: string;
+  timezone: string;
+  baseRelease: string;
+  totalVisitorDays: number;
+  hourlyVisitorDays: number;
+  dailyVisitors: number[];
+  reach?: { name: string; seen: number }[];
+  cta?: { seen: number; clicked: number };
+  buttons: ButtonStat[];
+  hourly: HourStat[];
+  releases: ReleaseStat[];
+};
 export type Proposal = {
   current: Spec;
   candidate: Spec;
@@ -334,6 +366,11 @@ export const report = (site: string): Promise<Report> =>
   offline
     ? Promise.resolve(b)
     : call(site, "report", undefined, undefined, patience());
+export const reportDetail = (
+  site: string,
+  days: 7 | 30,
+): Promise<ReportDetail> =>
+  call(site, "report/detail?days=" + days, undefined, undefined, patience());
 export const proposal = (site: string, id: string, base?:string): Promise<Proposal> =>
   offline
     ? Promise.resolve({ ...b, candidateHash: "local" })
@@ -394,7 +431,7 @@ export const isApplied = (site: string, candidate: Spec) =>
     ([now, next]) => now === next,
     () => false,
   );
-// 서버의 spec_hash(apps/control-api/releases.py)와 같은 값. Python json.dumps(sort_keys=True)의 표기를 따른다.
+// 서버의 spec_hash(packages/sitespec)와 같은 값. Python json.dumps(sort_keys=True)의 표기를 따른다.
 export async function hashOf(spec: Spec) {
   const dump = (v: unknown): string =>
     Array.isArray(v)

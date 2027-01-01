@@ -104,7 +104,7 @@ def propose_form(siteId: str, body: FormRequest, caller: Caller):
     from workers.ai.provider import usage_task
 
     try:
-        with asking(siteId, "-forms", caller), usage_task():
+        with asking(siteId, "-forms", caller), usage_task(site_id=siteId):
             return write_form(body.request, body.spec.model_dump(exclude_none=True))
     except HTTPException:
         raise

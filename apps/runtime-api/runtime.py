@@ -5,6 +5,7 @@ import os
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
+from packages import customers
 from packages.forms import Submission, accepting, form_store, form_version, receive
 from packages.local import app_for, db, get
 from packages.login import login_router
@@ -24,6 +25,8 @@ class Public(Strict):
     collect: bool | None = None
     # Send it back with the answers. Left out while the site takes none.
     formVersion: str | None = None
+    # Whether visitors can sign in here. Left out while they cannot.
+    login: Literal[True] | None = None
 
 
 class Accepted(Strict):
@@ -118,11 +121,13 @@ def public(siteId: str, response: Response):
                 form = active["spec"].get("form")
                 if form and accepting(c, siteId):
                     active["formVersion"] = form_version(form)
+        login = customers.accepting(c, siteId) or None
     if active:
+        active["login"] = login
         return active
     if siteId != B["siteId"]:
         raise HTTPException(404)
-    return {"siteId": siteId, "releaseId": "v1", "spec": B["current"]}
+    return {"siteId": siteId, "releaseId": "v1", "spec": B["current"], "login": login}
 
 
 @app.post(

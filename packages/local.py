@@ -63,7 +63,7 @@ def app_for(name):
         allow_origins=origins,
         allow_credentials=True,
         allow_methods=["GET", "POST"],
-        allow_headers=["Authorization", "Idempotency-Key", "Content-Type"],
+        allow_headers=["Authorization", "Idempotency-Key", "Content-Type", "X-GRIGO-Background"],
     )
 
     @app.get("/health")
@@ -74,12 +74,12 @@ def app_for(name):
 
 
 @contextmanager
-def db(scope="control", *, read_only=False):
+def db(scope="control", wait=None, *, read_only=False):
     storage = os.getenv("GRIGO_STORAGE", "sqlite")
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and storage != "postgres-test":
         raise RuntimeError("Split test mode requires local PostgreSQL")
     if storage == "postgres-test":
-        with postgres_test_db(scope) as conn:
+        with postgres_test_db(scope, wait) as conn:
             yield conn
         return
     if storage != "sqlite":
@@ -87,6 +87,8 @@ def db(scope="control", *, read_only=False):
     path = ROOT / os.getenv("GRIGO_DATA", ".local-data")
     path.mkdir(exist_ok=True, parents=True)
     timeout = 30 if os.getenv("GRIGO_PUBLISH_STACK") else 5
+    if wait is not None:
+        timeout = wait
     conn = sqlite3.connect(path / "mock.sqlite", timeout=timeout)
     try:
         with conn:
@@ -112,7 +114,7 @@ class TestPostgresConnection:
 
 
 @contextmanager
-def postgres_test_db(scope="control"):
+def postgres_test_db(scope="control", wait=None):
     """Serialize mock transactions in a disposable loopback PostgreSQL instance.
 
     This preserves the SQLite mock's global write lock. It does not implement
@@ -160,6 +162,8 @@ def postgres_test_db(scope="control"):
     with psycopg.connect(dsn, connect_timeout=5) as raw:
         # SQLite BEGIN IMMEDIATE serializes all mock transactions. Lock before
         # creating/reading rows so missing-row checks and once() stay atomic.
+        if wait is not None:
+            raw.execute(f"SET LOCAL lock_timeout = {int(wait * 1000)}")
         raw.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
         raw.execute(
             "CREATE TABLE IF NOT EXISTS records "

@@ -530,6 +530,7 @@ def blocked():
 def test_total_timeout(monkeypatch, real, blocked, repair):
     # C9 C10 느린 첫 응답과 재요청을 합쳐 한 번의 제한 시간 적용
     monkeypatch.setattr(provider, "TIMEOUT", 0.6)
+    monkeypatch.setattr(provider, "save_usage", lambda used: None)  # its time is added on top
     calls, replies = real
 
     def slow_invalid():

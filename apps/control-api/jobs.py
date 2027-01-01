@@ -32,7 +32,7 @@ from packages.sitespec import (
     within_edits,
 )
 from packages.visits import can_advise, week_visitors
-from packages.visits import KST, journey, live_page, move_target, collecting, set_collecting, split, visit_report, visit_store
+from packages.visits import KST, journey, live_page, move_target, collecting, set_collecting, split, visit_detail, visit_report, visit_store
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 FileIds = Annotated[list[str], Field(min_length=1, max_length=5)]
@@ -296,6 +296,42 @@ class Report(Reaction):
     before: Reaction | None = None
 
 
+class ButtonStat(Strict):
+    blockId: str
+    name: str
+    seen: int
+    clicked: int
+
+
+class HourStat(Strict):
+    hour: int
+    visitors: int
+
+
+class ReleaseStat(Strict):
+    releaseId: str
+    current: bool
+    visitors: int
+    clicked: int
+    firstDay: str | None = None
+    lastDay: str | None = None
+
+
+class ReportDetail(Strict):
+    days: Literal[7, 30]
+    asOf: str
+    timezone: str
+    baseRelease: str
+    totalVisitorDays: int
+    hourlyVisitorDays: int
+    dailyVisitors: list[int]
+    reach: list[Part] | None = None
+    cta: Cta | None = None
+    buttons: list[ButtonStat]
+    hourly: list[HourStat]
+    releases: list[ReleaseStat]
+
+
 class Collect(Strict):
     collect: bool
 
@@ -413,7 +449,7 @@ def finish_measured(site, job, prompt, base_release, draft_base, edit, files, as
             else:
                 from workers.ai.edit import edit as edit_page
 
-            with usage_task(job):
+            with usage_task(job, site):
                 edited = edit_page(**edit, prompt=prompt, stopped=stopped, files=files)
             raw, reason = edited["spec"], edited["reason"]
             wants_form = edited.get("form", False)
@@ -425,12 +461,12 @@ def finish_measured(site, job, prompt, base_release, draft_base, edit, files, as
             if os.getenv("GRIGO_SECTIONS") == "1":
                 from workers.ai.sections.generate import generate as generate_sections
 
-                with usage_task(job):
+                with usage_task(job, site):
                     made = generate_sections(prompt, stopped=stopped, files=files)
                 raw, reason = made["spec"], made["reason"]
                 notices = checked_notes(made.get("notes", []))
             else:
-                with usage_task(job):
+                with usage_task(job, site):
                     raw, reason = generate(prompt, stopped=stopped, files=files), None
                 raw = dict(raw)
                 notices = checked_notes(raw.pop("notes", []))
@@ -521,7 +557,7 @@ def ask_first(siteId: str, body: Prompt, caller: Caller):
     if os.getenv("GRIGO_AI_MODE") not in LIVE:
         return dict(questions=[])
     try:
-        with asking(siteId, "-questions", caller), usage_task():
+        with asking(siteId, "-questions", caller), usage_task(site_id=siteId):
             return dict(questions=ask(body.prompt))
     except NotPageRequest:
         return dict(questions=[], errorCode="NOT_PAGE_REQUEST")
@@ -803,6 +839,17 @@ def report(siteId: str):
     )
 
 
+@router.get("/report/detail", response_model=ReportDetail, response_model_exclude_none=True)
+def report_detail(siteId: str, days: int = 7):
+    if days not in (7, 30):
+        raise HTTPException(422, "days must be 7 or 30")
+    with visit_store() as c:
+        result = visit_detail(c, siteId, days)
+    if not result:
+        raise HTTPException(404, "no public page")
+    return result
+
+
 @router.get(
     "/reports/{reportId}/proposal",
     response_model=Proposal,
@@ -934,7 +981,7 @@ def propose(ready: dict) -> dict:
     from workers.ai.analyze import analyze
     from workers.ai.provider import usage_task
 
-    with usage_task():
+    with usage_task(site_id=B["siteId"]):
         found = analyze(B, ready["current"], seconds=PROPOSAL_SECONDS)
     page = found.pop("spec")
     digest = spec_hash(page)
