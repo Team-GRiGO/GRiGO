@@ -19,7 +19,7 @@ from packages.job_runs import active as execution_active, execution, owns, runni
 from packages.login import Founder
 from packages.workspaces import owned_ids
 from packages.local import blocked, db, get, put, once, owner
-from releases import current_generation, proposal_pages, spec_hash
+from releases import current_generation, pending_request, proposal_pages, spec_hash
 from packages.sitespec import (
     A,
     B,
@@ -992,6 +992,8 @@ def proposal(siteId: str, reportId: str, caller: Caller):
 def comparison_base(c) -> str:
     """Studio labels a comparison by its base and the following release."""
     site = B["siteId"]
+    if split():
+        pending_request(c, site)
     active = get(c, site, "active", "current")
     if not active:
         return B["baseRelease"]
