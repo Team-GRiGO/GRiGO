@@ -363,7 +363,7 @@ def test_owner_shares_daily_and_running_limits(monkeypatch):
     second = user.post("/v1/sites", json={"name": "Second"}).json()["siteId"]
     third = user.post("/v1/sites", json={"name": "Third"}).json()["siteId"]
     independent = open_site(other).json()["siteId"]
-    monkeypatch.setattr(jobs, "run", lambda *args: None)
+    monkeypatch.setattr(jobs, "finish", lambda *args: None)
 
     def generate(site, key):
         client = other if site == independent else user
