@@ -31,11 +31,14 @@ const HISTORY = /\/releases$/;
 const DRAFT = /\/sites\/[^/]+\/draft$/;
 const AI_REQUEST = /\/generations(?:\/[^/]+\/edits)?$/;
 // Fake draft versions are unrelated to the shared backend; these fixtures use the legacy client contract.
-const legacyAIRequest = (route: Route) => {
-  if (route.request().method() !== "POST") return route.fallback();
+const legacyAIBody = (route: Route) => {
   const body = route.request().postDataJSON();
   delete body.version;
-  return route.continue({ postData: JSON.stringify(body) });
+  return JSON.stringify(body);
+};
+const legacyAIRequest = (route: Route) => {
+  if (route.request().method() !== "POST") return route.fallback();
+  return route.continue({ postData: legacyAIBody(route) });
 };
 const fakeDraft = async (page: Page) => {
   await page.route(AI_REQUEST, legacyAIRequest);
@@ -1623,7 +1626,7 @@ test("만드는 중 · 멈추고 고쳐서 다시 보낸다", async ({ page }) =
   const held = new Promise<void>((done) => (accept = done));
   await page.route("**/generations", async (route) => {
     if (route.request().method() === "POST" && ++starts === 1) await held;
-    await route.continue();
+    await route.fallback();
   });
   const chat = await make(page);
   const stop = chat.getByRole("button", { name: "만들기 멈추기" });
@@ -1948,7 +1951,7 @@ test("멈추기 · 접수 전에 멈추고 같은 문장을 다시 보내도 새
   let release = () => {};
   const late = new Promise<void>((done) => (release = done));
   await page.route(EDITS, async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch({ postData: legacyAIBody(route) });
     const first = !sent.length;
     sent.push({
       key: route.request().headers()["idempotency-key"],
@@ -2175,6 +2178,7 @@ test("공개 내리기 · 개인 작업공간도 새로고침한 뒤에 내리�
     return route.continue({
       url: url.replace(mine, "founder-a"),
       headers: { ...route.request().headers(), authorization: "Bearer dev-a" },
+      ...(AI_REQUEST.test(url) && route.request().method() === "POST" ? { postData: legacyAIBody(route) } : {}),
     });
   });
   const { button, retitle } = await drafted(page);
@@ -3811,6 +3815,27 @@ test("초안 저장 · AI로 고치기 전에 다른 탭이 저장했으면 보�
 });
 
 for (const kind of ["edit", "generation"]) {
+  test(`초안 버전 · 변경 없는 AI 수정 뒤에도 ${kind} 요청을 이어 보낸다`, async ({ page, request }) => {
+    const { send, title } = await savedDraft(page);
+    const before = await title.innerText();
+    await send("어두운 색으로 바꿔줘");
+    await expect(page.getByText("페이지는 그대로 두었어요.", { exact: true })).toBeVisible();
+    await expect(title).toHaveText(before, { useInnerText: true });
+    const draftUrl = "http://127.0.0.1:8000/v1/sites/founder-a/draft";
+    const server = await (await request.get(draftUrl, { headers: { Authorization: "Bearer dev-a" } })).json();
+    const pattern = kind === "edit" ? EDITS : /\/generations$/;
+    const posted = page.waitForResponse((r) => pattern.test(r.url()) && r.request().method() === "POST");
+    await send(kind === "edit" ? "제목을 짧게 고쳐줘" : "꽃집 사이트로 새로 만들어줘");
+    if (kind === "generation") {
+      await page.getByRole("alertdialog", { name: "새로 만들까요?" }).getByRole("button", { name: "새로 만들기" }).click();
+    }
+    const response = await posted;
+    expect(response.status()).toBe(202);
+    expect(response.request().postDataJSON().version).toBe(server.version);
+    if (kind === "edit") expect(response.request().url()).toContain(server.jobId);
+    await expect(page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" })).toBeHidden();
+  });
+
   test(`초안 버전 · 저장할 변경이 없는 오래된 탭의 ${kind} 요청도 서버에서 막는다`, async ({ page, request }) => {
     const { open, send } = await savedDraft(page);
     const url = "http://127.0.0.1:8000/v1/sites/founder-a/draft";
@@ -3884,6 +3909,35 @@ for (const kind of ["edit", "generation"]) {
   });
 }
 
+test("초안 버전 · 접수되지 않은 생성은 이 탭의 저장 뒤 현재 버전으로 한 번 새로 보낸다", async ({ page }) => {
+  const { send, ask, retitle, saved } = await savedDraft(page);
+  const posted: { version: number; key: string | undefined }[] = [];
+  await page.route(/\/generations$/, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posted.push({ version: route.request().postDataJSON().version, key: route.request().headers()["idempotency-key"] });
+    return posted.length === 1 ? route.fulfill(answer({ detail: "temporarily unavailable" }, 503)) : route.continue();
+  });
+  const text = "꽃집 사이트로 새로 만들어줘";
+  const attempt = async () => {
+    await send(text);
+    await page.getByRole("alertdialog", { name: "새로 만들까요?" }).getByRole("button", { name: "새로 만들기" }).click();
+  };
+  await attempt();
+  await expect(ask).toHaveValue(text);
+  await expect(ask).toBeEnabled();
+  const stored = saved("이 탭의 새 저장");
+  await retitle("이 탭의 새 저장");
+  await stored;
+  const accepted = page.waitForResponse((r) => /\/generations$/.test(r.url()) && r.status() === 202);
+  await attempt();
+  await accepted;
+  expect(posted).toHaveLength(3);
+  expect(posted[1]).toEqual(posted[0]);
+  expect(posted[2].version).toBeGreaterThan(posted[0].version);
+  expect(posted[2].key).not.toBe(posted[0].key);
+  await expect(page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" })).toBeHidden();
+});
+
 
 test("로그인 콜백 실패 시 창업자와 수강생에게 다시 로그인 안내", async ({ page }) => {
   await page.goto("http://127.0.0.1:8000/v1/auth/google/callback?state=expired");
@@ -3917,7 +3971,7 @@ test("만들기 · 응답만 끊긴 요청을 다시 보내면 같은 작업을 
   let release = () => {};
   const late = new Promise<void>((done) => (release = done));
   await page.route("**/generations", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch({ postData: legacyAIBody(route) });
     sent.push({
       key: route.request().headers()["idempotency-key"],
       job: (await response.json()).jobId,
@@ -4213,7 +4267,7 @@ test("먼저 묻기 · 고르고 직접 쓰고 건너뛴 답을 붙여 한 번�
   await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
   expect(asks).toEqual([demo.a.prompt]);
   expect(starts).toEqual([
-    { prompt: demo.a.prompt + "\n\n- 강의: 영어 회화\n- 대상: 퇴근한 직장인", asked: true },
+    { prompt: demo.a.prompt + "\n\n- 강의: 영어 회화\n- 대상: 퇴근한 직장인", asked: true, version: 0 },
   ]);
   await expect(chat.locator(".g-me", { hasText: "영어 회화" })).toHaveCount(1);
 });
@@ -4222,7 +4276,7 @@ test("먼저 묻기 · 바로 만들기는 남은 질문을 모두 건너뛴다"
   const { chat, starts, button } = await askedFirst(page);
   await button("바로 만들기").click();
   await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
-  expect(starts).toEqual([{ prompt: demo.a.prompt, asked: true }]);
+  expect(starts).toEqual([{ prompt: demo.a.prompt, asked: true, version: 0 }]);
 });
 
 test("먼저 묻기 · 바로 만들기는 합친 요청이 2,000자를 넘으면 보내지 않는다", async ({ page }) => {
@@ -4242,7 +4296,7 @@ test("먼저 묻기 · 바로 만들기는 합친 요청이 2,000자를 넘으�
   await input.fill(fits);
   await button("바로 만들기").click();
   await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
-  expect(starts).toEqual([{ prompt: prefix + fits, asked: true }]);
+  expect(starts).toEqual([{ prompt: prefix + fits, asked: true, version: 0 }]);
 });
 
 test("먼저 묻기 · 묻는 중에 멈추면 처음 요청을 돌려놓고, 만들지 못해 다시 보낼 때는 또 묻지 않는다", async ({ page }) => {
@@ -4273,7 +4327,7 @@ test("먼저 묻기 · 인사만 보내면 만들지 않고 안내하고, 묻지
   await page.route(ASK_FIRST, (route) => route.fulfill(answer({}, 502)));
   await chat.getByLabel("바꾸고 싶은 점").press("Enter");
   await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
-  expect(starts).toEqual([{ prompt: demo.a.prompt }]);
+  expect(starts).toEqual([{ prompt: demo.a.prompt, version: 0 }]);
 });
 
 test("먼저 묻기 · 접수됐는지 모르면 다시 보낼 때 묻지 않고 같은 본문과 키를 보낸다", async ({ page }) => {
@@ -4285,7 +4339,7 @@ test("먼저 묻기 · 접수됐는지 모르면 다시 보낼 때 묻지 않고
   // 서버는 접수했지만 응답만 끊긴다.
   const jobs: string[] = [];
   await page.route("**/generations", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch({ postData: legacyAIBody(route) });
     jobs.push((await response.json()).jobId);
     return jobs.length === 1 ? route.abort() : route.fulfill({ response });
   });
@@ -4338,7 +4392,7 @@ for (const last of ["다음", "바로 만들기"])
     await input.fill("직장인");
     await input.press("Enter");
     await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
-    expect(starts).toEqual([{ prompt: demo.a.prompt + "\n\n- 대상: 직장인", asked: true }]);
+    expect(starts).toEqual([{ prompt: demo.a.prompt + "\n\n- 대상: 직장인", asked: true, version: 0 }]);
   });
 
 test("신청 폼 · 틀린 항목과 바뀐 폼을 알리고, 다시 보내도 같은 번호를 쓴다", async ({ page }) => {
