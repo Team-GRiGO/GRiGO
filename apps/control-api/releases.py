@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, model_validator
-from sites import AdditionalPage, Pages, checked_pages, current_pages, router as sites
+from sites import check_version, store_pages, AdditionalPage, Pages, checked_pages, current_pages, router as sites
 
 from packages import domains
 from packages.local import blocked, db, get, once, owner, put
@@ -42,6 +42,7 @@ class AddressRequest(Strict):
 
 
 class Edited(AddressRequest):
+    pagesVersion: int | None = Field(default=None, ge=0)
     pages: list[AdditionalPage] | None = None
 
     @model_validator(mode="after")
@@ -231,6 +232,36 @@ def fail(conn, site, request_id, code):
     )
 
 
+def ensure_idle(conn, site):
+    if get(conn, site, "edge-switch", "current"):
+        raise HTTPException(409, "Edge switch in progress")
+
+
+def edge_switch(conn, site, slugs, operation, send):
+    # Reserve the site and aliases durably, then release the global writer lock.
+    # A crash after CDN acknowledgement leaves a fence for reconciliation.
+    ensure_idle(conn, site)
+    put(conn, site, "edge-switch", "current", {"operation": operation, "slugs": slugs})
+    for slug in slugs:
+        put(conn, "studio", "edge-reservation", slug, site)
+    raw = getattr(conn, "conn", conn)
+    raw.commit()
+    succeeded = False
+    try:
+        send()
+        succeeded = True
+    finally:
+        if raw is conn:
+            conn.execute("BEGIN IMMEDIATE")
+        else:
+            raw.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
+        put(conn, site, "edge-switch", "current", None)
+        for slug in slugs:
+            put(conn, "studio", "edge-reservation", slug, None)
+        if not succeeded:
+            raw.commit()
+
+
 def pending_request(conn, site):
     request_id = get(conn, site, "release-pending", "current")
     if not request_id:
@@ -243,6 +274,8 @@ def pending_request(conn, site):
         if queued:
             return request_id
     snapshot = get(conn, site, "release-input", request_id)
+    if get(conn, site, "edge-switch", "current"):
+        return request_id
     if time.time() >= snapshot["deadline"]:
         fail(conn, site, request_id, "PUBLISH_TIMEOUT")
         return None
@@ -292,6 +325,7 @@ def change_visibility(site, key, action, slug=None):
         return domains.requested(conn, site, slug)
 
     def change(_):
+        ensure_idle(conn, site)
         state = publication_state(conn, site)
         if action == "unpublish":
             # The same write lock guards finish_publish and its pending check.
@@ -304,7 +338,7 @@ def change_visibility(site, key, action, slug=None):
                     from packages import publish_assets
 
                     try:
-                        publish_assets.withdraw(site, slugs)
+                        edge_switch(conn, site, slugs, action, lambda: publish_assets.withdraw(site, slugs))
                     except publish_assets.PublishError as exc:
                         raise HTTPException(503, "UNPUBLISH_FAILED") from exc
                 put(conn, site, "publication", "reopenUntil", time.time() + 7 * 86400)
@@ -338,17 +372,18 @@ def change_visibility(site, key, action, slug=None):
         raise HTTPException(503, "REOPEN_FAILED") from exc
 
     def resume(_):
+        ensure_idle(conn, site)
         state = publication_state(conn, site)
         if state != closed or current_generation(conn, site) != generation:
             raise HTTPException(409, "Publication changed during reopen")
         if check_reopen(conn, state) != slugs:
             raise HTTPException(409, "Addresses changed during reopen")
-        domains.bind(conn, site, slugs)
-        put(conn, site, "publication", "reopenUntil", None)
         try:
-            publish_assets.switch(site, slugs, staged)
+            edge_switch(conn, site, slugs, action, lambda: publish_assets.switch(site, slugs, staged))
         except publish_assets.PublishError as exc:
             raise HTTPException(503, "REOPEN_FAILED") from exc
+        domains.bind(conn, site, slugs)
+        put(conn, site, "publication", "reopenUntil", None)
         return publication_state(conn, site).model_dump(mode="json")
 
     # A competing request may have consumed the same key while we staged.
@@ -405,11 +440,16 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
         fail(conn, site, request_id, "DOMAIN_TAKEN")
         return
     slugs = domains.requested(conn, site, slug)
+    if slugs:
+        from packages import publish_assets
+
+        edge_switch(conn, site, slugs, request_id, lambda: publish_assets.switch(site, slugs, staged))
     domains.bind(conn, site, slugs)
     put(conn, site, "published-pages", "current", pages)
     # Do not roll back a newer tab's edits when publishing an explicit page set.
     if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)):
-        put(conn, site, "page-drafts", "current", pages)
+        if pages != current_pages(conn, site):
+            store_pages(conn, site, pages)
     archive(
         conn,
         site,
@@ -463,11 +503,6 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
             "publicUrl": domains.url(slugs[0]) if slugs else public_url(site),
         },
     )
-    if slugs:
-        # Raising rolls back the release, alias assignment and revision together.
-        from packages import publish_assets
-
-        publish_assets.switch(site, slugs, staged)
 
 
 def finish_publish(site, request_id):
@@ -523,6 +558,7 @@ def publish(
     idempotency_key: str = Header(min_length=1),
 ):
     def create(request_id):
+        ensure_idle(c, siteId)
         public_url(siteId)
         if blocked(c, siteId, "publish"):
             raise HTTPException(503, "Publishing is paused by operators")
@@ -554,6 +590,8 @@ def publish(
             if siteId == B["siteId"]:
                 raise HTTPException(403)
             domains.requested(c, siteId, body.slug)
+            if body.pages is not None:
+                check_version(c, siteId, body.pagesVersion)
             extra_pages = (
                 current_pages(c, siteId) if body.pages is None
                 else checked_pages(c, siteId, body.pages)
@@ -582,6 +620,9 @@ def publish(
             spec = body.spec.model_dump(exclude_none=True)
             if not within_edits(job["spec"], spec):
                 raise HTTPException(422, "unexpected edit")
+            if spec.get("siteName"):
+                for page in extra_pages:
+                    page["spec"]["siteName"] = spec["siteName"]
             version = "a-" + request_id
         else:
             if siteId != B["siteId"]:
@@ -628,7 +669,7 @@ def publish(
     with db() as c:
         fields = body.model_dump()
         if isinstance(body, Edited):
-            for field in ("baseRelease", "slug", "pages"):
+            for field in ("baseRelease", "slug", "pages", "pagesVersion"):
                 if fields[field] is None:
                     fields.pop(field)
         return once(c, siteId, "release", idempotency_key, fields, create)

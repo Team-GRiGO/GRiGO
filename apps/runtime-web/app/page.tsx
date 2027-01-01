@@ -1,14 +1,8 @@
 "use client";
-import { useEffect, useState } from "react";
-import {
-  Landing,
-  Brand,
-  isSections,
-  offline,
-  Sections,
-  Spec,
-} from "@grigo/renderer";
+import { useEffect, useRef, useState } from "react";
+import { Landing, Brand, isSections, offline, Sections, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
+import { Apply } from "./apply";
 import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
 import { Broken, Missing } from "./status";
@@ -20,6 +14,7 @@ const staticPublish = process.env.NEXT_PUBLIC_STATIC_PUBLISH === "1";
 type PublicPage = { path: string; title: string; spec?: Spec };
 type PublicSite = {
   pages?: PublicPage[];
+  formVersion?: string;
   current?: string;
   status?: string;
   spec: Spec;
@@ -51,6 +46,7 @@ function PageMenu({ site }: { site?: PublicSite }) {
 
 export default function Runtime() {
   const [site, set] = useState<PublicSite>();
+  const form = useRef<HTMLDialogElement>(null);
   const [member, user] = useState(""),
     [message, say] = useState(""),
     // 사이트 대신 보여줄 화면
@@ -192,17 +188,37 @@ export default function Runtime() {
       say("로그아웃하지 못했어요.\n잠시 후 다시 눌러 주세요.");
     }
   }
+  function apply() {
+    if (site?.formVersion) form.current?.showModal();
+    else say(site?.spec.form ? "지금은 신청을 받지 않아요." : isDemo ? "신청 기능은 후속 범위입니다." : "지금은 신청할 수 없어요.");
+  }
+  // 신청하는 사이에 폼이 바뀌었을 때 새 폼을 받는다. 더는 받지 않으면 보던 폼을 그대로 둔다.
+  async function renew() {
+    const next = await fetch(api + "/sites/" + site!.siteId, { cache: "no-store" });
+    const found = next.ok ? await next.json() : {};
+    if (found.formVersion) set(found);
+    return !!found.formVersion;
+  }
+  const dialog = site?.formVersion && site.spec.form && (
+    <Apply
+      pop={form}
+      url={api + "/sites/" + site.siteId + "/submissions"}
+      form={site.spec.form}
+      version={site.formVersion}
+      color={site.spec.brandColor}
+      renew={renew}
+    />
+  );
   if (instead === "closed") return <Closed />;
   if (instead === "missing") return <Missing />;
   if (instead === "broken") return <Broken />;
   const isDemo = !staticPublish && site?.current === undefined && !realLogin;
-  const onApply = () =>
-    say(isDemo ? "신청 기능은 후속 범위입니다." : "지금은 신청할 수 없어요.");
   if (site && sections)
     return (
       <>
         <PageMenu site={site} />
-        <Sections spec={site.spec} full onApply={onApply} onReady={ready} />
+        <Sections spec={site.spec} full onApply={apply} onReady={ready} />
+        {dialog}
         {message && (
           <p className="section-say" role="status">
             {message}
@@ -227,9 +243,10 @@ export default function Runtime() {
             <Landing
               spec={site.spec}
               label={isDemo ? site.releaseId : site.spec.siteName || ""}
-              onApply={onApply}
+              onApply={apply}
             />
           )}
+          {dialog}
           {site?.current === undefined && site?.siteId === "founder-b" && (
             <section className="panel">
               <h3>수강생 로그인{realLogin ? "" : " · Mock"}</h3>

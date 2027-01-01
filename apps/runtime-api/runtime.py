@@ -1,9 +1,11 @@
 from typing import Literal
+from datetime import datetime
 import os
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
+from packages.forms import Submission, accepting, form_store, form_version, receive, sender_of
 from packages.local import app_for, db, get
 from packages.login import login_router
 from packages.sitespec import B, ExistingPage, Page, Strict
@@ -19,6 +21,13 @@ class Public(Strict):
     spec: Page | ExistingPage
     # Whether the page may send events. Left out where they cannot be stored.
     collect: bool | None = None
+    # Send it back with the answers. Left out while the site takes none.
+    formVersion: str | None = None
+
+
+class Accepted(Strict):
+    submissionId: str
+    receivedAt: datetime
 
 
 class Maintenance(Strict):
@@ -65,7 +74,9 @@ def published_page(slug: str, response: Response, path: str = ""):
             spec = next((page["spec"] for page in pages if page["path"] == path), None)
             if spec is None:
                 raise HTTPException(404)
+        form = spec.get("form") if not path else None
         return PublishedPage(
+            formVersion=form_version(form) if form and accepting(conn, site) else None,
             siteId=site,
             releaseId=active["releaseId"],
             spec=spec,
@@ -103,6 +114,9 @@ def public(siteId: str, response: Response):
             active = live_page(c, siteId)
             if active:
                 active["collect"] = collecting(c, siteId)
+                form = active["spec"].get("form")
+                if form and accepting(c, siteId):
+                    active["formVersion"] = form_version(form)
     if active:
         return active
     if siteId != B["siteId"]:
@@ -127,3 +141,29 @@ def events(siteId: str, event: Event):
         raise HTTPException(501, "Events are unavailable in split DB test mode")
     with visit_store("runtime") as c:
         record(c, siteId, event)
+
+
+@app.post(
+    "/sites/{siteId}/submissions",
+    status_code=201,
+    response_model=Accepted,
+    responses={
+        403: {"description": "The founder closed the form"},
+        404: {"description": "No public page with a form"},
+        409: {"description": "The form changed, or the key was used for other answers"},
+        422: {"description": "Invalid request, or detail.fields with a message for each wrong answer"},
+        429: {"description": "Too many submissions from this visitor or on this site today"},
+        501: {"description": "Forms unavailable in split DB test mode"},
+    },
+)
+def submit(
+    siteId: str,
+    body: Submission,
+    request: Request,
+    idempotency_key: str = Header(min_length=1, max_length=100),
+):
+    """Store one application. Sending the same key and answers again returns the first result."""
+    if split():
+        raise HTTPException(501, "Forms are unavailable in split DB test mode")
+    with form_store("runtime") as c:
+        return receive(c, siteId, idempotency_key, body, sender_of(request))

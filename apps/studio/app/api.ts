@@ -509,7 +509,7 @@ export const validSlug = (slug: string) =>
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) && !slug.startsWith("xn--");
 export type Workspace = { siteId: string; name: string };
 export type ExtraPage = { title: string; path: string; spec: Spec };
-type PageList = { pages: ExtraPage[]; changed: boolean };
+type PageList = { version: number; pages: ExtraPage[]; changed: boolean };
 
 export const ownedSites = (): Promise<Workspace[]> =>
   call(null, "", undefined, undefined, patience());
@@ -519,5 +519,5 @@ export const domains = (site: string): Promise<{ primary: string | null; slugs: 
   call(site, "domains", undefined, undefined, AbortSignal.timeout(60_000));
 export const checkDomain = (site: string, slug: string): Promise<{available: boolean; reason?: string}> =>
   call(site, "domains/" + encodeURIComponent(slug), undefined, undefined, AbortSignal.timeout(60_000));
-export const sitePages = (site: string, pages?: ExtraPage[]): Promise<PageList> =>
-  call(site, "pages", pages ? { pages } : undefined, undefined, patience());
+export const sitePages = (site: string, pages?: ExtraPage[], version?: number): Promise<PageList> =>
+  call(site, "pages", pages ? { pages, version } : undefined, undefined, patience());

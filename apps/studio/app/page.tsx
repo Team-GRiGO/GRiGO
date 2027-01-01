@@ -962,7 +962,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         (await isApplied(site, p.candidate))
       )
         setApplied({ id: p.proposalId, url: addressOf(site) });
-      else if (own && detailOf(e) === "DOMAIN_TAKEN") {
+      else if (own && detailOf(e) === "PAGES_CHANGED") {
+        say("다른 창에서 페이지 목록을 변경했어요. 편집 내용을 보관하고 새로고침해 주세요.");
+      } else if (own && detailOf(e) === "DOMAIN_TAKEN") {
         dropKey(hash,key);
         say("다른 사이트가 먼저 등록한 주소입니다. 새 주소를 입력해 주세요.");
       } else if (own && status !== 401)
@@ -1213,12 +1215,17 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               onTab={onTab}
               locked={busy}
               siteName={spec ? nameOfSite(spec) : "내 사이트"}
-              renameLocked={busy || locked}
+              renameLocked={busy || locked || !extras.ready}
               onRename={(siteName) => {
                 if (!made || locked || busy || !site) return;
                 const next = { ...made, spec: renameSite(made.spec, siteName) };
                 editing.replace(next);
                 saving.sync(next);
+                if (extras.pages.length) {
+                  extras.save(extras.pages.map((item) => ({
+                    ...item, spec: renameSite(item.spec, siteName),
+                  })));
+                }
               }}
               pages={view === "a" && !!spec}
               page={page}
@@ -1303,7 +1310,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   onPublish={(slug) => {
                     if (release === "closed") return reopenSite(slug);
                     if (!made || !extras.ready || busy) return;
-                    return send(site, slug ? {...made, slug, pages:extras.pages} : made);
+                    return send(site, slug ? {...made, slug, pages:extras.pages, pagesVersion:extras.version} : made);
                   }}
                   onBack={() => go("a")}
                   onTakeDown={askTakeDown}

@@ -5,6 +5,7 @@ import {
   domainPublishing,
   ownedSites,
   sitePages,
+  detailOf,
   validSlug,
   type ExtraPage,
   type Founder,
@@ -128,6 +129,7 @@ export function usePages(
   const [error, fail] = useState("");
   const [loaded, ready] = useState(false);
   const [writing, setWriting] = useState(false);
+  const version = useRef(0);
   const queue = useRef(Promise.resolve(true));
   const enabled = domainPublishing && !!site && site !== "b";
   useEffect(() => {
@@ -136,6 +138,7 @@ export function usePages(
     sitePages(site)
       .then((result) => {
         if (stopped) return;
+        version.current = result.version;
         setPages(result.pages);
         mark(result.changed);
         ready(true);
@@ -155,13 +158,18 @@ export function usePages(
     setWriting(true);
     const pending = queue.current.then(async () => {
       try {
-        const result = await sitePages(site, next);
+        const result = await sitePages(site, next, version.current);
+        version.current = result.version;
         if (pending === queue.current) {
           fail("");
           mark(result.changed);
         }
         return true;
-      } catch {
+      } catch (error) {
+        if (detailOf(error) === "PAGES_CHANGED") {
+          fail("다른 창에서 페이지를 변경했어요. 현재 편집 내용을 따로 보관하고 새로고침해 주세요.");
+          return false;
+        }
         fail("페이지를 저장하지 못했어요. 내용을 확인하고 다시 저장해 주세요.");
         return false;
       } finally {
@@ -201,6 +209,7 @@ export function usePages(
     changed,
     error,
     writing,
+    get version() { return version.current; },
     saved: () => queue.current,
     published: () => mark(false),
     ready: !enabled || (loaded && !writing && !error),

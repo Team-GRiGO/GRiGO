@@ -32,6 +32,8 @@ def unavailable(conn, site, slug):
         return "invalid"
     if slug in RESERVED:
         return "reserved"
+    if get(conn, "studio", "edge-reservation", slug) not in (None, site):
+        return "taken"
     if resolve(conn, slug) not in (None, site):
         return "taken"
     return None

@@ -21,6 +21,7 @@ def isolate(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_ROLE", "all")
     for slot in ("A", "B"):
         monkeypatch.delenv("GRIGO_FOUNDER_" + slot + "_USER_ID", raising=False)
+    monkeypatch.delenv("GRIGO_TEAM_USER_IDS", raising=False)
 
 
 def signed(user, tab="tab"):
@@ -261,6 +262,8 @@ def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
     deployments = []
 
     def prepare(site, release, spec, pages, slugs):
+        with db() as other:
+            assert domains.unavailable(other, "other", slugs[0]) == "taken"
         if "broken" in slugs:
             raise RuntimeError("missing required asset")
         deployments.append((site, release, pages, slugs))
@@ -299,8 +302,11 @@ def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
     draft = owner.get(root + "draft").json()
     fields = {k: draft[k] for k in ("spec", "revision", "jobId")}
     page = {"path": "about", "title": "소개", "spec": draft["spec"]}
-    assert post("pages", "duplicate", {"pages": [page, page]}).status_code == 422
-    assert post("pages", "save", {"pages": [page]}).json()["changed"]
+    assert post("pages", "duplicate", {"version": 0, "pages": [page, page]}).status_code == 422
+    assert post("pages", "save", {"version": 0, "pages": [page]}).json()["changed"]
+    assert post("pages", "stale", {"version": 0, "pages": []}).status_code == 409
+    stale = dict(fields, slug="test-atelier", pages=[], pagesVersion=0)
+    assert post("releases", "stale", stale).status_code == 409
     payload = dict(fields, slug="test-atelier")
     first = post("releases", "same", payload).json()
     assert post("releases", "same", payload).json() == first
@@ -320,7 +326,7 @@ def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
     )
 
     fields["revision"] += 1
-    failed = post("releases", "bad", dict(fields, slug="broken", pages=[])).json()
+    failed = post("releases", "bad", dict(fields, slug="broken", pages=[], pagesVersion=1)).json()
     assert (
         owner.get(root + "releases/" + failed["requestId"]).json()["status"] == "failed"
     )
@@ -329,7 +335,7 @@ def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
         assert domains.published_pages(conn, site) == [page]
     assert len(owner.get(root + "releases").json()) == 1
     assert (
-        post("releases", "live", dict(fields, slug="new-atelier", pages=[])).status_code
+        post("releases", "live", dict(fields, slug="new-atelier", pages=[], pagesVersion=1)).status_code
         == 202
     )
     history = owner.get(root + "releases").json()
@@ -423,3 +429,27 @@ def test_reopen_stages_without_lock_and_rechecks_state(monkeypatch):
     assert reopen().status_code == 200
     assert reopen().status_code == 200
     assert len(staged) == 2 and len(switched) == 1
+
+
+def test_only_the_approved_team_uses_the_management_api(monkeypatch):
+    member, outsider, founder = signed("member"), signed("outsider"), signed("founder")
+    kept = open_site(outsider).json()["siteId"]  # had a workspace before the rule
+    monkeypatch.setenv("GRIGO_FOUNDER_A_USER_ID", "founder")
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", " member ,")
+    site = open_site(member).json()["siteId"]
+    assert member.get(f"/v1/sites/{site}/collect").status_code == 200
+    assert founder.get("/v1/sites/founder-a/collect").status_code == 200
+    # Others can still sign in and read the ID to send to the operator.
+    assert outsider.get("/v1/auth/me").json()["userId"] == "outsider"
+    assert open_site(outsider).status_code == 403
+    assert outsider.get("/v1/sites").status_code == 403
+    assert outsider.post("/v1/sites", json={"name": "studio"}).status_code == 403
+    assert outsider.get(f"/v1/sites/{kept}/collect").status_code == 403
+    job = outsider.post(f"/v1/sites/{kept}/generations", headers={"Idempotency-Key": "k"}, json={"prompt": A["prompt"]})
+    assert job.status_code == 403
+    # A signed-in member is out as soon as the ID is gone, and an empty list lets in only A/B.
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "")
+    assert member.get(f"/v1/sites/{site}/collect").status_code == 403
+    assert founder.get("/v1/sites/founder-a/collect").status_code == 200
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "outsider")
+    assert open_site(outsider).json()["siteId"] == kept

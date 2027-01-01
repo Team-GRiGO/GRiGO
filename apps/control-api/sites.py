@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import Field, model_validator
 
-from packages import domains, workspaces
+from packages import domains, workspaces, oauth
 from packages.local import db, get, once, owner, put
 from packages.login import Founder, founder_session
 from packages.sitespec import Page, SiteName, Strict, within_edits
@@ -52,7 +52,11 @@ class Pages(Strict):
         return self
 
 
-class DraftPages(Pages):
+class PageSave(Pages):
+    version: int = Field(ge=0)
+
+
+class DraftPages(PageSave):
     changed: bool
 
 
@@ -65,6 +69,8 @@ def account(request: Request):
         or len(workspaces.demo_sites(user.userId)) > 1
     ):
         raise HTTPException(403, "Site access denied")
+    if oauth.real_login(True) and not workspaces.approved(user.userId):
+        raise HTTPException(403, "Approved team members only")
     return user
 
 
@@ -129,20 +135,39 @@ def current_pages(conn, site):
     return get(conn, site, "page-drafts", "current") or []
 
 
+def page_version(conn, site):
+    return get(conn, site, "page-version", "current") or 0
+
+
+def check_version(conn, site, version):
+    if version != page_version(conn, site):
+        raise HTTPException(409, "PAGES_CHANGED")
+
+
+def store_pages(conn, site, pages):
+    current = {item["path"]: item["spec"] for item in current_pages(conn, site)}
+    originals = get(conn, site, "page-originals", "current") or {}
+    originals = {
+        item["path"]: originals.get(item["path"], current.get(item["path"], item["spec"]))
+        for item in pages
+    }
+    put(conn, site, "page-originals", "current", originals)
+    put(conn, site, "page-drafts", "current", pages)
+    put(conn, site, "page-version", "current", page_version(conn, site) + 1)
+
+
 def checked_pages(conn, site, pages):
     # Section properties may include destinations and image sources. Only
     # permit text edits of sections generated for this specific workspace.
     draft = get(conn, site, "draft", "current") or {}
-    originals = [item["spec"] for item in current_pages(conn, site)]
-    if draft.get("spec"):
-        originals.append(draft["spec"])
+    originals = {item["path"]: item["spec"] for item in current_pages(conn, site)}
+    originals.update(get(conn, site, "page-originals", "current") or {})
     result = []
     for page in pages:
         item = page.model_dump(exclude_none=True)
         spec = item["spec"]
-        if spec["schemaVersion"] == 2 and not any(
-            within_edits(original, spec) for original in originals
-        ):
+        original = originals.get(page.path) or draft.get("spec")
+        if spec["schemaVersion"] == 2 and (not original or not within_edits(original, spec)):
             raise HTTPException(422, "unexpected section edit")
         result.append(item)
     return result
@@ -154,17 +179,21 @@ def load_pages(siteId: str):
         pages = current_pages(conn, siteId)
         return {
             "pages": pages,
+            "version": page_version(conn, siteId),
             "changed": pages != domains.published_pages(conn, siteId),
         }
 
 
 @owned.post("/pages", response_model=DraftPages, response_model_exclude_none=True)
-def save_pages(siteId: str, body: Pages):
+def save_pages(siteId: str, body: PageSave):
     with db() as conn:
+        check_version(conn, siteId, body.version)
         pages = checked_pages(conn, siteId, body.pages)
-        put(conn, siteId, "page-drafts", "current", pages)
+        if pages != current_pages(conn, siteId):
+            store_pages(conn, siteId, pages)
         return {
             "pages": pages,
+            "version": page_version(conn, siteId),
             "changed": pages != domains.published_pages(conn, siteId),
         }
 
