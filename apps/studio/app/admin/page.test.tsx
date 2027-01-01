@@ -123,6 +123,18 @@ const detail = {
   assignee: null,
   history: [{ action: "created", actor: null, at: time, status: "open" }],
 };
+const totals = {
+  tokens: { input: 1600, cacheRead: 400, cacheWrite: 0, output: 400, total: 2000 }, tasks: 1, calls: 3, unconfirmed: 1, running: 1,
+};
+// 2026-12-31 하루(KST). 집계는 그 전에 시작했다.
+const usage = {
+  asOf: time, since: "2026-12-01T00:00:00Z", start: "2026-12-31T00:00:00+09:00", end: "2027-01-01T00:00:00+09:00",
+  total: totals, kinds: [{ kind: "generate", ...totals }], days: [{ date: "2026-12-31", ...totals }], sites: [{ siteId: null, ...totals }],
+};
+const noCalls = {
+  ...usage, total: { tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, total: 0 }, tasks: 0, calls: 0, unconfirmed: 0, running: 0 },
+  kinds: [], days: [], sites: [],
+};
 const json = (body: unknown) => ({ ok: true, json: async () => body });
 
 function mockOperations(
@@ -138,6 +150,7 @@ function mockOperations(
     if (path === "support/requests") return json([row]);
     if (path === "controls?limit=20" || path === "controls?limit=3" || path === "tasks?limit=200") return json([]);
     if (path === "incidents") return json({ asOf: time, mfaUntil: null, checkedAt: time, uncheckedSites: 0, incidents: [] });
+    if (path === "usage?period=today") return json(usage);
     throw new Error("Unexpected request: " + path);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -643,4 +656,130 @@ it("15초마다 배경 조회하고 확인 중에는 멈추며 실패하면 이�
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each([
+  ["집계", json(usage), /호출 3회 · 토큰 2,000미확인 1건 · 진행 중 1건$/],
+  ["실제 0건", json(noCalls), /호출 0회 · 토큰 0미확인 0건 · 진행 중 0건$/],
+  ["모두 미확인", json({ ...noCalls, total: { ...noCalls.total, calls: 2, unconfirmed: 2 } }), /호출 2회 · 토큰 모름미확인 2건 · 진행 중 0건$/],
+  ["집계 시작 전", json({ ...noCalls, since: usage.end }), /호출 수 수집 전$/],
+  ["조회 실패", { ok: false, status: 503 }, /호출 수 조회 실패$/],
+])("현황의 오늘 AI 호출은 %s을 구분한다", async (_, response, expected) => {
+  mockOperations("viewer", (path) => path === "usage?period=today" ? response : undefined);
+  expect((await screen.findByRole("button", { name: /^오늘 AI 작업/ })).textContent).toMatch(expected);
+});
+
+const cells = (table: string) => within(screen.getByRole("region", { name: table })).getAllByRole("row").slice(1)
+  .map((line) => [...line.children].map((cell) => cell.textContent));
+const openCost = async () => {
+  fireEvent.click(await screen.findByRole("button", { name: "사용량과 비용" }));
+  return screen.findByLabelText("조회 기간", { selector: "select" });
+};
+
+it("조회 전용도 사용량을 보고 캐시를 다시 더하지 않으며 비용은 수집 전으로 둔다", async () => {
+  mockOperations("viewer");
+  await openCost();
+  await screen.findByRole("heading", { name: "종류별 사용량" });
+  const line = ["1", "3", "1", "1", "1,600", "400", "400", "2,000"];
+  expect(cells("종류별 사용량")).toEqual([["페이지 생성", ...line]]);
+  expect(cells("사이트별 사용량")).toEqual([["사이트 미기록", ...line]]);
+  expect(screen.getByText("확인된 토큰").parentElement?.textContent).toBe("확인된 토큰2,000미확인 1건 · 진행 중 1건");
+  expect(pair("확인분")).toBe("확인분수집 전");
+  expect(pair("직접 귀속")).toBe("직접 귀속수집 전");
+});
+
+it("집계를 시작한 달은 날마다 수집 전, 0건, 사용량을 나누고 오지 않은 날은 뺀다", async () => {
+  mockOperations("admin", (path) => path === "usage?period=month" ? json({
+    ...usage, start: "2026-12-28T00:00:00+09:00", end: "2027-01-28T00:00:00+09:00", since: "2026-12-29T03:00:00Z",
+  }) : undefined);
+  fireEvent.change(await openCost(), { target: { value: "month" } });
+  await screen.findByRole("heading", { name: "날짜별 사용량" });
+  expect(cells("날짜별 사용량").map((line) => line.slice(0, 3))).toEqual([
+    ["2026-12-28", "수집 전"], ["2026-12-29", "0", "0"], ["2026-12-30", "0", "0"], ["2026-12-31", "1", "3"],
+  ]);
+  expect(screen.getByText(/그 전은 수집 전이라 합계에 없어요/)).toBeTruthy();
+});
+
+it("직접 지정은 두 날짜를 정한 뒤 조회하고 실패를 0으로 바꾸지 않으며 다시 시도한다", async () => {
+  let failing = true;
+  const custom = "usage?period=custom&start=2026-11-01&end=2026-12-01";
+  const fetchMock = mockOperations("admin", (path) => {
+    if (path === custom) return failing ? { ok: false, status: 503 } : json({
+      ...noCalls, start: "2026-11-01T00:00:00+09:00", end: "2026-12-01T00:00:00+09:00",
+    });
+  });
+  const select = await openCost();
+  await screen.findByRole("heading", { name: "종류별 사용량" });
+  fireEvent.change(select, { target: { value: "custom" } });
+  expect(screen.queryByText("2,000")).toBeNull();
+  fireEvent.change(screen.getByLabelText("시작일"), { target: { value: "2026-11-01" } });
+  const end = screen.getByLabelText<HTMLInputElement>("종료일(제외)");
+  expect([end.min, end.max]).toEqual(["2026-11-02", "2026-12-02"]);
+  fireEvent.change(end, { target: { value: "2026-12-01" } });
+  expect(fetchMock.mock.calls.some(([url]) => url.includes("custom"))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "조회" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("AI 사용량을 불러오지 못했어요.");
+  expect(screen.getByText("조회 실패")).toBeTruthy();
+  expect(screen.queryByText("확인된 토큰")).toBeNull();
+  failing = false;
+  fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+  expect(await screen.findByText(/그 전 기간의 사용량은 알 수 없어요/)).toBeTruthy();
+  expect(screen.queryByText("확인된 토큰")).toBeNull();
+});
+
+it("사용량 조회가 403이면 세션 역할을 다시 확인한다", async () => {
+  let denied = false;
+  mockOperations("admin", (path) => {
+    if (path === "me" && denied) return json({ role: "viewer", userId: "operator-a" });
+    if (path === "usage?period=month" && !denied) {
+      denied = true;
+      return { ok: false, status: 403 };
+    }
+    if (path === "usage?period=month") return json(usage);
+  });
+  fireEvent.change(await openCost(), { target: { value: "month" } });
+  expect(await screen.findByText("조회 전용")).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "종류별 사용량" })).toBeTruthy();
+});
+
+const job = "a".repeat(32);
+const call = {
+  attemptId: "1", order: 1, siteId: "site-a", kind: "generate", model: "fake", startedAt: time, status: "confirmed", result: "ok",
+  input: 700, cacheRead: 200, cacheWrite: null, output: 300, latencyMs: 1500,
+};
+async function openTask(since: string, calls: unknown[], task = {}) {
+  const fetchMock = mockOperations("viewer", (path) => {
+    if (path === "tasks") return json([{ kind: "job", id: job, type: "generate", siteId: "site-a", createdAt: time, outcome: "succeeded", ...task }]);
+    if (path === "usage/calls?taskId=" + job) return json({ since, calls });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "작업 기록" }));
+  fireEvent.click(await screen.findByRole("button", { name: "작업 상세 " + job }));
+  return fetchMock;
+}
+
+it("작업 상세는 호출을 차례대로 보이고 모르는 토큰을 0으로 바꾸지 않는다", async () => {
+  await openTask(usage.since, [call, {
+    ...call, attemptId: "2", order: 2, status: "unknown", result: null, input: null, cacheRead: null, output: null, latencyMs: null,
+  }]);
+  await screen.findByRole("region", { name: "AI 호출 내역" });
+  const rows = cells("AI 호출 내역").map((line) => [line[0], ...line.slice(3, 10)]);
+  expect(rows).toEqual([
+    ["1", "완료", "확인", "700", "200", "모름", "300", "1.5초"],
+    ["2", "모름", "미확인", "모름", "모름", "모름", "모름", "모름"],
+  ]);
+  expect(pair("AI 호출 2회 · 미확인 1건 · 진행 중 0건")).toContain("확인된 토큰 1,000");
+});
+
+it.each([
+  ["수집 전 작업", "2026-12-31T01:00:00Z", /^AI 호출수집 전$/],
+  ["호출이 없던 작업", usage.since, /^기록된 AI 호출이 없어요\.$/],
+])("호출 기록이 없으면 %s을 구분한다", async (_, since, expected) => {
+  await openTask(since, []);
+  expect(await screen.findByText((_text, element) => expected.test(element?.textContent ?? "") && element?.tagName !== "SPAN")).toBeTruthy();
+});
+
+it("게시 기록은 AI 호출을 조회하지 않는다", async () => {
+  const fetchMock = await openTask(usage.since, [], { kind: "release", type: "publish" });
+  expect(screen.getByRole("region", { name: "작업 상세" })).toBeTruthy();
+  expect(fetchMock.mock.calls.some(([url]) => url.includes("usage/calls"))).toBe(false);
 });
