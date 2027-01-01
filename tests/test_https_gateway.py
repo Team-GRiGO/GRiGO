@@ -41,6 +41,8 @@ def test_https_launch(tmp_path, monkeypatch):
         folder.mkdir(parents=True)
         (folder / "index.html").write_text(frontend)
     (tmp_path / "apps/studio/out/admin.html").write_text("studio admin")
+    for page in ("privacy", "terms"):
+        (tmp_path / f"apps/studio/out/{page}.html").write_text("studio " + page)
     monkeypatch.setattr(gateway, "ROOT", tmp_path)
     from packages import usage
 
@@ -56,6 +58,12 @@ def test_https_launch(tmp_path, monkeypatch):
         for path in ("/admin", "/admin?login=failed", "/admin?login=denied"):
             assert c.get(path).text == "studio admin"
         assert c.head("/admin").status_code == 200
+        for page in ("privacy", "terms"):
+            view = c.get(f"/{page}?site=founder-b")
+            assert view.status_code == 200 and view.text == "studio " + page
+            assert view.headers["content-type"].startswith("text/html")
+            assert "set-cookie" not in view.headers
+            assert c.head(f"/{page}").status_code == 200
         assert c.get("/?site=founder-b").text == "runtime-web"
         assert c.get("/docs").status_code == 404
         for prefix in ("/v1/auth", "/auth"):
