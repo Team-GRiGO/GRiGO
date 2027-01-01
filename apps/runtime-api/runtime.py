@@ -275,8 +275,7 @@ class BookedList(Strict):
 
 
 def booking_ready():
-    if split():
-        raise HTTPException(501, "Booking is unavailable in split DB test mode")
+    booking.ready(owner=False)
 
 
 def signed_in(siteId: str, request: Request, response: Response):
@@ -292,7 +291,7 @@ LOGIN = {401: {"description": "Not signed in to this site"}}
 booking_router = APIRouter(
     prefix="/sites/{siteId}",
     dependencies=[Depends(booking_ready)],
-    responses={501: {"description": "Booking unavailable in split DB test mode"}},
+    responses={501: {"description": "Booking storage not configured in split DB test mode"}},
 )
 
 
@@ -300,7 +299,7 @@ booking_router = APIRouter(
 def offered(siteId: str, response: Response):
     """The sessions a visitor can choose from, with the seats left."""
     response.headers["Cache-Control"] = "no-store"
-    with booking.booking_store("runtime") as c:
+    with booking.booking_store("runtime", site=siteId) as c:
         return booking.offered(c, siteId)
 
 
@@ -325,7 +324,7 @@ def reserve(
     idempotency_key: str = Header(min_length=1, max_length=100),
 ):
     """Take one seat. Sending the same key and answers again returns the first booking."""
-    with booking.booking_store("runtime") as c:
+    with booking.booking_store("runtime", site=siteId, member=member) as c:
         return booking.reserve(c, siteId, member, idempotency_key, body)
 
 
@@ -334,7 +333,7 @@ def reserve(
 )
 def my_bookings(siteId: str, member: MemberId, before: str | None = None):
     """The member's own bookings, the newest first. Its name and phone can fill in the next one."""
-    with booking.booking_store("runtime") as c:
+    with booking.booking_store("runtime", site=siteId, member=member) as c:
         return booking.listing(c, siteId, before, member)
 
 
@@ -349,7 +348,7 @@ def my_bookings(siteId: str, member: MemberId, before: str | None = None):
 )
 def cancel(siteId: str, bookingId: str, member: MemberId):
     """Give the seat back. Repeating it returns the same cancelled booking."""
-    with booking.booking_store("runtime") as c:
+    with booking.booking_store("runtime", site=siteId, member=member) as c:
         return booking.cancel(c, siteId, member, bookingId)
 
 

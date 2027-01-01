@@ -1488,7 +1488,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           }
         },
         "summary": "Offered"
@@ -1553,7 +1553,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           }
         },
         "summary": "My Bookings"
@@ -1623,7 +1623,7 @@
             "description": "Too many bookings from this member"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           }
         },
         "summary": "Reserve"
@@ -1684,7 +1684,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           }
         },
         "summary": "Cancel"
