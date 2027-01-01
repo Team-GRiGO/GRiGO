@@ -90,6 +90,9 @@ function watch(api: string, site: string, releaseId: string, page: Document) {
       visitId = crypto.randomUUID();
       sequence = 0;
       sent.clear();
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
+      visible.clear();
       eye.disconnect(); // 다시 지켜봐야 지금 보이는 부분도 새날의 기록으로 온다.
       send("visit");
       page.querySelectorAll("[data-block]").forEach((e) => eye.observe(e));
@@ -120,9 +123,13 @@ function watch(api: string, site: string, releaseId: string, page: Document) {
   const blockOf = (e: Element) =>
     e.closest<HTMLElement>("[data-block]")?.dataset.block;
   function track(element: Element) {
-    window.clearTimeout(timers.get(element));
-    timers.delete(element);
-    if (!visible.has(element) || document.hidden) return;
+    if (!visible.has(element) || document.hidden) {
+      window.clearTimeout(timers.get(element));
+      timers.delete(element);
+      return;
+    }
+    // Crossing another threshold while still visible continues the same interval.
+    if (timers.has(element)) return;
     send("seen", blockOf(element));
     timers.set(
       element,

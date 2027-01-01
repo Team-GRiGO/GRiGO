@@ -2929,6 +2929,53 @@ test("방문 기록 · 직전 사이트만 분류하고 원본 주소는 보내�
   }
 });
 
+test("방문 기록 · 연속 노출 중 비율이 변해도 5초를 이어 세고 이탈하면 다시 센다", async ({ page }) => {
+  await collecting(page);
+  const active: string[] = [];
+  await page.route("**/sites/founder-b/events", (route) => {
+    if (route.request().method() === "POST") {
+      const event = route.request().postDataJSON();
+      if (event.type === "active") active.push(event.blockId);
+    }
+    return route.abort();
+  });
+  await page.clock.install();
+  // Feed the observer the same thresholds on every viewport and browser.
+  await page.addInitScript(() => {
+    const Native = window.IntersectionObserver;
+    window.IntersectionObserver = class extends Native {
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        super(callback, options);
+        if (this.thresholds.includes(0.75)) {
+          window.addEventListener("test-visibility", (event) => {
+            const [block, ratio] = (event as CustomEvent).detail;
+            const target = document.querySelector('[data-block="' + block + '"]')!;
+            callback([{ target, isIntersecting: ratio > 0, intersectionRatio: ratio } as IntersectionObserverEntry], this);
+          });
+        }
+      }
+      observe(target: Element) {
+        if (!this.thresholds.includes(0.75)) super.observe(target);
+      }
+    };
+  });
+  await page.goto("http://127.0.0.1:3001/?site=founder-b");
+  await page.getByRole("button", { name: "동의", exact: true }).click();
+  const first = await page.locator("[data-block]").first().getAttribute("data-block");
+  const show = (block: string, ratio: number) =>
+    page.evaluate((detail) => window.dispatchEvent(new CustomEvent("test-visibility", { detail })), [block, ratio]);
+  await show(first!, 0.5);
+  await show("form", 1);
+  await page.clock.runFor(3000);
+  await show(first!, 0.75);
+  await show("form", 0);
+  await show("form", 1);
+  await page.clock.runFor(2100);
+  await expect.poll(() => active).toEqual([first]);
+  await page.clock.runFor(3000);
+  await expect.poll(() => active).toEqual([first, "form"]);
+});
+
 test("방문 기록 · 동의 후 방문과 노출, 클릭을 보낸다", async ({ page }) => {
   await collecting(page);
   type Sent = { audience?: string; eventId: string; visitorId: string; releaseId: string; type: string; blockId?: string };
