@@ -7,6 +7,21 @@ variables {
   release_sha   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 }
 
+run "only_reviewed_github_deployments" {
+  command = plan
+  assert {
+    condition = jsondecode(aws_iam_role.github.assume_role_policy).Statement[0].Condition.StringEquals == {
+      "token.actions.githubusercontent.com:aud"                 = "sts.amazonaws.com"
+      "token.actions.githubusercontent.com:sub"                 = "repo:Team-GRiGO@373029988/GRiGO@1509701826:environment:e2e-aws"
+      "token.actions.githubusercontent.com:repository_owner_id" = "373029988"
+      "token.actions.githubusercontent.com:repository_id"       = "1509701826"
+      "token.actions.githubusercontent.com:ref"                 = ["refs/heads/main", "refs/heads/develop"]
+      "token.actions.githubusercontent.com:workflow"            = "AWS E2E smoke"
+    }
+    error_message = "Pin the GitHub owner, repository, workflow, environment, branches and audience."
+  }
+}
+
 run "one_parameter_for_the_distribution" {
   command = plan
   assert {

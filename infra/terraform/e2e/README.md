@@ -4,10 +4,18 @@ The usual three GitHub browser shards and required `checks` job stay in
 `ci.yml`. This CodeBuild project only runs from the separate manual
 `AWS E2E smoke` workflow for a trusted `main` or `develop` revision.
 
+Changes to these two Terraform modules and their workflows also run
+`aws-e2e-tests.yml` with read-only checkout permissions. It checks Python,
+Node and Terraform plans with mock providers. It never requests a GitHub
+OIDC token, reads a viewer secret, starts CodeBuild, or deploys a resource.
+
 1. Before enabling the AWS role, protect GitHub environment `e2e-aws`
    with required independent review and a branch allowlist for those two
-   branches. Exclude tags. The OIDC trust identifies the environment, so
-   its protection must apply to every workflow using it.
+   branches. Exclude tags. The role independently requires that environment,
+   the immutable repository and owner IDs, an exact branch ref, the workflow
+   name `AWS E2E smoke` and the single audience `sts.amazonaws.com`.
+   Reviewers must still inspect every workflow using the environment.
+   See [AWS OIDC conditions](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html).
 2. Review the isolated HTTPS target, DNS, redirects and `/release.txt`.
    The first field must contain the full SHA deployed there. The checks for
    known production hostnames cannot prove that another host is isolated.

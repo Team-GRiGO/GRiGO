@@ -152,8 +152,12 @@ resource "aws_iam_role" "github" {
       Principal = { Federated = "arn:aws:iam::${var.account_id}:oidc-provider/token.actions.githubusercontent.com" }
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = { StringEquals = {
-        "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = "repo:Team-GRiGO@373029988/GRiGO@1509701826:environment:e2e-aws"
+        "token.actions.githubusercontent.com:aud"                 = "sts.amazonaws.com"
+        "token.actions.githubusercontent.com:sub"                 = "repo:Team-GRiGO@373029988/GRiGO@1509701826:environment:e2e-aws"
+        "token.actions.githubusercontent.com:repository_owner_id" = "373029988"
+        "token.actions.githubusercontent.com:repository_id"       = "1509701826"
+        "token.actions.githubusercontent.com:ref"                 = ["refs/heads/main", "refs/heads/develop"]
+        "token.actions.githubusercontent.com:workflow"            = "AWS E2E smoke"
       } }
     }]
   })
