@@ -7,8 +7,10 @@ import socket
 import subprocess
 import sys
 import traceback
+from datetime import UTC, datetime
 from http.client import IncompleteRead
 from io import BytesIO
+from pathlib import Path
 from threading import Event, Thread
 from time import monotonic, sleep
 from unittest.mock import patch
@@ -703,7 +705,10 @@ def token_lines(caplog):
         for record in caplog.records
         if record.getMessage().startswith("tokens call=")
     ]
-    fields = "call kind try model result input cached cache_write output latency_ms"
+    fields = (
+        "call kind try model result input cached cache_write output latency_ms "
+        "task_id job_id attempt_id attempt_order retry_group_id started_at usage_status"
+    )
     assert all(" ".join(row) == fields for row in rows)
     return rows
 
@@ -748,6 +753,134 @@ def test_token_retry(real, caplog, draft):
     assert picked(second, names) == "generate 2 ok"
     assert picked(edit, names) == "edit 1 ok"
     assert first["call"] == second["call"] != edit["call"]
+
+
+def usage_reply(text, **usage):
+    def make():
+        message = json.load(response(text))
+        message["usage"] = usage
+        return BytesIO(json.dumps(message).encode())
+
+    return make
+
+
+def test_token_attempt_source(real, caplog):
+    # FTOKEN T04. A retry and later failed call share a task. Redelivery shares an attempt ID.
+    caplog.set_level(logging.INFO)
+    calls, replies = real
+    replies.extend([
+        usage_reply(BAD_FIELD, inputTokens=500, cacheReadInputTokens=400, outputTokens=100),
+        usage_reply(VALID, inputTokens=700, cacheReadInputTokens=0, outputTokens=300),
+        URLError(LEAK),
+    ])
+    job_id = "a" * 32
+    with provider.usage_task(job_id):
+        assert provider.generate(PROMPT) == PAGE
+        check_error("provider call failed:")
+    first, second, failed = rows = token_lines(caplog)
+    assert len(calls) == 3
+    assert len({row["task_id"] for row in rows}) == 1 and first["task_id"] != job_id
+    assert all(row["job_id"] == job_id for row in rows)
+    assert [row["attempt_order"] for row in rows] == ["1", "2", "3"]
+    assert first["retry_group_id"] == second["retry_group_id"] != failed["retry_group_id"]
+    assert [row["result"] for row in rows] == ["invalid", "ok", "error"]
+    assert [row["usage_status"] for row in rows] == ["confirmed", "confirmed", "unknown"]
+    assert [row["cached"] for row in rows] == ["400", "0", "unknown"]
+    started = [datetime.fromisoformat(row["started_at"]) for row in rows]
+    assert all(when.tzinfo == UTC for when in started) and started == sorted(started)
+    assert all(UUID(hex=row["attempt_id"]).hex == row["attempt_id"] for row in rows)
+    unique = {row["attempt_id"]: row for row in [*rows, first]}
+    assert len(unique) == 3
+    known = [row for row in unique.values() if row["usage_status"] == "confirmed"]
+    counts = [sum(int(row[field]) for row in known) for field in ("input", "output")]
+    assert counts == [1600, 400] and sum(counts) == 2000
+    assert len(unique) - len(known) == 1
+    assert all(value not in caplog.text for value in (KEY, PROMPT, BLOCK["text"]))
+
+
+def test_token_partial_zero_and_context_isolation(real, caplog):
+    from workers.ai.questions import ask_first
+
+    caplog.set_level(logging.INFO)
+    questions = json.dumps({"questions": []})
+    real[1].extend([
+        usage_reply(questions, outputTokens=0),
+        usage_reply(VALID, inputTokens=0, cacheReadInputTokens=0, outputTokens=0),
+        usage_reply(VALID, inputTokens=4, cacheReadInputTokens=0, outputTokens=1),
+    ])
+    with provider.usage_task("b" * 32):
+        with provider.usage_task():
+            assert ask_first(PROMPT) == []
+        provider.generate(PROMPT)
+    provider.generate(PROMPT)
+    question, generated, standalone = token_lines(caplog)
+    assert picked(question, "kind job_id input output usage_status") == "questions unknown unknown 0 partial"
+    assert picked(generated, "input cached output usage_status") == "0 0 0 confirmed"
+    assert generated["job_id"] == "b" * 32 and standalone["job_id"] == "unknown"
+    assert len({row["task_id"] for row in (question, generated, standalone)}) == 3
+    assert [row["attempt_order"] for row in (question, generated, standalone)] == ["1"] * 3
+
+
+@pytest.mark.parametrize("fresh,cached", [(-1, 5), (True, 5), (10, "5"), (10, -1)])
+def test_token_malformed_split_counts(real, caplog, fresh, cached):
+    caplog.set_level(logging.INFO)
+    real[1].append(usage_reply(VALID, inputTokens=fresh, cacheReadInputTokens=cached, outputTokens=1))
+    assert provider.generate(PROMPT) == PAGE
+    [row] = token_lines(caplog)
+    assert picked(row, "input output usage_status") == "unknown 1 partial"
+    assert row["cached"] == ("5" if cached == 5 else "unknown")
+
+
+@pytest.mark.parametrize("sections", [False, True])
+def test_token_api_caller_context(real, caplog, monkeypatch, tmp_path, sections):
+    from fastapi.testclient import TestClient
+    from main import app
+
+    components = Path(__file__).resolve().parents[1] / "workers/ai/sections/components"
+    if sections and not all((components / name).is_file() for name in ("build.py", "catalog.json")):
+        pytest.skip("private components missing")
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_SECTIONS", str(int(sections)))
+    monkeypatch.delenv("GRIGO_ROLE", raising=False)
+    monkeypatch.delenv("GRIGO_DAILY_JOB_LIMIT", raising=False)
+    api = TestClient(app)
+    site = "/v1/sites/founder-a/"
+    auth = {"Authorization": "Bearer dev-a"}
+
+    def post(path, key, body):
+        return api.post(site + path, headers={**auth, "Idempotency-Key": key}, json=body)
+
+    with monkeypatch.context() as mock:
+        mock.setenv("GRIGO_AI_MODE", "mock")
+        created = post("generations", "draft", {"prompt": PROMPT})
+    assert created.status_code == 202
+    source = created.json()["jobId"]
+    draft = api.get(site + f"generations/{source}", headers=auth).json()
+    assert draft["status"] == "succeeded"
+    real[1].extend([URLError(LEAK) for _ in range(4)])
+    assert post("questions", "question", {"prompt": PROMPT}).status_code == 502
+    generated = post("generations", "generate", {"prompt": PROMPT})
+    assert generated.status_code == 202
+    edited = post(f"generations/{source}/edits", "edit", {
+        "revision": draft["revision"], "spec": draft["spec"], "request": PROMPT,
+    })
+    assert edited.status_code == 202
+    fallback = api.get("/v1/sites/founder-b/reports/report-b-01/proposal",
+                       headers={"Authorization": "Bearer dev-b"})
+    assert fallback.status_code == 200 and fallback.json()["prepared"]
+    rows = token_lines(caplog)
+    assert [row["kind"] for row in rows] == [
+        "questions", "sections" if sections else "generate",
+        "sections-edit" if sections else "edit", "analyze",
+    ]
+    assert [row["job_id"] for row in rows] == [
+        "unknown", generated.json()["jobId"], edited.json()["jobId"], "unknown",
+    ]
+    assert len({row["task_id"] for row in rows}) == 4
+    assert all(row["result"] == "error" and row["usage_status"] == "unknown" for row in rows)
+    assert all(row["task_id"] != row["job_id"] for row in rows)
 
 
 NOT_PAGE = json.dumps({"pageType": "none"})
