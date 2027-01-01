@@ -284,6 +284,17 @@
   margin: 0;
   accent-color: var(--g-ink);
 }
+.g-pub-form {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: var(--g-r-item);
+  background: var(--g-fill-panel);
+}
+.g-pub-form > p {
+  margin: 0 0 10px;
+  font-size: 15px;
+  line-height: 1.6;
+}
 .g-pub-acts {
   display: flex;
   gap: 10px;

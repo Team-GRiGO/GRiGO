@@ -869,13 +869,14 @@ test("공개 확인 · 공개하지 못한 이유를 알리고 응답이 없으�
   );
   await button("공개하기").click();
   await sheet.getByLabel("내용을 모두 확인했어요").check();
-  for (const [status, text] of [
+  for (const [status, text, detail] of [
     [403, "로그인한 계정이 바뀌어서 공개하지 못했어요.\n새로고침한 뒤 계정을 확인해주세요."],
     [409, "다른 창에서 이미 공개했어요.\n새로고침해도 안 되면 새로 만들어주세요."],
     [422, "지금 페이지에 공개할 수 없는 내용이 있어요.\n내용을 고친 뒤 다시 공개해주세요."],
+    [422, "신청 버튼이 있지만 신청 폼이 없어 공개하지 못했어요.\n신청 폼을 만든 뒤 다시 공개해주세요.", "FORM_MISSING"],
     [500, unsure],
   ] as const) {
-    act = (route) => route.fulfill(answer({}, status));
+    act = (route) => route.fulfill(answer({ detail }, status));
     await go.click();
     await expect(sheet.getByRole("status")).toHaveText(text, { useInnerText: true });
   }
@@ -4643,6 +4644,46 @@ test("신청 받기 · 지운 신청 버튼을 다시 넣고, 버튼만 남은 �
   await remove.click();
   await expect(sheet.getByText("신청 버튼만 남아 있어")).toBeVisible();
   await expect(remove).toBeVisible();
+});
+
+test("공개하기 · 신청 버튼만 있고 폼이 없으면 막고, 폼을 만들면 공개할 수 있다", async ({ page }) => {
+  let blocks: object[] = [
+    { id: "intro", type: "text", text: "소개" },
+    { id: "go", type: "button", text: "신청하기", targetId: "open-apply" },
+  ];
+  await page.route(POLL, async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    if (body.spec) body.spec = { ...body.spec, blocks };
+    await route.fulfill({ response: res, json: body });
+  });
+  await signIn(page);
+  const chat = await make(page);
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  const sheet = page.getByRole("region", { name: "미리보기" }),
+    open = page.getByRole("button", { name: "공개하기", exact: true }),
+    go = sheet.getByRole("button", { name: "공개하기", exact: true });
+  await open.first().click();
+  await sheet.getByLabel("내용을 모두 확인했어요").check();
+  await expect(sheet.getByText("신청 버튼이 있지만 신청 폼이 없어요")).toBeVisible();
+  await expect(go).toBeDisabled();
+
+  await sheet.getByRole("button", { name: "신청 폼 만들기" }).click();
+  await expect(sheet.getByRole("heading", { name: "신청 받기" })).toBeVisible();
+  await sheet.getByRole("button", { name: "직접 만들기" }).click();
+  await sheet.getByRole("button", { name: "페이지에 넣기" }).click();
+  await open.first().click();
+  await sheet.getByLabel("내용을 모두 확인했어요").check();
+  await expect(sheet.getByText("신청 버튼이 있지만 신청 폼이 없어요")).toHaveCount(0);
+  await expect(go).toBeEnabled();
+
+  // 글에 같은 말이 있는 것은 버튼이 아니다.
+  blocks = [{ id: "intro", type: "text", text: "open-apply" }];
+  await page.evaluate(() => (location.hash = ""));
+  await make(page);
+  await open.first().click();
+  await sheet.getByLabel("내용을 모두 확인했어요").check();
+  await expect(go).toBeEnabled();
 });
 
 test("신청 받기 · 고칠 곳이 있는 폼은 AI가 덮어쓰지 않고, 화면을 연 채 채팅으로도 바꾼다", async ({ page }) => {

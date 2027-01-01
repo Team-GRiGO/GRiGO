@@ -11,6 +11,7 @@ import {
   domainPublishing,
   type ExtraPage,
 } from "./api";
+import { opens } from "./forms";
 import { nameOfSite } from "./proposal";
 import { Confirm } from "./confirm";
 import type { Release } from "./release";
@@ -37,6 +38,7 @@ export function PublishCheck({
   onCollect,
   saving,
   onPublish,
+  onForm,
   onBack,
   onTakeDown,
 }: {
@@ -53,6 +55,7 @@ export function PublishCheck({
   // 방문 기록 설정을 저장하는 중. 끈 것이 저장되기 전에 공개하지 않는다.
   saving: boolean;
   onPublish: (slug?: string) => void;
+  onForm: () => void;
   onBack: () => void;
   onTakeDown: () => void;
 }) {
@@ -135,6 +138,9 @@ export function PublishCheck({
   const again = release === "edited",
     fresh = release === "new";
   const title = useTitle();
+  // 서버도 공개할 때 같은 것을 막는다(FORM_MISSING). 폼은 메인 페이지에 하나만 둔다.
+  const formless =
+    !reopening && !!spec && !spec.form && [spec, ...pages.map((p) => p.spec)].some(opens);
   return (
     <div className="g-pub">
       <h1 ref={title} tabIndex={-1}>
@@ -268,12 +274,22 @@ export function PublishCheck({
           </label>
         </>
       )}
+      {formless && (
+        <div className="g-pub-form" role="status">
+          <p>
+            신청 버튼이 있지만 신청 폼이 없어요. 폼을 만들거나, 신청 버튼이 있는 부분을 지우면 공개할 수 있어요.
+          </p>
+          <button type="button" className="g-btn" disabled={busy} onClick={onForm}>
+            신청 폼 만들기
+          </button>
+        </div>
+      )}
       <div className="g-pub-acts">
         <button
           type="button"
           className="g-btn g-btn--xl g-btn--primary"
           disabled={
-            busy || saving || !available || (!again && !reopening && !checked)
+            busy || saving || formless || !available || (!again && !reopening && !checked)
           }
           onClick={() => onPublish(domainPublishing ? slug : undefined)}
         >

@@ -221,6 +221,32 @@ def within_edits(original: dict, spec: dict) -> bool:
     )
 
 
+def features_of(spec: dict) -> set[str]:
+    """IDs of the features its buttons open. Other targets are parts of the page."""
+    found = set()
+
+    def look(value):
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                if isinstance(inner, str):
+                    if inner and (key == "action" or key == "target" and inner.startswith("open-")):
+                        found.add(inner)
+                else:
+                    look(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                look(inner)
+
+    for block in spec["blocks"]:
+        if "props" in block:
+            look(block["props"])
+        elif block["type"] == "button" and not block.get("targetId"):
+            found.add(APPLY)  # a button without a target opens the form
+        elif block.get("targetId") == APPLY:
+            found.add(APPLY)
+    return found
+
+
 class ExistingPage(Strict):
     """Founder B's existing site supports an application button."""
 

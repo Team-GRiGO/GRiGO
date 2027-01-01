@@ -3,14 +3,16 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from main import app
 from pydantic import ValidationError
+from releases import check_features
 from runtime import app as public_app
 
 from packages import forms, modules
 from packages.local import db, put
-from packages.sitespec import PAGE, A, within_edits
+from packages.sitespec import PAGE, A, features_of, within_edits
 
 control, public = TestClient(app), TestClient(public_app)
 # Two kinds of business on purpose: nothing here may depend on one of them.
@@ -220,6 +222,68 @@ def test_apply_button_needs_a_form():
     PAGE.validate_python(page | {"form": JOIN})
     with pytest.raises(ValidationError):
         PAGE.validate_python(page)
+
+
+def sections(*buttons):
+    return {"schemaVersion": 2, "pageType": "landing", "siteName": "가게", "theme": "clean-blue", "blocks": [
+        {"id": "el_001", "type": "HeroFull", "variant": "basic", "props": {
+            "title": "open-apply", "menu": [{"label": "수업", "target": "ClassCards"}, {"label": "맨 위", "target": "none"}],
+            "cards": [{"button": b} for b in buttons]}},
+        {"id": "el_002", "type": "ClassCards", "variant": "basic", "props": {}},
+        {"id": "el_003", "type": "SiteFooter", "variant": "basic", "props": {"links": ["terms"]}},
+    ]}
+
+
+BY_ACTION, BY_TARGET = {"label": "신청", "action": "open-apply"}, {"label": "신청", "target": "open-apply"}
+
+
+@pytest.mark.parametrize("spec,found", [
+    (A["spec"], set()),
+    (sections(), set()),
+    (sections(BY_ACTION), {"open-apply"}),
+    (sections(BY_TARGET), {"open-apply"}),
+    (sections({"label": "결제", "target": "open-payment"}), {"open-payment"}),
+    (sections({"label": "결제", "action": "pay"}), {"pay"}),
+    ({"blocks": [{"id": "b", "type": "button", "text": "신청"}]}, {"open-apply"}),
+    ({"blocks": [{"id": "b", "type": "button", "text": "신청", "targetId": "open-apply"}]}, {"open-apply"}),
+])
+def test_features_are_what_the_buttons_open(spec, found):
+    assert features_of(spec) == found
+
+
+def test_publish_refuses_buttons_that_cannot_work(monkeypatch):
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    headers = {"Authorization": "Bearer dev-a"}
+
+    def draft(spec):
+        with db() as conn:
+            put(conn, "founder-a", "job", "j", {"jobId": "j", "revision": 1, "status": "succeeded", "spec": spec})
+
+    def publish(key, spec, **more):
+        return control.post("/v1/sites/founder-a/releases", headers=headers | {"Idempotency-Key": key},
+                            json={"jobId": "j", "revision": 1, "spec": spec, **more})
+
+    page = sections(BY_ACTION)
+    draft(page)
+    refused = publish("one", page)
+    assert (refused.status_code, refused.json()["detail"]) == (422, "FORM_MISSING")
+    assert public.get("/sites/founder-a").status_code == 404 and manage("releases").json() == []
+    # Nothing was stored for the key, so the same press works once the form is there.
+    assert publish("one", page | {"form": QUOTE}).status_code == 202
+    live = public.get("/sites/founder-a").json()
+
+    strange = sections({"label": "결제", "target": "open-payment"})
+    draft(strange)
+    refused = publish("two", strange | {"form": QUOTE}, baseRelease=live["releaseId"])
+    assert (refused.status_code, refused.json()["detail"]) == (422, "UNKNOWN_FEATURE")
+    assert public.get("/sites/founder-a").json() == live
+
+
+def test_an_extra_page_may_not_offer_a_form_the_site_lacks():
+    extra = [{"path": "more", "title": "더 보기", "spec": sections(BY_TARGET) | {"form": QUOTE}}]
+    check_features(A["spec"] | {"form": QUOTE}, extra)
+    with pytest.raises(HTTPException, match="FORM_MISSING"):
+        check_features(A["spec"], extra)
 
 
 def test_founder_edits_and_words_keep_the_form():

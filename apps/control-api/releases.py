@@ -13,7 +13,18 @@ from sites import check_version, store_pages, AdditionalPage, Pages, checked_pag
 from packages import domains
 from packages.incidents import queue_check, settle
 from packages.local import blocked, db, get, once, owner, put
-from packages.sitespec import ROOT, A, B, Page, Strict, release_hash, spec_hash, within_edits
+from packages.sitespec import (
+    APPLY,
+    ROOT,
+    A,
+    B,
+    Page,
+    Strict,
+    features_of,
+    release_hash,
+    spec_hash,
+    within_edits,
+)
 
 site_releases = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 RELEASE_TTL = 30
@@ -611,6 +622,16 @@ def restore_page(conn, site, body: Restore, generation, request_id):
     return target["spec"], target.get("pages", []), version
 
 
+def check_features(spec, pages):
+    """Refuse a page with a button that could not work: an unknown feature, or one not set up."""
+    used = set().union(*(features_of(s) for s in (spec, *(page["spec"] for page in pages))))
+    if used - {APPLY}:
+        raise HTTPException(422, "UNKNOWN_FEATURE")
+    # The main page carries the one form of the site.
+    if APPLY in used and not spec.get("form"):
+        raise HTTPException(422, "FORM_MISSING")
+
+
 def accept(conn, site, request_id, background, *, spec, pages, source, **fields):
     """Store an approved release and publish it after this transaction."""
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and (
@@ -685,6 +706,7 @@ def publish(
             if spec.get("siteName"):
                 for page in extra_pages:
                     page["spec"]["siteName"] = spec["siteName"]
+            check_features(spec, extra_pages)
             version = "a-" + request_id
         else:
             if siteId != B["siteId"]:

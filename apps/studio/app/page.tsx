@@ -84,6 +84,7 @@ import {
   objectOf,
   opening,
   PUBLISH_CHOICE,
+  PUBLISH_BLOCKS,
   PUBLISH_REASONS,
   PUBLISH_UNSURE,
   ready,
@@ -1018,6 +1019,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       } else if (own && detailOf(e) === "DOMAIN_TAKEN") {
         dropKey(hash,key);
         say("다른 사이트가 먼저 등록한 주소입니다. 새 주소를 입력해 주세요.");
+      } else if (own && PUBLISH_BLOCKS[detailOf(e)]) {
+        say(PUBLISH_BLOCKS[detailOf(e)]);
       } else if (own && status !== 401)
         say(
           status === 409 && made && (await canChoose(made))
@@ -1394,6 +1397,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                     if (!made || !extras.ready || busy) return;
                     return send(site, slug ? {...made, slug, pages:extras.pages, pagesVersion:extras.version} : made);
                   }}
+                  onForm={() => openForm()}
                   onBack={() => go("a")}
                   onTakeDown={askTakeDown}
                 />
