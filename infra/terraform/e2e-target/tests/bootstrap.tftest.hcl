@@ -10,6 +10,15 @@ run "empty_bootstrap_is_closed" {
   command = plan
 
   assert {
+    condition = (
+      aws_cloudfront_public_key.viewer.encoded_key == "${var.viewer_public_key_pem}\n" &&
+      aws_cloudfront_public_key.viewer.name == "grigo-e2e-${substr(sha256(aws_cloudfront_public_key.viewer.encoded_key), 0, 32)}" &&
+      length(aws_cloudfront_key_group.viewer.items) == 1
+    )
+    error_message = "The single trusted viewer key must have a name derived from its canonical PEM."
+  }
+
+  assert {
     condition     = !aws_cloudfront_distribution.target.enabled && length(aws_s3_object.asset) == 0 && length(aws_s3_bucket_policy.target) == 0
     error_message = "An unpublished distribution must be disabled and empty."
   }
@@ -44,6 +53,21 @@ run "empty_bootstrap_is_closed" {
       !strcontains(local.csp, "script-src 'self' 'unsafe-inline'")
     )
     error_message = "The target cannot call external APIs or load third-party resources."
+  }
+}
+
+run "rotated_pem_gets_a_distinct_name" {
+  command = plan
+  variables {
+    viewer_public_key_pem = "-----BEGIN PUBLIC KEY-----\r\nTmV3\r\n-----END PUBLIC KEY-----\r\n"
+  }
+  assert {
+    condition = (
+      aws_cloudfront_public_key.viewer.encoded_key == "-----BEGIN PUBLIC KEY-----\nTmV3\n-----END PUBLIC KEY-----\n" &&
+      aws_cloudfront_public_key.viewer.name == "grigo-e2e-${substr(sha256(aws_cloudfront_public_key.viewer.encoded_key), 0, 32)}" &&
+      aws_cloudfront_public_key.viewer.name != "grigo-e2e-${substr(sha256("-----BEGIN PUBLIC KEY-----\nVGVzdA==\n-----END PUBLIC KEY-----\n"), 0, 32)}"
+    )
+    error_message = "A new key needs a distinct name so both keys can coexist while the group changes."
   }
 }
 

@@ -7,7 +7,7 @@
 Node 22와 Python 3.12를 사용한다. 새 체크아웃에서 테스트 의존성 및 Playwright가 사용할 Chrome을 먼저 준비한다. 아래 명령은 저장소 루트 기준이다.
 
 ```sh
-python -m pytest -q infra/terraform/e2e-target/test_target.py
+python -m pytest -q infra/terraform/e2e-target/test_target.py infra/terraform/e2e-target/test_viewer.py
 terraform -chdir=infra/terraform/e2e-target fmt -check -recursive
 terraform -chdir=infra/terraform/e2e-target init -backend=false
 terraform -chdir=infra/terraform/e2e-target validate
@@ -40,8 +40,28 @@ Terraform 상태와 AWS 자격 증명은 승인된 사용자만 접근하는 전
 
 1. 첫 터미널에서 이 모듈로 이동하고 AWS 프로필과 계정을 대조한 후 `python -I issue_viewer.py --account <대상 계정>`을 실행한다. 모듈의 `.review/viewer.pem`에는 공개키만 기록된다. 개인키는 Node 프로세스의 메모리에만 존재하고 종료 시 복구할 수 없다.
 2. 두 번째 터미널에서 공개키 파일 전체를 `TF_VAR_viewer_public_key_pem`으로 읽는다. 앞 절의 초기 계획과 준비한 파일의 계획을 분리해서 검토한다. 초기 계획에는 버킷 정책도 객체도 없다. 두 번째 계획의 버킷 정책은 실제 ARN으로 IAM Access Analyzer를 통과한 뒤에만 적용한다.
-3. CloudFront의 배포가 완료된 후 첫 터미널에 `ISSUE`를 입력한다. 배포 주소·버전·신뢰 키를 확인한 뒤 고정 만료 1분 전까지 유효한 서명 쿠키 네 개만 표준 Parameter Store SecureString에 저장한다. 기존 값을 덮어쓰지 않는다. 매개변수 이름은 `/grigo/e2e/viewer/<배포 주소의 첫 레이블>`이다. 키가 맞지 않으면 발급하지 않는다. 터미널이 종료되면 같은 키로 재발급할 수 없으므로 새 공개키로 다시 계획을 검토해야 한다.
+3. CloudFront의 배포가 완료된 후 첫 터미널에 `ISSUE`를 입력한다. 계정·배포 주소·버전·신뢰 키를 확인한 뒤 고정 만료 1분 전까지 유효한 서명 쿠키 네 개만 표준 Parameter Store SecureString에 저장한다. 매개변수 이름은 `/grigo/e2e/viewer/<배포 주소의 첫 레이블>`이다. 기존 값을 덮어쓰지 않는다. 발급과 재시도 시 만료까지 10분 넘게 남아 있어야 한다.
 4. 수동 실행 전 CodeBuild 서비스 역할의 정확한 매개변수 권한을 확인한다. 실제 값과 요청 헤더는 로그, 테스트 보고서, 티켓, 브라우저 주소에 남기지 않는다. 실행 이후에는 해당 매개변수를 명시적으로 지우고 배포 리소스를 회수한다. 시간 제한은 접근을 막지만 리소스를 제거하지는 않는다.
+
+### 발급을 다시 시도할 때
+
+- 첫 터미널을 유지한다. 배포·키 그룹의 전파를 기다리거나 Terraform 상태 접근을 복구한다. SSO 만료 시 다른 터미널에서 같은 프로필로 다시 로그인한다. 현재 터미널에서 `ISSUE`를 다시 입력하면 계정과 배포를 재확인한다. 서명 전에는 같은 개인키가 유지된다.
+- SSM 응답을 받지 못한 경우 **Snoopykid**가 서울 리전에서 정확한 매개변수의 존재 여부·유형·버전·수정 시각을 값 조회 없이 확인한다. 없을 때만 `ISSUE`를 다시 입력한다. 서명 이후에는 메모리에 보관한 동일한 쿠키만 같은 배포 ID·주소·공개키·커밋·만료에 대해 재사용한다. 대상이 바뀌면 저장을 거부한다.
+- 매개변수가 이미 있으면 발급 성공으로 간주하지 않는다. [덮어쓰기 없는 생성 요청](https://docs.aws.amazon.com/systems-manager/latest/APIReference/API_PutParameter.html)을 유지하며, 승인된 전용 실행으로 기존 서명의 유효성을 확인한다. 다른 작업의 매개변수나 출처가 불확실한 값은 변경하지 않는다. `STOP`을 입력하면 메모리의 키와 서명이 사라진다.
+
+### 터미널이 닫혔거나 서명 자체가 실패할 때
+
+1. **Snoopykid**가 해당 발급 프로세스가 끝났고 같은 대상의 배포와 시험이 중지됐는지 확인한다. 기존 매개변수가 유효하다면 남은 기간에 사용한다. 재발급이 필요하다면 기존 값을 사용하는 작업이 없는지 확인하고 해당 매개변수의 회수 승인을 별도로 받는다.
+2. 전용 작업 폴더에서 기존 공개키만 아래와 같이 보관한다. 기존 Terraform 상태, 검토한 빌드와 매니페스트를 보존한다. 기존 `.review/viewer.pem`을 자동으로 교체하지 않는다.
+
+   ```powershell
+   Rename-Item -LiteralPath .review/viewer.pem -NewName "viewer-$([guid]::NewGuid()).pem" -ErrorAction Stop
+   python -I issue_viewer.py --account (Read-Host '승인한 시험 계정 번호')
+   ```
+
+3. 두 번째 터미널에서 `$env:TF_VAR_viewer_public_key_pem = Get-Content -Raw -LiteralPath .review/viewer.pem`으로 새 공개키를 읽는다. 같은 상태와 기존의 승인된 입력값으로 전체 계획을 검토한다. 공개키 이름에는 줄바꿈을 정규화한 PEM의 SHA-256 앞 32자가 들어간다. 이전 고정 이름을 사용하던 대상도 새 키로 교체 계획을 검토한다.
+4. [새 공개키 생성 후 기존 키 삭제](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#create_before_destroy) 순서와 그 사이의 기존 키 그룹 갱신을 확인한다. 배포·버킷·주소·빌드·만료 기준의 교체나 변경이 있으면 멈춘다. 기존 키만 먼저 삭제하거나 키 그룹의 서명 요구를 해제하지 않는다. [기존 키가 사용 중](https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_DeletePublicKey.html)이면 그룹의 참조와 전파 상태를 확인하고 같은 키와 상태로 계획을 다시 검토한다.
+5. 별도 승인 후 키 교체와 전파가 끝나면 기존 매개변수의 회수 여부를 확인하고 새 터미널에서 `ISSUE`를 입력한다. 만료가 임박했으면 해당 대상을 회수한다. 로컬 시험은 공개키 이름·교체 설정과 재시도를 검사한다. 실제 변경 순서, 전파와 서명 검증은 승인된 격리 환경에서 확인해야 한다.
 
 ## 격리와 회수
 

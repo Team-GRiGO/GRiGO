@@ -59,14 +59,15 @@ resource "terraform_data" "window" {
 }
 
 locals {
-  expires  = timeadd(terraform_data.window.output, "168h")
-  name     = aws_s3_bucket.target.bucket
-  publish  = var.release_sha != ""
-  folder   = "${path.module}/.review/${var.release_sha}"
-  prefix   = local.publish ? "studio/${var.release_sha}" : "disabled"
-  manifest = local.publish ? file("${local.folder}/manifest.json") : "{}"
-  files    = try(tomap(jsondecode(local.manifest).files), tomap({}))
-  hashes   = try(tolist(jsondecode(local.manifest).scripts), [])
+  expires    = timeadd(terraform_data.window.output, "168h")
+  name       = aws_s3_bucket.target.bucket
+  viewer_pem = "${trimspace(replace(var.viewer_public_key_pem, "\r", ""))}\n"
+  publish    = var.release_sha != ""
+  folder     = "${path.module}/.review/${var.release_sha}"
+  prefix     = local.publish ? "studio/${var.release_sha}" : "disabled"
+  manifest   = local.publish ? file("${local.folder}/manifest.json") : "{}"
+  files      = try(tomap(jsondecode(local.manifest).files), tomap({}))
+  hashes     = try(tolist(jsondecode(local.manifest).scripts), [])
   # Never evaluate a filesystem expression for an unrecognized manifest key.
   approved = {
     for key, sha in local.files : key => sha if(
@@ -139,8 +140,12 @@ resource "aws_s3_bucket_lifecycle_configuration" "target" {
 }
 
 resource "aws_cloudfront_public_key" "viewer" {
-  name        = local.name
-  encoded_key = "${trimspace(replace(var.viewer_public_key_pem, "\r", ""))}\n"
+  name        = "grigo-e2e-${substr(sha256(local.viewer_pem), 0, 32)}"
+  encoded_key = local.viewer_pem
+  # The stable key group must stop referencing the old key before its deletion.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_cloudfront_key_group" "viewer" {
