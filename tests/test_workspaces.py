@@ -466,7 +466,8 @@ def test_interrupted_switch_rolls_back_before_retry(monkeypatch, caplog):
 
     site = "founder-test"
     monkeypatch.setenv("GRIGO_PUBLISH_STACK", "test")
-    live = {"old": "before"}
+    previous = publish_assets._json({"owner": publish_assets._owner(site), "data": "before"}).decode()
+    live = {"old": previous}
     target = publish_assets._json({"owner": publish_assets._owner(site), "data": "new"}).decode()
 
     def store(action, **args):
@@ -482,11 +483,12 @@ def test_interrupted_switch_rolls_back_before_retry(monkeypatch, caplog):
 
     monkeypatch.setattr(publish_assets, "_store", store)
     names = ["old", "new"]
-    batch = ("etag", [{"Key": slug, "Value": target} for slug in names], {"old": "before", "new": None})
+    batch = ("etag", [{"Key": slug, "Value": target} for slug in names], {"old": previous, "new": None})
     with pytest.raises(RuntimeError, match="archive"):
         with db() as conn:
             put(conn, site, "release-pending", "current", "job")
             put(conn, site, "release", "job", {"status": "pending"})
+            put(conn, site, "release-input", "job", {"baseGeneration": 0})
             edge_switch(conn, site, names, "job", lambda: publish_assets.switch(site, names, batch))
             raise RuntimeError("archive")
     assert live == dict.fromkeys(names, target)
@@ -498,7 +500,7 @@ def test_interrupted_switch_rolls_back_before_retry(monkeypatch, caplog):
     assert live == dict.fromkeys(names, target)
     edge_recovery.recover(site)
     edge_recovery.recover(site)
-    assert live == {"old": "before"}
+    assert live == {"old": previous}
     with db() as conn:
         ensure_idle(conn, site)
         assert pending_request(conn, site) is None
