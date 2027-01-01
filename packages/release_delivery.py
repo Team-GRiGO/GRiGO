@@ -11,8 +11,9 @@ from typing import Literal
 import psycopg
 from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from packages.domains import AdditionalPage, Pages, invalid_slug
 from packages.sitespec import ExistingPage, Page, Strict
 
 
@@ -25,6 +26,33 @@ class ReleaseEvent(Strict):
     release_id: str = Field(min_length=1, max_length=128)
     spec: Page | ExistingPage
     images: dict[str, str] | None = Field(default=None, max_length=50)
+    # Omission preserves the exact digest of single-page events already queued.
+    pages: list[AdditionalPage] | None = None
+    slugs: list[str] | None = Field(default=None, max_length=5)
+
+    @model_validator(mode="after")
+    def validated_routes(self):
+        if self.pages is not None:
+            Pages(pages=self.pages)
+        if self.slugs and (len(self.slugs) != len(set(self.slugs)) or any(map(invalid_slug, self.slugs))):
+            raise ValueError("invalid publication address")
+        return self
+
+
+class AddressTaken(ValueError):
+    """A permanent conflict. Retrying must never reassign an existing address."""
+
+
+def claim_address(conn, site, slug):
+    if invalid_slug(slug):
+        raise ValueError("invalid publication address")
+    conn.execute(
+        "INSERT INTO grigo_delivery.addresses(slug,site_id) VALUES (%s,%s) ON CONFLICT (slug) DO NOTHING",
+        (slug, site),
+    )
+    owned = conn.execute("SELECT slug FROM grigo_delivery.addresses WHERE site_id=%s", (site,)).fetchall()
+    if (slug,) not in owned or len(owned) > 5:
+        raise AddressTaken("unavailable publication address")
 
 
 def checksum(event: ReleaseEvent) -> str:
@@ -76,6 +104,17 @@ def apply(conn: psycopg.Connection, event: ReleaseEvent, digest: str, *, target:
         from packages.split_images import verify_event
 
         verify_event(event)
+        # Alias ownership is permanent across republishes and restores. A
+        # conflict rolls back every alias, page and generation in this event.
+        for slug in sorted(event.slugs or []):
+            claim_address(conn, event.site_id, slug)
+        if event.pages is not None:
+            pages = [page.model_dump(exclude_none=True) for page in event.pages]
+            conn.execute(
+                "INSERT INTO grigo_delivery.navigation(site_id,generation,pages) VALUES (%s,%s,%s) "
+                "ON CONFLICT (site_id) DO UPDATE SET generation=excluded.generation,pages=excluded.pages",
+                (event.site_id, event.generation, Jsonb(pages)),
+            )
         conn.execute("UPDATE grigo_delivery.active SET generation=%s,release_id=%s,spec=%s,digest=%s,"
                      "reopen_until=NULL,images=%s WHERE site_id=%s",
                      (event.generation, event.release_id, Jsonb(event.spec.model_dump(exclude_none=True)),

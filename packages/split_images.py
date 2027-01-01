@@ -92,7 +92,7 @@ def verify(site, images, target):
 def verify_event(event):
     """Run before activation, including additional pages in the same generation."""
     images = event.images or {}
-    pages = getattr(event, "pages", None) or []
+    pages = event.pages or []
     selected = section_images.selected(
         event.spec.model_dump(exclude_none=True), *(p.spec.model_dump(exclude_none=True) for p in pages)
     )

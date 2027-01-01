@@ -16,6 +16,7 @@ from sites import (
     check_version,
     checked_pages,
     current_pages,
+    page_version,
     store_pages,
 )
 from sites import router as sites
@@ -259,6 +260,8 @@ def fail(conn, site, request_id, code):
 
 
 def reconcile(site):
+    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+        return
     from packages.edge_recovery import recover
 
     recover(site, automatic=True)
@@ -399,8 +402,14 @@ def pending_request(conn, site):
     if result["status"] != "pending":
         return None
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
-        queued = conn.execute("SELECT delivered FROM grigo_delivery.outbox WHERE request_id=?", (request_id,)).fetchone()
+        queued = conn.execute(
+            "SELECT delivered,last_error FROM grigo_delivery.outbox WHERE request_id=?", (request_id,),
+        ).fetchone()
         if queued:
+            if not queued[0] and queued[1] == "AddressTaken":
+                _release_address(conn, site, get(conn, site, "release-input", request_id))
+                fail(conn, site, request_id, "DOMAIN_TAKEN")
+                return None
             if not queued[0]:
                 return request_id
             # The worker already switched the visitor copy. Record its receipt
@@ -473,19 +482,34 @@ def change_visibility(site, key, action, slug=None):
         raise HTTPException(403, "visibility changes unavailable for founder-b")
 
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+        from packages.split_delivery import enabled
         from packages.split_runtime import configured
 
-        if not configured("visibility", owner=True) or slug:
-            raise HTTPException(501, "Split visibility not configured or unsupported address")
+        if not configured("visibility", owner=True) or (slug is not None and not enabled()):
+            raise HTTPException(501, "Split visibility or address storage not configured")
+        if slug is not None and os.getenv("GRIGO_DELIVERY_TARGET", "live") != os.getenv("GRIGO_RUNTIME_TARGET", "live"):
+            raise HTTPException(503, "Delivery target does not match runtime")
         from packages.split_visibility import change as delivered_switch
 
         with db() as conn:
             ensure_idle(conn, site)
             pending = pending_request(conn, site)
-            return delivered_switch(
-                site, key, action, pending=pending, generation=current_generation(conn, site),
-                version=active_version(conn, site),
-            )
+
+            def switch(_):
+                names = domains.requested(conn, site, slug) if slug is not None else []
+                state = delivered_switch(
+                    site, key, action, pending=pending, generation=current_generation(conn, site),
+                    version=active_version(conn, site), slug=slug,
+                    already_primary=domains.addresses(conn, site)[:1] == [slug],
+                )
+                if names:
+                    domains.bind(conn, site, names)
+                return state
+
+            if slug is None:
+                return switch(None)
+            # A retry after a later publication cannot reorder primary names.
+            return once(conn, site, "split-address", key, {"action": action, "slug": slug}, switch)
 
     reconcile(site)
     payload = {"action": action}
@@ -579,7 +603,7 @@ def change_visibility(site, key, action, slug=None):
 
 
 VISIBILITY_ERRORS = {
-    501: {"description": "Split visibility switch not configured or unsupported address"},
+    501: {"description": "Split visibility or address storage not configured"},
     503: {"description": "Visibility storage unavailable"},
 }
 
@@ -598,6 +622,12 @@ def reopen(siteId: str, idempotency_key: str = Header(min_length=1), body: Addre
     return change_visibility(siteId, idempotency_key, "reopen", body.slug if body else None)
 
 
+def _release_address(conn, site, snapshot):
+    slug = snapshot["source"].get("slug")
+    if slug and get(conn, "studio", "edge-reservation", slug) == site:
+        put(conn, "studio", "edge-reservation", slug, None)
+
+
 def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     spec = snapshot["spec"]
     version = snapshot["releaseId"]
@@ -613,27 +643,18 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     ] or generation != snapshot.get("baseGeneration"):
         fail(conn, site, request_id, "STALE_BASE")
         return
-    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and not delivered:
-        from packages.release_delivery import ReleaseEvent, enqueue
-        from packages.split_images import stage
-
-        target = os.getenv("GRIGO_DELIVERY_TARGET", "live")
-        if target != os.getenv("GRIGO_RUNTIME_TARGET", "live"):
-            raise RuntimeError("delivery target does not match runtime")
-        event = ReleaseEvent(request_id=request_id, site_id=site,
-                             target=target,
-                             expected_generation=generation, generation=generation + 1,
-                             release_id=version, spec=spec, images=stage(conn, site, spec, pages, target))
-        enqueue(conn.conn, event)
-        return
     # Only the draft confirmed by this founder can continue from the new base.
     # A later save must keep its content and its own conflict checks.
     draft = snapshot["source"].get("draft")
     if draft:
         draft_job = confirmed_draft(conn, site, draft)
-        if not draft_job:
+        if not draft_job and not delivered:
             fail(conn, site, request_id, "STALE_BASE")
             return
+        if not draft_job:
+            # A receipt is authoritative for public history. Never advance a
+            # concurrently replaced or externally repaired draft.
+            draft = None
     # The address is checked again under the same writer lock as activation.
     # A competing publication can claim it between acceptance and activation.
     slug = snapshot["source"].get("slug")
@@ -641,14 +662,39 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
         fail(conn, site, request_id, "DOMAIN_TAKEN")
         return
     slugs = domains.requested(conn, site, slug)
-    if slugs:
+    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and not delivered:
+        from packages.release_delivery import ReleaseEvent, enqueue
+        from packages.split_images import stage
+
+        target = os.getenv("GRIGO_DELIVERY_TARGET", "live")
+        if target != os.getenv("GRIGO_RUNTIME_TARGET", "live"):
+            raise HTTPException(503, "Delivery target does not match runtime")
+        if slug:
+            # The control transaction serializes competing requests, including
+            # the gap between the runtime commit and the worker acknowledgement.
+            put(conn, "studio", "edge-reservation", slug, site)
+        routes = {"pages": pages, "slugs": slugs} if pages or slugs else {}
+        event = ReleaseEvent(
+            request_id=request_id, site_id=site, target=target,
+            expected_generation=generation, generation=generation + 1,
+            release_id=version, spec=spec, images=stage(conn, site, spec, pages, target), **routes,
+        )
+        enqueue(conn.conn, event)
+        return
+    if delivered:
+        _release_address(conn, site, snapshot)
+    elif slugs:
         from packages import publish_assets
 
         edge_switch(conn, site, slugs, request_id, lambda: publish_assets.switch(site, slugs, staged))
     domains.bind(conn, site, slugs)
     put(conn, site, "published-pages", "current", pages)
     # Do not roll back a newer tab's edits when publishing an explicit page set.
-    if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)) and pages != current_pages(conn, site):
+    if (
+        snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site))
+        and snapshot["source"].get("pagesVersion") in (None, page_version(conn, site))
+        and pages != current_pages(conn, site)
+    ):
         store_pages(conn, site, pages)
     archive(
         conn,
@@ -851,10 +897,12 @@ def restore_page(conn, site, body: Restore, generation, request_id):
 
 def accept(conn, site, request_id, background, *, spec, pages, source, **fields):
     """Store an approved release and publish it after this transaction."""
-    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and (
-        pages or source.get("slug") or domains.addresses(conn, site)
-    ):
-        raise HTTPException(501, "Split DB test delivery only supports single pages")
+    split = os.getenv("GRIGO_SPLIT_DB_TEST") == "1"
+    if split and (pages or source.get("slug") or domains.addresses(conn, site) or source.get("draft")):
+        from packages.split_delivery import enabled
+
+        if not enabled():
+            raise HTTPException(501, "Extended split delivery is not configured")
     section_images.require_uploads(conn, site, spec, pages)
     snapshot = {
         "spec": spec,
@@ -869,7 +917,12 @@ def accept(conn, site, request_id, background, *, spec, pages, source, **fields)
     put(conn, site, "release-input", request_id, snapshot)
     put(conn, site, "release", request_id, result)
     put(conn, site, "release-pending", "current", request_id)
-    background.add_task(finish_publish, site, request_id)
+    if split:
+        # Persist the outbox and the accepted input together. No static
+        # staging, external storage or edge operations on a split release.
+        activate(conn, site, request_id, snapshot)
+    else:
+        background.add_task(finish_publish, site, request_id)
     return result
 
 
@@ -910,8 +963,6 @@ def publish(
         base, generation = publish_base(c, siteId)
         extra_pages = []
         if isinstance(body, Restore):
-            if body.draft and os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
-                raise HTTPException(501, "Draft-aware restore is unavailable in split DB test mode")
             spec, extra_pages, version = restore_page(c, siteId, body, generation, request_id)
         elif isinstance(body, Edited):
             if siteId == B["siteId"]:

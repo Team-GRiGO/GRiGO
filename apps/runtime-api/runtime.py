@@ -77,6 +77,56 @@ class PublishedPage(Public):
 host_router = APIRouter()
 
 
+def _split_flags(active, *, home=True):
+    """Read feature switches after closing the delivery transaction and its site lock."""
+    from packages.split_runtime import configured
+
+    site = active["siteId"]
+    if home and configured("visits", owner=False):
+        with visit_store("runtime", site=site) as visits:
+            active["collect"] = collecting(visits, site)
+    if home and active["spec"].get("form"):
+        from packages.split_forms import public_version
+
+        active["formVersion"] = public_version(site, active)
+    active["login"] = customers.accepting(None, site) or None
+    return active
+
+
+def _maintenance():
+    return JSONResponse(
+        Maintenance().model_dump(), status_code=503, headers={"Cache-Control": "no-store"},
+    )
+
+
+def _split_page(path, **address):
+    from packages.split_delivery import page
+
+    result = page(**address)
+    if result is None:
+        return _maintenance()
+    active, pages = result
+    if path:
+        spec = next((p["spec"] for p in pages if p["path"] == path), None)
+        if spec is None:
+            raise HTTPException(404)
+        active["spec"] = spec
+    return PublishedPage(
+        **_split_flags(active, home=not path),
+        pages=[PageLink(path=p["path"], title=p["title"]) for p in pages],
+    )
+
+
+@host_router.get("/sites/{siteId}/pages", response_model=PublishedPage, response_model_exclude_none=True)
+@host_router.get("/sites/{siteId}/pages/{path}", response_model=PublishedPage, response_model_exclude_none=True)
+def split_page(siteId: str, response: Response, path: str = ""):
+    """Read the delivered public generation even before choosing a host name."""
+    if not split():
+        raise HTTPException(404)
+    response.headers["Cache-Control"] = "private, no-store"
+    return _split_page(path, site=siteId)
+
+
 @host_router.get("/hosts/{slug}", response_model=PublishedPage, response_model_exclude_none=True)
 @host_router.get("/hosts/{slug}/{path}", response_model=PublishedPage, response_model_exclude_none=True)
 def published_page(slug: str, response: Response, path: str = ""):
@@ -85,7 +135,7 @@ def published_page(slug: str, response: Response, path: str = ""):
 
     response.headers["Cache-Control"] = "private, no-store"
     if split():
-        raise HTTPException(503, "Host routing unavailable in split database test mode")
+        return _split_page(path, slug=slug)
     with db("runtime") as conn:
         site = resolve(conn, slug)
         if not site:
@@ -164,14 +214,18 @@ def published_image(siteId: str, assetId: str, if_none_match: str = Header(defau
 )
 def public(siteId: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
+    if split():
+        from packages import split_delivery
+
+        if split_delivery.enabled():
+            delivered = split_delivery.page(site=siteId)
+            return _split_flags(delivered[0]) if delivered else _maintenance()
     with db("runtime") as c:
         if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
             target = os.getenv("GRIGO_RUNTIME_TARGET", "live")
             configured = c.execute("SELECT target FROM grigo_delivery.environment WHERE singleton=true").fetchone()
             if not configured or configured[0] != target:
                 raise HTTPException(503, "Runtime environment mismatch")
-            from packages.split_runtime import configured as has_feature
-
             row = c.execute(
                 "SELECT release_id,spec,reopen_until FROM grigo_delivery.active WHERE site_id=? AND generation>0",
                 (siteId,),
@@ -181,13 +235,8 @@ def public(siteId: str, response: Response):
                     Maintenance().model_dump(), status_code=503, headers={"Cache-Control": "no-store"}
                 )
             active = {"siteId": siteId, "releaseId": row[0], "spec": row[1]} if row else None
-            if active and has_feature("visits", owner=False):
-                with visit_store("runtime", site=siteId) as visits:
-                    active["collect"] = collecting(visits, siteId)
-            if active and active["spec"].get("form"):
-                from packages.split_forms import public_version
-
-                active["formVersion"] = public_version(siteId, active)
+            if active:
+                return _split_flags(active)
         else:
             if get(c, siteId, "publication", "reopenUntil") is not None:
                 return JSONResponse(
