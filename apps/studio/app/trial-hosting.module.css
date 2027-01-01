@@ -1,0 +1,141 @@
+.section, .panel, .field, .summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.section {
+  margin-top: 24px;
+  font: 15px/1.5 var(--g-font);
+  color: var(--g-ink);
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+.section :is(h2, p, dl, dd) {
+  margin: 0;
+}
+.section h2 {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: normal;
+}
+.section p {
+  color: var(--g-text-sub);
+}
+.row, .actions, .summary > div, .check, .address {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.row, .summary > div {
+  justify-content: space-between;
+}
+.actions, .row {
+  flex-wrap: wrap;
+}
+.actions {
+  justify-content: flex-end;
+}
+.badge, .section small {
+  font: 13px/1.5 var(--g-font);
+  letter-spacing: normal;
+  color: var(--g-text-sub);
+}
+.badge {
+  padding: 4px 8px;
+  border-radius: var(--g-r-tag);
+  background: var(--g-fill);
+  font-weight: 600;
+}
+.summary, .panel {
+  padding: 16px;
+  border-radius: var(--g-r-panel);
+}
+.summary {
+  gap: 8px;
+  background: var(--g-fill-panel);
+  font-size: 14px;
+}
+.summary > div {
+  align-items: baseline;
+}
+.summary dt, .address span {
+  flex: none;
+  color: var(--g-text-sub);
+}
+.summary dd {
+  min-width: 0;
+  font-weight: 600;
+  text-align: right;
+}
+.panel, .address, .field select {
+  border: 1px solid var(--g-line);
+  background: var(--g-bg);
+}
+.panel > button, .section > button {
+  justify-self: end;
+}
+.field {
+  gap: 8px;
+  font-weight: 600;
+}
+.address, .field select {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border-color: var(--g-line-strong);
+  border-radius: var(--g-r-field);
+  color: var(--g-ink);
+  font: 16px/1.5 var(--g-font);
+}
+.address input {
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  font: inherit;
+  color: inherit;
+}
+.check {
+  min-height: 44px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.check input {
+  margin: 0;
+  padding: 0;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--g-ink);
+}
+.section :is(button, select, .check input):focus-visible, .address:focus-within {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+.section button {
+  max-width: 100%;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+.section button:disabled {
+  cursor: default;
+}
+.section .error {
+  color: var(--g-error-text);
+}
+@media (max-width: 860px), (pointer: coarse) {
+  .section button {
+    min-height: 44px;
+  }
+}
+@media (max-width: 480px) {
+  .actions button {
+    flex: 1 1 auto;
+  }
+  .section > button, .panel > button {
+    justify-self: stretch;
+  }
+}
