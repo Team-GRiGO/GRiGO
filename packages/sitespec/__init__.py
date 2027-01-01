@@ -141,6 +141,14 @@ class Section(Strict):
     )
 
 
+STANDARD_SECTION_LIMIT = 9
+PHOTO_SECTION_LIMIT = 12
+
+
+def section_limit(page_set):
+    return PHOTO_SECTION_LIMIT if page_set == "photo" else STANDARD_SECTION_LIMIT
+
+
 class Sections(Strict):
     """A page made of component sections. workers/ai/sections checks the props."""
 
@@ -153,11 +161,19 @@ class Sections(Strict):
     brandColor: Annotated[str, StringConstraints(pattern=BRAND_COLOR)] | None = None
     fill: Literal["gradient", "solid"] | None = None
     space: Literal["narrow", "normal", "wide"] | None = None
-    blocks: list[Section] = Field(min_length=1, max_length=9)
+    # Keep legacy request hashes unchanged when a set was not selected.
+    set: Literal["photo"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    blocks: list[Section] = Field(min_length=1, max_length=PHOTO_SECTION_LIMIT)
+    model_config = ConfigDict(json_schema_extra={
+        "if": {"required": ["set"], "properties": {"set": {"const": "photo"}}},
+        "else": {"properties": {"blocks": {"maxItems": STANDARD_SECTION_LIMIT}}},
+    })
     form: FormConfig | None = None
 
     @model_validator(mode="after")
     def validate_sections(self):
+        if len(self.blocks) > section_limit(self.set):
+            raise ValueError("more than nine sections requires a set")
         if len({b.id for b in self.blocks}) != len(self.blocks):
             raise ValueError("duplicate section")
         if len(json.dumps([b.props for b in self.blocks])) > 100_000:
@@ -173,21 +189,22 @@ WORDS = set(
     " kicker label line line1 line2 meta name note notice original phone quote role"
     " round source tab tag text title value who".split()
 )
+PHOTO_WORDS = WORDS | {"answer", "question", "period", "monthly", "monthlyLabel", "until"}
 
 
-def reworded(old, new, key="", *, allow_image=None, hero=False, personal=False):
+def reworded(old, new, key="", *, words=WORDS, allow_image=None, hero=False, personal=False):
     """Preserve shape and navigation, even inside nested cards and arrays."""
     if type(old) is not type(new):
         return False
     if isinstance(old, dict):
         return old.keys() == new.keys() and all(
-            reworded(old[k], new[k], k, allow_image=allow_image, hero=hero,
+            reworded(old[k], new[k], k, words=words, allow_image=allow_image, hero=hero,
                      personal=personal or k in {"logo", "avatar", "avatars", "instructor"})
             for k in old
         )
     if isinstance(old, list):
         return len(old) == len(new) and all(
-            reworded(a, b, key, allow_image=allow_image, hero=hero, personal=personal)
+            reworded(a, b, key, words=words, allow_image=allow_image, hero=hero, personal=personal)
             for a, b in zip(old, new)
         )
     if isinstance(old, str) and key in IMAGE_KEYS and old != new:
@@ -195,7 +212,7 @@ def reworded(old, new, key="", *, allow_image=None, hero=False, personal=False):
             allow_image and IMAGE_ID.fullmatch(old) and IMAGE_ID.fullmatch(new)
             and allow_image(new, hero=hero or key == "backgroundImage", personal=personal)
         )
-    if isinstance(old, str) and key in WORDS and old.strip():
+    if isinstance(old, str) and key in words and old.strip():
         return bool(new.strip()) and len(new) <= 400 and not set("<>") & (set(new) - set(old))
     return old == new
 
@@ -227,6 +244,7 @@ def section_edits(original: dict, spec: dict, *, allow_image=None) -> bool:
                 known[b["id"]]["props"], b["props"], allow_image=allow_image,
                 hero=b["type"].startswith(("Hero", "SlideHero")),
                 personal=b["type"] in {"LogoMarquee", "CaseCards"},
+                words=PHOTO_WORDS if original.get("set") == "photo" else WORDS,
             )
             for b in new
         )

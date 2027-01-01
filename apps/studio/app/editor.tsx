@@ -196,7 +196,7 @@ export function EditBar({
 }: {
   on: ReturnType<typeof useEditor>;
   site: string;
-  // 고칠 내용이 없는 페이지에서는 PC·모바일 전환만 남긴다.
+  // 편집할 수 없거나 생성·수정·공개 중이면 PC·모바일 전환만 남긴다.
   tools: boolean;
   device: Device;
   onDevice: (device: Device) => void;

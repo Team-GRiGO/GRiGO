@@ -2446,14 +2446,30 @@
             "type": "string"
           },
           "candidate": {
-            "$ref": "#/components/schemas/ExistingPage"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExistingPage"
+              },
+              {
+                "$ref": "#/components/schemas/Sections"
+              }
+            ],
+            "title": "Candidate"
           },
           "candidateHash": {
             "title": "Candidatehash",
             "type": "string"
           },
           "current": {
-            "$ref": "#/components/schemas/ExistingPage"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExistingPage"
+              },
+              {
+                "$ref": "#/components/schemas/Sections"
+              }
+            ],
+            "title": "Current"
           },
           "prepared": {
             "title": "Prepared",
@@ -3107,12 +3123,29 @@
       "Sections": {
         "additionalProperties": false,
         "description": "A page made of component sections. workers/ai/sections checks the props.",
+        "else": {
+          "properties": {
+            "blocks": {
+              "maxItems": 9
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "set": {
+              "const": "photo"
+            }
+          },
+          "required": [
+            "set"
+          ]
+        },
         "properties": {
           "blocks": {
             "items": {
               "$ref": "#/components/schemas/Section"
             },
-            "maxItems": 9,
+            "maxItems": 12,
             "minItems": 1,
             "title": "Blocks",
             "type": "array"
@@ -3181,6 +3214,18 @@
             "const": 2,
             "title": "Schemaversion",
             "type": "integer"
+          },
+          "set": {
+            "anyOf": [
+              {
+                "const": "photo",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set"
           },
           "siteName": {
             "maxLength": 20,
