@@ -327,6 +327,27 @@ def test_price(real, given, shown):
     assert len(calls) == 1
 
 
+def test_new_page_rejects_form(real):
+    # 신청을 켜 둔 사이트의 접수 항목과 수집 목적을 모델이 바꾸면 안 된다.
+    form = {
+        "title": "신청",
+        "purpose": "안내",
+        "submitLabel": "보내기",
+        "doneMessage": "연락드려요",
+        "fields": [{"id": "phone", "type": "phone", "label": "연락처", "required": True}],
+    }
+    with_form = {**PAGE, "form": form}
+    assert Landing.model_validate(with_form).form  # 저장한 페이지에는 그대로 쓸 수 있다
+    calls, replies = real
+    bad = json.dumps(with_form, ensure_ascii=False)
+    replies.extend([bad, VALID])
+    assert provider.generate(PROMPT) == PAGE
+    assert "form" in check_retry(calls)[1]
+    calls.clear()
+    replies.extend([bad, bad])
+    check_error("invalid provider response")
+
+
 def test_repair_feedback(real):
     # C8 두 오류에 같은 안내를 반복하면 통과할 수 없다.
     calls, replies = real
