@@ -7,9 +7,10 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from jobs import overdue
+from jobs import expired
 from pydantic import Field, StringConstraints
 from releases import RELEASE_TTL, Publication, active_version, publication_state
+from support_requests import router as support_requests
 
 from packages.admin_login import Operator, operator
 from packages.admin_login import router as login
@@ -38,6 +39,7 @@ class SiteOverview(Strict):
     releaseId: str | None
     # In effect for this site, by its own block or the one for all sites.
     blocked: Blocks
+    siteBlocked: Blocks
     # Keyed by status, or by errorCode for failures.
     jobs: dict[str, int]
     releases: dict[str, int]
@@ -98,11 +100,12 @@ def tasks(conn):
         if kind == "job":
             meta = get(conn, site, "job-meta", key) or {}
             created, type_ = meta.get("createdAt"), meta.get("type")
-            if outcome == "running" and overdue(item):
+            if outcome == "running" and expired(conn, site, key, item):
                 outcome = "GENERATION_TIMEOUT"
         else:
             snapshot = get(conn, site, "release-input", key)
-            created, type_ = snapshot["deadline"] - RELEASE_TTL, "publish"
+            created = snapshot.get("createdAt", snapshot["deadline"] - RELEASE_TTL)
+            type_ = "publish"
             job_id = snapshot["source"].get("jobId")
             if outcome == "pending" and time.time() >= snapshot["deadline"]:
                 outcome = "PUBLISH_TIMEOUT"
@@ -140,6 +143,10 @@ def overview(caller: Caller):
                     publication=publication_state(conn, site),
                     releaseId=active_version(conn, site),
                     blocked=blocks(conn, site),
+                    siteBlocked=Blocks(
+                        ai=bool(get(conn, site, "control", "ai")),
+                        publish=bool(get(conn, site, "control", "publish")),
+                    ),
                     jobs=outcomes(site, "job"),
                     releases=outcomes(site, "release"),
                 )
@@ -178,14 +185,16 @@ def control(
     scope = body.siteId or "*"
 
     def change(entry_id):
+        before = bool(get(conn, scope, "control", body.target))
         entry = ControlEntry(
             **body.model_dump(),
-            before=get(conn, scope, "control", body.target) or False,
+            before=before,
             userId=caller.userId,
             at=datetime.now(UTC),
         ).model_dump(mode="json")
-        put(conn, scope, "control", body.target, body.blocked)
-        put(conn, "*", "control-log", entry_id, entry)
+        if before != body.blocked:
+            put(conn, scope, "control", body.target, body.blocked)
+            put(conn, "*", "control-log", entry_id, entry)
         return entry
 
     with db() as conn:
@@ -207,3 +216,4 @@ def control_log(limit: int = Query(50, ge=1, le=200)):
 router = APIRouter()
 router.include_router(login)
 router.include_router(api)
+router.include_router(support_requests)

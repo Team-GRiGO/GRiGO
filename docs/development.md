@@ -76,7 +76,7 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | 요청 | 입력과 확인 |
 |---|---|
 | POST questions | 페이지를 만들기 전에 물을 것. 본문은 generate 예제와 같다 → 200 questions(최대 5개, 예상 대답은 options). 물을 것이 없거나 모의 모드면 빈 목록, 페이지 요청이 아니면 errorCode가 NOT_PAGE_REQUEST. 모델을 부르며(최대 30초) 실패하면 502, 사이트별 동시 2건, 서비스 전체 동시 10건이나 하루 한도를 넘으면 429. 하루 한도는 GRIGO_DAILY_JOB_LIMIT과 같은 수로 따로 센다. 실패하면 묻지 않고 generations를 보내면 된다 |
-| POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실제 AI 모드에서 요청에 빠진 정보가 있으면 succeeded에 questions(최대 3개) 포함. 만들기 전에 물어봐서 asked: true를 보냈으면 넣지 않는다. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(모델 호출 120초 초과 또는 접수 후 기본 130초 초과. 서버 중단으로 남은 작업도 130초가 지난 뒤 조회하면 해당) |
+| POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실제 AI 모드에서 요청에 빠진 정보가 있으면 succeeded에 questions(최대 3개) 포함. 만들기 전에 물어봐서 asked: true를 보냈으면 넣지 않는다. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(기본 모델 호출 상한 300초 초과 또는 실행 임대 만료. 임대는 15초마다 갱신하며 마지막 갱신 후 45초가 지나면 조회 시 실패 처리한다. 임대가 없는 이전 작업은 접수 후 기본 130초 기준을 유지한다). 취소해도 모델 응답을 기다리는 작업은 실행 종료까지 계정별 동시 한도에 포함한다. |
 | POST generations/{jobId}/edits → GET generations/{새 jobId} | A의 완성된 jobId와 edit 예제 → 202 running과 새 jobId → succeeded의 spec과 revision 1. 처리하지 못한 내용이 있으면 reason 포함. spec은 화면의 현재 페이지 전체, selected는 고른 블록 id(선택). 오래된 revision이나 완성되지 않은 작업은 409, 원본에 없는 블록은 422. 실패해도 원본 작업은 그대로이며 errorCode와 mock:fail은 생성과 같다 |
 | POST generations/{jobId}/cancel | 실행 중인 생성이나 수정을 멈춘다. 본문과 Idempotency-Key는 없다. 200으로 작업의 최종 상태를 반환하며 취소되면 failed와 CANCELLED, 이미 끝난 작업은 그 결과 그대로다. 다시 보내도 같다. 없는 작업은 404. 취소한 뒤 도착한 결과는 버린다. 이미 시작한 모델 호출은 끊지 않고, 취소와 거의 동시에 시작되는 호출은 막지 못할 수 있어 그 비용은 든다. 다시 만들 때는 새 Idempotency-Key를 쓴다 |
 | GET draft | A 사이트의 현재 초안 하나. jobId·spec·version·savedAt과, 지금 공개할 때 보낼 revision을 반환한다. 생성이나 수정이 성공하면 서버가 결과를 초안으로 저장하고, 실패·취소되거나 작업 중에 다른 공개가 끝났으면 기존 초안을 유지한다. 초안이 없으면 404 |
@@ -133,7 +133,7 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 
 ### 운영팀 API
 
-창업자 로그인과 별개인 ID/PW로 로그인한다. 가입 화면은 없고 서버 관리자가 계정을 만든다.
+배포 환경에서는 `/admin`에서 지정 운영자가 Cognito와 인증 앱 TOTP로 로그인한다. 기존 ID/PW 로그인과 `viewer`는 창업자 인증도 모의 모드인 로컬 테스트에서만 사용할 수 있다.
 
 1. `.venv` Python으로 `python -m packages.admin_login <ID> admin`을 실행하고 비밀번호(12자 이상)를 입력한다. 조회만 할 계정은 `admin` 대신 `viewer`를 쓴다.
 2. 출력된 한 줄을 관리 API의 `GRIGO_ADMIN_ACCOUNTS`에 넣고 재시작한다. 여러 계정은 쉼표로 잇는다. 비밀번호는 저장되지 않고 해시만 남는다. 이 값도 Git에 올리지 않는다.
@@ -142,17 +142,38 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 
 | 요청 | 역할 | 내용 |
 | --- | --- | --- |
-| `POST /v1/admin/login` | 누구나 | `{id, password}`. 성공하면 쿠키와 `{userId, role}`, 틀리면 401, 잠기면 429 |
+| `GET /v1/admin/cognito/start` | 누구나 | Cognito 관리형 로그인으로 이동 |
+| `GET /v1/admin/cognito/callback` | 누구나 | 인증 결과를 확인한 뒤 `/admin`으로 복귀. 지정 운영자에게만 세션 쿠키 발급 |
+| `POST /v1/admin/login` | 로컬 모의 환경 | `{id, password}`. 성공하면 쿠키와 `{userId, role}`, 틀리면 401, 잠기면 429 |
 | `POST /v1/admin/logout` | 누구나 | 로그아웃 |
 | `GET /v1/admin/me` | 둘 다 | `{userId, role}` |
 | `GET /v1/admin/overview` | 둘 다 | 내 역할, 전체 차단 상태, 사이트별 공개 상태·버전·차단 상태·작업 결과별 누적 건수 |
 | `GET /v1/admin/tasks` | 둘 다 | AI 작업과 공개 작업 목록, 최신순. `siteId`, `kind`(`job`, `release`), `outcome`, `limit`(기본 50, 최대 200) |
 | `POST /v1/admin/controls` | 관리자 | `{target: "ai" 또는 "publish", blocked, siteId, reason}`. `siteId`를 빼면 전체 사이트. `Idempotency-Key` 필요 |
 | `GET /v1/admin/controls` | 둘 다 | 차단·재개 이력, 최신순 |
+| `POST /v1/support/requests` | 로그인한 창업자 | `{message, requestId}`로 직접 접수하고 요청 1건을 반환 |
+| `GET /v1/support/requests` | 로그인한 창업자 | 본인 요청의 `id`, `message`, `replies`, `status`, `createdAt`을 최신순으로 반환 |
+| `GET /v1/admin/support/requests` | 둘 다 | `id`, `status`, `assigned`, `version`, `createdAt`, `updatedAt`만 최신 접수순으로 반환 |
+| `GET /v1/admin/support/requests/{id}` | 관리자 | 목록 필드와 원문 `message`, 답변 `replies`, 담당자 `assignee`, 처리 이력 `history`를 반환 |
+| `POST /v1/admin/support/requests/{id}` | 관리자 | `{version, action, reply?, status?}`로 배정·해제(`assign`, `unassign`), 답변(`reply`), 상태 변경(`status`) 중 한 가지를 수행하고 최신 상세를 반환 |
 
 로그인하지 않으면 401, 권한이 없으면 403이다. 전체와 사이트 중 하나라도 차단이면 창업자의 새 생성·AI 수정 또는 새 공개(복원 포함)를 503으로 거절한다. 이미 접수된 작업은 모델 호출 전이나 공개 전환 전에 `CANCELLED`, `PUBLISH_CANCELLED`로 끝나며 재개해도 다시 실행하지 않는다. 직접 편집, 공개 중인 페이지, 공개 내리기·다시 열기는 그대로 동작한다.
 
-페이지 내용, 요청 문장, 회원 정보는 응답에 없다. 토큰과 비용은 아직 저장하지 않아 제공하지 않는다.
+현황의 `siteBlocked`는 해당 사이트에 직접 설정한 차단 값이고 `blocked`는 전체 차단까지 적용한 실효 값이다. 제어 요청이 같은 키와 내용으로 다시 오면 최초 결과를 반환하며 같은 키로 내용을 바꾸면 409다. 차단 값이 그대로인 요청은 성공해도 변경 이력을 추가하지 않는다.
+
+지원 요청은 창업자별 UUID `requestId`로 중복 접수를 막는다. 같은 식별자와 내용으로 재시도하면 기존 요청을 반환하며 같은 식별자로 내용을 바꾸면 409다. 관리자 변경에는 조회한 `version`이 필요하며 다른 변경이 먼저 적용되면 409다. 상태는 `open`, `in_progress`, `resolved`다. 미배정 요청을 자신에게 배정하고 자신에게 배정된 요청을 해제할 수 있다.
+
+관리자 상세와 창업자 본인의 요청 목록에서 원문과 답변을 확인할 수 있다. 처리 이력에는 조치, 시각, 내부 운영자 ID, 변경 후 상태만 기록한다. 현황과 작업 목록은 페이지 내용, 생성 요청 문장, 회원 정보를 제외한다.
+
+### Operator Cognito login
+
+Use a dedicated Cognito user pool with managed login branding version 2 and support for ACR level 4 and password/TOTP AMR claims, administrator-created users, and required authenticator-app MFA. Disable public registration, other MFA methods, self-service recovery and external identity providers. Create a public app client with the authorization-code grant and the openid scope. Register the exact HTTPS control API callback at /v1/admin/cognito/callback. Studio and the control API need HTTPS origins on the same site for the operations session cookie.
+
+`main`에 병합하기 전에 EC2의 `/etc/grigo/alpha.env`에 `GRIGO_ADMIN_AUTH_MODE=cognito`와 `.env.example`의 풀 ID, 앱 클라이언트 ID, 지정 운영자 `sub`를 설정한다. Control API 역할에 지정 풀·앱 클라이언트·도메인 조회와 풀 MFA 설정 읽기 권한을 부여한다. 콜백 쿼리 문자열은 접근 로그에서 제외한다. 배포 게이트웨이는 창업자 인증을 OAuth로 실행하므로 기존 ID/PW로 운영자 API에 접근할 수 없다.
+
+자동 배포는 새 릴리스의 `/admin` 응답과 Cognito 로그인 시작 요청의 `307` 및 콜백 주소를 확인한 뒤 nginx 트래픽을 전환한다. 확인에 실패하면 기존 릴리스를 유지한다. 병합 전 격리 환경에서 실제 TOTP 로그인과 `/v1/admin/me`, 긴급 중지 상태 조회를 확인하고, 배포 후 운영 주소에서 다시 확인한다.
+
+For account removal or MFA recovery, revoke the approved subject or increment GRIGO_ADMIN_SESSION_GENERATION across the control API before re-enabling access. This invalidates all application sessions. Confirm the affected operator cannot access a protected endpoint with a previously issued cookie. Use the designated administrator for account issuance and recovery.
 
 ### 창업자 네이버 로그인 (기본 꺼짐)
 

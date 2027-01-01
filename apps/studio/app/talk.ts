@@ -53,6 +53,8 @@ export const MAKE_STOPPED =
 // 한 사이트나 서비스 전체에서 동시에 만들 수 있는 수를 넘었을 때(429). 새로 만들 때와 고칠 때 같이 쓴다.
 export const BUSY =
   "지금 만들고 있는 작업이 많아요. 잠시 뒤 다시 보내주세요.";
+export const DRAINING =
+  "취소한 작업이 아직 AI 응답을 기다리고 있어요. 호출 시작 후 최대 5분 안에 정리되면 다시 보낼 수 있어요.";
 // 받침에 맞춘 목적격 조사
 export const objectOf = (word: string) => {
   const c = word.charCodeAt(word.length - 1) - 0xac00;

@@ -39,6 +39,14 @@
   color: #555a64;
   background: none;
 }
+.apply-note {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.5;
+  background: #f3f4f6;
+}
 .apply fieldset,
 .apply-field {
   display: grid;

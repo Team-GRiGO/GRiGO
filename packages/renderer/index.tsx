@@ -38,6 +38,7 @@ export type FormConfig = {
     options?: string[];
   }[];
 };
+export { Apply } from "./apply";
 export { Sections };
 export const isSections = (spec: Spec) => spec.schemaVersion === 2;
 // 서버는 필드 순서가 다를 수 있어 값만 비교한다.
@@ -197,10 +198,8 @@ function Blocks({
   return (
     <section className="landing" ref={container}>
       <div className="poster">
-        <b>
-          {spec.siteName || <>WEEKEND<br />CLASS</>}
-        </b>
-        <span>{label}</span>
+        {spec.siteName && <b>{spec.siteName}</b>}
+        {label && label !== spec.siteName && <span>{label}</span>}
         <div className="orbit" />
       </div>
       {spec.blocks.map((b, i) => (

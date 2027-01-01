@@ -1,23 +1,50 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Landing, Brand, isSections, offline, Sections, Spec } from "@grigo/renderer";
+import { Apply, Landing, Brand, isSections, offline, Sections, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
-import { Apply } from "./apply";
 import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
 import { Broken, Missing } from "./status";
-const api = (process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001").replace(/\/$/, "");
+const api = (
+  process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001"
+).replace(/\/$/, "");
 const realLogin = !offline && process.env.NEXT_PUBLIC_AUTH_MODE === "oauth";
+const staticPublish = process.env.NEXT_PUBLIC_STATIC_PUBLISH === "1";
+type PublicPage = { path: string; title: string; spec?: Spec };
+type PublicSite = {
+  pages?: PublicPage[];
+  formVersion?: string;
+  current?: string;
+  status?: string;
+  spec: Spec;
+  releaseId: string;
+  siteId: string;
+  // 창업자가 방문 기록을 켰는지. 공개 API가 알려주기 전에는 세지 않는다.
+  collect?: boolean;
+};
+
+function PageMenu({ site }: { site?: PublicSite }) {
+  if (!site?.pages?.length) return null;
+  return (
+    <nav className="public-pages" aria-label="페이지 이동">
+      <a href="/" aria-current={!site.current ? "page" : undefined}>
+        홈
+      </a>
+      {site.pages.map(({ path, title }) => (
+        <a
+          key={path}
+          href={"/" + encodeURIComponent(path)}
+          aria-current={site.current === path ? "page" : undefined}
+        >
+          {title}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
 export default function Runtime() {
-  const [site, set] = useState<{
-    spec: Spec;
-    releaseId: string;
-    siteId: string;
-    // 창업자가 방문 기록을 켰는지. 공개 API가 알려주기 전에는 세지 않는다.
-    collect?: boolean;
-    // 지금 신청을 받을 때만 온다.
-    formVersion?: string;
-  }>();
+  const [site, set] = useState<PublicSite>();
   const form = useRef<HTMLDialogElement>(null);
   const [member, user] = useState(""),
     [message, say] = useState(""),
@@ -28,17 +55,60 @@ export default function Runtime() {
   const sections = !!site && isSections(site.spec);
   useCollect(api, site, sections ? drawn : site && document);
   useEffect(() => {
-    if (site?.spec.siteName) document.title = site.spec.siteName;
+    if (!site) return;
+    const page = site.pages?.find((item) => item.path === site.current);
+    document.title =
+      [page?.title, site.spec.siteName].filter(Boolean).join(" · ") || "GRiGO";
   }, [site]);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
+    const host = /^([a-z0-9-]+)[.]grigo[.]site$/.exec(location.hostname)?.[1];
+    if (!staticPublish && host && !["api", "www", "origin", "studio"].includes(host)) {
+      show("missing");
+      return;
+    }
+    if (staticPublish) {
+      const path = location.pathname.replace(/^[/]|[/]$/g, "");
+      if (path && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(path)) {
+        show("missing");
+        return;
+      }
+      const endpoint = "/__published.json";
+      fetch(endpoint, { cache: "no-store" })
+        .then(async (response) => {
+          if (response.status === 404) return show("missing");
+          const data: PublicSite & { errorCode?: string } =
+            await response.json();
+          if (data.status === "closed" || data.errorCode === "SITE_UNPUBLISHED")
+            return show("closed");
+          if (!response.ok) throw Error();
+          const spec =
+            path
+              ? data.pages?.find((item) => item.path === path)?.spec
+              : data.spec;
+          if (!spec) return show("missing");
+          markOwner(data.siteId);
+          set({
+            ...data,
+            spec,
+            current: path,
+            collect: false,
+          });
+        })
+        .catch(() => show("broken"));
+      return;
+    }
     const id = params.get("site") || "founder-b";
-    if (!["founder-a", "founder-b"].includes(id) && (offline || !/^founder-[0-9a-f]{32}$/.test(id))) {
+    if (
+      !["founder-a", "founder-b"].includes(id) &&
+      (offline || !/^founder-[0-9a-f]{32}$/.test(id))
+    ) {
       show("missing");
       return;
     }
     markOwner(id);
-    if (params.has("loginError")) say("로그인을 완료하지 못했어요. 다시 로그인해 주세요.");
+    if (params.has("loginError"))
+      say("로그인을 완료하지 못했어요. 다시 로그인해 주세요.");
     if (params.has("denied")) say("로그인 동의를 취소했습니다.");
     if (offline) {
       const releaseId = params.get("preview") || "v1";
@@ -118,7 +188,7 @@ export default function Runtime() {
   }
   function apply() {
     if (site?.formVersion) form.current?.showModal();
-    else say(site?.spec.form ? "지금은 신청을 받지 않아요." : "신청 기능은 후속 범위입니다.");
+    else say(site?.spec.form ? "지금은 신청을 받지 않아요." : isDemo ? "신청 기능은 후속 범위입니다." : "지금은 신청할 수 없어요.");
   }
   // 신청하는 사이에 폼이 바뀌었을 때 새 폼을 받는다. 더는 받지 않으면 보던 폼을 그대로 둔다.
   async function renew() {
@@ -130,7 +200,13 @@ export default function Runtime() {
   const dialog = site?.formVersion && site.spec.form && (
     <Apply
       pop={form}
-      url={api + "/sites/" + site.siteId + "/submissions"}
+      send={(body, key) =>
+        fetch(api + "/sites/" + site.siteId + "/submissions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+          body: JSON.stringify(body),
+        })
+      }
       form={site.spec.form}
       version={site.formVersion}
       color={site.spec.brandColor}
@@ -140,15 +216,12 @@ export default function Runtime() {
   if (instead === "closed") return <Closed />;
   if (instead === "missing") return <Missing />;
   if (instead === "broken") return <Broken />;
+  const isDemo = !staticPublish && site?.current === undefined && !realLogin;
   if (site && sections)
     return (
       <>
-        <Sections
-          spec={site.spec}
-          full
-          onApply={apply}
-          onReady={ready}
-        />
+        <PageMenu site={site} />
+        <Sections spec={site.spec} full onApply={apply} onReady={ready} />
         {dialog}
         {message && (
           <p className="section-say" role="status">
@@ -159,23 +232,26 @@ export default function Runtime() {
     );
   return (
     <>
-      <nav>
-        <Brand />
-        <small>
-          {site?.spec.siteName || site?.siteId} / {site?.releaseId}
-        </small>
-      </nav>
+      <PageMenu site={site} />
+      {site?.current === undefined && !staticPublish && site && (
+        <nav>
+          <Brand />
+          <small>
+            {isDemo ? site.siteId + " / " + site.releaseId : site.spec.siteName}
+          </small>
+        </nav>
+      )}
       <main>
         <div className="center">
           {site && (
             <Landing
               spec={site.spec}
-              label={site.releaseId}
+              label={isDemo ? site.releaseId : site.spec.siteName || ""}
               onApply={apply}
             />
           )}
           {dialog}
-          {site?.siteId === "founder-b" && (
+          {site?.current === undefined && site?.siteId === "founder-b" && (
             <section className="panel">
               <h3>수강생 로그인{realLogin ? "" : " · Mock"}</h3>
               {member ? (
@@ -194,7 +270,12 @@ export default function Runtime() {
                           : location.assign(api + "/auth/" + k + "/start")
                       }
                     >
-                      {k === "kakao" ? "카카오" : k === "google" ? "Google" : "네이버"} 로그인
+                      {k === "kakao"
+                        ? "카카오"
+                        : k === "google"
+                          ? "Google"
+                          : "네이버"}{" "}
+                      로그인
                     </button>
                   ))}
                 </div>

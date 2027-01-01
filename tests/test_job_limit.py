@@ -84,6 +84,8 @@ def test_requests_at_the_same_time(paused, keys, codes):
 def test_edits_share_generation_limit(paused):
     source = start("draft")
     jobs.finish("founder-a", source, A["prompt"], None, 0)
+    with db() as c:
+        jobs.release_lease(c, "founder-a", source)
     start("one", source=source)
     start("two", source=source)
     assert post("three", source=source).status_code == 429
@@ -107,6 +109,9 @@ def test_slot_reopens(paused, outcome):
     else:
         jobs.finish("founder-a", first, prompt, None, 0)
         assert control.get(f"{path}/{first}").json()["status"] == outcome
+    assert post("three").status_code == 429
+    with db() as c:
+        jobs.release_lease(c, "founder-a", first)
     start("three")
 
 
@@ -118,6 +123,9 @@ def test_expired_jobs_free_slots(paused):
             record = get(c, "founder-a", "job", job)
             record["startedAt"] = time.time() - 131
             put(c, "founder-a", "job", job, record)
+    with db() as c:
+        for job in ids:
+            put(c, "founder-a", "job-lease", job, time.time() - 1)
     start("three")
     start("four")
 
@@ -127,6 +135,8 @@ def test_rejection_preserves_daily_quota(paused, monkeypatch):
     first, second = start("one"), start("two")
     assert post("blocked").status_code == 429
     cancel(first)
+    with db() as c:
+        jobs.release_lease(c, "founder-a", first)
     start("three")
     cancel(second)
     assert post("four").status_code == 429
@@ -188,7 +198,7 @@ def test_generation_does_not_block_status(monkeypatch):
 def test_every_accepted_job_starts_at_once(monkeypatch):
     full, release = Barrier(jobs.JOBS + 1), Event()
 
-    def finish(job):
+    def finish(site, job):
         full.wait(5)
         assert release.wait(5)
 
@@ -197,7 +207,7 @@ def test_every_accepted_job_starts_at_once(monkeypatch):
         for i in range(jobs.JOBS):
             with jobs.accepting(BackgroundTasks()) as (c, start_job):
                 jobs.claim(c, f"founder-{i}", str(i))
-                start_job(i)
+                start_job(f"founder-{i}", str(i))
         full.wait(5)
         with pytest.raises(HTTPException) as error, db() as c:
             jobs.claim(c, "founder-late", "late")
