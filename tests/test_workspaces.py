@@ -459,7 +459,7 @@ def test_only_the_approved_team_uses_the_management_api(monkeypatch):
     assert open_site(outsider).json()["siteId"] == kept
 
 
-def test_interrupted_switch_rolls_back_before_retry(monkeypatch):
+def test_interrupted_switch_rolls_back_before_retry(monkeypatch, caplog):
     from packages import edge_recovery, publish_assets
     from packages.local import db, get, put
     from releases import edge_switch, pending_request, ensure_idle
@@ -493,6 +493,9 @@ def test_interrupted_switch_rolls_back_before_retry(monkeypatch):
     with pytest.raises(RuntimeError, match="five minutes"):
         edge_recovery.recover(site)
     monkeypatch.setattr(edge_recovery.time, "time", lambda: 9999999999)
+    edge_recovery.recover(site, automatic=True)
+    assert "EDGE_RECOVERY_REQUIRED" in caplog.text and "state=target" in caplog.text
+    assert live == dict.fromkeys(names, target)
     edge_recovery.recover(site)
     edge_recovery.recover(site)
     assert live == {"old": "before"}

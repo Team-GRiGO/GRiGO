@@ -1,6 +1,7 @@
 """Offline maintenance for a stopped publisher. See infra/publish/README.md."""
 
 import argparse
+import logging
 import os
 import subprocess
 import time
@@ -59,6 +60,13 @@ def recover(site, *, automatic=False):
             except (assets.PublishError, OSError, TimeoutError, subprocess.TimeoutExpired):
                 return
             if current != marker["originals"]:
+                # No pointer values or private request data in the alert.
+                reason = "target" if all(
+                    value == marker["target"] for value in current.values()
+                ) else "unexpected"
+                logging.getLogger(__name__).error(
+                    "EDGE_RECOVERY_REQUIRED site=%s state=%s", site, reason
+                )
                 return
     else:
         restore(site, marker)

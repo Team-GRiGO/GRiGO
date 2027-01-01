@@ -57,6 +57,9 @@ After five minutes, status polling and visibility requests release abandoned
 reservations when the batch was never journalled or every original key still
 matches. Changed or unreadable pointers retain the recovery journal.
 
+Route EDGE_RECOVERY_REQUIRED error logs to the on-call operator. The target
+state indicates an acknowledged edge change without a committed DB release.
+
 Stop all publishers and drain queued writes. Use the original control database,
 stack, AWS account and region. After five minutes from reservation, run
 `python -m packages.edge_recovery SITE_ID`. The command compares all KVS keys

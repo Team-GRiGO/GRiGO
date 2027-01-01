@@ -2,6 +2,7 @@ import { RefObject, useEffect, useRef, useState } from "react";
 import { Landing, Spec } from "@grigo/renderer";
 import {
   ownerUrl,
+  addressOf,
   PublicationUnknown,
   checkDomain,
   domains,
@@ -213,7 +214,10 @@ export function PublishCheck({
           {available && (
             <div className="g-pub-address">{namedAddress(slug)}</div>
           )}
-          <p>이 주소에서는 신청 폼으로 접수할 수 없어요. 신청을 받고 있다면 기존 주소를 이용해 주세요.</p>
+          <p>
+            이 주소에서는 신청 폼으로 접수할 수 없어요. 신청을 받으려면 접수용 주소를 공유해 주세요.{" "}
+            <a href={addressOf(site)} target="_blank" rel="noopener noreferrer">{addressOf(site)}</a>
+          </p>
           {current && current !== slug && (
             <p>기존 주소 {current}.grigo.site도 계속 연결됩니다.</p>
           )}
