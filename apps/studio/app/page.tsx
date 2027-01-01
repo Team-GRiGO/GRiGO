@@ -968,6 +968,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const key = keyFor(hash);
     try {
       // 남은 저장을 끝낸 뒤 지금처럼 초안을 직접 보낸다. 저장에 실패해도 공개한다.
+      // 다른 탭이 먼저 저장했으면 공개하지 않고 묻는다. 고른 뒤 다시 눌러 공개한다.
       if (own && (await saving.flush() || choice || saving.conflict)) {
         say("다른 창에서 변경한 내용을 확인한 다음 공개해 주세요.");
         return;

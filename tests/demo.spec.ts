@@ -3783,6 +3783,67 @@ test("초안 저장 · 저장에 실패해도 편집 내용이 남고 공개할 
   await expect(page.getByText("저장하지 못한 제목")).toBeVisible();
 });
 
+for (const useMine of [true, false]) {
+  const pick = useMine ? "이 창 내용 쓰기" : "새로 불러오기";
+  test(`초안 저장 · 공개 직전에 다른 탭의 저장을 알면 공개하지 않고, ${pick}를 고른 뒤 다시 공개한다`, async ({ page }) => {
+    const { retitle, saved, open, button } = await savedDraft(page);
+    const done = saved();
+    await retitle(`${pick} · 이 탭의 제목`);
+    await done;
+    const other = await open();
+    const otherTitle = other.locator('[data-block="title"]');
+    await expect(otherTitle).toContainText(`${pick} · 이 탭의 제목`);
+    await otherTitle.dblclick();
+    await other.getByLabel("제목", { exact: true }).fill(`${pick} · 다른 탭의 제목`);
+    await other.keyboard.press("Enter");
+    await other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.route(DRAFT, async (route) => {
+      if (route.request().method() === "POST") await held;
+      await route.continue();
+    });
+    const releases: string[] = [];
+    page.on("request", (r) => {
+      if (HISTORY.test(r.url()) && r.method() === "POST") releases.push(r.postDataJSON().spec.blocks[0].text);
+    });
+    // 저장을 기다리지 않고 바로 공개한다. 남은 저장이 거절되면 공개하지 않는다.
+    await retitle(`${pick} · 이 탭에서 또 고친 제목`);
+    await button("공개하기").click();
+    const sheet = page.getByRole("region", { name: "미리보기" });
+    const check = sheet.getByLabel("내용을 모두 확인했어요");
+    const go = sheet.locator(".g-pub-acts button").first();
+    await check.check();
+    await go.click();
+    await expect(go).toHaveText("공개 중…");
+    release();
+    const pop = page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" });
+    await expect(pop).toBeVisible();
+    await expect(pop).toBeFocused();
+    // 보내기가 끝난 것을 먼저 기다려야 나간 공개 요청을 빠뜨리지 않고 센다.
+    await expect(go).toHaveText("공개하기");
+    expect(releases).toHaveLength(0);
+    await expect(sheet.locator(".g-pub-notice")).toHaveText("다른 창에서 변경한 내용을 확인한 다음 공개해 주세요.");
+
+    const chosen = `${pick} · ${useMine ? "이 탭에서 또 고친 제목" : "다른 탭의 제목"}`;
+    await pop.getByRole("button", { name: pick }).click();
+    await expect(pop).toBeHidden();
+    await expect(sheet.locator(".g-pub-shot")).toContainText(chosen);
+    // 고르기만 해서는 공개하지 않는다. 다른 창의 내용을 불러왔으면 다시 확인하게 한다.
+    expect(releases).toHaveLength(0);
+    if (useMine) await expect(check).toBeChecked();
+    else {
+      await expect(check).not.toBeChecked();
+      await check.check();
+    }
+    await go.click();
+    await expect(page.getByRole("heading", { name: "사이트를 공개했어요" })).toBeVisible();
+    expect(releases).toEqual([chosen]);
+    expect(await (await page.request.get(live)).text()).toContain(chosen);
+  });
+}
+
 test("초안 저장 · 다른 창에서 공개한 뒤 이 창의 내용을 고르면 다시 묻지 않고 저장한다", async ({ page }) => {
   const { retitle, saved, saves, open, title } = await savedDraft(page);
   let done = saved();
