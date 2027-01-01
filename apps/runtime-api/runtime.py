@@ -1,6 +1,6 @@
-from typing import Annotated, Literal
-from datetime import datetime
 import os
+from datetime import datetime
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -16,7 +16,7 @@ from packages.forms import (
     static_origin_allowed,
     submission_site_id,
 )
-from packages.local import app_for, db, get
+from packages.local import app_for, db, get, trial_available
 from packages.login import login_router, member_session
 from packages.modules import sender_of
 from packages.sitespec import B, ExistingPage, Page, Strict
@@ -108,6 +108,7 @@ def published_page(slug: str, response: Response, path: str = ""):
         form = spec.get("form") if not path else None
         return PublishedPage(
             formVersion=form_version(form) if form and accepting(conn, site) else None,
+            login=customers.accepting(conn, site) or None,
             siteId=site,
             releaseId=active["releaseId"],
             spec=spec,
@@ -117,6 +118,11 @@ def published_page(slug: str, response: Response, path: str = ""):
 
 
 app.include_router(host_router)
+
+if trial_available("GRIGO_TRIAL_CONNECTIONS", "packages.trial_integration_api"):
+    from packages.trial_integration_api import visitor as connections
+
+    app.include_router(connections)
 
 
 @app.get(
@@ -319,3 +325,8 @@ def cancel(siteId: str, bookingId: str, member: MemberId):
 
 
 app.include_router(booking_router)
+
+if trial_available("GRIGO_TRIAL_PAYMENTS", "packages.trial_checkout"):
+    from packages.trial_checkout import checkout
+
+    app.include_router(checkout)

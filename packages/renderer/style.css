@@ -11,43 +11,23 @@ body {
     sans-serif;
   word-break: keep-all;
 }
-main,
-nav {
+main {
   width: min(1080px, 92%);
   margin: auto;
 }
-nav,
-.brand,
 .tabs {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
 }
-nav {
-  justify-content: space-between;
-  padding: 22px 0;
-  border-bottom: 1px solid #d5dcd6;
-}
 main {
   padding: 42px 0 80px;
 }
-.brand {
-  font: 900 29px Arial;
-  letter-spacing: 1px;
-  gap: 0;
-}
-.brand span {
-  color: #1d795a;
-}
-.brand small,
 small {
   font: bold 12px/1.5 monospace;
   letter-spacing: 1px;
   color: #45735e;
-}
-.brand small {
-  margin-left: 16px;
 }
 h1 {
   font-size: clamp(28px, 4vw, 44px);
