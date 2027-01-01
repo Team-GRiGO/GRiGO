@@ -1,12 +1,12 @@
 .g-connections {
-  --rule: #e1e5e9;
-  border: 1px solid var(--rule);
-  background: white;
-  border-radius: 16px;
-  margin: 22px 0;
+  border: 1px solid var(--g-line);
+  background: var(--g-bg);
+  border-radius: var(--g-r-panel);
+  margin: 24px 0;
   min-width: 0;
-  font-size: 15px;
-  color: #161c23;
+  font: 15px/1.5 var(--g-font);
+  color: var(--g-ink);
+  text-align: left;
   overflow-wrap: anywhere;
 }
 .g-connections .conn-heading {
@@ -14,7 +14,9 @@
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  padding: 18px;
+  padding: 16px;
+  min-height: 44px;
+  flex-wrap: wrap;
   width: 100%;
   cursor: pointer;
   font-weight: 700;
@@ -22,14 +24,14 @@
   border: 0;
   color: inherit;
   text-align: left;
-  font-size: 16px;
+  font-size: 15px;
 }
 .g-connections .conn-heading span + span {
   font-size: 14px;
-  color: #546479;
+  color: var(--g-link);
 }
 .g-connections .conn-body {
-  padding: 0 18px 18px;
+  padding: 0 16px 16px;
 }
 .g-connections fieldset {
   border: 0;
@@ -38,9 +40,9 @@
   min-width: 0;
 }
 .g-connections fieldset section {
-  border-top: 1px solid var(--rule);
-  padding-top: 18px;
-  margin-top: 18px;
+  border-top: 1px solid var(--g-line);
+  padding-top: 16px;
+  margin-top: 16px;
 }
 .g-connections h3 {
   font-size: 17px;
@@ -50,24 +52,25 @@
 .g-connections p {
   line-height: 1.55;
   margin: 8px 0;
-  color: #47556a;
+  color: var(--g-text-sub);
 }
 .g-connections [role="alert"] {
-  color: #a32522;
+  color: var(--g-error-text);
 }
 .g-connections summary {
   cursor: pointer;
-  color: #25483b;
+  color: var(--g-ink);
+  min-height: 44px;
   padding: 12px 0;
   font-weight: 600;
 }
 .g-connections details {
-  border-bottom: 1px solid var(--rule);
+  border-bottom: 1px solid var(--g-line);
 }
 .g-connections pre {
-  padding: 10px;
-  background: #f6f8fa;
-  border-radius: 8px;
+  padding: 12px;
+  background: var(--g-fill-panel);
+  border-radius: var(--g-r-item);
   font-size: 13px;
   line-height: 1.65;
   white-space: pre-wrap;
@@ -75,10 +78,11 @@
 }
 .g-connections label:not(.conn-check) {
   display: grid;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   font-size: 14px;
   font-weight: 600;
-  margin: 14px 0;
+  margin: 16px 0;
   min-width: 0;
 }
 .g-connections input:not([type="checkbox"]),
@@ -86,12 +90,13 @@
   width: 100%;
   min-width: 0;
   font: inherit;
-  padding: 10px 12px;
-  border: 1px solid #bcc7cf;
-  border-radius: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--g-line-strong);
+  border-radius: var(--g-r-field);
   box-sizing: border-box;
-  background: white;
-  color: #17232d;
+  background: var(--g-bg);
+  color: var(--g-ink);
 }
 .g-connections .conn-check {
   display: flex;
@@ -99,18 +104,21 @@
   gap: 8px;
   font-size: 14px;
   margin: 12px 0;
+  min-height: 44px;
+  cursor: pointer;
 }
 .g-connections .conn-check input {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
-  accent-color: #12382e;
+  margin: 0;
+  accent-color: var(--g-ink);
 }
 .g-connections .conn-test {
   font-weight: 700;
-  background: #e3f9a5;
+  background: var(--g-fill);
   padding: 4px 8px;
-  border-radius: 7px;
+  border-radius: var(--g-r-tag);
   font-size: 13px;
 }
 .g-connections .conn-row,
@@ -118,12 +126,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 .g-connections .conn-stats {
   padding: 12px;
-  background: #f4f7f7;
-  border-radius: 12px;
+  background: var(--g-fill-panel);
+  border-radius: var(--g-r-panel);
   justify-content: space-between;
 }
 .g-connections .conn-stats b {
@@ -132,25 +140,40 @@
 }
 .g-connections .g-btn {
   height: auto;
-  min-height: 38px;
-  padding: 8px 13px;
+  min-height: 34px;
+  max-width: 100%;
+  border: 0;
+  padding-block: 0;
   white-space: normal;
-  font-size: 14px;
 }
 .g-connections a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
   text-decoration: underline;
-  color: #154738;
+  color: var(--g-link);
   font-size: 14px;
 }
+.g-connections :focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
 .g-connections button:disabled {
-  opacity: 0.6;
   cursor: default;
 }
-@media (max-width: 500px) {
+@media (max-width: 480px) {
   .g-connections .conn-body {
     padding: 0 12px 16px;
   }
   .g-connections .conn-heading {
-    padding: 15px 12px;
+    padding: 16px 12px;
+  }
+  .g-connections .conn-row > label,
+  .g-connections fieldset .conn-row > .g-btn {
+    width: 100%;
   }
 }

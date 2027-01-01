@@ -53,7 +53,7 @@ type Dashboard = {
 type RequestChange = (
   route: string,
   body?: object,
-  success?: string,
+  success?: string | ((result: Dashboard) => string),
   key?: string,
 ) => Promise<boolean>;
 const errors: Record<string, string> = {
@@ -110,7 +110,7 @@ export function TrialConnections({ site }: { site: string }) {
         return false;
       }
       set(v);
-      tell(success || "");
+      tell(typeof success === "function" ? success(v) : success || "");
       return true;
     } catch {
       fail(true);
@@ -192,11 +192,13 @@ function Delivery({
       await request(
         "/deliver",
         { sample, scenario },
-        scenario === "lost"
-          ? "응답 확인이 필요해요. 대기·결과 재확인을 누르세요."
-          : scenario === "offline"
-            ? "제공자 장애 중에는 알림을 대기 상태로 보관해요."
-            : "시험 알림의 처리 건수를 확인하세요.",
+        ({ outbox }) => {
+          if (outbox.unknown > 0)
+            return "응답 확인이 필요해요. 대기·결과 재확인을 누르세요.";
+          if (outbox.waiting > 0)
+            return "알림이 대기 중이에요. 정상으로 바꾸고 대기·결과 재확인을 누르세요.";
+          return `시험 발송 ${outbox.sent}건을 확인했어요. 대기 중인 알림이 없어요.`;
+        },
         k,
       )
     ) {
@@ -487,7 +489,7 @@ function Search({
               <>
                 <button
                   type="button"
-                  className="g-btn g-btn--primary"
+                  className="g-btn"
                   disabled={state.state !== "verified"}
                   onClick={() =>
                     run(state.method === "manual" ? "manual" : "submit")

@@ -251,7 +251,7 @@ export default function Runtime() {
   );
   const directions = process.env.NEXT_PUBLIC_TRIAL_CONNECTIONS === "1" &&
     !realLogin && !staticPublish && !offline && site && (
-      <TrialAddress key={site.siteId} site={site.siteId} api={api} />
+      <TrialAddress key={site.siteId} site={site.siteId} api={api} color={site.spec.brandColor} />
     );
   const login = site?.login && (
     <>
@@ -287,8 +287,8 @@ export default function Runtime() {
       <>
         <PageMenu site={site} />
         {login}
-        <Sections spec={site.spec} full onApply={apply} onReady={ready} />
         {directions}
+        <Sections spec={site.spec} full onApply={apply} onReady={ready} />
         {dialog}
         {message && (
           <p className="section-say" role="status">

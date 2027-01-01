@@ -3,7 +3,15 @@
 import { useEffect, useState } from "react";
 import "./trial-address.css";
 
-export function TrialAddress({ api, site }: { api: string; site: string }) {
+export function TrialAddress({
+  api,
+  site,
+  color,
+}: {
+  api: string;
+  site: string;
+  color?: string;
+}) {
   const [locationInfo, display] = useState<{
     address: string;
     showMap: boolean;
@@ -58,7 +66,14 @@ export function TrialAddress({ api, site }: { api: string; site: string }) {
             d="M275 72Q254 53 254 40A21 21 0 1 1 296 40Q296 53 275 72Z"
             fill="#143c34"
           />
-          <circle cx="275" cy="40" r="8" fill="#ccfa30" />
+          <circle
+            cx="275"
+            cy="40"
+            r="8"
+            fill={color || "#fff"}
+            stroke="#fff"
+            strokeWidth="2"
+          />
           <text x="15" y="126" fontSize="14" fill="#29493d">
             시험용 약도
           </text>
