@@ -182,6 +182,10 @@ def public(siteId: str, response: Response):
             if active and has_feature("visits", owner=False):
                 with visit_store("runtime", site=siteId) as visits:
                     active["collect"] = collecting(visits, siteId)
+            if active and active["spec"].get("form"):
+                from packages.split_forms import public_version
+
+                active["formVersion"] = public_version(siteId, active)
         else:
             if get(c, siteId, "publication", "reopenUntil") is not None:
                 return JSONResponse(
@@ -232,7 +236,8 @@ def events(siteId: str, event: Event):
         409: {"description": "The form changed, or the key was used for other answers"},
         422: {"description": "Invalid request, or detail.fields with a message for each wrong answer"},
         429: {"description": "Too many submissions from this visitor or on this site today"},
-        501: {"description": "Forms unavailable in split DB test mode"},
+        501: {"description": "Dedicated forms connection not configured in split DB test mode"},
+        503: {"description": "Forms unavailable or split database configuration mismatch"},
     },
 )
 def submit(
@@ -243,7 +248,9 @@ def submit(
 ):
     """Store one application. Sending the same key and answers again returns the first result."""
     if split():
-        raise HTTPException(501, "Forms are unavailable in split DB test mode")
+        from packages import split_forms
+
+        return split_forms.submit(siteId, idempotency_key, body, sender_of(request))
     with form_store("runtime") as c:
         return receive(c, siteId, idempotency_key, body, sender_of(request))
 

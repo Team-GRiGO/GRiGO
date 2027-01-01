@@ -6351,6 +6351,12 @@
               }
             },
             "description": "Validation Error"
+          },
+          "501": {
+            "description": "Dedicated forms connection not configured in split DB test mode"
+          },
+          "503": {
+            "description": "Forms unavailable or split database configuration mismatch"
           }
         },
         "security": [
@@ -6396,7 +6402,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "Publication in progress or changed while updating forms"
+            "description": "No published form, or publication in progress or changed"
           },
           "422": {
             "content": {
@@ -6409,10 +6415,10 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Forms unavailable in split DB test mode"
+            "description": "Dedicated forms connection not configured in split DB test mode"
           },
           "503": {
-            "description": "This server may not take submissions yet"
+            "description": "Forms unavailable or split database configuration mismatch"
           }
         },
         "security": [
@@ -7535,7 +7541,10 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Forms unavailable in split DB test mode"
+            "description": "Dedicated forms connection not configured in split DB test mode"
+          },
+          "503": {
+            "description": "Forms unavailable or split database configuration mismatch"
           }
         },
         "security": [
