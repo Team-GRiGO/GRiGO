@@ -305,6 +305,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const writes = useRef(new Map<string, string>());
   // 접수 응답을 못 받은 요청은 같은 키와 최초 version으로 다시 보낸다.
   const versions = useRef(new Map<string, number>());
+  // 공개본을 고르지 않고 새로 만드는 동안에만 쓴다. 이전 초안의 자동 저장에는 넘기지 않는다.
+  // 접수 키가 사라져도 실패·중단 후 재시도는 처음 확인한 버전으로 보낸다.
+  const generationBase = useRef<{ site: string; draft: Draft; shown: Draft[]; version?: number }>(undefined);
+  useEffect(() => {
+    const base = generationBase.current;
+    if (base && (base.site !== site || base.draft !== made || saving.conflict))
+      generationBase.current = undefined;
+  }, [site, made, saving.conflict]);
   // 같은 내용을 다시 보내면 같은 키를 쓴다. 끝난 요청은 writes에서 지운다.
   function keyFor(hash: string) {
     const key = writes.current.get(hash) || crypto.randomUUID();
@@ -336,7 +344,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       } catch (e) {
         const status = statusOf(e);
         if (status && status < 500) dropKey(hash, key);
-        if (attempt > 0 || !resending || status !== 409 || detailOf(e) !== DRAFT_CHANGED) throw e;
+        if (shownVersion !== undefined || attempt > 0 || !resending || status !== 409 || detailOf(e) !== DRAFT_CHANGED) throw e;
         // 이 키는 미접수다. 내 저장 후 알고 있는 version으로 한 번만 새 요청을 보낸다.
         if (turn !== run.current) return;
         const elsewhere = await saving.flush();
@@ -804,8 +812,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       choose(undefined);
       publication.shipped();
       // 고른 것은 아니므로 다른 창의 공개본을 확인했다는 표시는 뺀다.
-      setMade({ ...choice.mine, baseRelease: undefined });
+      const previous = { ...choice.mine, baseRelease: undefined };
+      generationBase.current = { site: target, draft: previous, shown: [choice.mine, choice.job] };
+      setMade(previous);
     }
+    const base = generationBase.current;
     lock(true);
     settle();
     say("");
@@ -881,24 +892,24 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const hash = hashOf(answered);
     try {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
-      const elsewhere = !versions.current.has(hash) && !choice && (await saving.flush());
+      const elsewhere = !versions.current.has(hash) && !base && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE);
       // Starting from the unanswered publication choice must not flush the old draft.
       // Obtain a version only for the snapshot the user already saw. A later save
       // still makes the server's atomic version check fail.
-      let shownVersion: number | undefined;
-      if (choice && !versions.current.has(hash)) {
-        shownVersion = await saving.versionOfShown(target, [choice.mine, choice.job]);
+      if (base && base.version === undefined && !versions.current.has(hash)) {
+        const shownVersion = await saving.versionOfShown(target, base.shown);
         if (turn !== run.current) return;
         if (shownVersion === undefined) {
           await saving.changed(target);
           if (turn === run.current) failed(text, SAVED_ELSEWHERE);
           return;
         }
+        base.version = shownVersion;
       }
       editing.reset();
-      const j = await requestAI(hash, turn, (version, key) => start(target, { ...body, version }, key), shownVersion);
+      const j = await requestAI(hash, turn, (version, key) => start(target, { ...body, version }, key), base?.version);
       if (!j) {
         if (turn === run.current) failed(text, SAVED_ELSEWHERE);
         return;

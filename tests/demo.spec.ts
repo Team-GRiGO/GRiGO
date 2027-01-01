@@ -613,6 +613,76 @@ for (const newer of [false, true]) {
   });
 }
 
+for (const changed of [false, true]) {
+  test("공개 충돌 후 생성 재시도 · " + (changed ? "다른 창의 새 편집은 거절" : "429와 작업 실패 뒤에도 본 버전 유지"), async ({ page }) => {
+    await realDraft(page);
+    const mine = { jobId: "mine", revision: 1, spec: demo.a.spec };
+    const other = { jobId: "other", revision: 2, spec: { ...demo.a.spec, siteName: "다른 창" } };
+    let saved = { ...other, version: 41 };
+    const sent: number[] = [], saves: number[] = [];
+    await page.addInitScript((first) => {
+      sessionStorage.setItem("grigo-user", "owner");
+      sessionStorage.setItem("grigo-job", first.jobId);
+      sessionStorage.setItem("grigo-draft", JSON.stringify(first));
+      sessionStorage.setItem("grigo-version", "7");
+    }, mine);
+    await page.route("**/v1/auth/me", (route) =>
+      route.fulfill(answer({ userId: "owner", siteId: "founder-a", name: "시험", provider: "google" })));
+    await page.route("**/questions", (route) => route.fulfill(answer({ questions: [] })));
+    await page.route(DRAFT, (route) => {
+      if (route.request().method() === "GET") return route.fulfill(answer(saved));
+      saves.push(route.request().postDataJSON().version);
+      return route.fulfill(answer({ detail: "invalid job or revision" }, 409));
+    });
+    await page.route(POLL, (route) => {
+      const id = route.request().url().split("/").pop();
+      if (id === "failed") return route.fulfill(answer({ jobId: id, status: "failed", revision: 1 }));
+      const result = id === mine.jobId ? { ...mine, conflict: { jobId: other.jobId, releaseId: "v2" } } : saved;
+      return route.fulfill(answer({ ...result, status: "succeeded" }));
+    });
+    await page.route(AI_REQUEST, (route) => {
+      const version = route.request().postDataJSON().version;
+      sent.push(version);
+      if (version !== saved.version) return route.fulfill(answer({ detail: "draft changed elsewhere" }, 409));
+      if (sent.length === 1) return route.fulfill(answer({}, 429));
+      if (sent.length === 2) return route.fulfill(answer({ jobId: "failed", status: "running" }, 202));
+      if (sent.length === 3) {
+        saved = { ...saved, jobId: "next", version: 42 };
+        return route.fulfill(answer({ jobId: "next", status: "running" }, 202));
+      }
+      return route.fulfill(answer({}, 422));
+    });
+    await page.goto("http://127.0.0.1:3000/#make");
+    await expect(page.getByRole("alertdialog", { name: "다른 창에서 공개한 내용이 있어요" })).toBeVisible();
+    await page.evaluate(() => (location.hash = ""));
+    const chat = await make(page);
+    const retry = async () => {
+      const ask = page.getByLabel("바꾸고 싶은 점");
+      await expect(ask).toHaveValue(demo.a.prompt);
+      await ask.press("Enter");
+      await page.getByRole("alertdialog", { name: "새로 만들까요?" }).getByText("새로 만들기").click();
+    };
+    await expect(chat.getByText(/지금 만들고 있는 작업이 많아요/)).toBeVisible();
+    // The old draft may autosave after the rejection. It must never borrow 41.
+    await expect.poll(() => saves).toEqual([7]);
+    await retry();
+    await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem("grigo-version"))).toBe("7");
+    if (changed) saved = { ...saved, version: 42, spec: { ...saved.spec, siteName: "다른 창의 새 편집" } };
+    await retry();
+    const conflict = page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" });
+    if (changed) await conflict.getByText("새로 불러오기").click();
+    else await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("grigo-version"))).toBe("42");
+    expect(sent).toEqual([41, 41, 41]);
+    expect(saves).toEqual([7]);
+    // A new draft or an explicit reload ends the retry. The next request uses 42.
+    await page.evaluate(() => (location.hash = ""));
+    await make(page);
+    await expect.poll(() => sent).toEqual([41, 41, 41, 42]);
+  });
+}
+
 test("다른 창에서 공개한 뒤 · 공개된 내용을 고르거나 두 내용이 같으면 묻지 않는다", async ({ page }) => {
   const { title, other, retitleOther, pop } = await twoWindows(page);
   await publish(other);
