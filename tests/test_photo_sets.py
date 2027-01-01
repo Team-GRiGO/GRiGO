@@ -122,7 +122,11 @@ def photo_editor(monkeypatch):
 
     # Use distinct approved components, with the logo strip directly after the hero.
     blocks = read("weekend-data")
-    blocks[3:3] = read("screen-hero")[2:4] + read("center-hero")[1:2]
+    # Avoid the three legacy-only sections from #228, even on an add after remove.
+    center = read("center-hero")
+    blocks[3:3] = [read("screen-hero")[2], center[1], center[3]]
+    parts.fill({"sections": blocks})  # Drop links to destinations outside this fixture.
+    assert {"ToolCards", "ServiceTiles", "OverviewBand"}.isdisjoint(block["type"] for block in blocks)
     for index, block in enumerate(blocks, 1):
         block["id"] = f"el_{index:03}"
     page = {"schemaVersion": 2, "pageType": "landing", "siteName": "Studio", "theme": "clean-blue",
