@@ -470,6 +470,7 @@ export function SiteCard({ founder, name, onTab }: {
               {info.result?.status === "failed" && (
                 <p role="status">
                   {info.result.errorCode === "DOMAIN_TAKEN" ? "이미 사용 중인 주소예요."
+                    : info.result.errorCode === "PUBLISH_CANCELLED" ? "공개 요청이 취소됐어요."
                     : info.result.errorCode === "PUBLISH_TIMEOUT" ? "공개 처리 시간이 초과됐어요."
                     : "마지막 공개 요청이 실패했어요."}
                   {info.state === "live" && " 기존 공개본은 계속 볼 수 있어요."}
