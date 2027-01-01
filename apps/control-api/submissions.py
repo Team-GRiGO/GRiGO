@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from jobs import asking
+from jobs import Caller, asking
 from pydantic import Field
 
 from packages.forms import accepting, checked, enabled, form_store, listing, set_open
@@ -94,7 +94,7 @@ def update_forms(siteId: str, body: FormSwitch):
         502: {"description": "The AI gave no usable form"},
     },
 )
-def propose_form(siteId: str, body: FormRequest):
+def propose_form(siteId: str, body: FormRequest, caller: Caller):
     """A form written by the AI for the founder to check. Nothing is stored or published."""
     if siteId == B["siteId"]:
         raise HTTPException(403)
@@ -103,7 +103,7 @@ def propose_form(siteId: str, body: FormRequest):
     from workers.ai.form import write_form
 
     try:
-        with asking(siteId, "-forms"):
+        with asking(siteId, "-forms", caller):
             return write_form(body.request, body.spec.model_dump(exclude_none=True))
     except HTTPException:
         raise

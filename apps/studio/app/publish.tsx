@@ -1,8 +1,21 @@
 import { RefObject, useEffect, useRef, useState } from "react";
 import { Landing, Spec } from "@grigo/renderer";
-import { ownerUrl, PublicationUnknown } from "./api";
+import {
+  ownerUrl,
+  addressOf,
+  PublicationUnknown,
+  checkDomain,
+  domains,
+  namedAddress,
+  validSlug,
+  domainPublishing,
+  type ExtraPage,
+} from "./api";
+import { nameOfSite } from "./proposal";
 import { Confirm } from "./confirm";
 import type { Release } from "./release";
+
+const staticPublish = process.env.NEXT_PUBLIC_STATIC_PUBLISH === "1";
 
 // 화면이 바뀐 것을 화면 읽기 프로그램도 알 수 있게 제목으로 옮긴다.
 export function useTitle() {
@@ -13,6 +26,8 @@ export function useTitle() {
 
 // 공개하기 전에 한 번 더 확인하는 화면. 여기서 다시 눌러야 공개한다.
 export function PublishCheck({
+  site,
+  pages,
   spec,
   address,
   release,
@@ -25,7 +40,9 @@ export function PublishCheck({
   onBack,
   onTakeDown,
 }: {
-  spec: Spec;
+  site: string;
+  pages: ExtraPage[];
+  spec?: Spec;
   address: string;
   release: Release;
   busy: boolean;
@@ -35,11 +52,80 @@ export function PublishCheck({
   onCollect: (on: boolean) => void;
   // 방문 기록 설정을 저장하는 중. 끈 것이 저장되기 전에 공개하지 않는다.
   saving: boolean;
-  onPublish: () => void;
+  onPublish: (slug?: string) => void;
   onBack: () => void;
   onTakeDown: () => void;
 }) {
   const [checked, check] = useState(false);
+  const [input, setInput] = useState<string>();
+  const [attempt, retry] = useState(0);
+  const [current, setCurrent] = useState<string>();
+  const [probe, setProbe] = useState<{
+    slug: string;
+    available: boolean;
+    message: string;
+    failed?: boolean;
+  }>({ slug: "", available: false, message: "" });
+  const slug = input ?? current ?? "";
+  const reopening = release === "closed";
+  useEffect(() => {
+    if (!domainPublishing) return;
+    let active = true;
+    domains(site)
+      .then(({ primary }) => {
+        if (active) setCurrent(primary ?? "");
+      })
+      .catch(() => {
+        if (active)
+          setProbe({
+            slug: "",
+            available: false,
+            failed: true,
+            message: "기존 주소를 확인하지 못했어요.",
+          });
+      });
+    return () => {
+      active = false;
+    };
+  }, [site, attempt]);
+  useEffect(() => {
+    if (!domainPublishing || !validSlug(slug) || current === undefined) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await checkDomain(site, slug);
+        if (active)
+          setProbe({
+            slug,
+            available: result.available,
+            message: result.available
+              ? slug === current
+                ? "현재 사용하는 주소입니다."
+                : "사용할 수 있는 주소입니다."
+              : result.reason === "taken"
+                ? "이미 사용 중인 주소입니다."
+                : result.reason === "limit"
+                  ? "사이트당 주소는 5개까지 사용할 수 있어요. 기존 주소를 선택해 주세요."
+                  : "이 주소는 사용할 수 없어요.",
+          });
+      } catch {
+        if (active)
+          setProbe({
+            slug,
+            available: false,
+            failed: true,
+            message: "주소 확인에 실패했어요.",
+          });
+      }
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [slug, site, current, attempt]);
+  const available =
+    !domainPublishing || (slug === probe.slug && probe.available);
+  const problem = probe.slug === slug && probe.failed;
   // 안내는 버튼 아래에 생겨 좁은 화면에서는 가려진다. 가려졌을 때만 보이는 곳까지 내린다.
   const said = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -52,51 +138,123 @@ export function PublishCheck({
   return (
     <div className="g-pub">
       <h1 ref={title} tabIndex={-1}>
-        {again
-          ? "바뀐 내용을 다시 공개할까요?"
-          : fresh
-            ? "새 페이지를 공개할까요?"
-            : "이대로 공개할까요?"}
+        {reopening
+          ? "마지막 공개본을 다시 열까요?"
+          : again
+            ? "바뀐 내용을 다시 공개할까요?"
+            : fresh
+              ? "새 페이지를 공개할까요?"
+              : "이대로 공개할까요?"}
       </h1>
       <p>
-        {fresh
-          ? "지금 공개 중인 페이지가 이 페이지로 바뀌어요."
-          : "공개하면 주소를 아는 누구나 볼 수 있어요."}
+        {reopening
+          ? "마지막으로 공개한 버전을 엽니다. 이후에 수정한 초안은 공개되지 않아요."
+          : fresh
+            ? "지금 공개 중인 페이지가 이 페이지로 바뀌어요."
+            : "공개하면 주소를 아는 누구나 볼 수 있어요."}
       </p>
-      <h2>공개할 화면</h2>
-      <div className="g-pub-shot" inert>
-        <Landing spec={spec} label="공개할 화면" />
-      </div>
-      <h2>사이트 주소</h2>
-      <div className="g-pub-address">{address}</div>
-      {!again && (
+      <h2>{spec ? nameOfSite(spec) : "내 사이트"}</h2>
+      {!reopening && spec && (
         <>
-          <label className="g-switch">
-            <span>
-              <b>방문 기록 모으기</b>
-              <small id="g-collect-why">
-                몇 명이 왔고 어디까지 봤는지 분석에서 보여드려요.
-                <br />
-                이름이나 연락처는 모으지 않아요.
-              </small>
-            </span>
+          <p>
+            {["메인 페이지", ...pages.map((item) => item.title)].join(" · ")}
+          </p>
+          <div className="g-pub-shot" inert>
+            <Landing spec={spec} label="공개할 화면" />
+          </div>
+        </>
+      )}
+      <h2>사이트 주소</h2>
+      {domainPublishing ? (
+        <>
+          <label className="domain-name">
             <input
-              type="checkbox"
-              role="switch"
-              aria-label="방문 기록 모으기"
-              aria-describedby="g-collect-why"
-              checked={collect}
-              disabled={busy}
-              onChange={(e) => onCollect(e.target.checked)}
+              aria-label="희망 주소"
+              aria-describedby="domain-status"
+              value={slug}
+              autoCapitalize="none"
+              maxLength={63}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="my-site"
+              disabled={busy || current === undefined}
+              onChange={(event) => {
+                setInput(event.target.value.trim().toLowerCase());
+                check(false);
+                setProbe({ slug: "", available: false, message: "" });
+              }}
             />
+            <span>.grigo.site</span>
           </label>
+          <div
+            role="status"
+            id="domain-status"
+            className="domain-feedback"
+            data-valid={available}
+          >
+            {problem ? (
+              <>
+                {probe.message}{" "}
+                <button type="button" onClick={() => retry((n) => n + 1)}>
+                  다시 확인
+                </button>
+              </>
+            ) : current === undefined ? (
+              "주소를 불러오는 중…"
+            ) : !slug ? (
+              "영문 소문자, 숫자, 중간 하이픈으로 입력하세요."
+            ) : !validSlug(slug) ? (
+              "주소 형식을 확인해 주세요. 최대 63자까지 사용할 수 있어요."
+            ) : probe.slug === slug ? (
+              probe.message
+            ) : (
+              "사용 가능한 주소인지 확인 중…"
+            )}
+          </div>
+          {available && (
+            <div className="g-pub-address">{namedAddress(slug)}</div>
+          )}
+          <p>
+            이 주소에서는 신청 폼으로 접수할 수 없어요. 신청을 받으려면 접수용 주소를 공유해 주세요.{" "}
+            <a href={addressOf(site)} target="_blank" rel="noopener noreferrer">{addressOf(site)}</a>
+          </p>
+          {current && current !== slug && (
+            <p>기존 주소 {current}.grigo.site도 계속 연결됩니다.</p>
+          )}
+        </>
+      ) : (
+        <div className="g-pub-address">{address}</div>
+      )}
+      {!again && !reopening && (
+        <>
+          {!staticPublish && (
+            <label className="g-switch">
+              <span>
+                <b>방문 기록 모으기</b>
+                <small id="g-collect-why">
+                  몇 명이 왔고 어디까지 봤는지 분석에서 보여드려요.
+                  <br />
+                  이름이나 연락처는 모으지 않아요.
+                </small>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label="방문 기록 모으기"
+                aria-describedby="g-collect-why"
+                checked={collect}
+                disabled={busy}
+                onChange={(e) => onCollect(e.target.checked)}
+              />
+            </label>
+          )}
           <h2>공개하기 전에 확인해 주세요</h2>
           <ul>
             <li>가격과 날짜가 맞나요?</li>
             <li>연락처와 장소가 맞나요?</li>
             {/* AI가 첫 생성 때 후기를 예시로 채울 수 있다. 막지 않고 한 번 더 보게 한다(2026-12-29). */}
             <li>후기가 있다면 실제로 받은 후기인가요?</li>
-            {spec.form && <li>신청 폼의 항목과 수집 목적이 맞나요?</li>}
+            {spec?.form && <li>신청 폼의 항목과 수집 목적이 맞나요?</li>}
             <li>공개하면 안 되는 개인정보가 없나요?</li>
           </ul>
           <label>
@@ -114,10 +272,18 @@ export function PublishCheck({
         <button
           type="button"
           className="g-btn g-btn--xl g-btn--primary"
-          disabled={busy || saving || (!again && !checked)}
-          onClick={onPublish}
+          disabled={
+            busy || saving || !available || (!again && !reopening && !checked)
+          }
+          onClick={() => onPublish(domainPublishing ? slug : undefined)}
         >
-          {busy ? "공개 중…" : again ? "다시 공개하기" : "공개하기"}
+          {busy
+            ? "공개 중…"
+            : reopening
+              ? "다시 열기"
+              : again
+                ? "다시 공개하기"
+                : "공개하기"}
         </button>
         <button
           type="button"
@@ -128,6 +294,11 @@ export function PublishCheck({
           더 고치기
         </button>
       </div>
+      {busy && domainPublishing && (
+        <p aria-live="polite">
+          페이지와 필수 파일을 확인하고 있어요. 완료되면 접속 주소가 표시됩니다.
+        </p>
+      )}
       {notice && (
         <p ref={said} className="g-pub-notice" role="status">
           {notice}
@@ -166,7 +337,12 @@ export function PublishDone({
       </h1>
       <p>
         이제 주소를 알려주면 누구나 볼 수 있어요.
-        {collect && (
+        {domainPublishing && (
+          <>
+            <br />새 주소는 DNS 반영까지 시간이 걸릴 수 있어요.
+          </>
+        )}
+        {!staticPublish && collect && (
           <>
             <br />
             방문 기록은 분석에서 볼 수 있어요.
@@ -243,7 +419,11 @@ export function TakeDown({
       busy={busy}
       onClose={() => fail("")}
     >
-      <p>방문자에게는 점검 중 화면이 보여요.</p>
+      <p>
+        {staticPublish
+          ? "공개를 내리면 방문자가 이 주소로 사이트를 열 수 없어요."
+          : "방문자에게는 점검 중 화면이 보여요."}
+      </p>
       <p className="g-dialog-box">
         <b>일주일 동안은 바로 다시 열 수 있어요.</b>
         <br />그 뒤에는 공개하기를 눌러주세요.
