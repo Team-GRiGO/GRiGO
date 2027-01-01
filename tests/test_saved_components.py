@@ -251,8 +251,76 @@ def test_two_withheld_pages_can_be_renamed_then_removed_separately(release, tmp_
             stock_photos.require_available(deleted.json()["pages"])
         assert error.value.detail == "STOCK_PHOTO_UNAVAILABLE"
         denied = client.post(url, json=dict(pages=pages, version=2), headers=auth)
-        assert denied.status_code == 409 and denied.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
+        assert denied.status_code == 409 and denied.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE:one:1"
         assert client.post(url, json=dict(pages=[], version=2), headers=auth).status_code == 200
+
+
+def test_manual_additional_photo_survives_only_in_its_saved_slot(release, tmp_path, monkeypatch):
+    from packages import section_images
+
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "manual-extra"))
+    choices = {"asset_stock_class__01": ("Class", False)}
+    monkeypatch.setattr(section_images, "_stock", lambda: choices)
+    held = "asset_stock_class__01"
+
+    def page(path, first="asset_first", second="asset_second", title="Before"):
+        spec = section("unused")
+        spec["blocks"][0]["props"] = {"title": title, "cards": [{"image": first}, {"image": second}]}
+        return dict(path=path, title=path, spec=spec)
+
+    site, url = "founder-a", "/v1/sites/founder-a/"
+    original = page("home")["spec"]
+    job = dict(jobId="prior", revision=1, spec=original)
+    with db() as conn:
+        put(conn, site, "job", "prior", {**job, "status": "succeeded"})
+        put(conn, site, "draft", "current", {**job, "version": 1})
+
+    with TestClient(app, headers={"Authorization": "Bearer dev-a"}) as client:
+        def save(version, *pages):
+            return client.post(url + "pages", json=dict(pages=pages, version=version))
+
+        def denied(reply, path):
+            assert reply.status_code == 409 and reply.json()["detail"] == f"STOCK_PHOTO_UNAVAILABLE:{path}:1"
+
+        # The AI original has no stock image. The owner selects an approved
+        # photo on /about before the next release withdraws it.
+        other = page("news")
+        assert save(0, page("about"), other).status_code == 200
+        chosen = page("about", held)
+        assert save(1, chosen, other).status_code == 200
+        choices.clear()
+        receipt = tmp_path / ".local-data/component-release.json"
+        receipt.write_text(receipt.read_text().replace(PHOTO, "stock_other.webp"))
+        revised = page("about", held, title="After")
+        assert save(2, revised, other).json()["version"] == 3
+        # The other page can still be edited and removed independently.
+        assert save(3, revised, page("news", title="News")).json()["version"] == 4
+        assert save(4, revised).json()["version"] == 5
+        assert save(4, revised).json()["version"] == 5
+        assert save(3, revised).json()["detail"] == "PAGES_CHANGED"
+        proof = receipt.read_bytes()
+        receipt.write_text("{}")
+        assert save(4, chosen).json()["detail"] == "PAGES_CHANGED"
+        for attempt in (save(4, revised), save(5, chosen)):
+            assert attempt.status_code == 503 and attempt.json()["detail"] == "STOCK_PHOTO_CHECK_FAILED"
+        receipt.write_bytes(proof)
+        denied(save(5, revised, page("copy", held)), "copy")
+        denied(save(5, page("moved", held)), "moved")
+        denied(save(5, page("about", held, held)), "about")
+        denied(save(5, page("about", second=held)), "about")
+        # Neither an implicit nor an explicit batch can publish the exception.
+        for key, body in (("saved", job), ("sent", {**job, "pages": [revised], "pagesVersion": 5})):
+            denied(client.post(url + "releases", json=body, headers={"Idempotency-Key": key}), "about")
+        assert save(5, page("about")).json()["version"] == 6
+        stale = save(5, revised)
+        assert stale.status_code == 409 and stale.json()["detail"] == "PAGES_CHANGED"
+        denied(save(6, revised), "about")
+        assert save(6).json()["version"] == 7
+        denied(save(7, revised), "about")
+        assert client.get(url + "pages").json()["pages"] == []
+    with db() as conn:
+        assert get(conn, site, "active", "current") is None
+        assert get(conn, site, "page-version", "current") == 7
 
 
 def test_main_page_request_can_replace_all_held_photos(release):
@@ -389,17 +457,20 @@ def test_manually_chosen_photo_later_held_is_retained_only_in_its_current_home_s
         for attempted in (cards(held, held), cards("asset_first", held)):
             denied = save(attempted, 2)
             assert denied.status_code == 409 and denied.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
-        assert save(revised, 2, "other").status_code == 422
+        other = save(revised, 2, "other")
+        assert other.status_code == 409 and other.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
         # The draft exception is not authority for a new AI input or release.
-        edit = client.post(url + "generations/prior/edits", headers=headers,
-                           json=dict(revision=1, spec=revised, request="공용 사진을 모두 바꿔줘"))
-        assert edit.status_code == 422 and edit.json()["detail"] == "unexpected edit"
+        for request in ("제목을 고쳐줘", "공용 사진을 모두 바꿔줘"):
+            edit = client.post(url + "generations/prior/edits", headers=headers,
+                               json=dict(revision=1, spec=revised, request=request))
+            assert edit.status_code == 409 and edit.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
         public = client.post(url + "releases", headers=headers, json=dict(jobId="prior", revision=1, spec=revised))
-        assert public.status_code == 422 and public.json()["detail"] == "unexpected edit"
+        assert public.status_code == 409 and public.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
         assert save(original, 2).status_code == 200
         stale = save(revised, 2)
         assert stale.status_code == 409 and stale.json()["detail"] == "draft changed elsewhere"
-        assert save(revised, 3).status_code == 422
+        undone = save(revised, 3)
+        assert undone.status_code == 409 and undone.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
     with db() as conn:
         assert get(conn, "founder-a", "job", "prior")["spec"] == original
         assert get(conn, "founder-a", "draft", "current")["spec"] == original

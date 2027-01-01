@@ -205,6 +205,11 @@ export function heldPhotoPage(error: unknown) {
   if (statusOf(error) === 409) return heldLocation(detailOf(error));
 }
 
+export const stockPhotoMessages = {
+  STOCK_PHOTO_UNAVAILABLE: "사용할 수 없는 공용 사진이 있어요. ‘색과 사진 바꾸기’에서 다른 사진을 고르고 ‘적용’을 눌러 주세요.",
+  STOCK_PHOTO_CHECK_FAILED: "공용 사진을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
+};
+
 // These requests never started a job. Refreshing or choosing a version cannot repair the content.
 export function editIssue(error: unknown) {
   if (statusOf(error) === 409 && detailOf(error) === "RETIRED_SECTION_MIGRATION_REQUIRED")
@@ -216,8 +221,9 @@ export function editIssue(error: unknown) {
 export function stockPhotoIssue(error: unknown) {
   const page = heldPhotoPage(error);
   if (page) {
-    return "추가 페이지 /" + page.path + "의 " + page.sections + "번째 섹션에 사용할 수 없는 공용 사진이 있어요.\n" +
-      "편집한 글을 먼저 복사해 보관한 뒤 해당 섹션을 삭제해 주세요. 첫 화면처럼 삭제할 수 없는 섹션이라면 메인 페이지 사진을 바꾼 뒤 추가 페이지를 다시 만들어 주세요.";
+    return "추가 페이지 /" + page.path + "의 " + page.sections + "번째 섹션에 " +
+      stockPhotoMessages.STOCK_PHOTO_UNAVAILABLE + "\n" +
+      "사진을 바꿀 수 없다면 편집한 글을 먼저 복사해 보관한 뒤 해당 섹션을 삭제해 주세요. 삭제할 수 없는 섹션이라면 메인 페이지 사진을 바꾼 뒤 추가 페이지를 다시 만들어 주세요.";
   }
   const held = /^STOCK_PHOTO_REPLACE_FIRST:([0-9,]*)$/.exec(detailOf(error));
   if (statusOf(error) === 409 && held) {
@@ -225,9 +231,9 @@ export function stockPhotoIssue(error: unknown) {
     return where + "사용할 수 없는 공용 사진이 있어요. 선택을 풀고 ‘공용 사진을 모두 바꿔줘’라고 요청해 주세요.";
   }
   if (statusOf(error) === 409 && /^STOCK_PHOTO_UNAVAILABLE(?::|$)/.test(detailOf(error)))
-    return "사용할 수 없는 공용 사진이 있어요. 다른 사진으로 바꿔 주세요.";
+    return stockPhotoMessages.STOCK_PHOTO_UNAVAILABLE;
   if (statusOf(error) === 503 && detailOf(error) === "STOCK_PHOTO_CHECK_FAILED")
-    return "공용 사진을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.";
+    return stockPhotoMessages.STOCK_PHOTO_CHECK_FAILED;
 }
 
 // 응답이 없으면 계속 기다리지 않는다.

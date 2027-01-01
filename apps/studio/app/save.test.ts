@@ -68,7 +68,7 @@ it("보류 사진은 공개 충돌로 처리하지 않고 교체한 뒤 자동 �
     { initialProps: photoDraft("asset_stock_held") },
   );
   await act(async () => { await result.current.flush(); });
-  expect(result.current.trouble).toMatch(/공용 사진/);
+  expect(result.current.trouble).toMatch(/공용 사진.*색과 사진 바꾸기.*적용/);
   expect(result.current.conflict).toBeUndefined();
   expect(canChoose).not.toHaveBeenCalled();
   await act(async () => { await result.current.flush(); });
@@ -105,16 +105,31 @@ it("공용 사진 수정이 필요한 섹션 번호를 보여 준다", async () 
   expect(api.editIssue(failure)).toContain("2, 4번째 섹션");
 });
 
-it("추가 페이지 공개와 다시 열기에서 보류된 경로와 섹션을 구분하고 글 보관부터 안내한다", async () => {
+it("직접 고른 사진이 보류되면 같은 AI 요청을 반복하지 않고 직접 교체하는 방법을 안내한다", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({ detail: "STOCK_PHOTO_UNAVAILABLE" }, { status: 409 }),
+  );
+  const failure = await api.edit("a", "job", {
+    spec: photoDraft("asset_stock_held").spec, revision: 1, request: "공용 사진을 모두 바꿔줘",
+  }, "edit").catch((e) => e);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(api.editIssue(failure)).toMatch(/공용 사진.*색과 사진 바꾸기.*적용/);
+  expect(api.editIssue(failure)).not.toMatch(/되돌리기|새로고침|모두 바꿔줘/);
+});
+
+it("추가 페이지 저장·공개·다시 열기에서 보류 위치를 보여 주고 삭제보다 사진 교체를 먼저 안내한다", async () => {
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
     Response.json({ detail: "STOCK_PHOTO_UNAVAILABLE:about-us:1,3" }, { status: 409 }));
   const publish = await api.publish("a", { slug: "test" }, "send").catch((error) => error);
   const reopen = await api.reopen("a", "test", "again").catch((error) => error);
-  for (const error of [publish, reopen]) {
+  const save = await api.sitePages("a", [{
+    path: "about-us", title: "안내", spec: photoDraft("asset_stock_held").spec,
+  }], 1).catch((error) => error);
+  for (const error of [save, publish, reopen]) {
     expect(api.heldPhotoPage(error)).toEqual({ path: "about-us", sections: "1, 3" });
-    expect(api.stockPhotoIssue(error)).toMatch(/\/about-us의 1, 3번째 섹션[\s\S]+먼저 복사[\s\S]+섹션을 삭제[\s\S]+다시 만들어/);
+    expect(api.stockPhotoIssue(error)).toMatch(/\/about-us의 1, 3번째 섹션.*색과 사진 바꾸기.*적용[\s\S]+먼저 복사[\s\S]+섹션을 삭제[\s\S]+다시 만들어/);
   }
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledTimes(3);
 });
 
 it("알 수 없는 사진 경로를 노출하거나 다시 열기 성공으로 오인하지 않는다", async () => {

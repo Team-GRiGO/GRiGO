@@ -250,20 +250,23 @@ def editable(c, site, original, spec, *, keep=(), saved_draft=None):
             return False
         if stock is None:
             stock = _stock()
-        if asset not in stock and saved_draft:
-            # Only a private home save can keep a previous manual choice.
-            # Do not turn arbitrary unknown IDs into approval-service errors.
-            from packages.stock_photos import check_page_changes, references
-
-            filename = asset.removeprefix("asset_") + ".webp"
-            if retained is None:
-                if filename not in references(saved_draft):
-                    return False
-                retained = check_page_changes(saved_draft, spec)
-            return filename in retained
-        if asset not in stock or (hero and not stock[asset][1]):
-            return False
         from packages.stock_photos import require_available
+
+        if asset not in stock:
+            if saved_draft is None:
+                # AI input, publication and new pages cannot inherit a private
+                # choice. Distinguish a withdrawn asset from a malformed edit.
+                require_available(asset)
+                return False
+            # Only a private save can retain a choice. Compare the complete
+            # submitted spec to the last saved slots, never to the AI source.
+            if retained is None:
+                from packages.stock_photos import check_page_changes
+
+                retained = check_page_changes(saved_draft, spec)
+            return asset.removeprefix("asset_") + ".webp" in retained
+        if hero and not stock[asset][1]:
+            return False
         require_available(asset)
         return True
 

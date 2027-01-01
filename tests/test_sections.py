@@ -339,7 +339,11 @@ def select_photo(draft, asset):
     draft["spec"]["blocks"][2]["props"]["cards"][0]["image"] = asset
 
 
-def test_upload_requires_owner_and_image_slot(manual_draft):
+def test_upload_requires_owner_and_image_slot(manual_draft, monkeypatch, tmp_path):
+    from packages import stock_photos
+
+    # Missing approval evidence must not depend on the local component checkout.
+    monkeypatch.setattr(stock_photos, "ROOT", tmp_path / "missing-approval")
     draft = manual_draft
     own, other, text = upload_image(), upload_image("b"), upload_image(key="text", text=True)
     menu = SITE + "editor-images"
@@ -347,14 +351,16 @@ def test_upload_requires_owner_and_image_slot(manual_draft):
     assert [item["id"] for item in listed if item["source"] == "upload"] == [own]
     assert control.get(menu + "/" + own, headers={"Authorization": "Bearer dev-b"}).status_code == 403
     assert control.get(menu + "/" + other, headers=AUTH).status_code == 404
-    for asset in (other, text, "asset_stock_unknown", "asset_upload_../", "https://outside.test/x"):
+    for asset in (other, text, "asset_stock_", "asset_stock_unknown", "asset_upload_../", "https://outside.test/x"):
         select_photo(draft, asset)
-        assert save(draft).status_code == 422
-        assert post("releases", draft).status_code == 422
+        # A well-formed stock ID requires the receipt even on the first use.
+        status = 503 if asset == "asset_stock_unknown" else 422
+        assert save(draft).status_code == status
+        assert post("releases", draft).status_code == status
         edit = dict(spec=draft["spec"], request="수정", revision=draft["revision"])
-        assert post(f"generations/{draft['jobId']}/edits", edit).status_code == 422
+        assert post(f"generations/{draft['jobId']}/edits", edit).status_code == status
         pages = [dict(path="more", title="추가", spec=draft["spec"])]
-        assert post("pages", dict(version=0, pages=pages)).status_code == 422
+        assert post("pages", dict(version=0, pages=pages)).status_code == status
     select_photo(draft, own)
     draft["spec"]["blocks"][2]["props"]["cards"][0]["button"]["url"] = own
     assert save(draft).status_code == 422

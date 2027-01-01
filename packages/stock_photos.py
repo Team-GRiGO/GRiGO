@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,22 +111,28 @@ def check_page_changes(before, after) -> frozenset[str]:
     return frozenset(held)
 
 
-def require_publishable(home, pages):
+@contextmanager
+def page_photo_errors(page):
     """Report only a validated page path and user-visible block positions to the owner."""
     from fastapi import HTTPException
 
+    try:
+        yield
+    except HTTPException as error:
+        path = page.get("path", "")
+        if error.detail != "STOCK_PHOTO_UNAVAILABLE" or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", path):
+            raise
+        affected = affected_blocks(page["spec"])
+        if not affected:
+            raise
+        raise HTTPException(409, f"STOCK_PHOTO_UNAVAILABLE:{path}:{affected}") from None
+
+
+def require_publishable(home, pages):
     require_available(home)
     for page in pages:
-        try:
+        with page_photo_errors(page):
             require_available(page)
-        except HTTPException as error:
-            if error.detail != "STOCK_PHOTO_UNAVAILABLE":
-                raise
-            path = page.get("path", "")
-            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", path):
-                raise
-            affected = affected_blocks(page["spec"])
-            raise HTTPException(409, f"STOCK_PHOTO_UNAVAILABLE:{path}:{affected}") from None
 
 
 def affected_blocks(page):
