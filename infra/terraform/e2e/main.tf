@@ -16,7 +16,10 @@ variable "target_origin" {
   description = "HTTPS origin of the isolated AWS test deployment with a release.txt commit marker."
   type        = string
   validation {
-    condition     = can(regex("^https://[^/?#@]+/?$", var.target_origin)) && !contains(["https://grigo.site", "https://www.grigo.site"], trimsuffix(lower(var.target_origin), "/"))
+    condition = (
+      can(regex("^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$", var.target_origin)) &&
+      !can(regex("^https://((api|www|origin)[.])?grigo[.]site[.]*(:[0-9]+)?/?$", lower(var.target_origin)))
+    )
     error_message = "Use the isolated AWS HTTPS origin, never the production GRiGO origin."
   }
 }

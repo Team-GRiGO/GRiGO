@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { RefObject, useEffect, useId, useState } from "react";
 import { offline } from "@grigo/renderer";
 
 const NAMES: Record<string, string> = {
@@ -17,6 +17,9 @@ export function Login({
   color = "#17181c",
   real,
   say,
+  pop,
+  onBook,
+  onStart,
 }: {
   api: string;
   site: string;
@@ -24,9 +27,14 @@ export function Login({
   // 진짜 계정으로 로그인하는 서버인지
   real: boolean;
   say: (message: string) => void;
+  // 로그인 창. 예약 창에서도 연다.
+  pop: RefObject<HTMLDialogElement | null>;
+  // 예약을 받는 동안만 있다.
+  onBook?: () => void;
+  // 로그인하러 떠나기 직전
+  onStart: () => void;
 }) {
   const id = useId();
-  const pop = useRef<HTMLDialogElement>(null);
   // 로그인한 제공자. 확인하기 전에는 undefined, 로그아웃 상태면 빈 글자
   const [member, set] = useState<string>();
   const at = (path: string) => `${api}/auth/${path}?site=${site}`;
@@ -62,7 +70,10 @@ export function Login({
   }
 
   function login(provider: string) {
-    if (!offline) return location.assign(at(provider + "/start"));
+    if (!offline) {
+      onStart();
+      return location.assign(at(provider + "/start"));
+    }
     set(provider);
     pop.current?.close();
   }
@@ -70,6 +81,11 @@ export function Login({
   return (
     <>
       <div className="login-bar">
+        {onBook && (
+          <button type="button" className="login-book" onClick={onBook}>
+            예약하기
+          </button>
+        )}
         {member ? (
           <>
             <span>{NAMES[member]} 계정으로 로그인했어요</span>

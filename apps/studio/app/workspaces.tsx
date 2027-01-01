@@ -4,6 +4,7 @@ import {
   createSite,
   domainPublishing,
   ownedSites,
+  publication,
   sitePages,
   detailOf,
   statusOf,
@@ -33,6 +34,20 @@ export async function selectedFounder(founder: Founder) {
     return { ...founder, siteId: previous };
   sessionStorage.removeItem(selection);
   return founder;
+}
+
+function SiteStatus({ siteId }: { siteId: string }) {
+  const [label, setLabel] = useState("확인 중");
+  useEffect(() => {
+    let current = true;
+    publication(siteId.replace(/^founder-/, ""))
+      .then(({ status }) => {
+        if (current) setLabel({ live: "공개 중", never: "공개 전", unpublished: "공개 중지" }[status]);
+      })
+      .catch(() => { if (current) setLabel("상태 확인 실패"); });
+    return () => { current = false; };
+  }, [siteId]);
+  return <small>{label}</small>;
 }
 
 export function SitePicker({
@@ -91,6 +106,7 @@ export function SitePicker({
           onClick={() => select(siteId)}
         >
           <span>{name}</span>
+          {siteId !== founder.siteId && <SiteStatus siteId={siteId} />}
           <small>{siteId === founder.siteId ? "편집 중" : "열기 ↗"}</small>
         </button>
       ))}

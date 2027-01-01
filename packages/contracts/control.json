@@ -75,6 +75,17 @@
             ],
             "title": "Primary"
           },
+          "primaryUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primaryurl"
+          },
           "slugs": {
             "items": {
               "type": "string"
@@ -949,6 +960,18 @@
       "Draft": {
         "additionalProperties": false,
         "properties": {
+          "baseRelease": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baserelease"
+          },
           "jobId": {
             "title": "Jobid",
             "type": "string"
@@ -2528,6 +2551,49 @@
           "reopenUntil"
         ],
         "title": "Publication",
+        "type": "object"
+      },
+      "PublicationDetails": {
+        "additionalProperties": false,
+        "properties": {
+          "latestRequestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latestrequestid"
+          },
+          "reopenUntil": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reopenuntil"
+          },
+          "status": {
+            "enum": [
+              "never",
+              "live",
+              "unpublished"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reopenUntil"
+        ],
+        "title": "PublicationDetails",
         "type": "object"
       },
       "PublishedDraft": {
@@ -6079,7 +6145,7 @@
         "summary": "Forms"
       },
       "post": {
-        "description": "Open or close the form at once. Closing keeps the submissions already stored.",
+        "description": "Open or close the form at once. Closing stops intake in DB first even if CDN fails.",
         "operationId": "update_forms_v1_sites__siteId__forms_post",
         "parameters": [
           {
@@ -6112,6 +6178,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "description": "Publication in progress or changed while updating forms"
           },
           "422": {
             "content": {
@@ -6619,6 +6688,16 @@
               "title": "Siteid",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "includeRequest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Includerequest",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -6626,7 +6705,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Publication"
+                  "$ref": "#/components/schemas/PublicationDetails"
                 }
               }
             },

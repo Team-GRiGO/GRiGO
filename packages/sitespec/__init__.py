@@ -221,6 +221,17 @@ def within_edits(original: dict, spec: dict) -> bool:
     )
 
 
+def has_unknown_feature(value) -> bool:
+    """Whether a button opens a feature that is not registered. Other targets are parts of the page."""
+    if isinstance(value, dict):
+        return any(
+            bool(v) and v != APPLY and (k == "action" or k == "target" and v.startswith("open-"))
+            if isinstance(v, str) else has_unknown_feature(v)
+            for k, v in value.items()
+        )
+    return isinstance(value, list) and any(map(has_unknown_feature, value))
+
+
 class ExistingPage(Strict):
     """Founder B's existing site supports an application button."""
 

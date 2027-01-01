@@ -115,6 +115,47 @@ def test_slot_reopens(paused, outcome):
     start("three")
 
 
+def test_cancel_during_model_call_holds_one_of_two_slots_until_return(monkeypatch):
+    """Exercise the real worker and cancellation path with a delayed provider."""
+    entered = {key: Event() for key in ("first", "second")}
+    release = {key: Event() for key in entered}
+    calls = []
+
+    def generate(prompt, **kwargs):
+        calls.append(prompt)
+        if prompt in entered:
+            entered[prompt].set()
+            assert release[prompt].wait(30)
+        return A["spec"]
+
+    monkeypatch.setattr(provider, "generate", generate)
+    with ThreadPoolExecutor(2) as pool:
+        try:
+            first = pool.submit(start, "one", prompt="first")
+            assert entered["first"].wait(10)
+            with db() as c:
+                job, = get(c, "founder-a", "running-jobs", "current")
+            cancel(job)
+            assert control.get(f"{path}/{job}").json()["errorCode"] == "CANCELLED"
+            second = pool.submit(start, "two", prompt="second")
+            assert entered["second"].wait(10)
+            denied = post("three", prompt="third")
+            assert denied.status_code == 429
+            assert denied.json()["detail"] == "CANCELLED_JOBS_DRAINING"
+            assert calls == ["first", "second"]
+
+            release["first"].set()
+            assert first.result(timeout=10) == job
+            assert control.get(f"{path}/{job}").json()["errorCode"] == "CANCELLED"
+            assert not second.done()
+            start("three", prompt="third")
+            assert calls == ["first", "second", "third"]
+        finally:
+            for gate in release.values():
+                gate.set()
+        second.result(timeout=10)
+
+
 def test_legacy_expired_jobs_free_slots(paused):
     ids = start("one"), start("two")
     assert post("three").status_code == 429
