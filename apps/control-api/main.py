@@ -16,6 +16,9 @@ if role in ("all", "be1"):
     from submissions import router as submissions
 
     app.include_router(submissions)
+    from customers import router as customers
+
+    app.include_router(customers)
 if role in ("all", "be2"):
     from admin import router as admin
     from releases import router as releases

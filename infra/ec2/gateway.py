@@ -52,6 +52,7 @@ def create_app():
 
     from fastapi import FastAPI
     from admin import router as admin
+    from customers import router as customers
     from files import router as files
     from jobs import router as jobs
     from releases import router as releases
@@ -66,6 +67,7 @@ def create_app():
     app.include_router(files)
     app.include_router(releases)
     app.include_router(submissions)
+    app.include_router(customers)
     app.include_router(admin)
     app.include_router(support_chat)
     app.include_router(login_router(founder=False))

@@ -90,7 +90,7 @@ def test_access_without_operator(auth_mode):
     ("auth_app", "prefix", "cookie", "member_key"),
     [
         pytest.param(app, "/v1/auth", "grigo_founder", "userId", id="founder"),
-        pytest.param(runtime, "/auth", "grigo_student", "memberId", id="visitor"),
+        pytest.param(runtime, "/auth", "grigo_student_founder-b", "memberId", id="visitor"),
     ],
 )
 def test_non_operator_session_cannot_access_admin(
