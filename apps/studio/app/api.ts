@@ -63,6 +63,8 @@ export type Proposal = {
   about?: string;
 };
 export type Job = {
+  restoredBase?: string;
+  restoredRevision?: number;
   conflict?: { releaseId: string; jobId: string };
   status: string;
   jobId: string;
@@ -374,6 +376,19 @@ export const proposal = (site: string, id: string): Promise<Proposal> =>
         undefined,
         AbortSignal.timeout(35_000),
       );
+export type HistoryEntry = {
+  generation: number;
+  releaseId: string;
+  specHash: string;
+  mainSpecHash?: string;
+  restoredFrom: number | null;
+};
+export const releaseHistory = (site: string): Promise<HistoryEntry[]> =>
+  call(site, "releases", undefined, undefined, patience());
+export const releasePreview = (site: string, entry: HistoryEntry): Promise<{spec: Spec; pages: ExtraPage[]}> =>
+  call(site, "releases/" + entry.generation + "/preview?targetHash=" + entry.specHash,
+    undefined, undefined, patience());
+
 export async function publish(site: string, body: object, key: string) {
   if (offline)
     return {
@@ -387,11 +402,12 @@ export async function publish(site: string, body: object, key: string) {
             encodeURIComponent(JSON.stringify((body as { spec: Spec }).spec))
           : ""),
     };
-  const timeout = () => "slug" in body ? AbortSignal.timeout(240_000) : patience();
+  const slow = "slug" in body || ("targetGeneration" in body && domainPublishing);
+  const timeout = () => slow ? AbortSignal.timeout(240_000) : patience();
   let result = await call(site, "releases", body, key, timeout());
-  const deadline = Date.now() + ("slug" in body ? 240_000 : 35_000);
+  const deadline = Date.now() + (slow ? 240_000 : 35_000);
   while (result.status === "pending" && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, "slug" in body ? 1200 : 300));
+    await new Promise((resolve) => setTimeout(resolve, slow ? 1200 : 300));
     result = await call(
       site,
       "releases/" + result.requestId,
@@ -405,13 +421,7 @@ export async function publish(site: string, body: object, key: string) {
 // 지금 공개된 내용의 해시. 공개한 적이 없으면 undefined다. 이력은 최신순이라 첫 항목이 현재 공개본이다.
 async function latestHash(site: string): Promise<string | undefined> {
   if (offline) return;
-  const history: { specHash: string; mainSpecHash?: string }[] = await call(
-    site,
-    "releases",
-    undefined,
-    undefined,
-    patience(),
-  );
+  const history = await releaseHistory(site);
   return history[0]?.mainSpecHash ?? history[0]?.specHash;
 }
 // 공개한 초안의 해시. 창업자 B의 이력은 개선안 적용 기록이고 초안 공개와 상관없어 조회하지 않는다.
