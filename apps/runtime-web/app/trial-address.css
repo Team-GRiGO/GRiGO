@@ -1,0 +1,39 @@
+.g-trial-location {
+  margin: 24px auto;
+  padding: clamp(16px, 5vw, 24px);
+  width: min(92%, 680px);
+  box-sizing: border-box;
+  background: #fff;
+  color: #17181c;
+  border: 1px solid #dde3dc;
+  border-radius: 12px;
+  font-family: inherit;
+  overflow-wrap: anywhere;
+}
+/* Keep the full-screen site from covering the trial directions. */
+.g-trial-location ~ .section-page--full {
+  position: static;
+  height: 100svh;
+}
+.g-trial-location h2 {
+  font-size: 21px;
+  margin: 0 0 16px;
+  font-weight: 700;
+}
+.g-trial-location small {
+  font-size: 14px;
+  background: #f3f4f6;
+  padding: 4px 8px;
+  border-radius: 6px;
+  vertical-align: middle;
+}
+.g-trial-location svg {
+  width: 100%;
+  border-radius: 10px;
+  display: block;
+}
+.g-trial-location p {
+  font-size: 16px;
+  line-height: 1.55;
+  margin: 12px 0 0;
+}

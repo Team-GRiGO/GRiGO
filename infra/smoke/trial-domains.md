@@ -4,7 +4,7 @@ Snoopykid가 소유자 확인과 시험 등록 내역을 담당한다. JSZeroDev
 
 ## 직접 확인할 화면
 
-관리 API는 `GRIGO_TRIAL_DOMAINS=1`, Studio는 시작 전 `NEXT_PUBLIC_TRIAL_DOMAINS=1`로 켠다. 로컬 전용 모의 로그인과 격리된 SQLite 폴더를 쓴다. 기본 설정에서는 시험 화면과 경로가 꺼져 있다. 실제 OAuth, RDS, 분리 DB 및 외부 게시 환경에는 연결하지 않는다.
+관리 API는 `GRIGO_TRIAL_DOMAINS=1`, Studio는 시작 전 `NEXT_PUBLIC_TRIAL_DOMAINS=1`로 켠다. API 실행 전에 `GRIGO_AI_MODE=mock`, `GRIGO_AUTH_MODE=mock`, `GRIGO_FOUNDER_AUTH_MODE=mock`, `GRIGO_STORAGE=sqlite`를 명시하고 격리된 데이터 폴더를 쓴다. 시험 모듈이 없는 서버나 실제 모델·로그인 설정에서는 화면 플래그만 켜도 API가 등록되지 않는다. 기본 설정에서는 시험 화면과 경로가 꺼져 있다. 실제 OAuth, RDS, 분리 DB 및 외부 게시 환경에는 연결하지 않는다.
 
 1. 모의 Google 계정으로 로그인하고 프로필에서 **계정 → 별도 도메인 등록**을 연다. 월 이용 주소에는 등록비 없음과 월 요금 미확정이 보인다.
 2. 사용한 적 없는 `atelier.test`를 입력하고 2년을 선택한다. **비용 확인**을 누르면 시험 원가 27,000원, 갱신 시 연 15,000원과 10분간 유효한 견적이 보인다. 실제 등록사 가격이나 확정 판매가로 사용하지 않는다.

@@ -5,11 +5,14 @@ import { Avatar, HomeLink, nameOf } from "./logo";
 import { selectedFounder } from "./workspaces";
 import { LOGOUT_FAILED, addressOf, domains, me, namedAddress, ownerUrl, publication, releaseResult, type Founder, type Publication, type ReleaseResult } from "./api";
 import { Confirm } from "./confirm";
+import { TrialBriefing } from "./trial-briefing";
 import { Ask, Find } from "./find";
 import { DOWN, Icon, RETRY } from "./icons";
+import { TrialConnections } from "./trial-connections";
 import { usePopup } from "./popup";
 import { TrialDomains } from "./trial-domains";
 import { PromptBox } from "./prompt";
+import { TrialPayments } from "./trial-payments";
 import type { Release } from "./release";
 import { offline as mockStudio } from "@grigo/renderer";
 import { Inbox } from "./inbox";
@@ -545,6 +548,9 @@ export function Account({
   return (
     <div className="g-account-page">
       <h1>계정</h1>
+      {process.env.NEXT_PUBLIC_TRIAL_BRIEFING === "1" && founder.siteId && (
+        <TrialBriefing key={founder.userId + ":" + founder.siteId} site={founder.siteId} />
+      )}
       <div className="g-account-card">
         <Avatar founder={founder} />
         <div>
@@ -568,6 +574,10 @@ export function Account({
           {LOGOUT_FAILED}
         </p>
       )}
+      {process.env.NEXT_PUBLIC_TRIAL_CONNECTIONS === "1" &&
+        process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE !== "oauth" && founder.siteId && (
+          <TrialConnections key={founder.userId + "/" + founder.siteId} site={founder.siteId} />
+        )}
       {children}
       {!mockStudio && founder.siteId && (
         <Inbox key={JSON.stringify([founder.userId, founder.siteId])} founder={founder} />
@@ -583,6 +593,9 @@ export function Account({
           <dd>{site}</dd>
         </div>
       </dl>
+      {process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && founder.siteId && (
+        <TrialPayments key={founder.userId + "/" + founder.siteId} site={founder.siteId} />
+      )}
       <SupportRequests key={founder.userId} />
       {process.env.NEXT_PUBLIC_TRIAL_DOMAINS === "1" &&
         process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE !== "oauth" && founder.siteId && (
