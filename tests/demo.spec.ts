@@ -4368,3 +4368,36 @@ test("신청 받기 · 블록이 가득 찬 페이지의 버튼을 신청 버튼
   await expect(sheet.getByRole("alert")).toContainText("페이지가 가득 차서");
   await expect(sheet.getByRole("button", { name: "페이지에 넣기" })).toBeDisabled();
 });
+
+test("신청 받기 · 지운 신청 버튼을 다시 넣고, 버튼만 남은 페이지는 비우지 않는다", async ({ page }) => {
+  let blocks = [{ id: "intro", type: "text", text: "소개" }] as object[];
+  const fields = [{ id: "phone", type: "phone", label: "연락처", required: true }];
+  const form = { title: "상담 신청", purpose: "상담 연락", submitLabel: "상담 신청하기", doneMessage: "연락드릴게요.", fields };
+  await page.route(POLL, async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    if (body.spec) body.spec = { ...body.spec, blocks, form };
+    await route.fulfill({ response: res, json: body });
+  });
+  await signIn(page);
+  const chat = await make(page);
+  const sheet = page.getByRole("region", { name: "미리보기" }),
+    insert = sheet.getByRole("button", { name: "페이지에 넣기" }),
+    remove = sheet.getByRole("button", { name: "페이지에서 폼 빼기" });
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  await chat.getByRole("button", { name: "신청 받기" }).click();
+  await expect(sheet.getByText("페이지에 신청 버튼이 없어요")).toBeVisible();
+  await insert.click();
+  await expect(sheet.getByRole("button", { name: "페이지에 넣었어요" })).toBeDisabled();
+  await sheet.getByRole("button", { name: "편집 화면으로 가기" }).click();
+  await expect(sheet.getByRole("button", { name: /상담 신청하기/ })).toBeVisible();
+
+  blocks = [{ id: "apply", type: "button", text: "상담 신청하기", targetId: "open-apply" }];
+  await page.evaluate(() => (location.hash = ""));
+  await make(page);
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  await chat.getByRole("button", { name: "신청 받기" }).click();
+  await remove.click();
+  await expect(sheet.getByText("신청 버튼만 남아 있어")).toBeVisible();
+  await expect(remove).toBeVisible();
+});

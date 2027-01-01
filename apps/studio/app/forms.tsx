@@ -127,7 +127,11 @@ export function FormSetup({
       : full(spec)
         ? "페이지가 가득 차서 신청 버튼을 넣을 수 없어요. 내용을 하나 지운 뒤 넣어 주세요."
         : problemOf(clean),
-    changed = JSON.stringify(clean) !== JSON.stringify(spec.form && tidy(spec.form));
+    // 글 블록 페이지에서 신청 버튼만 지웠으면 같은 폼을 다시 넣어 버튼을 되살린다.
+    missing = !!spec.form && !opens(spec),
+    changed =
+      (missing && !isSections(spec)) ||
+      JSON.stringify(clean) !== JSON.stringify(spec.form && tidy(spec.form));
 
   function failed(e: unknown, message: string) {
     if (!here.current) return;
@@ -327,9 +331,11 @@ export function FormSetup({
               {problem}
             </p>
           )}
-          {spec.form && !changed && !opens(spec) && (
+          {missing && !problem && (
             <p className="g-pub-notice">
-              페이지에 신청 버튼이 없어요. 채팅으로 버튼을 넣어 달라고 해주세요.
+              {isSections(spec)
+                ? "페이지에 신청 버튼이 없어요. 채팅으로 버튼을 넣어 달라고 해주세요."
+                : "페이지에 신청 버튼이 없어요. ‘페이지에 넣기’를 누르면 다시 넣어요."}
             </p>
           )}
           <div className="g-pub-acts">
@@ -359,7 +365,11 @@ export function FormSetup({
               <button
                 type="button"
                 onClick={() => {
-                  onSave(withForm(spec));
+                  const next = withForm(spec);
+                  // 페이지에는 내용이 하나는 있어야 한다. 비우면 서버가 저장하지 않는다.
+                  if (!isSections(next) && !next.blocks.length)
+                    return say("신청 버튼만 남아 있어 폼을 뺄 수 없어요. 다른 내용을 먼저 넣어 주세요.");
+                  onSave(next);
                   onForm(undefined);
                   say("페이지에서 폼을 뺐어요. 공개 중인 페이지는 다시 공개해야 바뀌어요.");
                 }}
