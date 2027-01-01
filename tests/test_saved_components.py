@@ -130,7 +130,8 @@ def test_restore_checks_old_versions_without_rewriting_history(release, tmp_path
             })
 
         denied = restore(old)
-        assert denied.status_code == 409 and denied.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
+        expected = "STOCK_PHOTO_UNAVAILABLE:other:1" if extra else "STOCK_PHOTO_UNAVAILABLE"
+        assert denied.status_code == 409 and denied.json()["detail"] == expected
         with db() as conn:
             assert get(conn, site, "active", "current") == current
             assert get(conn, site, "release-pending", "current") is None
@@ -210,6 +211,35 @@ def test_narrow_edits_stop_before_charge(release, tmp_path, monkeypatch, request
         )
         assert response.status_code == 409
         assert response.json()["detail"] == "STOCK_PHOTO_REPLACE_FIRST:1"
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_generation_requires_current_approval_before_charge(release, tmp_path, monkeypatch, missing):
+    import jobs
+
+    monkeypatch.setenv("GRIGO_SECTIONS", "1")
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "no-charge"))
+    monkeypatch.setattr(jobs, "claim", lambda *args, **kw: pytest.fail("claimed a slot"))
+    monkeypatch.setattr(jobs, "consume_generation", lambda *args, **kw: pytest.fail("charged"))
+    if missing:
+        (tmp_path / ".local-data/component-release.json").unlink()
+    else:
+        (tmp_path / "components.lock.json").write_text("{}")
+    with TestClient(app) as client:
+        result = client.post(
+            "/v1/sites/founder-a/generations", json={"prompt": "새 페이지"},
+            headers={"Authorization": "Bearer dev-a", "Idempotency-Key": "no-charge"},
+        )
+    assert result.status_code == 503 and result.json()["detail"] == "STOCK_PHOTO_CHECK_FAILED"
+
+
+def test_page_positions_do_not_leak_photo_names(release):
+    spec = section("stock_held")
+    spec["blocks"].extend([section("stock_class__01")["blocks"][0], section("stock_held")["blocks"][0]])
+    with pytest.raises(HTTPException) as problem:
+        stock_photos.require_publishable(A["spec"], [{"path": "about", "spec": spec}])
+    assert problem.value.detail == "STOCK_PHOTO_UNAVAILABLE:about:1,3"
 
 
 def test_withheld_photos_are_not_edit_candidates(release):

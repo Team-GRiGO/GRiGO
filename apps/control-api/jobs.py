@@ -17,7 +17,7 @@ from files import attached
 from packages.generation import Notes, checked as checked_notes
 from packages.job_runs import active as execution_active, execution, owns, running
 from packages.login import Founder
-from packages.stock_photos import check_photo_edit, require_available
+from packages.stock_photos import check_photo_edit, require_available, require_receipt
 from packages.workspaces import owned_ids
 from packages.local import blocked, db, get, put, once, owner
 from releases import current_generation, proposal_pages, spec_hash
@@ -731,6 +731,8 @@ def generate(
 
     def create(job):
         files = attached(c, siteId, body.fileIds or [])
+        if os.getenv("GRIGO_SECTIONS") == "1":
+            require_receipt()
         sites = quota_sites(c, siteId, caller)
         claim(c, siteId, job, sites)
         consume_generation(c, siteId, sites=sites)

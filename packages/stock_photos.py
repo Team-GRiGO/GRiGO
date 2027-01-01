@@ -42,6 +42,16 @@ def approved(root):
     return files
 
 
+def require_receipt():
+    """Reject a stale installation before claiming a generation or calling the model."""
+    from fastapi import HTTPException
+
+    try:
+        return approved(ROOT)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        raise HTTPException(503, "STOCK_PHOTO_CHECK_FAILED") from None
+
+
 def matches(file, expected):
     return (expected is not None and not file.is_symlink() and file.is_file()
             and hashlib.sha256(file.read_bytes()).hexdigest() == expected)
@@ -82,6 +92,38 @@ def check_page_changes(before, after):
             require_available(["/sections/photos/" + name for name in added])
 
 
+def require_publishable(home, pages):
+    """Report only a validated page path and user-visible block positions to the owner."""
+    from fastapi import HTTPException
+
+    require_available(home)
+    for page in pages:
+        try:
+            require_available(page)
+        except HTTPException as error:
+            if error.detail != "STOCK_PHOTO_UNAVAILABLE":
+                raise
+            path = page.get("path", "")
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", path):
+                raise
+            affected = affected_blocks(page["spec"])
+            raise HTTPException(409, f"STOCK_PHOTO_UNAVAILABLE:{path}:{affected}") from None
+
+
+def affected_blocks(page):
+    from fastapi import HTTPException
+
+    affected = []
+    for index, block in enumerate(page["blocks"], start=1):
+        try:
+            require_available(block)
+        except HTTPException as error:
+            if error.detail != "STOCK_PHOTO_UNAVAILABLE":
+                raise
+            affected.append(str(index))
+    return ",".join(affected)
+
+
 def check_photo_edit(page, request, selected):
     """Don't spend quota on an edit which cannot repair every held photo."""
     from fastapi import HTTPException
@@ -93,21 +135,13 @@ def check_photo_edit(page, request, selected):
         if error.detail != "STOCK_PHOTO_UNAVAILABLE":
             raise
 
-    affected = []
-    for index, block in enumerate(page["blocks"], start=1):
-        try:
-            require_available(block)
-        except HTTPException as error:
-            if error.detail != "STOCK_PHOTO_UNAVAILABLE":
-                raise
-            affected.append(index)
+    affected = affected_blocks(page)
     # Only an explicit, unrestricted replacement can fix a held image through
     # AI. No prompt construction or private component files are needed here.
     replace = re.search(r"사진|이미지|\b(?:photo|image)s?\b", request, re.I)
     scoped = selected or re.search(r"첫\s*화면|히어로|메인|hero|제목|컬러|색상|title|colou?r", request, re.I)
     if not affected or not replace or scoped:
-        positions = ",".join(map(str, affected))
-        raise HTTPException(409, "STOCK_PHOTO_REPLACE_FIRST:" + positions)
+        raise HTTPException(409, "STOCK_PHOTO_REPLACE_FIRST:" + affected)
 
 
 def require_available(*pages):
@@ -118,7 +152,7 @@ def require_available(*pages):
     if not required:
         return
     try:
-        files = approved(ROOT)
+        files = require_receipt()
         studio = ROOT / "apps/studio"
         # Local development serves public directly. A built release must match
         # its actual export, even if a different file remains in public.

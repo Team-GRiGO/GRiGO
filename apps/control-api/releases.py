@@ -23,7 +23,7 @@ from sites import router as sites
 from packages import domains
 from packages.incidents import queue_check, settle
 from packages.local import blocked, db, get, once, owner, put
-from packages.stock_photos import require_available
+from packages.stock_photos import require_available, require_publishable
 from packages.sitespec import (
     ROOT,
     A,
@@ -461,7 +461,7 @@ def change_visibility(site, key, action, slug=None):
             raise HTTPException(409, "publish required")
         if pending_request(conn, site):
             raise HTTPException(409, "release in progress")
-        require_available(get(conn, site, "active", "current"), domains.published_pages(conn, site))
+        require_publishable(get(conn, site, "active", "current"), domains.published_pages(conn, site))
         return domains.requested(conn, site, slug)
 
     def change(_):
@@ -561,7 +561,7 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     spec = snapshot["spec"]
     version = snapshot["releaseId"]
     pages = snapshot.get("pages", [])
-    require_available(spec, pages)
+    require_publishable(spec, pages)
     if release_hash(spec, pages) != snapshot["specHash"]:
         fail(conn, site, request_id, "HASH_MISMATCH")
         return
@@ -761,7 +761,7 @@ def restore_page(conn, site, body: Restore, generation, request_id):
 def accept(conn, site, request_id, background, *, spec, pages, source, **fields):
     """Store an approved release and publish it after this transaction."""
     # This includes owner and incident restores. Never rewrite archived specs or hashes.
-    require_available(spec, pages)
+    require_publishable(spec, pages)
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and (
         pages or source.get("slug") or domains.addresses(conn, site)
     ):
