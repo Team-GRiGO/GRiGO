@@ -9,7 +9,7 @@ KNOWN = (
     "ai-call", "ai-call-since", "ai-task-call",
     "active", "booking", "booking-session-key", "collect", "control", "control-key", "control-log",
     "conversion-account", "conversion-since", "customers", "daily-job-count", "draft",
-    "file-key", "files", "first-generation", "first-login", "forms", "job", "job-key", "job-lease", "job-meta", "job-prompt",
+    "file-key", "files", "first-generation", "first-login", "forms", "job", "job-call", "job-input", "job-key", "job-lease", "job-meta", "job-prompt", "job-run",
     "login-start", "login-success", "member",
     "personal-site", "proposal", "publication", "publication-key",
     "release", "release-generation", "release-history", "release-input",

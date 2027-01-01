@@ -26,6 +26,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 from pydantic import ValidationError
 from packages.generation import checked as checked_notes, RULES as NOTE_RULES
+from packages.job_runs import model_call
 from packages.sitespec import (
     APPLY,
     A,
@@ -203,7 +204,7 @@ def ask(
         # The call fills this in, so a refused reply still leaves its tokens.
         used = {"record": record, "order": order, "saving": 0}
         try:
-            raw = call(rules, parts, deadline - start, used)
+            raw = model_call(call, rules, parts, deadline - start, used, tokens=tokens, kind=kind)
             try:
                 done = check(raw)
                 used["result"] = "ok"
