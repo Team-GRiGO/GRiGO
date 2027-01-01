@@ -243,6 +243,8 @@ async function call(...args: Parameters<typeof request>) {
 // 서버에 저장한 이 사이트의 초안 하나. version은 저장할 때마다 오르며, 저장할 때 마지막으로 받은 값을 보낸다.
 // FE 모의 실행에는 이 API가 없어 지금처럼 탭에만 남긴다.
 export type SavedDraft = {
+  // 다른 창의 공개를 확인하고 이 초안을 고른 경우에만 서버가 보관한다.
+  baseRelease?: string;
   spec: Spec;
   jobId: string;
   revision: number;
@@ -254,8 +256,7 @@ export const loadDraft = (site: string): Promise<SavedDraft> =>
 // 같은 내용을 다시 보내도 안전해 Idempotency-Key가 필요 없다.
 export const saveDraft = (
   site: string,
-  // baseRelease는 다른 창의 공개를 확인하고 이 초안을 고른 것이다. 사용자에게 묻지 않고 채우지 않는다.
-  draft: Omit<SavedDraft, "savedAt"> & { baseRelease?: string },
+  draft: Omit<SavedDraft, "savedAt">,
 ): Promise<SavedDraft> => call(site, "draft", draft, undefined, patience());
 // 서버가 다른 탭의 저장 때문에 거절했을 때의 이유. 다른 공개나 오래된 revision과 구분한다.
 export const DRAFT_CHANGED = "draft changed elsewhere";

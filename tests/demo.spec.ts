@@ -3517,8 +3517,17 @@ async function savedDraft(page: Page) {
         r.ok() &&
         (r.request().postData() ?? "").includes(text),
     );
-  async function open() {
+  async function open({ legacy = false } = {}) {
     const other = await page.context().newPage();
+    if (legacy) {
+      await other.route(DRAFT, async (route) => {
+        if (route.request().method() !== "GET") return route.continue();
+        const response = await route.fetch();
+        const draft = await response.json();
+        delete draft.baseRelease;
+        await route.fulfill({ response, json: draft });
+      });
+    }
     await other.route(HISTORY, (route) =>
       route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
     );
@@ -3703,8 +3712,8 @@ test("초안 저장 · 다른 창에서 AI로 고쳐 공개한 뒤 이 창의 �
   await expect(title).toContainText("고른 뒤에 고친 제목");
   expect(saves.filter((s) => s.status === 409)).toHaveLength(0);
 
-  // 새 탭은 고른 적이 없으므로 저장한 초안과 공개본 중에서 묻고, 고른 뒤에 저장한다.
-  const fresh = await open();
+  // 기준 공개본이 없는 이전 초안은 사용자가 직접 고른 뒤 저장한다.
+  const fresh = await open({ legacy: true });
   const choice = fresh.getByRole("alertdialog", { name: "다른 창에서 공개한 내용이 있어요" });
   await expect(choice).toBeVisible();
   // 고르는 사이 다른 창이 또 저장하면, 고른 내용으로 말없이 덮어쓰지 않고 다시 묻는다.
@@ -3737,6 +3746,54 @@ test("초안 저장 · 다른 창에서 AI로 고쳐 공개한 뒤 이 창의 �
     .getByRole("button", { name: "이 창 내용 쓰기" })
     .click();
   await kept;
+});
+
+test("초안 저장 · 다른 탭에서 새로 불러온 초안을 저장하고 AI로 고쳐 공개한다 (#143)", async ({ page }) => {
+  const { retitle, saved, open } = await savedDraft(page);
+  const first = saved("탭 A에서 저장");
+  await retitle("탭 A에서 저장");
+  await first;
+  const other = await open();
+  const title = other.locator('[data-block="title"]');
+  await expect(title).toContainText("탭 A에서 저장");
+  const ask = other.getByLabel("바꾸고 싶은 점");
+  await ask.fill("탭 B에서 공개");
+  await ask.press("Enter");
+  await expect(title).toContainText("탭 B에서 공개");
+  await publish(other);
+
+  await page.reload();
+  const chosen = saved("탭 A에서 저장");
+  await page.getByRole("alertdialog", { name: "다른 창에서 공개한 내용이 있어요" })
+    .getByRole("button", { name: "이 창에서 고친 내용 쓰기" }).click();
+  // 본문을 바꾸지 않아도 선택한 기준 공개본이 저장된다.
+  const choice = await (await chosen).json();
+  const base = choice.baseRelease;
+  expect(base).toBeTruthy();
+  const fresh = await open();
+  await expect(fresh.locator('[data-block="title"]')).toContainText("탭 A에서 저장");
+  await expect(fresh.getByRole("alertdialog")).toBeHidden();
+  await fresh.close();
+  await other.getByRole("button", { name: "사이트", exact: true }).click();
+  async function change(text: string) {
+    await title.dblclick();
+    await other.getByLabel("제목", { exact: true }).fill(text);
+    await other.keyboard.press("Enter");
+  }
+  await change("탭 B의 오래된 편집");
+  await other.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" })
+    .getByRole("button", { name: "새로 불러오기" }).click();
+  await expect(title).toContainText("탭 A에서 저장");
+  const autosave = other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST");
+  await change("불러온 뒤 저장");
+  const response = await autosave;
+  expect(response.status()).toBe(200);
+  expect(response.request().postDataJSON().baseRelease).toBe(base);
+  await ask.fill("불러온 뒤 AI 수정");
+  await ask.press("Enter");
+  await expect(title).toContainText("불러온 뒤 AI 수정");
+  await publish(other, true);
+  expect(await (await page.request.get(live)).text()).toContain("불러온 뒤 AI 수정");
 });
 
 test("초안 저장 · AI로 고치기 전 저장을 기다리는 동안 편집하거나 또 보낼 수 없다", async ({ page }) => {
