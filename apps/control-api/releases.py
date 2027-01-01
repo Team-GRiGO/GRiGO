@@ -351,6 +351,10 @@ def edge_switch(conn, site, slugs, operation, send):
         reservation.reset(token)
         if raw is conn:
             conn.execute("BEGIN IMMEDIATE")
+        elif os.getenv("GRIGO_STORAGE") == "rds":
+            from packages.rds import reacquire_after_switch
+
+            reacquire_after_switch(raw)
         else:
             raw.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
         journal = get(conn, site, "edge-switch", "current")

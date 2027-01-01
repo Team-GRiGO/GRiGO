@@ -37,7 +37,7 @@ def cluster(monkeypatch):
     def local_target(scope):
         return {"host": "127.0.0.1", "port": port, "dbname": name, "user": "grigo_web_" + scope}
 
-    monkeypatch.setattr(rds, "_target", local_target)
+    monkeypatch.setattr(rds, "connection_settings", local_target)
     monkeypatch.setenv("GRIGO_STORAGE", "rds")
     monkeypatch.delenv("GRIGO_SPLIT_DB_TEST", raising=False)
     with open_db(database="postgres") as admin:

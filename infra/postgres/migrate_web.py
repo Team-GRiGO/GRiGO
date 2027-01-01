@@ -1,13 +1,11 @@
 """Read-only SQLite snapshot rehearsal. Commit only with the app stopped."""
 import argparse
 import json
-import os
 import sqlite3
 import subprocess
 from pathlib import Path
 
 import psycopg
-
 
 # Only identifiers from this list enter SQL. Legacy snapshots may have none
 # of these tables. Name the columns so a changed SQLite layout cannot silently
@@ -130,12 +128,10 @@ def migrate(source, connect, apply=False):
 
 
 def connect(scope):
-    from packages.rds import seoul_host
+    from packages.rds import connection_settings
 
     return psycopg.connect(
-        host=seoul_host(), dbname="grigo_web", user="grigo_web_" + scope,
-        password=os.environ["GRIGO_RDS_" + scope.upper() + "_PASSWORD"],
-        sslmode="verify-full", sslrootcert="/etc/grigo/seoul.pem",
+        **connection_settings(scope),
         connect_timeout=5, options="-c search_path=pg_catalog,grigo -c lock_timeout=6000",
     )
 

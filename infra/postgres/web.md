@@ -5,10 +5,24 @@
 이 단계는 한 DB 안에서 두 역할로 접근을 분리한다. #107의 관리·체험·공개 DB 분리와 #183의 독립 게시 작업자 및 장애 격리는 추가 작업이다.
 
 * 전용 grigo_web DB, TLS verify-full, 생성 권한 없는 grigo_web_control 및 grigo_web_runtime 역할을 사용한다. web.sql은 초기 설정 전용이다. 운영 역할에 스키마 소유권을 주지 않는다. 관리와 방문자 데이터의 분리는 DB 정책으로, 개별 사이트 권한은 기존 API에서 검사한다.
-* /etc/grigo/rds.env는 root:root 0600으로 관리한다. GRIGO_STORAGE=rds, GRIGO_RDS_HOST, GRIGO_RDS_CONTROL_PASSWORD, GRIGO_RDS_RUNTIME_PASSWORD가 필요하다. /etc/grigo/seoul.pem은 서울 RDS 인증서 묶음이다. 저장소와 명령 로그에 비밀값을 남기지 않는다.
+* 비공개 설정 디렉터리 `/etc/grigo`는 root 소유 0700, `/etc/grigo/rds.env`는 root 소유 0600으로 유지한다. GRIGO_STORAGE=rds, GRIGO_RDS_HOST, GRIGO_RDS_CONTROL_PASSWORD, GRIGO_RDS_RUNTIME_PASSWORD가 필요하다. 서울 RDS 공개 CA 묶음만 `/etc/pki/grigo/seoul.pem`에 둔다. 저장소와 명령 로그에 비밀값을 남기지 않는다.
 * 전환 전 SQLite 설정으로 새 코드를 먼저 배포한다. EC2에서 스냅샷을 확보하고 작업을 마친 후 쓰기 요청을 차단한다. 기존 프로세스가 모두 종료되면 서비스의 Python으로 python -m infra.postgres.migrate_web --apply를 실행한다. 기본 실행은 각 역할의 삽입·전체 대조 후 롤백한다. 역할별로 커밋하므로 실패하면 전환을 멈추고 두 역할 모두 검증할 때까지 RDS 트래픽을 열지 않는다. 재시도는 같은 값만 허용한다.
 * 설정 파일을 활성화하고 서비스를 시작한다. 계정·방문자 로그인, 기존 작업 조회, 게시와 공개 경로를 확인한다. 새 쓰기 전에는 이전 환경 파일과 SQLite로 복구할 수 있다. 단, 같은 RDS에서 #135 코드로 복귀하는 경우 아래 계정 대조를 먼저 실행한다. 새 쓰기 후에는 변경분을 역이관하고 검산한 뒤 전환한다. SQLite 자동 폴백을 사용하지 않는다.
 * 시험 기록: EC2에서 역할별 TLS 접속, 교차 회원 쓰기 거부, 실데이터 22건 및 로그인 상태의 #135 이관 대조 후 롤백 확인. #146 포함 실데이터 이관은 별도 검증한다. 배포와 운영 전환은 GitHub main 승인 후 진행한다.
+
+### 이관 전에 서비스 계정으로 공개 CA 확인
+
+승인된 전환 창에서 출처와 내용을 확인한 서울 리전 RDS 공개 CA 묶음의 경로만 `RDS_PUBLIC_CA`에 지정한다. root 셸에서 아래를 실행한다. 비밀 설정 파일이나 개인 키를 복사하거나 `/etc/grigo`에 서비스 계정 접근 권한을 부여하지 않는다.
+
+```sh
+set -eu
+install -d -o root -g root -m 0755 /etc/pki/grigo
+install -o root -g root -m 0644 "${RDS_PUBLIC_CA:?set validated public CA bundle path}" /etc/pki/grigo/seoul.pem
+runuser -u ssm-user -- test -r /etc/pki/grigo/seoul.pem
+runuser -u ssm-user -- test -s /etc/pki/grigo/seoul.pem
+```
+
+서비스와 이관 프로그램은 같은 CA 경로와 `verify-full`을 사용한다. 파일 읽기 검사는 인증서 검증을 대신하지 않는다. 양 역할의 실제 호스트 이름과 TLS 연결은 이관 전에 별도로 확인한다.
 
 2026-12-29 · #132 운영자 로그인 호환성 (#135, #146). logins의 studio와 admin은 관리 역할만 접근한다. SQLite 운영자 세션과 실패 기록은 복사하지 않으므로 전환 후 다시 로그인한다. 기존 DB는 초기화 SQL을 재실행하지 않고 전환 전에 기존 두 로그인 정책을 ALTER POLICY로 함께 변경한다. #146 파티션 설치 시 attempt도 포함한다. 복원 시 운영자 접근을 차단한 뒤 기존 복구 절차를 따른다.
 
@@ -72,6 +86,7 @@ python -m pytest -q tests/test_rds_cutover.py tests/test_rds_oauth.py tests/test
 4. 원본과 이관본의 내용이 다르면 전환을 중단한다. 방문·시간·신청·회차·예약·알림 테이블이 없던 과거 스냅샷도 읽을 수 있다. 공개 역할이 신청 답변을 읽지 않도록 전체 값은 관리 역할로 재검사한다. 이관 후 `All feature tables matched`를 확인한다.
 5. DB 기본 정렬이 `en_US.UTF-8` 등인 환경에서도 `grigo.records.id`와 모든 파티션에 `COLLATE "C"`를 사용한다. `j:`로 시작하는 호출 기록을 정리할 때 `j0:`와 다른 사이트의 호출은 남아야 한다. 신규 및 기존 빈 스키마 경로를 모두 시험한다.
 6. 정적 신청 주소 확인은 공개 역할의 읽기 전용 연결로 처리한다. 관리 쓰기 잠금을 보유한 동안에도 마지막으로 커밋한 주소만 허용한다. 이 조회는 프로세스당 동시 4개, 연결 제한 2초, 잠금 대기 250ms, 문장 실행 750ms로 설정한다. 한도 초과나 조회 실패 시 해당 출처를 허용하지 않는다.
+7. CDN 요청 후 공유 쓰기 잠금을 다시 얻을 때만 잠금 대기 30초, 문장 실행 35초를 적용한다. 잠금을 얻은 뒤 일반 요청의 6초·12초로 복귀한다. 대기 한도를 넘기거나 전환 결과가 불확실하면 예약을 유지하고 실제 포인터와 공개 세대를 대조한다. 예약을 지우거나 게시를 반복하지 않는다.
 
 같은 로캘 이름이라도 정렬 제공자에 따라 구두점 순서가 달라진다. 격리 클러스터에서 `SELECT 'j:'::text < 'j;'::text`가 참이면, ICU 지원 PostgreSQL에서 별도 임시 클러스터를 `--locale-provider=icu --icu-locale=en-US`로 초기화해 거짓인 환경에서도 `tests/test_rds_features.py`를 실행한다. 운영 DB의 기본 로캘은 변경하지 않는다.
 
@@ -89,13 +104,14 @@ python -m pytest -q tests/test_rds_cutover.py tests/test_rds_oauth.py tests/test
 ```sh
 set -eu
 test -s /etc/grigo/rds.env
-test -s /etc/grigo/seoul.pem
+runuser -u ssm-user -- test -r /etc/pki/grigo/seoul.pem
+runuser -u ssm-user -- test -s /etc/pki/grigo/seoul.pem
 install -D -m 0644 infra/ec2/rds-required.conf /etc/systemd/system/grigo-web@.service.d/90-rds-required.conf
 systemctl daemon-reload
 systemctl start "grigo-web@${PORT:?set active port}"
 ```
 
-환경 파일이 없으면 서비스 관리자에서, 값이 비었거나 sqlite 등 다른 값이면 ExecStartPre에서 시작을 거부한다. 이전 릴리스로 포트만 돌려도 이 제한은 남는다. systemctl cat 및 서비스 로그에서 대상 설정과 상태를 확인한다. 쓰기를 열기 전부터 SQLite 설정과 혼용하지 않는다.
+환경 파일이 없으면 서비스 관리자에서 시작을 거부한다. 저장소 값이 비어 있거나 rds와 다를 때, 서비스 계정이 CA 묶음을 읽을 수 없거나 파일이 비었을 때는 ExecStartPre에서 중단한다. 이전 릴리스로 포트만 돌려도 이 제한은 남는다. systemctl cat 및 서비스 로그에서 대상 설정과 상태를 확인한다. 쓰기를 열기 전부터 SQLite 설정과 혼용하지 않는다.
 
 ### 명시적 SQLite 복구
 

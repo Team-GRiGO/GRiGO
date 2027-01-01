@@ -93,6 +93,23 @@ def test_static_origin_lookup_has_separate_short_read_only_limits(monkeypatch):
     assert calls == ["SELECT data FROM records WHERE site=%s AND kind=%s AND id=%s"]
 
 
+def test_publication_reacquisition_extends_only_the_lock_statement():
+    calls = []
+
+    class Recorder:
+        def execute(self, query, params=()):
+            calls.append((query, params))
+
+    rds.reacquire_after_switch(Recorder())
+    assert calls == [
+        ("SET LOCAL statement_timeout = '35s'", ()),
+        ("SELECT set_config('lock_timeout', %s, true)", ("30000ms",)),
+        ("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,)),
+        ("SET LOCAL lock_timeout TO DEFAULT", ()),
+        ("SET LOCAL statement_timeout TO DEFAULT", ()),
+    ]
+
+
 def test_no_rds_fallback(monkeypatch):
     monkeypatch.setenv("GRIGO_STORAGE", "rds")
     monkeypatch.delenv("GRIGO_SPLIT_DB_TEST", raising=False)
@@ -111,6 +128,19 @@ def test_import_rejects_invalid_endpoint(monkeypatch, host):
     with pytest.raises(RuntimeError, match="Seoul RDS"):
         connect("control")
 
+def test_migration_and_web_role_share_public_ca(monkeypatch):
+    from infra.postgres.migrate_web import connect
+
+    monkeypatch.setenv("GRIGO_RDS_HOST", "example.example.ap-northeast-2.rds.amazonaws.com")
+    monkeypatch.setattr(rds.psycopg, "connect", lambda **settings: settings)
+    for role in ("control", "runtime"):
+        monkeypatch.setenv("GRIGO_RDS_" + role.upper() + "_PASSWORD", "fixture")
+        for settings in (connect(role), rds.connection_settings(role)):
+            assert settings["sslmode"] == "verify-full"
+            assert settings["sslrootcert"] == "/etc/pki/grigo/seoul.pem"
+            assert settings["user"] == "grigo_web_" + role
+
+
 def test_rds_dropin_fails_closed():
     from pathlib import Path
 
@@ -120,3 +150,6 @@ def test_rds_dropin_fails_closed():
     override = (units / "rds-required.conf").read_text(encoding="utf-8").splitlines()
     assert "EnvironmentFile=/etc/grigo/rds.env" in override
     assert 'ExecStartPre=/usr/bin/test "${GRIGO_STORAGE}" = rds' in override
+    assert "User=ssm-user" in base
+    for check in ("-r", "-s"):
+        assert f"ExecStartPre=/usr/bin/test {check} {rds.SEOUL_CA}" in override

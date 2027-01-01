@@ -1,12 +1,15 @@
 """Live application queries as the two restricted roles on disposable PostgreSQL 17."""
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Event
 
 import psycopg
 import pytest
 from fastapi import HTTPException
 from jobs import discard_input, release_lease
+from releases import edge_switch
 from test_rds_oauth import cluster as cluster
 from test_rds_oauth import install
 from test_rds_oauth import pytestmark as pytestmark
@@ -67,6 +70,34 @@ def test_static_origin_does_not_join_writer_queue(web):
                 conn.execute("UPDATE records SET data='null' WHERE false")
     assert forms.static_origin_allowed(SITE, "https://pending.grigo.site")
     assert not forms.static_origin_allowed(SITE, "https://sample.grigo.site")
+
+
+def test_edge_finalization_waits_for_a_concurrent_writer_after_success(web):
+    acquired = Event()
+    deliveries = []
+
+    def hold_writer():
+        with web("control") as writer:
+            rds.lock(writer)
+            acquired.set()
+            writer.execute("SELECT pg_sleep(0.5)")
+
+    with ThreadPoolExecutor(max_workers=1) as pool, db() as conn:
+        # Shorten the initial connection limits to reproduce contention quickly.
+        conn.execute("SET lock_timeout = '50ms'")
+        conn.execute("SET statement_timeout = '100ms'")
+
+        def delivered():
+            deliveries.append(pool.submit(hold_writer))
+            assert acquired.wait(timeout=5)
+
+        edge_switch(conn, SITE, ["sample"], "publish", delivered)
+        assert len(deliveries) == 1
+        deliveries[0].result(timeout=5)
+        assert get(conn, SITE, "edge-switch", "current") is None
+        assert get(conn, "studio", "edge-reservation", "sample") is None
+        assert conn.execute("SHOW lock_timeout").fetchone() == ("6s",)
+        assert conn.execute("SHOW statement_timeout").fetchone() == ("12s",)
 
 
 def test_transient_cleanup_and_lock_budget(web):
