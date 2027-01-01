@@ -34,7 +34,21 @@ old_dir=$(systemctl show "$old_unit" -p WorkingDirectory --value)
 dir=/opt/grigo/$new
 unit_file=/etc/systemd/system/grigo-web@.service
 
+check_saved_pages() {
+  # Use the application's account and EnvironmentFile without sending values
+  # to the shell, the command line or the public deployment workflow.
+  if ! systemd-run --quiet --wait --collect --uid=ssm-user --working-directory="$dir" \
+    -p EnvironmentFile=/etc/grigo/alpha.env -p UMask=0077 -p NoNewPrivileges=yes \
+    /bin/bash -c 'exec .venv/bin/python -I scripts/check_saved_components.py >>export-check.log 2>&1' \
+    >/dev/null 2>&1; then
+    echo "Saved page check failed. See $dir/export-check.log on the server."
+    return 1
+  fi
+}
+
 point_nginx() {
+  # A failed preflight must never prevent restoration of the previous port.
+  if [ "$2" = "$new" ]; then check_saved_pages; fi
   # No match is normal when a rollback starts before the switch.
   { grep -rlE "127\.0\.0\.1:$1\b" /etc/nginx || true; } | xargs -r sed -i -E "s/127\.0\.0\.1:$1\b/127.0.0.1:$2/g"
   nginx -t 2>/dev/null
@@ -83,8 +97,8 @@ for app in studio runtime-web; do
 done
 
 # Verify the final export, including retained chunks, before touching the live unit.
-runuser -u ssm-user -- "$dir/.venv/bin/python" "$dir/scripts/components.py" --check-export >/dev/null 2>&1 || {
-  echo "Component export failed. Check the inactive release on the server."
+runuser -u ssm-user -- /bin/bash -c 'umask 077; cd "$1" && exec .venv/bin/python -I scripts/components.py --check-export >export-check.log 2>&1' _ "$dir" || {
+  echo "Component export failed. See $dir/export-check.log on the server."
   exit 1
 }
 
@@ -126,7 +140,11 @@ point_nginx "$old" "$new"
 live=
 for _ in {1..10}; do
   live=$(curl -fsS --max-time 10 "$origin/release.txt" || true)
-  if [ "$live" = "$rev $new" ]; then break; fi
+  if [ "$live" = "$rev $new" ]; then
+    # Catch changes made by the previous release during the switch.
+    check_saved_pages
+    break
+  fi
   sleep 2
 done
 [ "$live" = "$rev $new" ]

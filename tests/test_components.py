@@ -349,6 +349,8 @@ def test_export_check_covers_both_apps_and_private_data(release):
         with pytest.raises(SystemExit) as exc:
             c.main(["--check-export"])
         assert "ghp_" not in str(exc.value)
+        if path == visitor / "old-chunk.js":
+            assert "runtime-web/" in str(exc.value) and "old-chunk.js" in str(exc.value)
         if before is None:
             path.unlink()
         else:
@@ -372,6 +374,11 @@ def test_deploy():
     assert commands.index("uv sync") < fetch < commands.index("infra/ec2/build.sh")
     assert commands.index("infra/ec2/build.sh") < commands.index("cp -R") < commands.index("--check-export")
     assert commands.index("--check-export") < commands.index("trap rollback ERR")
+    assert "EnvironmentFile=/etc/grigo/alpha.env" in commands
+    assert "--check-export >export-check.log 2>&1" in commands
+    assert "scripts/check_saved_components.py >>export-check.log 2>&1" in commands
+    assert 'if [ "$2" = "$new" ]; then check_saved_pages; fi' in commands
+    assert commands.index('point_nginx "$old" "$new"') < commands.rindex("check_saved_pages") < commands.rindex("trap - ERR")
     line = commands[fetch:].splitlines()[0].split("||")[0]
     assert re.search(r"(?:&>>?\s*\S+\.log|>>?\s*\S+\.log\s+2>&1)", line)
     assert commands.index("trap rollback ERR") < commands.index("/v1/admin/cognito/start")

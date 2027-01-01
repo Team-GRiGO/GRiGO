@@ -236,12 +236,13 @@ def check_export():
             if (value in private or name.endswith((".map", ".py", ".pyc", ".md"))
                     or any(part.startswith((".env", ".git", ".components")) for part in name.split("/"))
                     or (file.suffix not in {".webp", ".png", ".jpg", ".ico"} and PRIVATE_MARKER.search(data))):
-                raise SystemExit("Private or unexpected content in public export")
+                label = PRIVATE_MARKER.sub(b"[redacted]", name.encode()).decode()
+                raise SystemExit(f"Private or unexpected content in public export: {app}/{label!r}")
             if name.startswith("sections/"):
                 actual[name.removeprefix("sections/")] = value
         # EC2 serves /sections from Studio for both applications.
         if actual != receipt["web"].get(app, {}):
-            raise SystemExit("Public sections differ from the approved renderer")
+            raise SystemExit(f"Public sections differ from the approved renderer: {app}")
     print(f"Component export matches the pinned release ({receipt['lock']['photos']['count']} reviewed photos)")
 
 
