@@ -9,6 +9,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   sessionStorage.removeItem(TAB.version);
+  sessionStorage.removeItem(TAB.unsaved);
 });
 
 const photo = (image: string) => ({
@@ -27,7 +28,7 @@ it("사진 50장 한도는 저장을 중단하지 않고 되돌리기와 대체 
     .mockResolvedValueOnce(Response.json({ ...next, version: 2 }));
   const canChoose = vi.fn(async () => false);
   const { result, rerender } = renderHook((draft) => useDraftSave({
-    site: "a", draft, paused: false, onExpired: vi.fn(), canChoose,
+    site: "a", draft, checking: false, paused: false, onExpired: vi.fn(), canChoose,
   }), { initialProps: saved });
   const flush = () => act(async () => { await result.current.flush(); });
   await flush();
