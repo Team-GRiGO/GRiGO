@@ -880,6 +880,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) return expire();
+      if (detailOf(e) === "PAGE_LINKS_NOT_ENABLED")
+        return unfixed(next, PUBLISH_BLOCKS.PAGE_LINKS_NOT_ENABLED);
       const other = status === 409 && (await canChoose(from));
       if (turn !== run.current) return;
       unfixed(next, other ? FIX_CHOICE : detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : FIX_REASONS[status ?? ""]);
@@ -1035,7 +1037,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       } else if (own && detailOf(e) === "DOMAIN_TAKEN") {
         dropKey(hash,key);
         say("다른 사이트가 먼저 등록한 주소입니다. 새 주소를 입력해 주세요.");
-      } else if (own && PUBLISH_BLOCKS[detailOf(e)]) {
+      } else if (own && Object.hasOwn(PUBLISH_BLOCKS, detailOf(e))) {
         say(PUBLISH_BLOCKS[detailOf(e)]);
       } else if (own && status !== 401)
         say(
@@ -1073,11 +1075,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       }
     } catch (e) {
       if (statusOf(e) === 401) return expire();
-      say(
-        detailOf(e) === "DOMAIN_TAKEN" ? "이미 사용 중인 주소입니다. 다른 주소를 입력해 주세요." : e instanceof PublicationUnknown
-          ? e.message
-          : "사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.",
-      );
+      const reason = detailOf(e);
+      if (Object.hasOwn(PUBLISH_BLOCKS, reason)) say(PUBLISH_BLOCKS[reason]);
+      else if (reason === "DOMAIN_TAKEN") say("이미 사용 중인 주소입니다. 다른 주소를 입력해 주세요.");
+      else say(e instanceof PublicationUnknown ? e.message : "사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.");
     } finally {
       lock(false);
     }

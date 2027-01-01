@@ -8,7 +8,7 @@ import { Closed } from "./closed";
 import { TrialCheckout } from "./trial-checkout";
 import { markOwner, useCollect } from "./collect";
 import { Login } from "./login";
-import { PageMenu, type PublicRoutes, readPage } from "./page-links";
+import { homeApplyHref, needsApplyLink, PageMenu, type PublicRoutes, readPage } from "./page-links";
 import styles from "./page-links.module.css";
 import { Broken, Loading, Missing } from "./status";
 import { TrialAddress } from "./trial-address";
@@ -43,8 +43,6 @@ type PublicSite = PublicRoutes & {
   login?: boolean;
   status?: string;
   releaseId: string;
-  // 창업자가 방문 기록을 켰는지. 공개 API가 알려주기 전에는 세지 않는다.
-  collect?: boolean;
 };
 
 export default function Runtime() {
@@ -201,7 +199,9 @@ export default function Runtime() {
     feature(action);
   }, [site, booking]);
   function apply() {
-    if (site?.formVersion) form.current?.showModal();
+    if (site?.current && (site.spec.form || site.homeAcceptsForms))
+      location.assign(homeApplyHref(site, staticPublish));
+    else if (site?.formVersion) form.current?.showModal();
     // 신청 폼이 없는 사이트는 신청 버튼으로 예약을 받는다.
     else if (booking && !site?.spec.form) book((n) => n + 1);
     else say(site?.spec.form ? "지금은 신청을 받지 않아요." : "지금은 온라인 신청을 받지 않고 있어요.");
@@ -282,7 +282,8 @@ export default function Runtime() {
   const menu = <PageMenu site={site} drawn={drawn} published={staticPublish} feature={feature} />;
   if (site && sections)
     return (
-      <div className={site.pages?.length || site.spec.links?.length ? styles.shell : undefined}>
+      <div className={site.pages?.length || site.spec.links?.length || needsApplyLink(site, drawn)
+        ? styles.shell : undefined}>
         {menu}
         {checkout}
         {login}

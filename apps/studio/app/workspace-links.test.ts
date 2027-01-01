@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { type ExtraPage, sitePages } from "./api";
+import { detailOf, type ExtraPage, PAGE_LINKS_PAUSED, reopen, sitePages } from "./api";
+import { useDraftSave } from "./save";
+import { PUBLISH_BLOCKS } from "./talk";
 import { usePages } from "./workspaces";
 
 vi.mock("./api", async (original) => ({
@@ -10,7 +12,7 @@ vi.mock("./api", async (original) => ({
   localPageLinks: true,
   sitePages: vi.fn(),
 }));
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
 const old: ExtraPage = {
   path: "old", title: "기록",
@@ -25,6 +27,40 @@ const batch = (version: number, pages: ExtraPage[], changed = false) =>
   ({ version, pages, changed, linksEnabled: true as const });
 const api = vi.mocked(sitePages);
 const view = (site = "a") => renderHook(() => usePages(site, 1, false, vi.fn()));
+
+it("쓰기가 중단되면 다른 탭의 변경으로 오인하지 않고 홈과 추가 페이지에 함께 알린다", async () => {
+  const fetcher = vi.fn(async () =>
+    Response.json({ detail: "PAGE_LINKS_NOT_ENABLED" }, { status: 409 }));
+  vi.stubGlobal("fetch", fetcher);
+  const canChoose = vi.fn();
+  const draft = renderHook(() => useDraftSave({
+    site: "a", paused: false, onExpired: vi.fn(), canChoose,
+    draft: { jobId: "job", revision: 1, spec: old.spec },
+  }));
+  await act(async () => { await draft.result.current.flush(); await draft.result.current.flush(); });
+  expect(draft.result.current.trouble).toBe(PAGE_LINKS_PAUSED);
+  expect(canChoose).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledOnce();
+  const real = await vi.importActual<typeof import("./api")>("./api");
+  api.mockResolvedValueOnce(batch(1, [identified])).mockImplementationOnce(real.sitePages);
+  const { result } = view();
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  await act(async () => { result.current.save([moved]); await result.current.saved(); });
+  expect(result.current.error).toBe(PAGE_LINKS_PAUSED);
+  expect(result.current.readOnly).toBe(true);
+});
+
+it.each(["PAGE_LINKS_NOT_ENABLED", "FEATURE_UNAVAILABLE", "ITEM_NOT_FOUND"])(
+  "다시 열기가 %s로 거절되면 게시 진행 중과 구분해 안내한다", async (detail) => {
+    const fetcher = vi.fn(async () =>
+      Response.json({ detail }, { status: detail === "PAGE_LINKS_NOT_ENABLED" ? 409 : 422 }));
+    vi.stubGlobal("fetch", fetcher);
+    const reason = await reopen("a").catch(detailOf);
+    expect(reason).toBe(detail);
+    expect(PUBLISH_BLOCKS[reason]).toBeTruthy();
+    expect(fetcher).toHaveBeenCalledOnce();
+  },
+);
 
 it("구형 페이지는 기존 경로에서 ID 저장 성공을 확인한 뒤 새 경로와 버전을 보낸다", async () => {
   let accept!: () => void;

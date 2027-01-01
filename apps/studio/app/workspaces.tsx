@@ -5,6 +5,7 @@ import {
   domainPublishing,
   localPageLinks,
   ownedSites,
+  PAGE_LINKS_PAUSED,
   publication,
   sitePages,
   detailOf,
@@ -245,6 +246,11 @@ export function usePages(
         if (prepare) interrupted.current = next;
         const status = statusOf(error);
         if (status && status >= 400 && status < 500 && status !== 408) unconfirmed.current = undefined;
+        if (detailOf(error) === "PAGE_LINKS_NOT_ENABLED") {
+          enableLinks(false);
+          fail(PAGE_LINKS_PAUSED);
+          return false;
+        }
         if (detailOf(error) === "PAGES_CHANGED") {
           fail("다른 창에서 페이지를 변경했어요. 현재 편집 내용을 따로 보관하고 새로고침해 주세요.");
           return false;

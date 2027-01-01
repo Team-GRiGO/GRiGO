@@ -6,7 +6,7 @@ import { contentOf, type Spec } from "@grigo/renderer";
 import type { ExtraPage } from "./api";
 import { linkWarning, PageSettings } from "./page-links";
 import { AddPage } from "./workspaces";
-import { buttonHref, PageMenu, type PublicRoutes, readPage } from "../../runtime-web/app/page-links";
+import { buttonHref, homeApplyHref, PageMenu, type PublicRoutes, readPage } from "../../runtime-web/app/page-links";
 
 const home: Spec = {
   schemaVersion: 1,
@@ -131,4 +131,50 @@ it("기존 홈과 이전 주소를 보존하며 추가 페이지에서 홈의 �
   render(<PageMenu site={{ ...all, spec }} published feature={feature} />);
   click("신청서 열기");
   expect(feature).toHaveBeenCalledWith("apply");
+});
+
+const sections: Spec = {
+  schemaVersion: 2,
+  blocks: [{ id: "hero", type: "HeroFull", text: "", props: { button: { label: "자세히 보기", action: "open-apply" } } }],
+  form: { title: "수업 문의", submitLabel: "문의 보내기", purpose: "연락", fields: [], doneMessage: "접수했어요" },
+};
+
+it("추가 페이지는 홈 방문을 기록하지 않고 신청 버튼과 복제한 본문 모두 홈의 폼으로 보낸다", () => {
+  const site = { ...all, collect: true, spec: sections, pages: [{ ...old, spec: sections }] };
+  const child = readPage(site, "sale", null)!;
+  expect(child.collect).toBe(false);
+  expect(child.formVersion).toBeUndefined();
+  expect(readPage(site, "", null)?.collect).toBe(true);
+  expect(homeApplyHref(child, false)).toBe("/?site=founder-a&feature=apply");
+  expect(homeApplyHref(child, true)).toBe("/?feature=apply");
+  const { rerender } = render(<PageMenu site={child} published={false} feature={vi.fn()} />);
+  const target = () => screen.getByRole("link", { name: "신청하기" }).getAttribute("href");
+  expect(target()).toBe(homeApplyHref(child, false));
+  rerender(<PageMenu site={child} published feature={vi.fn()} />);
+  expect(target()).toBe(homeApplyHref(child, true));
+});
+
+it("접수 중인 섹션 홈에만 폼 전송 글과 다른 신청 버튼을 보충하고 명시적인 신청 링크를 중복하지 않는다", () => {
+  const feature = vi.fn();
+  const doc = document.implementation.createHTMLDocument();
+  doc.body.innerHTML = '<a data-action="open-apply">자세히 보기</a>';
+  const menu = (spec: Spec, formVersion?: string) =>
+    <PageMenu site={{ siteId: "founder-a", spec, formVersion }} published drawn={doc} feature={feature} />;
+  const { rerender } = render(menu(sections));
+  expect(screen.queryByText("신청하기")).toBeNull();
+  rerender(menu(home, "v1"));
+  expect(screen.queryByText("신청하기")).toBeNull();
+  rerender(menu(sections, "v1"));
+  click("신청하기");
+  expect(feature).toHaveBeenCalledWith("apply");
+  expect(screen.queryByText("문의 보내기")).toBeNull();
+  rerender(menu({ ...sections, links: [
+    { id: "custom", label: "수업 신청", target: { kind: "feature", feature: "apply" } },
+  ] }, "v1"));
+  expect(screen.queryByText("신청하기")).toBeNull();
+  click("수업 신청");
+  expect(feature).toHaveBeenCalledTimes(2);
+  doc.body.querySelector("a")!.textContent = "신청하기";
+  rerender(menu(sections, "v1"));
+  expect(screen.queryByText("신청하기")).toBeNull();
 });

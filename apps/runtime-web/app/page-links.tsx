@@ -1,4 +1,4 @@
-import type { LinkTarget, PageKind, Spec } from "@grigo/renderer";
+import { isSections, type LinkTarget, type PageKind, type Spec } from "@grigo/renderer";
 import styles from "./page-links.module.css";
 
 type Item = { id: string; name: string; price: number; image?: string };
@@ -10,6 +10,8 @@ export type PublicRoutes = {
   items?: Item[];
   item?: Item;
   formVersion?: string;
+  homeAcceptsForms?: boolean;
+  collect?: boolean;
   current?: string;
 };
 
@@ -30,7 +32,11 @@ export function readPage<T extends PublicRoutes>(site: T, path: string, itemId: 
     ? site.items?.find((entry) => entry.id === itemId)
     : undefined;
   if (page.kind === "detail" && !item) return;
-  return { ...site, spec: page.spec, current: page.path, item, formVersion: undefined };
+  // 신청과 방문 기록은 홈 기준이다. 복제한 블록의 ID도 홈과 같을 수 있다.
+  return {
+    ...site, spec: page.spec, current: page.path, item, collect: false,
+    homeAcceptsForms: !!(site.formVersion && site.spec.form), formVersion: undefined,
+  };
 }
 
 function address(siteId: string, path: string, published: boolean, item?: string, feature?: string) {
@@ -60,6 +66,20 @@ export function buttonHref(site: PublicRoutes, target: LinkTarget, published: bo
   if (page.kind !== "detail") return address(site.siteId, page.path, published);
 }
 
+export function homeApplyHref(site: PublicRoutes, published: boolean) {
+  return address(site.siteId, "", published, undefined, "apply");
+}
+
+// 기존 문구나 폼을 보내는 버튼을 바꾸지 않고 신청 경로만 보충한다.
+export function needsApplyLink(site: PublicRoutes, drawn?: Document) {
+  if (!isSections(site.spec) ||
+    !(site.current ? site.homeAcceptsForms : site.formVersion && site.spec.form)) return false;
+  if (site.spec.links?.some(({ target }) => target.kind === "feature" && target.feature === "apply"))
+    return false;
+  const actions = drawn?.querySelectorAll("a[data-action]:not([inert] *)");
+  return !actions || ![...actions].some((a) => a.textContent?.includes("신청"));
+}
+
 function imagePath(asset?: string) {
   if (!asset || !/^asset_[A-Za-z0-9_-]{1,96}$/.test(asset)) return;
   const name = asset.slice(6);
@@ -84,7 +104,9 @@ export function PageMenu({ site, published, drawn, feature }: {
   drawn?: Document;
   feature: (name: "apply" | "booking") => void;
 }) {
-  if (!site || (!site.pages?.length && !site.spec.links?.length && !site.item)) return null;
+  if (!site) return null;
+  const apply = needsApplyLink(site, drawn);
+  if (!apply && !site.pages?.length && !site.spec.links?.length && !site.item) return null;
   const image = imagePath(site.item?.image);
   return (
     <div className={styles.routes}>
@@ -100,9 +122,12 @@ export function PageMenu({ site, published, drawn, feature }: {
         <h2>{site.item.name}</h2>
         <strong>{site.item.price.toLocaleString("ko-KR")}원</strong>
       </section>}
-      {!!site.spec.links?.length &&
+      {(apply || !!site.spec.links?.length) &&
         <nav className={styles.buttons} aria-label="바로가기">
-          {site.spec.links.map(({ id, label, target }) => {
+          {apply && (site.current
+            ? <a href={homeApplyHref(site, published)}>신청하기</a>
+            : <button type="button" aria-haspopup="dialog" onClick={() => feature("apply")}>신청하기</button>)}
+          {site.spec.links?.map(({ id, label, target }) => {
             if (target.kind === "section")
               return <button type="button" key={id} onClick={() => jump(drawn, target.sectionId)}>{label}</button>;
             if (target.kind === "feature" && !site.current)

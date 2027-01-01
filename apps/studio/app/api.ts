@@ -260,6 +260,8 @@ export const saveDraft = (
 ): Promise<SavedDraft> => call(site, "draft", draft, undefined, patience());
 // 서버가 다른 탭의 저장 때문에 거절했을 때의 이유. 다른 공개나 오래된 revision과 구분한다.
 export const DRAFT_CHANGED = "draft changed elsewhere";
+export const PAGE_LINKS_PAUSED =
+  "지금은 페이지 연결을 저장하거나 공개할 수 없어요. 수정한 내용을 따로 보관하고 기능이 다시 켜지면 새로고침해 주세요.";
 // site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
 export const start = (
   site: string,
@@ -642,7 +644,8 @@ export async function reopen(site: string, slug?: string, key?: string) {
     if (now.status !== "live") throw Error("사이트를 다시 열지 못했습니다.");
     return "";
   } catch (error) {
-    if (statusOf(error) !== 409 || detailOf(error) === "DOMAIN_TAKEN") throw error;
+    if (statusOf(error) !== 409 || ["DOMAIN_TAKEN", "PAGE_LINKS_NOT_ENABLED"].includes(detailOf(error)))
+      throw error;
     // 기한 만료와 게시 진행 중 모두 409다. 다른 탭에서 이미 열었을 수도 있다.
     const now = await checkPublication(site);
     if (now.status === "live") return "";

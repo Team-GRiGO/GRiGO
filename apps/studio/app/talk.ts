@@ -1,3 +1,4 @@
+import { PAGE_LINKS_PAUSED } from "./api";
 import { LIMIT } from "./questions";
 import { Message, STEPS } from "./studio";
 
@@ -103,6 +104,7 @@ export const PUBLISH_REASONS: Record<string, string> = {
 };
 // 서버가 공개 전에 기능을 검사해 막은 이유(apps/control-api/releases.py의 publish).
 export const PUBLISH_BLOCKS: Record<string, string> = {
+  PAGE_LINKS_NOT_ENABLED: PAGE_LINKS_PAUSED,
   PAGE_NOT_FOUND: "연결한 페이지를 찾지 못했어요. 페이지 설정에서 버튼이 갈 곳을 다시 골라 주세요.",
   SECTION_NOT_FOUND: "연결한 섹션이 없어요. 페이지 설정에서 다른 섹션을 골라 주세요.",
   DETAIL_NOT_FOUND: "상세 페이지를 찾지 못했어요. 버튼이 갈 상세 페이지를 선택해 주세요.",

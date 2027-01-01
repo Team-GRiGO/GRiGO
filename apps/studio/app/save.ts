@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { contentOf, offline } from "@grigo/renderer";
 import {
   DRAFT_CHANGED,
+  PAGE_LINKS_PAUSED,
   detailOf,
   loadDraft,
   saveDraft,
@@ -108,6 +109,11 @@ export function useDraftSave({
       if (status === 401) {
         halt("stopped");
         return onExpired();
+      }
+      if (detailOf(e) === "PAGE_LINKS_NOT_ENABLED") {
+        rejected.current = keyOf(d);
+        setTrouble(PAGE_LINKS_PAUSED);
+        return;
       }
       // 다른 탭이 먼저 저장했으면 묻는다. 고르면 덮어쓰거나 불러온다.
       if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
