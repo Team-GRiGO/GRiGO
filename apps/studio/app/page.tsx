@@ -322,6 +322,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   function dropKey(hash: string, key: string) {
     if (writes.current.get(hash) === key) writes.current.delete(hash);
   }
+  // 만들기 요청의 본문과, 같은 요청인지 알아보는 값
+  const bodyOf = (text: string, asked: boolean) => ({
+    prompt: text,
+    ...(asked && { asked: true as const }),
+  });
+  const hashOf = (site: string, text: string, asked: boolean) =>
+    JSON.stringify({ site, ...bodyOf(text, asked) });
   // 접수 응답을 기다리는 만들기나 수정 요청
   const sending = useRef("");
   function openView() {
@@ -776,6 +783,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     renewed.current++;
     // 만들던 중에 새로 시작하면 이전 작업은 쓰지 않는다.
     if (waiting) cancel(site, id);
+    // 보내기 전에 멈출 때 이전 요청의 키를 버리지 않게 한다.
+    sending.current = "";
     asked.current = text;
     sessionStorage.removeItem(TAB.fix);
     // 고르지 않고 첫 화면에서 새로 만들면 실패했을 때 이 창의 초안이 남게 한다.
@@ -793,9 +802,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     editing.clear();
     questions.close();
     setStep(0);
-    if (phase === "failed" && told.current && text.includes(told.current)) {
+    // 접수됐는지 모르는 같은 요청이 남아 있으면 다시 묻지 않고 그때 본문 그대로 보낸다.
+    const unsure = [true, false].find((asked) =>
+      writes.current.has(hashOf(target, text, asked)),
+    );
+    if (
+      unsure !== undefined ||
+      (phase === "failed" && told.current && text.includes(told.current))
+    ) {
       add(...opening(text));
-      return build(target, text, true);
+      return build(target, text, unsure ?? true);
     }
     setPhase("reading");
     keepAsk({ text });
@@ -846,13 +862,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     renewed.current++;
     lock(true);
     setPhase("making");
-    keepAsk({ text, asked: answered, key: sent });
-    const body = { prompt: text, ...(answered && { asked: true as const }) };
+    const body = bodyOf(text, answered);
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
-    const hash = JSON.stringify({ site: target, ...body });
+    const hash = hashOf(target, text, answered);
     if (sent) writes.current.set(hash, sent);
-    const key = keyFor(hash);
-    sending.current = hash;
+    // 접수됐는지 모르는 요청은 보내기를 기다리는 중에 새로고침해도 같은 키로 잇는다.
+    keepAsk({ text, asked: answered, key: sent ?? writes.current.get(hash) });
+    let key = "";
     try {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
       // 이미 보낸 요청이면 남은 저장은 그 전에 끝났다.
@@ -862,6 +878,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE);
       editing.reset();
+      // 보내지 않은 요청이 접수됐을지 모르는 요청으로 남지 않게 보내기 직전에 만든다.
+      key = keyFor(hash);
+      sending.current = hash;
       keepAsk({ text, asked: answered, key });
       const j = await start(target, body, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.

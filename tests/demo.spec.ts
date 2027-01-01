@@ -3967,6 +3967,71 @@ test("먼저 묻기 · 인사만 보내면 만들지 않고 안내하고, 묻지
   expect(starts).toEqual([{ prompt: demo.a.prompt }]);
 });
 
+test("먼저 묻기 · 접수됐는지 모르면 다시 보낼 때 묻지 않고 같은 본문과 키를 보낸다", async ({ page }) => {
+  const sent: { body: object; key: string }[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/generations"))
+      sent.push({ body: r.postDataJSON(), key: r.headers()["idempotency-key"] });
+  });
+  // 서버는 접수했지만 응답만 끊긴다.
+  const jobs: string[] = [];
+  await page.route("**/generations", async (route) => {
+    const response = await route.fetch();
+    jobs.push((await response.json()).jobId);
+    return jobs.length === 1 ? route.abort() : route.fulfill({ response });
+  });
+  // 처음에는 묻지 못하고, 다시 물으면 물을 것이 없다고 답한다.
+  let asks = 0;
+  const other = "꽃집 소개 페이지";
+  await page.route(ASK_FIRST, (route) => {
+    if (route.request().postDataJSON().prompt === other)
+      return route.fulfill(answer({ questions: [{ id: "q", label: "위치", text: "어디에 있나요?", type: "text" }] }));
+    return route.fulfill(asks++ ? answer({ questions: [] }) : answer({}, 502));
+  });
+  await signIn(page);
+  const chat = await make(page);
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  // 다른 요청을 묻는 중에 멈춰도 처음 요청의 키는 남는다.
+  const input = chat.getByLabel("바꾸고 싶은 점");
+  await input.fill(other);
+  await input.press("Enter");
+  await expect(chat.getByText("어디에 있나요?")).toBeVisible();
+  await chat.getByRole("button", { name: /위치 답하기/ }).click();
+  await expect(chat.getByText(/만들기를 멈췄어요/)).toBeVisible();
+  await input.fill(demo.a.prompt);
+  await input.press("Enter");
+  await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+  expect(asks).toBe(1);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+  expect(jobs[1]).toBe(jobs[0]);
+});
+
+for (const last of ["다음", "바로 만들기"])
+  test("먼저 묻기 · 이전으로 저장한 긴 답도 " + last + "에서 2,000자를 넘으면 보내지 않는다", async ({ page }) => {
+    const { chat, starts, button } = await askedFirst(page, {
+      questions: [
+        { id: "q1", label: "강의", text: "어떤 강의인가요?", type: "text" },
+        { id: "q2", label: "대상", text: "누구에게 강의하나요?", type: "text" },
+      ],
+    });
+    await button("건너뛰기").click();
+    const input = chat.getByLabel("대상 답", { exact: true });
+    await input.fill("가".repeat(2_000));
+    await button("이전").click();
+    if (last === "다음") await button("건너뛰기").click();
+    await button(last).click();
+    await expect(chat.getByText(/글이 너무 길어요/)).toBeVisible();
+    expect(starts).toEqual([]);
+    // 답은 남아 있어 줄여서 이어 갈 수 있다.
+    if (last === "바로 만들기") await button("건너뛰기").click();
+    await expect(input).toHaveValue("가".repeat(2_000));
+    await input.fill("직장인");
+    await input.press("Enter");
+    await expect(chat.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
+    expect(starts).toEqual([{ prompt: demo.a.prompt + "\n\n- 대상: 직장인", asked: true }]);
+  });
+
 const askKept = (page: Page) => page.evaluate(() => sessionStorage.getItem("grigo-ask"));
 // 만들기 전 질문 카드 위의 말
 const BEFORE = "만들기 전에 몇 가지만 알려 주세요.";
@@ -4542,6 +4607,42 @@ test("먼저 묻기 · 답하다 새로고침한 뒤 멈추고 고치면 늦은 
   expect((await sent).postDataJSON().version).toBe(version);
   await next;
   await expect(page.getByRole("alertdialog", CONFLICT)).toHaveCount(0);
+});
+
+test("먼저 묻기 · 접수됐는지 모르는 요청을 다시 보내다 새로고침해도 묻지 않고 같은 본문과 키로 잇는다", async ({ page }) => {
+  const sent: { body: object; key: string }[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/generations"))
+      sent.push({ body: r.postDataJSON(), key: r.headers()["idempotency-key"] });
+  });
+  const jobs: string[] = [];
+  await page.route("**/generations", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const response = await route.fetch();
+    jobs.push((await response.json()).jobId);
+    // 서버는 접수하지만 첫 응답은 끊기고, 다시 보낸 것의 응답은 오지 않는다.
+    if (jobs.length === 1) return route.abort();
+    if (jobs.length > 2) return route.fulfill({ response });
+  });
+  let asks = 0;
+  await page.route(ASK_FIRST, (route) => {
+    asks++;
+    return route.fulfill(answer({ questions: [] }));
+  });
+  await signIn(page);
+  const chat = await make(page);
+  await expect(chat.getByText(/사이트를 만들지 못했어요/)).toBeVisible();
+  await chat.getByLabel("바꾸고 싶은 점").press("Enter");
+  await expect.poll(() => jobs.length).toBe(2);
+  await page.reload();
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  expect(asks).toBe(1);
+  expect(sent).toHaveLength(3);
+  expect(sent[1]).toEqual(sent[0]);
+  expect(sent[2]).toEqual(sent[0]);
+  expect(new Set(jobs).size).toBe(1);
+  expect(await job(page)).toBe(jobs[0]);
+  expect(await askKept(page)).toBeNull();
 });
 
 test("신청 폼 · 틀린 항목과 바뀐 폼을 알리고, 다시 보내도 같은 번호를 쓴다", async ({ page }) => {

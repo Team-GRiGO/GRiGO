@@ -130,6 +130,8 @@ export function useQuestions({
   }
   function finish(answers: string[]) {
     const { list, before } = state!;
+    if (withAnswers(before!.first, list, answers).length > LIMIT)
+      return onTooLong();
     set(undefined);
     setDraft("");
     onDone(before!.first, list, answers);
@@ -175,7 +177,6 @@ export function useQuestions({
     // 남은 질문을 모두 건너뛴다. 쓰던 답은 함께 보낸다.
     make: () => {
       const text = draft.trim();
-      if (text && over(text)) return onTooLong();
       finish(text ? put(text) : state!.answers);
     },
     close: () => set(undefined),
