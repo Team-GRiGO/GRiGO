@@ -69,6 +69,7 @@ def create_app():
     app.include_router(admin)
     app.include_router(support_chat)
     app.include_router(login_router(founder=False))
+    app.include_router(runtime.host_router)
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
     app.post("/sites/{siteId}/events", status_code=204)(runtime.events)
     app.post("/sites/{siteId}/submissions", status_code=201)(runtime.submit)
