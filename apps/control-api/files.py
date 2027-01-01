@@ -1,4 +1,4 @@
-"""Files a founder attaches with the + button. The AI reads them; nothing runs or serves them."""
+"""An attachment stays private until the owner selects its cleaned WebP in a public release."""
 
 import asyncio
 import hashlib
@@ -8,15 +8,17 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from PIL import Image, ImageOps
 
 from packages.local import db, get, once, owner, put
-from packages.sitespec import ROOT, Strict
+from packages.section_images import (
+    MAX_IMAGE, WEBP, check_pin_limit, choices, folder, free_unused_pins, image_digest, pending_cleanup, pinned, serve,
+)
+from packages.sitespec import Strict
 
 IMAGES = (".jpg", ".jpeg", ".png", ".webp")
 TEXTS = (".html", ".htm", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".txt", ".py")
-MAX_IMAGE = 5_000_000  # bytes, as is MAX_TEXT
 MAX_TEXT = 100_000
 MAX_PIXELS = 25_000_000  # a small file can still decode to gigabytes
 SIDE = 2048
@@ -38,10 +40,29 @@ class Uploaded(Strict):
     size: int
 
 
-def folder(site):
-    # shortcut: files sit on the server's disk next to SQLite. Move them to S3 before a
-    # second server runs. site is safe in a path: owner() matched it to the founder's.
-    return ROOT / os.getenv("GRIGO_DATA", ".local-data") / "files" / site
+class EditorImage(Strict):
+    id: str
+    label: str
+    hero: bool
+    source: Literal["stock", "upload"]
+
+
+class EditorImages(Strict):
+    images: list[EditorImage]
+
+
+@router.get("/editor-images", response_model=EditorImages)
+def editor_images(siteId: str, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    with db(read_only=True) as c:
+        return {"images": choices(c, siteId)}
+
+
+@router.get("/editor-images/{assetId}", response_class=Response, responses={200: WEBP})
+def preview(siteId: str, assetId: str):
+    with db(read_only=True) as c:
+        digest = image_digest(c, siteId, assetId, preview=True)
+    return serve(siteId, assetId, digest, preview=True)
 
 
 def as_webp(data):
@@ -75,19 +96,25 @@ def as_text(data):
     return text.encode()
 
 
-def store(site, key, name, kind, data):
+def store(site, key, name, kind, data, purpose="attachment"):
     digest = hashlib.sha256(data).hexdigest()
     clean = as_webp(data) if kind == "image" else as_text(data)
+    if kind == "image" and len(clean) > MAX_IMAGE:
+        raise HTTPException(413, "file too large")
     path = folder(site)
     new, old = [], []
 
     def create(file):
+        retained = free_unused_pins(c, site, expired=old) if kind == "image" else pinned(c, site)
+        if kind == "image" and purpose == "editor":
+            check_pin_limit(c, site, retained, len(clean))
+        old.extend(pending_cleanup(c, site, retained))
         path.mkdir(parents=True, exist_ok=True)
         new.append(file)
         (path / file).write_bytes(clean)
         saved = dict(fileId=file, name=name, kind=kind, size=len(clean))
         files = [*(get(c, site, "files", "current") or []), saved]
-        old.extend(f["fileId"] for f in files[:-KEEP])
+        old.extend(f["fileId"] for f in files[:-KEEP] if "asset_upload_" + f["fileId"] not in retained)
         put(c, site, "files", "current", files[-KEEP:])
         return saved
 
@@ -122,6 +149,7 @@ def attached(c, site, ids):
     "/files",
     status_code=201,
     response_model=Uploaded,
+    responses={409: {"description": "Idempotency conflict, SITE_IMAGE_LIMIT or SITE_IMAGE_STORAGE_LIMIT"}},
     openapi_extra={
         "requestBody": {
             "required": True,
@@ -135,6 +163,7 @@ async def upload(
     siteId: str,
     request: Request,
     name: str = Query(min_length=1, max_length=200),
+    purpose: Literal["attachment", "editor"] = "attachment",
     idempotency_key: str = Header(min_length=1),
 ):
     """Store one file. The body is the file itself; its name tells image from text."""
@@ -153,7 +182,7 @@ async def upload(
             data += chunk
             if len(data) > limit:
                 raise HTTPException(413, "file too large")
-        args = (siteId, idempotency_key, name, kind, bytes(data))
+        args = (siteId, idempotency_key, name, kind, bytes(data), purpose)
         return await asyncio.get_running_loop().run_in_executor(POOL, store, *args)
     finally:
         waiting -= 1
