@@ -425,10 +425,11 @@ def stage(site_id, release_id, spec, pages, slugs, *, form_version=None, forms_a
         siteId=site_id, releaseId=release_id, spec=spec, pages=pages, collect=False
     )
     if form_version:
-        snapshot["formVersion"] = form_version
         endpoint = _forms_api(forms_api)
-        if endpoint:
-            snapshot["formsApi"] = endpoint
+        if not endpoint:
+            raise PublishError("GRIGO_FORMS_API_ORIGIN required to publish open forms")
+        snapshot["formVersion"] = form_version
+        snapshot["formsApi"] = endpoint
     data = _json(snapshot)
     digest = _digest(data)
     _verify_or_upload(

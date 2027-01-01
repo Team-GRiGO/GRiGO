@@ -200,11 +200,12 @@ def test_stage_includes_form_version_and_validates_forms_api(tmp_path, monkeypat
     assert "formsApi" not in closed_data
 
     for bad_origin in (
+        "",
         "http://forms.grigo.site",
         "https://forms.grigo.site/sub",
         "https://user:pass@forms.grigo.site",
         "https://forms.grigo.site?x=1",
     ):
         monkeypatch.setenv("GRIGO_FORMS_API_ORIGIN", bad_origin)
-        with pytest.raises(assets.PublishError, match="Invalid GRIGO_FORMS_API_ORIGIN"):
+        with pytest.raises(assets.PublishError, match="GRIGO_FORMS_API_ORIGIN"):
             assets.stage("site", "v2", spec, [], ["my-shop"], form_version="fv1234567890abcd")

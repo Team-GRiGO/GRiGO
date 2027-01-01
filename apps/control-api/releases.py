@@ -236,22 +236,31 @@ def _static_form_version(conn, site, spec):
     return form_version(form) if form and accepting(conn, site) else None
 
 
-def _reconcile_static_forms(site, release_id, spec, pages, slugs, staged_fv):
-    """If forms were toggled while edge_switch held no DB lock, push a follow-up snapshot."""
-    if not slugs or not isinstance(spec, dict) or not spec.get("form"):
-        return
+def _reconcile_static_forms(site, staged_release=None, staged_fv=None):
+    """Sync the currently live release's static snapshot if forms changed mid-publish/reopen."""
     with db() as conn:
         active = get(conn, site, "active", "current")
         if (
             not active
-            or active["releaseId"] != release_id
             or get(conn, site, "publication", "reopenUntil") is not None
             or get(conn, site, "edge-switch", "current")
+            or pending_request(conn, site)
         ):
             return
+        spec = active["spec"]
+        slugs = domains.addresses(conn, site)
+        pages = domains.published_pages(conn, site) if slugs else []
+        pending_sync = bool(get(conn, site, "forms-static-sync", "pending"))
+        if not slugs or not isinstance(spec, dict) or not spec.get("form"):
+            if pending_sync:
+                put(conn, site, "forms-static-sync", "pending", None)
+            return
         latest_fv = _static_form_version(conn, site, spec)
-        current_slugs = domains.addresses(conn, site)
-    if latest_fv == staged_fv or current_slugs != slugs:
+        needs_sync = pending_sync or (
+            staged_release == active["releaseId"] and latest_fv != staged_fv
+        )
+        release_id = active["releaseId"]
+    if not needs_sync:
         return
     from packages import publish_assets
 
@@ -259,6 +268,8 @@ def _reconcile_static_forms(site, release_id, spec, pages, slugs, staged_fv):
     try:
         followup = publish_assets.stage(site, release_id, spec, pages, slugs, **extra)
         if followup is None:
+            with db() as conn:
+                put(conn, site, "forms-static-sync", "pending", None)
             return
         with db() as conn:
             active = get(conn, site, "active", "current")
@@ -276,6 +287,7 @@ def _reconcile_static_forms(site, release_id, spec, pages, slugs, staged_fv):
                     "forms-reconcile",
                     lambda: publish_assets.switch(site, slugs, followup),
                 )
+                put(conn, site, "forms-static-sync", "pending", None)
     except (publish_assets.PublishError, HTTPException):
         pass
 
@@ -476,7 +488,7 @@ def change_visibility(site, key, action, slug=None):
     # A competing request may have consumed the same key while we staged.
     with db() as conn:
         result = once(conn, site, "publication", key, payload, resume)
-    _reconcile_static_forms(site, active["releaseId"], active["spec"], pages, slugs, fv)
+    _reconcile_static_forms(site, active["releaseId"], fv)
     return result
 
 
@@ -657,7 +669,7 @@ def finish_publish(site, request_id):
                     return
                 activate(conn, site, request_id, snapshot, staged)
                 committed_fv = latest_fv
-        _reconcile_static_forms(site, snapshot["releaseId"], snapshot["spec"], pages, slugs, committed_fv)
+        _reconcile_static_forms(site, snapshot["releaseId"], committed_fv)
     except Exception as exc:  # noqa: BLE001 - background task boundary, record unexpected failures too
         logging.getLogger(__name__).error(
             "PUBLISH_FAILED request_id=%s error_type=%s", request_id, type(exc).__name__
@@ -667,6 +679,7 @@ def finish_publish(site, request_id):
             if not get(conn, site, "edge-switch", "current") and pending_request(conn, site) == request_id:
                 taken = isinstance(exc, HTTPException) and exc.detail == "DOMAIN_TAKEN"
                 fail(conn, site, request_id, "DOMAIN_TAKEN" if taken else "PUBLISH_FAILED")
+        _reconcile_static_forms(site)
 
 
 def publish_base(conn, site):
