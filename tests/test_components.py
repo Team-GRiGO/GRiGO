@@ -374,7 +374,16 @@ def test_deploy():
     assert commands.index("uv sync") < fetch < commands.index("infra/ec2/build.sh")
     assert commands.index("infra/ec2/build.sh") < commands.index("cp -R") < commands.index("--check-export")
     assert commands.index("--check-export") < commands.index("trap rollback ERR")
-    assert "EnvironmentFile=/etc/grigo/alpha.env" in commands
+    assert 'rds_marker="$unit_file.d/90-rds-required.conf"' in commands
+    check = commands[commands.index("check_saved_pages()"):commands.index("point_nginx()")]
+    assert check.index("EnvironmentFile=/etc/grigo/alpha.env") < check.index('if [[ "$check_storage" = rds ]]')
+    assert check.index('if [[ "$check_storage" = rds ]]') < check.index("EnvironmentFile=/etc/grigo/rds.env")
+    assert 'systemd-run --quiet --wait --collect --uid=ssm-user' in check and '"${settings[@]}"' in check
+    assert 'GRIGO_PREFLIGHT_STORAGE="$check_storage"' in check and "return 1" in check
+    assert "source " not in check and "GRIGO_RDS_" not in check
+    assert commands.index('if [[ "$check_storage" = rds ]]; then check_saved_pages; fi') < commands.index("trap rollback ERR")
+    rollback = commands[commands.index("rollback()"):commands.index('if [ "$new" = 8010 ]')]
+    assert 'point_nginx "$new" "$old"' in rollback and "check_saved_pages" not in rollback
     assert "--check-export >export-check.log 2>&1" in commands
     assert "-E -s -m scripts.check_saved_components >>export-check.log 2>&1" in commands
     assert 'if [ "$2" = "$new" ]; then check_saved_pages; fi' in commands

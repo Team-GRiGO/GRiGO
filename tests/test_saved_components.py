@@ -2,10 +2,11 @@ import json
 import sqlite3
 import subprocess
 import sys
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 from hashlib import sha256
 from pathlib import Path
 from shutil import copyfile
+from types import SimpleNamespace
 
 import pytest
 import releases
@@ -24,10 +25,11 @@ PHOTO = "stock_class__01.webp"
 @pytest.fixture
 def release(tmp_path, monkeypatch):
     monkeypatch.setattr(saved, "ROOT", tmp_path)
+    monkeypatch.setattr(saved, "RDS_REQUIRED", tmp_path / "90-rds-required.conf")
     monkeypatch.setattr(stock_photos, "ROOT", tmp_path)
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     monkeypatch.setenv("GRIGO_STORAGE", "sqlite")
-    for name in ("GRIGO_PUBLISH_DIR", "GRIGO_PUBLISH_STACK", "GRIGO_SPLIT_DB_TEST"):
+    for name in ("GRIGO_PUBLISH_DIR", "GRIGO_PUBLISH_STACK", "GRIGO_SPLIT_DB_TEST", "GRIGO_PREFLIGHT_STORAGE"):
         monkeypatch.delenv(name, raising=False)
     lock = {"photos": {"count": 1}}
     (tmp_path / "components.lock.json").write_text(json.dumps(lock))
@@ -486,3 +488,92 @@ def test_unverified_configuration_blocks_switch(release, monkeypatch, key, value
     monkeypatch.setenv(key, value)
     with pytest.raises(SystemExit):
         saved.main()
+
+
+def test_direct_checker_never_uses_an_old_sqlite_after_cutover(release, monkeypatch):
+    saved.RDS_REQUIRED.write_text("[Service]\nEnvironmentFile=/etc/grigo/rds.env\n")
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: pytest.fail("opened stale SQLite"))
+    with pytest.raises(SystemExit, match="cutover marker"):
+        saved.main()
+    monkeypatch.setenv("GRIGO_STORAGE", "rds")
+    monkeypatch.setattr(saved, "maintenance_lock", None)
+    with pytest.raises(SystemExit, match="cannot verify RDS"):
+        saved.main()
+    saved.RDS_REQUIRED.unlink()
+    with pytest.raises(SystemExit, match="cutover marker"):
+        saved.main()
+
+
+@pytest.fixture
+def rds_release(release, tmp_path, monkeypatch):
+    saved.RDS_REQUIRED.write_text("[Service]\nEnvironmentFile=/etc/grigo/rds.env\n")
+    monkeypatch.setattr(saved, "maintenance_lock", nullcontext)
+    monkeypatch.setenv("GRIGO_STORAGE", "rds")
+    monkeypatch.setenv("GRIGO_RDS_HOST", "local.invalid")
+    monkeypatch.setenv("GRIGO_RDS_CONTROL_PASSWORD", release.name)
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: pytest.fail("opened stale SQLite"))
+    ca = tmp_path / "ca.pem"
+    ca.write_text("test")
+    rows = []
+
+    def execute(query, kinds):
+        assert kinds == saved.PAGE_KINDS + saved.HISTORICAL
+        assert query.count("%s") == len(kinds) and "?" not in query
+        assert "s.site=p.site" in query and "s.id='reopenUntil'" in query
+        return rows
+
+    @contextmanager
+    def transaction(role, *, read_only):
+        assert role == "control" and read_only is True
+        yield SimpleNamespace(execute=execute)
+
+    module = SimpleNamespace(SEOUL_CA=ca, transaction=transaction)
+    monkeypatch.setitem(sys.modules, "packages.rds", module)
+    return rows, module
+
+
+def test_rds_uses_same_active_offline_history_and_retirement_checks(rds_release, capsys):
+    rows, _ = rds_release
+    held = json.dumps({"image": "asset_stock_held"})
+    rows.extend([("draft", held, None), ("published-pages", held, "1234"),
+                 ("active", json.dumps({"image": "asset_stock_class__01"}), None)])
+    saved.main()
+    out = capsys.readouterr().out
+    assert "draft=1, published-pages=1" in out and "1 distinct files" in out
+    assert "stock_held" not in out
+    rows.append(("published-pages", held, None))
+    with pytest.raises(SystemExit, match="unapproved photos.*published-pages=1"):
+        saved.main()
+    rows.append(("release-input", json.dumps({"blocks": [{"type": "ToolCards"}]}), None))
+    with pytest.raises(SystemExit, match="Migrate retired sections.*release-input=1"):
+        saved.main()
+
+
+@pytest.mark.parametrize("error", ["module", "host", "password", "ca", "connect", "query", "mode", "rollback"])
+def test_rds_check_fails_closed_without_disclosing_errors(rds_release, monkeypatch, capsys, error):
+    _, module = rds_release
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("private connection details")
+
+    if error == "module":
+        monkeypatch.setitem(sys.modules, "packages.rds", None)
+    elif error in ("host", "password"):
+        monkeypatch.delenv("GRIGO_RDS_HOST" if error == "host" else "GRIGO_RDS_CONTROL_PASSWORD")
+    elif error == "ca":
+        module.SEOUL_CA.unlink()
+    elif error == "connect":
+        module.transaction = fail
+    elif error == "mode":
+        monkeypatch.setenv("GRIGO_PREFLIGHT_STORAGE", "sqlite")
+    else:
+        @contextmanager
+        def transaction(*args, **kwargs):
+            yield SimpleNamespace(execute=fail if error == "query" else lambda *a: [])
+            saved.RDS_REQUIRED.unlink()
+
+        module.transaction = transaction
+    with pytest.raises(SystemExit, match="cutover marker|Cannot verify saved pages") as exc:
+        saved.main()
+    out = capsys.readouterr()
+    assert "private" not in str(exc.value) + out.out + out.err
