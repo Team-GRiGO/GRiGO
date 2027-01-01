@@ -478,6 +478,12 @@ function asksOf(messages: Message[]): Ask[] {
 // step: 마지막 단계 목록에서 진행 중인 번호. -1이면 멈춤
 export function LongWait({ active }: { active: boolean }) {
   const [long, setLong] = useState(false);
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!active || !long) return;
+    const log = notice.current?.parentElement;
+    log?.scrollTo?.({ top: log.scrollHeight });
+  }, [active, long]);
   useEffect(() => {
     setLong(false);
     if (!active) return;
@@ -485,7 +491,7 @@ export function LongWait({ active }: { active: boolean }) {
     return () => clearTimeout(timer);
   }, [active]);
   return active && long ? (
-    <div className="g-ai" role="status">
+    <div ref={notice} className="g-ai" role="status">
       평소보다 오래 걸리고 있어요. 계속 작업 중이며, 완료되면 화면에 보여드릴게요.
     </div>
   ) : null;

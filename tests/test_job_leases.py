@@ -99,6 +99,7 @@ def test_cancelled_worker_holds_owner_slots_across_sites_until_release():
         with pytest.raises(jobs.HTTPException) as error:
             jobs.claim(c, "founder-a", "retry", ["founder-a", "founder-b"])
         assert error.value.status_code == 429
+        assert error.value.detail == "CANCELLED_JOBS_DRAINING"
         jobs.release_lease(c, "founder-b", "cancelled")
         jobs.claim(c, "founder-a", "retry", ["founder-a", "founder-b"])
 

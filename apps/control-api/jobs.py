@@ -166,13 +166,18 @@ def claim(c, site, job, sites=None):
     if len(WORKING) >= JOBS:
         raise HTTPException(429, "Too many running jobs on the service")
     running = 0
+    draining = False
     local_ids = []
     for owned in sites or [site]:
         ids = get(c, owned, "running-jobs", "current") or []
         active = [i for i in ids if holding_slot(c, owned, i)]
+        draining |= any(
+            (get(c, owned, "job", i) or {}).get("errorCode") == "CANCELLED"
+            for i in active
+        )
         running += len(active)
         if running >= SITE_JOBS:
-            raise HTTPException(429, "Too many running jobs")
+            raise HTTPException(429, "CANCELLED_JOBS_DRAINING" if draining else "Too many running jobs")
         if owned == site:
             local_ids = active
     put(c, site, "running-jobs", "current", [*local_ids, job])

@@ -13,7 +13,7 @@ UMask=0077
 EnvironmentFile=/etc/grigo/alpha.env
 # Set here because alpha.env still holds the PYTHONPATH of the first release.
 ExecStart=/usr/bin/env GRIGO_CONTROL_ORIGIN=https://grigo.site PYTHONPATH=/opt/grigo/%i:/opt/grigo/%i/apps/control-api:/opt/grigo/%i/apps/runtime-api /opt/grigo/%i/.venv/bin/python -m uvicorn infra.ec2.gateway:create_app --factory --host 127.0.0.1 --port %i --no-access-log
-# Allow the 900 s provider deadline plus file preparation and shutdown overhead.
+# Allow the provider deadline plus file preparation and shutdown overhead.
 TimeoutStopSec=1200
 NoNewPrivileges=true
 Restart=on-failure

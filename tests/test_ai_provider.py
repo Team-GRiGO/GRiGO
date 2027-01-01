@@ -478,8 +478,8 @@ def test_call_error(real, failure, prefix):
 
 
 def test_default_timeout():
-    # C9 무응답 호출은 재요청을 합쳐 최대 15분으로 제한한다.
-    assert getattr(provider, "TIMEOUT", None) == 900
+    # C9 무응답 호출은 재요청을 합쳐 최대 5분으로 제한한다.
+    assert getattr(provider, "TIMEOUT", None) == 300
 
 
 def test_valid_response_after_old_timeout(monkeypatch, real):
