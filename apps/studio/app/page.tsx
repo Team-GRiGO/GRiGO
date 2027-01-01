@@ -227,9 +227,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     run = useRef(0),
     // 만들기 전 질문을 마친 요청. 만들지 못해 그대로 다시 보낼 때 또 묻지 않는다.
     told = useRef(""),
-    // 새로 만들기 시작한 순번. 되살리며 뒤에서 조회한 초안은 순번이 달라지면 버린다.
+    // 새로 만들기나 뒤에서 하는 초안 조회를 시작한 순번. 조회를 시작할 때의 순번과 다르면 그 초안은 버린다.
     // run은 멈춰도 바뀌고 되살린 질문에서 이어 만들 때는 그대로라 쓰지 않는다.
-    renewed = useRef(0);
+    renewed = useRef(0),
+    // 새로고침 전에 보낸 만들기 요청을 되살린 화면
+    revived = useRef(false);
   const briefed = useRef<Stage>(undefined),
     proposed = useRef(""); // 채팅에 마지막으로 설명한 시안
   const opened = useRef(false),
@@ -489,13 +491,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     sessionStorage.setItem(TAB.user, who.userId);
     const ask = keptAsk();
     if (ask) {
+      revived.current = true;
       // 만들기 전에 묻던 중이었으면 그동안 보이던 이전 초안과 함께 되살린다.
       publication.readFresh();
       const kept = keptDraft();
       if (kept) setMade(kept);
       // 서버에만 있는 이전 초안은 되살리기를 늦추지 않게 뒤에서 조회한다.
-      // 같은 키로 다시 보낼 때는 조회하지 않는다. 실패하면 다음에 새로고침할 때 연다.
-      else if (who.siteId && !ask.key)
+      // 여기서는 답하는 중만 조회한다. 나머지는 만들지 못했거나 멈췄을 때 조회한다.
+      else if (who.siteId && ask.list)
         void bringDraft(who.userId, who.siteId.replace(/^founder-/, ""));
       asked.current = ask.text;
       if (ask.asked) told.current = ask.text;
@@ -578,9 +581,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       }
     }
   }
-  // 되살린 화면은 그대로 두고 서버의 초안만 더한다. 새로 만들기 시작했거나 계정이 바뀌었으면 버린다.
+  // 되살린 화면은 그대로 두고 서버의 초안만 더한다.
+  // 새로 만들기나 다음 조회를 시작했거나 계정이 바뀌었으면 버린다.
   async function bringDraft(userId: string, of: string) {
-    const at = renewed.current;
+    const at = ++renewed.current;
     const valid = () =>
       at === renewed.current && sessionStorage.getItem(TAB.user) === userId;
     const saved = await serverDraft(of, () => !valid(), valid);
@@ -654,7 +658,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     keepDraft({ ...made, prompt });
     sessionStorage.setItem(TAB.job, made.jobId);
     sessionStorage.setItem(TAB.prompt, prompt);
+    // 초안이 열려 있고 묻거나 만드는 중이 아니면 되살릴 요청은 없다.
+    // 남겨 두면 다음 새로고침에서 옛 요청이 그 뒤에 고친 것보다 먼저 되살아난다.
+    sessionStorage.removeItem(TAB.ask);
   }, [made, phase]);
+  // 되살린 요청을 만들지 못했거나 멈췄는데 열린 초안이 없으면 서버의 이전 초안을 연다.
+  useEffect(() => {
+    if (!revived.current || phase !== "failed" || made || !founder || !site)
+      return;
+    void bringDraft(founder.userId, site);
+  }, [phase, made, founder, site]);
   // 답하는 중에 새로고침해도 이어 가도록 요청과 질문, 지금까지의 답을 남긴다.
   useEffect(() => {
     const now = questions.state;

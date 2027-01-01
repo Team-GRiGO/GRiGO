@@ -17,7 +17,7 @@ export const TAB = {
   fresh: "grigo-new",
   // 공개를 요청한 초안들. 응답을 받지 못했을 때 이 탭이 공개한 것인지 알아보는 데 쓴다.
   sent: "grigo-sent",
-  // 만들기 전에 묻는 중인 요청과 답. 접수되거나 멈추면 지운다.
+  // 만들기 전에 묻는 중인 요청과 답. 접수되거나 멈추거나 초안이 열려 있게 되면 지운다.
   ask: "grigo-ask",
 };
 type Kept = Draft & { prompt: string };
