@@ -66,7 +66,7 @@ export function CreditPanel({
                     ? "저장 완료 · 1회 차감"
                     : "저장 완료 · 무료"
                   : h.trial
-                    ? "저장 실패 또는 취소 · 1회 복구"
+                    ? "변경 없음·실패·취소 · 1회 복구"
                     : "미저장 · 무료"}
                 {h.calls?.map((call, j) => (
                   <small style={{ display: "block" }} key={j}>

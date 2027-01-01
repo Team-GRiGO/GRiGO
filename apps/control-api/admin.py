@@ -100,6 +100,9 @@ def tasks(conn):
         # Report what the owner's next read would store, without writing it here.
         if kind == "job":
             meta = get(conn, site, "job-meta", key) or {}
+            # Approved button moves have an editable snapshot, but no AI task.
+            if not meta and get(conn, site, "reach-baseline", key):
+                continue
             created, type_ = meta.get("createdAt"), meta.get("type")
             if outcome == "running" and expired(conn, site, key, item):
                 outcome = "GENERATION_TIMEOUT"

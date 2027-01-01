@@ -372,6 +372,10 @@ def test_reach_offer_requires_owner_approval_and_fresh_release(monkeypatch):
     )
     assert report().json()["baseRelease"] != "r1"
     version = report().json()["baseRelease"]
+    from admin import tasks
+
+    with db() as c:
+        assert all(task.id != version for task in tasks(c) if task.kind == "job")
     at(monkeypatch, "2027-01-05T10:00:00+09:00")
     for i in range(30):
         send(

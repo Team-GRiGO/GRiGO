@@ -391,6 +391,8 @@ def finish_measured(site, job, prompt, base_release, draft_base, edit, files, as
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
         # Do not pay for a model call whose result would be discarded.
         if stopped():
+            with db() as c:
+                credits.settle(c, site, job, False, calls)
             return
         if os.getenv("GRIGO_ROLE") == "be1":
             if (edit["request"] if edit else prompt) == "mock:fail":
@@ -450,7 +452,10 @@ def finish_measured(site, job, prompt, base_release, draft_base, edit, files, as
             credits.settle(c, site, job, False, calls)
             return
         put(c, site, "job", job, {**result, "baseRelease": base_release})
-        credits.settle(c, site, job, result["status"] == "succeeded", calls)
+        changed = result["status"] == "succeeded" and (
+            edit is None or result["spec"] != edit["spec"]
+        )
+        credits.settle(c, site, job, changed, calls)
         active = get(c, site, "active", "current")
         # After another publish this result can no longer be published or saved.
         # A draft saved while the job ran is newer, so it stays (#103).

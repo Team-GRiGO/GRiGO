@@ -97,23 +97,26 @@ def reserve(c, site, job, action):
     put(c, site, "credit-job", job, dict(jobId=job, action=action, trial=trial, at=started))
 
 
-def settle(c, site, job, saved, calls=()):
+def settle(c, site, job, saved, calls=None):
     entry = get(c, site, "credit-job", job)
     if not entry:
         return
     if "saved" in entry:
         # A cancelled or timed-out call can return metering after the refund.
-        if calls and not entry.get("calls"):
+        if calls is not None and not entry.get("calls"):
             entry["calls"] = list(calls)
+            entry["metered"] = True
             put(c, site, "credit-job", job, entry)
             history = get(c, site, "credits", "history") or []
             for row in history:
                 if row.get("jobId") == job:
-                    row["calls"] = entry["calls"]
+                    row.update(calls=entry["calls"], metered=True)
                     put(c, site, "credits", "history", history)
                     break
         return
-    entry["calls"] = list(calls)
+    # None means the worker has not reported yet. An empty final list means zero calls.
+    entry["calls"] = list(calls or [])
+    entry["metered"] = calls is not None
     action = entry["action"]
     if action == "recommend":
         pending = pending_recommendations(c, site)
@@ -165,7 +168,7 @@ def estimate(history, rates):
         costs = []
         for entry in rows:
             calls = [call_cost(call, rates) for call in entry.get("calls", [])]
-            if calls and None not in calls:
+            if (calls or entry.get("metered")) and None not in calls:
                 costs.append(sum(calls))
         successful = sum(entry["saved"] for entry in rows)
         # Include failed attempts in the cost per saved result.

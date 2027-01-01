@@ -139,3 +139,39 @@ def test_late_metering_refunds_once_and_keeps_failure(monkeypatch, cancelled):
     assert data["usage"]["generate"] == 0
     assert data["history"] == [row]
     assert row["calls"][0]["input"] == 10 and not row["saved"]
+
+
+@pytest.mark.parametrize("form", [False, True])
+def test_unchanged_edit_refunds_trial_credit(monkeypatch, form):
+    import jobs
+    import time
+    from packages.sitespec import A
+    from packages.local import put
+
+    def unchanged(**kwargs):
+        return dict(spec=kwargs["spec"], reason=None if form else "unsupported", form=form)
+
+    monkeypatch.setattr("workers.ai.edit.edit", unchanged)
+    with db() as c:
+        credits.grant(c, site, "one", "edit", 1)
+        credits.reserve(c, site, "noop", "edit")
+        put(c, site, "job", "noop", dict(jobId="noop", status="running", startedAt=time.time()))
+    jobs.finish(site, "noop", "test", None, 0, edit=dict(spec=A["spec"], request="test"))
+    summary = read()
+    assert summary["remaining"]["edit"] == 1
+    assert summary["usage"]["edit"] == 0
+    assert credits.estimate(summary["history"], {})["edit"]["averageKrw"] == 0
+
+
+def test_cancel_before_model_distinguishes_no_call_from_unknown():
+    import jobs
+    import time
+    from packages.local import put
+
+    with db() as c:
+        credits.reserve(c, site, "early", "generate")
+        put(c, site, "job", "early", dict(jobId="early", status="running", startedAt=time.time()))
+    jobs.cancel(site, "early")
+    assert credits.estimate(read()["history"], {})["generate"]["unknown"] == 1
+    jobs.finish(site, "early", "test", None, 0)
+    assert credits.estimate(read()["history"], {})["generate"]["averageKrw"] == 0
