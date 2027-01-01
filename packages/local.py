@@ -107,6 +107,9 @@ def db(scope="control", wait=None, *, read_only=False):
                 "CREATE TABLE IF NOT EXISTS records (site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))"
             )
             conn.execute("CREATE INDEX IF NOT EXISTS records_kind ON records(kind)")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS records_daily ON records(id) WHERE kind='daily-job-count'"
+            )
             if read_only:
                 # A consistent overview needs no reserved SQLite writer lock.
                 conn.execute("PRAGMA query_only = ON")

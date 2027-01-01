@@ -75,9 +75,8 @@ three separate loopback-only PostgreSQL databases. In this mode, unpublish and
 reopen return HTTP 501 before recording an idempotency key or changing a pending
 release. Only publish events reach the runtime. Do not rely on this test mode
 to take a public site offline. The default SQLite path still supports both actions.
-Source writes stay pending until
-the worker commits the target and acknowledges it. Status polling finalizes the
-control record. The worker at `python -m workers.release.worker --loop` retries
+Source writes stay pending until the worker commits the target and acknowledges
+delivery. The worker at `python -m workers.release.worker --loop` retries
 with backoff, using separate `GRIGO_TEST_WORKER_CONTROL_URL`,
 `GRIGO_TEST_WORKER_SANDBOX_URL` and `GRIGO_TEST_WORKER_LIVE_URL` variables; app
 URLs are the corresponding `GRIGO_TEST_*_URL` variables. Both sets are required,
@@ -91,8 +90,35 @@ exercise distinct API, delivery worker and public API privileges locally. These
 files remain a prototype: the real app authentication and tenant boundary,
 separately managed production principals, worker deployment and recovery,
 schema migrations, baseline provisioning and AWS networking are not verified.
-The control status is finalized on polling, and a checksum is not publisher
-authentication. Do not deploy this local mode or use it for real customer data.
+After the worker acknowledges delivery, reading release history, status or the
+founder B comparison records the result even if the original tab closed.
+This step never enqueues a second publication. A checksum cannot authenticate a
+publisher. Keep this mode local and use synthetic data only.
+
+### Founder B restore and reapply (#138, #149)
+
+With the disposable loopback database configured above, run
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q -rs tests/test_postgres_boundaries.py::test_split_restore_and_reapply_b
+```
+
+The three cases use a stubbed model, an earlier V1 fixture and a pre-history
+V2 fixture. A skipped test means the database check still needs to run. Before
+delivery the request stays pending and visitors see the prior page. After
+delivery, V3 restores V1 content and V4 reapplies V2. The test compares the
+generation, release ID and content hash, checks the visitor session and rejects
+another owner (403) and an outdated proposal (409). The model stub runs once
+in the first case and never for the older fixtures.
+
+For a code rollback rehearsal, keep this synthetic database and compare the
+same public URL and four history entries from the earlier build. A code switch
+must preserve the V4 digest. Newly archived single pages omit empty optional
+page lists for older readers. Existing records remain untouched. Older builds
+with strict single-page history responses can reject earlier records containing
+an explicit empty list or multiple pages. Use a compatible reader for those
+records. To restore content, fetch the current generation and target hash and
+submit a separately approved restore as a new generation.
 
 The sample password is for local synthetic data only. The local compose volume
 persists across `docker compose down`; do not use `down -v` if it contains data.

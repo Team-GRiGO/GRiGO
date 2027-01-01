@@ -21,7 +21,7 @@ from runtime import app as runtime_app
 from infra.smoke.check_postgres_connection import validate_dsn
 from infra.smoke.check_postgres_topology import inspect
 from packages.release_delivery import ReleaseEvent, apply, checksum, deliver, enqueue
-from packages.sitespec import A, B
+from packages.sitespec import A, B, spec_hash
 from workers.release.worker import main as worker_main
 from workers.release.worker import run_once
 
@@ -322,7 +322,8 @@ def test_delivery_role_permissions(isolated_databases):
         assert public.execute("SELECT count(*) FROM grigo_booking.bookings").fetchone()[0] == 0
 
 
-def test_split_app_publishes_only_after_worker_delivery(isolated_databases, monkeypatch):
+@pytest.fixture
+def split_urls(isolated_databases, monkeypatch):
     base, dbs, _, _ = isolated_databases
     urls = {env: make_conninfo(base, dbname=dbs[env]) for env in ("control", "sandbox", "live")}
     with psycopg.connect(urls["control"], autocommit=True) as conn:
@@ -345,6 +346,12 @@ def test_split_app_publishes_only_after_worker_delivery(isolated_databases, monk
     monkeypatch.setenv("GRIGO_DELAY", "0")
     monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
     monkeypatch.delenv("GRIGO_DAILY_JOB_LIMIT", raising=False)
+    monkeypatch.setenv("GRIGO_AI_MODE", "mock")
+    return urls
+
+
+def test_split_app_publishes_only_after_worker_delivery(split_urls, monkeypatch):
+    urls = split_urls
     with TestClient(control_app) as api, TestClient(runtime_app) as runtime:
         headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "create"}
         base_path = "/v1/sites/founder-a"
@@ -414,3 +421,113 @@ def test_split_app_publishes_only_after_worker_delivery(isolated_databases, monk
         monkeypatch.setenv("GRIGO_RUNTIME_TARGET", "sandbox")
         assert runtime.get("/sites/founder-a").status_code == 404
         assert runtime.get("/sites/founder-b").json()["releaseId"] == B["baseRelease"]
+
+
+@pytest.mark.parametrize("seed", ["generated", "legacy-v1", "legacy-v2"])
+def test_split_restore_and_reapply_b(split_urls, monkeypatch, seed):
+    """A founder can close the receipt tab. History must still match public data."""
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    import releases
+
+    from packages.local import db, put
+
+    site = B["siteId"]
+    root = "/v1/sites/" + site
+    path = root + "/releases"
+    proposal_path = root + "/reports/" + B["reportId"] + "/proposal"
+    owner = {"Authorization": "Bearer dev-b"}
+    other = {"Authorization": "Bearer dev-a", "Idempotency-Key": "denied"}
+
+    original = B["current"]
+    candidate = deepcopy(original)
+    candidate["blocks"][0]["text"] = "다음 일정 보기"
+    if seed != "generated":
+        legacy = releases.legacy_b()
+        original, candidate = legacy["v1"], legacy["v2"]
+        generation = 2 if seed == "legacy-v2" else 1
+        version = f"v{generation}"
+        with db() as conn:
+            if generation == 1:
+                releases.archive(conn, site, 1, version, original)
+            else:
+                # Before the history table existed only the active V2 was stored.
+                put(conn, site, "active", "current",
+                    {"siteId": site, "releaseId": version, "spec": candidate})
+        with psycopg.connect(split_urls["live"]) as live:
+            live.execute(
+                "UPDATE grigo_delivery.active SET generation=%s,release_id=%s,spec=%s WHERE site_id=%s",
+                (generation, version, Jsonb(legacy[version]), site),
+            )
+
+    # Exercise selection and caching locally without contacting a model.
+    analyze = Mock(return_value={
+        "title": "새 제목", "reason": "변경 시험", "about": "제목 변경", "spec": candidate,
+    })
+    monkeypatch.setattr("workers.ai.analyze.analyze", analyze)
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    with (
+        TestClient(control_app) as api,
+        TestClient(runtime_app) as runtime,
+        psycopg.connect(split_urls["control"], autocommit=True) as worker,
+        psycopg.connect(split_urls["live"], autocommit=True) as live,
+    ):
+        login = runtime.get("/auth/google/start", follow_redirects=False)
+        assert runtime.get(login.headers["location"], follow_redirects=False).status_code == 307
+        session = runtime.get("/auth/me").json()
+        assert session["siteId"] == site
+
+        def check(generation):
+            expected = original if generation % 2 else candidate
+            current = runtime.get("/sites/" + site).json()
+            history = api.get(path, headers=owner).json()
+            assert [item["generation"] for item in history] == list(range(generation, 0, -1))
+            row = live.execute(
+                "SELECT generation,release_id,spec FROM grigo_delivery.active WHERE site_id=%s", (site,)
+            ).fetchone()
+            assert row[0] == generation
+            assert row[1] == history[0]["releaseId"] == current["releaseId"] == f"v{generation}"
+            assert row[2] == current["spec"] == expected
+            assert history[0]["specHash"] == spec_hash(current["spec"])
+            assert runtime.get("/auth/me").json() == session
+            return history
+
+        def publish(generation, body):
+            headers = {**owner, "Idempotency-Key": f"apply-{generation}"}
+            assert api.post(path, headers=other, json=body).status_code == 403
+            receipt = api.post(path, headers=headers, json=body)
+            assert receipt.status_code == 202
+            status = path + "/" + receipt.json()["requestId"]
+            assert api.get(status, headers=owner).json()["status"] == "pending"
+            check(generation - 1)
+            assert run_once(worker, lambda target: psycopg.connect(split_urls[target])) == (1, 0)
+            if generation == 3:
+                assert api.get(root + "/report", headers=owner).json()["baseRelease"] == "v3"
+            history = check(generation)  # before polling the receipt again
+            assert history[0]["requestId"] == receipt.json()["requestId"]
+            assert api.get(status, headers=owner).json()["status"] == "live"
+            assert api.post(path, headers=headers, json=body).json() == receipt.json()
+            assert run_once(worker, lambda target: psycopg.connect(split_urls[target])) == (0, 0)
+            assert check(generation) == history
+            return history
+
+        check(2 if seed == "legacy-v2" else 1)
+        initial = api.get(proposal_path, headers=owner).json()
+        assert initial["current"] == original and initial["candidate"] == candidate
+        old = {k: initial[k] for k in ("baseRelease", "proposalId", "candidateHash")}
+        if seed != "legacy-v2":
+            publish(2, old)
+
+        restore = {"expectedGeneration": 2, "targetGeneration": 1, "targetHash": spec_hash(original)}
+        assert publish(3, restore)[0]["restoredFrom"] == 1
+        assert api.post(path, headers={**owner, "Idempotency-Key": "old"}, json=old).status_code == 409
+        fresh = api.get(proposal_path, headers=owner).json()
+        assert fresh == {**initial, "baseRelease": "v3"}
+        monkeypatch.setenv("GRIGO_AI_MODE", "mock")
+        assert api.get(proposal_path, headers=owner).json() == fresh
+        publish(4, {k: fresh[k] for k in old})
+        assert api.get(proposal_path, headers=owner).json() == fresh
+        assert analyze.call_count == (1 if seed == "generated" else 0)
+        monkeypatch.setenv("GRIGO_RUNTIME_TARGET", "sandbox")
+        assert runtime.get("/sites/" + site).json()["releaseId"] == "v1"

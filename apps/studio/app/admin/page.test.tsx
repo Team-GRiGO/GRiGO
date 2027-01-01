@@ -146,7 +146,7 @@ function mockOperations(
     const result = handler(path, init);
     if (result !== undefined) return result;
     if (path === "me") return json({ role, userId: "operator-a" });
-    if (path === "overview") return json(summary);
+    if (path === "overview?limit=50&offset=0" || path === "overview?limit=50&siteId=site-a") return json(summary);
     if (path === "support/requests") return json([row]);
     if (path === "controls?limit=20" || path === "controls?limit=3" || path === "tasks?limit=200") return json([]);
     if (path === "incidents") return json({ asOf: time, mfaUntil: null, checkedAt: time, uncheckedSites: 0, incidents: [] });
@@ -208,7 +208,7 @@ it("작업 상세에서 사이트 설정을 검토하고 미확인 변경은 같
       applied = true;
       return { ok: false, status: 503 };
     }
-    if (path === "overview" && applied) return json({
+    if (path === "overview?limit=50&siteId=site-a" && applied) return json({
       ...summary,
       sites: [{ ...summary.sites[0], siteBlocked: { ai: false, publish: false } }],
     });
@@ -298,7 +298,7 @@ it("이미 같은 상태이면 적용됐다고 하지 않고 이력에 남지 �
         target: "publish", blocked: true, siteId: null, reason: "전환 점검", before: true, userId: "operator-a", at: time,
       });
     }
-    if (path === "overview" && posted) return json({ ...summary, blocked: { ai: true, publish: true } });
+    if (path === "overview?limit=50&offset=0" && posted) return json({ ...summary, blocked: { ai: true, publish: true } });
   });
   fireEvent.click(await screen.findByRole("button", { name: "작업 제어" }));
   fireEvent.click(await screen.findByRole("button", { name: "게시 중지" }));
@@ -316,7 +316,7 @@ it("전체 게시 변경이 409이면 새 설정을 조회하고 같은 요청�
       conflict = true;
       return { ok: false, status: 409 };
     }
-    if (path === "overview" && conflict) return json({
+    if (path === "overview?limit=50&offset=0" && conflict) return json({
       ...summary,
       blocked: { ai: true, publish: true },
     });
@@ -595,7 +595,7 @@ it("점검이 멈춰도 진행 중인 장애를 함께 표시한다", async () =
 
 it("전체 중지가 아닌 대상만 중지된 사이트를 현황에 표시한다", async () => {
   const blocked = { ai: true, publish: true };
-  mockOperations("admin", (path) => path === "overview" ? json({
+  mockOperations("admin", (path) => path === "overview?limit=50&offset=0" ? json({
     ...summary,
     sites: [
       { siteId: "site-a", blocked, siteBlocked: blocked },
@@ -606,6 +606,70 @@ it("전체 중지가 아닌 대상만 중지된 사이트를 현황에 표시한
   expect(pair("게시 · site-a")).toBe("게시 · site-a중지");
   expect(pair("AI 생성")).toBe("AI 생성중지");
   expect(screen.getAllByText("중지")).toHaveLength(2);
+});
+
+const lastSite = "founder-" + "5".repeat(32);
+const paged = (path: string) => {
+  if (path === "tasks") return json([{
+    kind: "job", id: "job-55", type: "edit", siteId: lastSite, createdAt: time, outcome: "failed",
+  }]);
+  const first = path === "overview?limit=50&offset=0";
+  if (!first && path !== "overview?limit=50&offset=50" && path !== "overview?limit=50&siteId=" + lastSite)
+    return undefined;
+  const siteBlocked = { ai: true, publish: true };
+  return json({
+    ...summary,
+    page: { offset: first ? 0 : 50, limit: 50, total: 51, nextOffset: first ? 50 : null,
+      blockedCounts: { ai: 1, publish: 1 } },
+    sites: first ? [{ ...summary.sites[0], siteBlocked: { ai: false, publish: false } }]
+      : [{ siteId: lastSite, blocked: siteBlocked, siteBlocked }],
+  });
+};
+
+it("현황은 다른 페이지의 중지 수도 보이고 개별 중지는 현재 페이지에서 필터링한다", async () => {
+  mockOperations("viewer", paged);
+  expect(await screen.findByText("전체 중지 · 개별 중지 1곳")).toBeTruthy();
+  expect(screen.getByText("전체 정상 · 개별 중지 1곳")).toBeTruthy();
+  expect(screen.queryByText("게시 · " + lastSite)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "다음" }));
+  expect(await screen.findByText("게시 · " + lastSite)).toBeTruthy();
+  expect(screen.getByText("AI 생성 · " + lastSite)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("이 페이지의 개별 중지"), { target: { value: "ai" } });
+  expect(screen.queryByText("게시 · " + lastSite)).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "다음" }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "이전" }));
+  expect(await screen.findByText("전체 51곳 중 1~50번째")).toBeTruthy();
+});
+
+it("작업 기록에서 마지막 페이지로 이동하고 페이지가 바뀌면 전체 작업을 조작하지 않는다", async () => {
+  const requests = mockOperations("admin", paged);
+  fireEvent.click(await screen.findByRole("button", { name: "작업 기록" }));
+  fireEvent.click(await screen.findByRole("button", { name: "작업 상세 job-55" }));
+  fireEvent.click(screen.getByRole("button", { name: "이 사이트 작업 제어" }));
+  const scope = await screen.findByLabelText<HTMLSelectElement>("적용 범위");
+  expect(scope.value).toBe(lastSite);
+  expect(screen.getByLabelText("변경 사유")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "이전" }));
+  expect(await screen.findByText("전체 51곳 중 1~50번째")).toBeTruthy();
+  expect(scope.value).not.toBe("");
+  expect(screen.queryByLabelText("변경 사유")).toBeNull();
+  expect(screen.queryByRole("button", { name: "AI 생성 재개" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("사이트 ID"), { target: { value: lastSite } });
+  fireEvent.click(screen.getByRole("button", { name: "찾기" }));
+  await waitFor(() => expect(scope.value).toBe(lastSite));
+  expect(requests.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0);
+});
+
+it("검색한 사이트가 없는 경우 제어 대상이 전체 범위로 바뀌지 않는다", async () => {
+  const requests = mockOperations("admin", (path) => path.endsWith("siteId=founder-b") ?
+    { ok: false, status: 404 } : paged(path));
+  fireEvent.click(await screen.findByRole("button", { name: "작업 제어" }));
+  fireEvent.change(await screen.findByLabelText("사이트 ID"), { target: { value: "founder-b" } });
+  fireEvent.click(screen.getByRole("button", { name: "찾기" }));
+  expect(await screen.findByText(/해당 사이트를 찾지 못했어요/)).toBeTruthy();
+  expect(screen.getByLabelText<HTMLSelectElement>("적용 범위").value).not.toBe("");
+  expect(screen.queryByRole("button", { name: "게시 중지" })).toBeNull();
+  expect(requests.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0);
 });
 
 it("장애 수 조회에 실패하면 메뉴에 알리고 다시 성공하면 수를 표시한다", async () => {

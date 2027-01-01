@@ -714,6 +714,97 @@ def test_generate(reply, monkeypatch, notices):
     assert reply["files"] == files
 
 
+def _saved_sections(name):
+    from workers.ai.sections.generate import to_spec
+
+    return to_spec(json.loads((COMPONENTS / "examples" / f"site-{name}.json").read_text("utf8")))
+
+
+@components
+@pytest.mark.parametrize(("name", "kind", "destination"), [
+    ("screen-hero", "ToolCards", "ClassCards"),
+    ("center-hero", "ServiceTiles", "ServiceRows"),
+])
+def test_edit_saved_sections_cleans_removed_target(reply, name, kind, destination):
+    from workers.ai.sections.edit import edit
+
+    page = _saved_sections(name)
+    by_type = {block["type"]: block for block in page["blocks"]}
+    source = by_type[kind]
+    if kind == "ToolCards":
+        cards = source["props"]["cards"]
+        cards[0]["button"] = {"label": "보기", "target": destination}
+        cards[0]["visual"] = {"kind": "color"}
+        for card in cards[1:]:
+            card["button"] = {"label": "신청", "target": "open-apply"}
+    else:
+        tiles = source["props"]["tiles"]
+        tiles[0].update(target=destination, mark={"kind": "none"})
+        tiles[1]["mark"] = {"kind": "icon", "icon": "check_circle"}
+    original = deepcopy(page)
+    reply["answer"] = {"changes": [{"op": "remove", "id": by_type[destination]["id"]}]}
+    changed = edit(page, "연결된 목록을 삭제해줘")["spec"]
+    assert page == original
+    assert destination not in {block["type"] for block in changed["blocks"]}
+    kept = next(block for block in changed["blocks"] if block["id"] == source["id"])
+    assert kept["type"] == kind
+    if kind == "ToolCards":
+        cards = kept["props"]["cards"]
+        assert "button" not in cards[0] and cards[0]["visual"] == {"kind": "graphic", "graphic": "practice"}
+        assert cards[1]["button"]["target"] == "open-apply" and "button" not in cards[2]
+    else:
+        tiles = kept["props"]["tiles"]
+        assert tiles[0]["target"] == "none" and all(tile["mark"] == {"kind": "none"} for tile in tiles)
+
+
+@components
+@pytest.mark.parametrize("invented", ["최고", "3개월"])
+def test_edit_saved_overview_requires_original_fact(reply, invented):
+    from workers.ai.sections.edit import edit
+
+    page = _saved_sections("steps")
+    overview = next(block for block in page["blocks"] if block["type"] == "OverviewBand")
+    overview["props"]["stats"][0]["value"] = "3회"
+    revised = deepcopy(overview)
+    ident = revised.pop("id")
+    revised["props"]["stats"][0]["value"] = invented
+    reply["answer"] = {"changes": [{"op": "replace", "id": ident, "section": revised}]}
+    with pytest.raises(ValueError, match="OverviewBand: 운영자가 준 글"):
+        edit(page, "요약 수정해줘")
+    revised["props"]["stats"][0]["value"] = "공식"
+    changed = edit(page, "요약 수정해줘", prompt="공식")["spec"]
+    saved = next(block for block in changed["blocks"] if block["id"] == ident)
+    assert saved["props"]["stats"][0]["value"] == "공식"
+
+
+@components
+@pytest.mark.parametrize(("name", "kind"), [
+    ("screen-hero", "ToolCards"), ("center-hero", "ServiceTiles"), ("steps", "OverviewBand"),
+])
+def test_retired_section_is_existing_only(name, kind):
+    from workers.ai.sections import parts
+    from workers.ai.sections.edit import apply, change_schema, usable
+    from workers.ai.sections.generate import to_page
+
+    page = to_page(_saved_sections(name))
+    legacy = deepcopy(next(block for block in page["sections"] if block["type"] == kind))
+    ident = legacy.pop("id")
+    other = page["sections"][0]["id"]
+    assert kind in parts.MENU and kind not in parts.RULES
+    choices = usable(page, "섹션 하나 추가")
+    assert kind in choices
+    schema = change_schema(choices, {}, set(choices), [s["id"] for s in page["sections"]])
+    changes = schema["properties"]["changes"]["items"]["anyOf"]
+    add = next(item["properties"]["section"] for item in changes if item["properties"]["op"]["const"] == "add")
+    assert all(item["$ref"].rsplit("/", 1)[-1] not in parts.LEGACY_SECTIONS for item in add["anyOf"])
+    assert not parts.LEGACY_SECTIONS.intersection(usable(to_page(_saved_sections("weekend-data")), "섹션 추가"))
+    for change in ({"op": "add", "after": other}, {"op": "replace", "id": other}):
+        with pytest.raises(ValueError, match="기존 자리"):
+            apply(page, [dict(change, section=legacy)])
+    result = apply(page, [{"op": "replace", "id": ident, "section": legacy}])
+    assert any(s["id"] == ident and s["type"] == kind for s in result["sections"])
+
+
 @components
 def test_edit(reply):
     from workers.ai.sections.edit import edit

@@ -187,6 +187,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [applied, setApplied] = useState<{ id: string; url: string }>();
   const [notice, say] = useState(""),
     [busy, lock] = useState(false);
+  // 서버에 만들던 초안이 있는지. 비어 있지 않으면 아직 모르는 것이라 새로 만들지 않는다.
+  const [finding, setFinding] = useState<"" | "checking" | "failed">("");
+  const looking = useRef(0); // 로그아웃하거나 다시 확인하면 올려 늦은 응답을 버린다.
   const extras = usePages(site, page, busy, say);
   const { published, closed, release: mainRelease, open, ...publication } = useRelease(
     site,
@@ -527,30 +530,44 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       setPhase("making");
       asked.current = sessionStorage.getItem(TAB.prompt) || "";
       setMessages(opening(asked.current));
-    } else {
-      // 이 탭에 이어 쓸 것이 없으면 서버에 저장한 초안을 연다. 없으면 지금처럼 첫 화면이다.
-      // 확인하지 못하면 잠시 뒤 다시 확인한다. 없는 것으로 보고 첫 화면을 열면 새로 만들 때 서버의 초안을 덮어쓴다.
-      const turn = run.current,
-        since = Date.now();
-      let saved: SavedDraft | null = null;
-      for (;;) {
-        try {
-          saved = await saving.load(who.siteId?.replace(/^founder-/, "") || "");
-          break;
-        } catch {
-          if (Date.now() - since >= GIVE_UP_MS || turn !== run.current) return;
-          await new Promise((done) => setTimeout(done, RETRY_MS));
-        }
-      }
-      // 기다리는 사이 새로 만들기 시작했으면 열지 않는다.
-      if (!saved || turn !== run.current) return;
-      // 탭에 남아 있던 초안처럼 연다. 그사이 다른 작업이 공개됐으면 두 내용 중에서 고르게 한다.
-      keepDraft({ ...draftOf(saved), prompt: "" });
-      setId(saved.jobId);
-      wait(true);
-      setPhase("making");
-    }
+    } else await find(who);
   }
+  // 이 탭에 이어 쓸 것이 없으면 서버에 저장한 초안을 연다. 없으면 지금처럼 첫 화면이다.
+  // 확인하지 못하면 잠시 뒤 다시 확인한다. 없는 것으로 보고 첫 화면을 열면 새로 만들 때 서버의 초안을 덮어쓴다.
+  // again은 사용자가 다시 시도한 것이다. 첫 확인이 실패하면 기다리지 않고 바로 알린다.
+  async function find(who: Founder, again = false) {
+    const turn = ++looking.current,
+      live = () => turn === looking.current,
+      since = Date.now(),
+      pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    let saved: SavedDraft | null;
+    // 바로 실패해도 다시 확인한 것이 보이도록 잠깐 둔다.
+    if (again) await pause(600);
+    else setFinding("checking");
+    for (;;) {
+      if (!live()) return;
+      try {
+        saved = await saving.load(
+          who.siteId?.replace(/^founder-/, "") || "",
+          live,
+        );
+        break;
+      } catch {
+        if (!live()) return;
+        if (again || Date.now() - since >= GIVE_UP_MS) return setFinding("failed");
+        await pause(RETRY_MS);
+      }
+    }
+    if (!live()) return;
+    setFinding("");
+    if (!saved) return;
+    // 탭에 남아 있던 초안처럼 연다. 그사이 다른 작업이 공개됐으면 두 내용 중에서 고르게 한다.
+    keepDraft({ ...draftOf(saved), prompt: "" });
+    setId(saved.jobId);
+    wait(true);
+    setPhase("making");
+  }
+  const retry = () => (founder ? find(founder, true) : verify());
   // 다른 탭이 저장한 초안을 불러온다. 되돌리기 기록은 이 초안에서 다시 시작한다.
   function openSaved(d: SavedDraft) {
     setMade(draftOf(d));
@@ -562,6 +579,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 서버에서 로그아웃이 끝난 뒤에만 화면을 비우고 첫 화면(메인 홈)으로 보낸다. 실패하면 로그인 상태를 유지한다.
   function signOut() {
     return logout().then(() => {
+      looking.current++;
       forget();
       location.hash = "";
       onSignedOut();
@@ -569,6 +587,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 로그인이 풀렸으면 화면을 비우고 로그인 화면으로 보낸다. 탭에 남은 초안은 다시 로그인하면 이어 쓴다.
   function expire() {
+    looking.current++;
     onSignedOut();
   }
   // 결과를 더 기다리지 않는다.
@@ -710,6 +729,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     return () => clearInterval(timer);
   }, [id, waiting, phase]);
   async function generate(text: string, fresh = false) {
+    // 화면에서 막지만, 초안이 있는지 모를 때는 어느 경로로도 만들지 않는다.
+    if (finding) return;
     if (fresh) setMessages([]);
     let target = site;
     const turn = ++run.current;
@@ -1092,7 +1113,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         busy={busy}
         founder={founder}
         session={session}
-        onRetry={verify}
+        finding={finding}
+        onRetry={retry}
         onLogin={() => {
           location.hash = "login";
         }}
@@ -1116,9 +1138,15 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         }}
       />
     );
-  // 로그인한 계정을 알기 전에는 제작 화면을 보여주지 않는다.
-  if (!founder)
-    return <SessionCheck failed={session === "failed"} onRetry={verify} />;
+  // 로그인한 계정과 만들던 초안이 있는지를 알기 전에는 제작 화면을 보여주지 않는다.
+  if (!founder || finding)
+    return (
+      <SessionCheck
+        draft={!!founder}
+        failed={(founder ? finding : session) === "failed"}
+        onRetry={retry}
+      />
+    );
   const tab = shipping
     ? undefined
     : view === "a" || view === "form" || view === "booking"

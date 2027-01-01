@@ -25,14 +25,14 @@ def isolate(tmp_path, monkeypatch):
     monkeypatch.delenv("GRIGO_TEAM_USER_IDS", raising=False)
 
 
-def signed(user, tab="tab"):
+def signed(user, tab="tab", provider="google"):
     browser = TestClient(app, base_url="https://studio.example.test")
     sid = user + "-" + tab
-    profile = Founder(userId=user, provider="google", name=None, profileImageUrl=None)
+    profile = Founder(userId=user, provider=provider, name=None, profileImageUrl=None)
     with login_store() as conn:
         conn.execute(
-            "INSERT OR REPLACE INTO logins VALUES ('studio','session',?,'google',?,?)",
-            (digest("oauth:" + sid), profile.model_dump_json(), int(time()) + 600),
+            "INSERT OR REPLACE INTO logins VALUES ('studio','session',?,?,?,?)",
+            (digest("oauth:" + sid), provider, profile.model_dump_json(), int(time()) + 600),
         )
     browser.cookies.set("grigo_founder", sid)
     return browser
@@ -530,6 +530,59 @@ def test_only_the_approved_team_uses_the_management_api(monkeypatch):
     assert founder.get("/v1/sites/founder-a/collect").status_code == 200
     monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "outsider")
     assert open_site(outsider).json()["siteId"] == kept
+
+
+def test_daily_service_limit_is_shared_and_identical_retries_keep_their_job(monkeypatch):
+    from packages.local import db
+
+    owners = [f"approved-{i}" for i in range(5)]
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", ",".join(owners))
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "1")
+    monkeypatch.setenv("GRIGO_DAILY_TOTAL_JOB_LIMIT", "2")
+    monkeypatch.setenv("GRIGO_ROLE", "be1")
+    clients = [signed(user) for user in owners]
+    paths = [f"/v1/sites/{open_site(client).json()['siteId']}/generations" for client in clients]
+
+    def create(i, key="same"):
+        return clients[i].post(paths[i], headers={"Idempotency-Key": key}, json={"prompt": "demo"})
+
+    with ThreadPoolExecutor(len(owners)) as pool:
+        first = list(pool.map(create, range(len(owners))))
+    assert sorted(response.status_code for response in first) == [202, 202, 429, 429, 429]
+    for i, response in enumerate(first):
+        replay = create(i)
+        assert (replay.status_code, replay.json()) == (response.status_code, response.json())
+    with db() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM records WHERE kind='job'").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM records WHERE kind='job-key'").fetchone()[0] == 2
+    # Rejected requests reserved nothing. Increasing only the shared cap
+    # admits a different owner but still rejects a second job for the first.
+    monkeypatch.setenv("GRIGO_DAILY_TOTAL_JOB_LIMIT", "3")
+    winner = next(i for i, response in enumerate(first) if response.status_code == 202)
+    loser = next(i for i, response in enumerate(first) if response.status_code == 429)
+    assert create(winner, "new").status_code == 429
+    assert create(loser).status_code == 202
+
+
+@pytest.mark.parametrize("provider", ["google", "kakao"])
+def test_removing_team_access_blocks_existing_sessions_and_replays(monkeypatch, provider):
+    member = signed("member", provider=provider)
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "member")
+    monkeypatch.setenv("GRIGO_ROLE", "be1")
+    site = open_site(member).json()["siteId"]
+    root = f"/v1/sites/{site}"
+    request = {"json": {"prompt": "demo"}, "headers": {"Idempotency-Key": "same"}}
+    first = member.post(root + "/generations", **request)
+    assert first.status_code == 202
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "")
+    assert member.get("/v1/auth/me").json()["userId"] == "member"
+    assert member.post(root + "/generations", **request).status_code == 403
+    assert member.post(root + "/questions", json={"prompt": "demo"}).status_code == 403
+    assert member.post(root + "/forms/proposal", json={"request": "demo", "spec": A["spec"]}).status_code == 403
+    assert member.get(root + "/draft").status_code == 403
+    assert TestClient(runtime).get("/sites/founder-b").status_code == 200
+    monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "member")
+    assert member.post(root + "/generations", **request).json() == first.json()
 
 
 def test_interrupted_switch_rolls_back_before_retry(monkeypatch, caplog):
