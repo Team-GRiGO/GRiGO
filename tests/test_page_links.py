@@ -208,6 +208,16 @@ def test_legacy_upgrade_duplicate_id_and_disabled_forms(clients):
     assert visitor.get("/sites/" + SITE).status_code == 404
 
 
+def assert_history_preview(owner, expected):
+    history = owner.get(ROOT + "releases").json()
+    url = ROOT + "releases/1/preview"
+    assert owner.get(url, params={"targetHash": "0" * 64}).status_code == 409
+    response = owner.get(url, params={"targetHash": history[-1]["specHash"]})
+    assert response.status_code == 200, response.text
+    assert response.json()["pages"] == expected
+    assert owner.get(ROOT + "releases").json() == history
+
+
 def test_item_lookup_is_site_owned_and_release_bound(clients, monkeypatch):
     owner, visitor = clients
     pages = [article(kind="detail")]
@@ -227,6 +237,7 @@ def test_item_lookup_is_site_owned_and_release_bound(clients, monkeypatch):
     live = visitor.get("/sites/" + SITE).json()
     expected = dict(id="item_one", name="오전 프로그램", price=24000)
     assert live["items"] == [expected] and "entries" not in live["pages"][0]
+    assert_history_preview(owner, live["pages"])
     response = visitor.get("/hosts/demo-one/more?item=item_one")
     assert response.status_code == 200 and response.json()["item"] == expected
     for suffix in ("/more", "/more?item=missing", "?item=item_one"):
@@ -309,6 +320,7 @@ def test_scene_stores_frame_once_and_checks_inherited_section_ids(clients):
     assert visitor.get("/sites/" + SITE).json()["pages"][0]["spec"] == extra
     assert owner.get(ROOT + "pages").json()["changed"] is False
     assert PAGE.validate_python(extra).model_dump(exclude_none=True) == extra
+    assert_history_preview(owner, [article(spec=extra)])
 
     # Rebuilding the home changes both the shared settings and the header ID.
     changed = deepcopy(home)
@@ -320,6 +332,7 @@ def test_scene_stores_frame_once_and_checks_inherited_section_ids(clients):
     current = owner.get(ROOT + "pages").json()
     spec = current["pages"][0]["spec"]
     assert spec["theme"] == "warm-paper" and spec["blocks"][0]["id"] == "newheader"
+    assert_history_preview(owner, [article(spec=extra)])
     spec["blocks"][1]["props"]["title"] = "A third title"
     updated = owner.post(ROOT + "pages", json={"pages": current["pages"], "version": current["version"]})
     assert updated.status_code == 200, updated.text

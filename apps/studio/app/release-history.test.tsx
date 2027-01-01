@@ -11,8 +11,9 @@ vi.mock("./api", () => ({
   ...api,
   DRAFT_CHANGED: "draft changed elsewhere",
   ownerUrl: (url: string) => url,
-  statusOf: () => undefined,
-  detailOf: () => undefined,
+  PAGE_LINKS_PAUSED: "페이지 연결을 확인해 주세요.",
+  statusOf: (error: {status?: number}) => error.status,
+  detailOf: (error: {detail?: string}) => error.detail ?? "",
 }));
 vi.mock("@grigo/renderer", () => ({ Landing: () => null }));
 
@@ -82,6 +83,23 @@ it.each(["pending", "lost"] as const)(
     await waitFor(() => expect((screen.getByRole("button", { name: "다른 편집" }) as HTMLButtonElement).disabled).toBe(false));
   },
 );
+
+it.each([
+  ["FEATURE_UNAVAILABLE", /신청 또는 예약 기능이 꺼져/],
+  ["ITEM_NOT_FOUND", /판매 상태를 확인/],
+  ["LINK_TARGET_CHANGED", /버튼이 연결된 곳을 확인/],
+] as const)("explains why the previous version stays live for %s", async (code, message) => {
+  if (code === "LINK_TARGET_CHANGED")
+    api.publish.mockResolvedValueOnce({ status: "failed", errorCode: code, requestId: "restore-42" });
+  else api.publish.mockRejectedValueOnce({ status: 422, detail: code });
+  render(<Harness />);
+  fireEvent.click(await preview());
+  fireEvent.click(screen.getByRole("button", { name: "복원 승인" }));
+  expect(await screen.findByText(message)).toBeTruthy();
+  expect(restored).not.toHaveBeenCalled();
+  expect(api.publish).toHaveBeenCalledTimes(1);
+  expect(await screen.findByRole("button", { name: "1번 버전 미리보기" })).toBeTruthy();
+});
 
 it("does not start a new restore while another operation holds the lock", async () => {
   render(<Harness initiallyLocked />);

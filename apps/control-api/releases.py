@@ -807,7 +807,8 @@ def preview(siteId: str, generation: int, targetHash: str):
     """Read the approved snapshot without starting a release or changing the draft."""
     with db() as conn:
         spec, pages = verified_snapshot(conn, siteId, generation, targetHash)
-        return ReleasePreview(spec=spec, pages=pages)
+        # Verify the immutable snapshot first. Only the Studio response expands the shared frame.
+        return ReleasePreview(spec=spec, pages=page_links.visible_pages(spec, pages))
 
 
 def confirmed_draft(conn, site, draft):

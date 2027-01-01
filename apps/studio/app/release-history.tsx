@@ -4,6 +4,8 @@ import {
   DRAFT_CHANGED, detailOf, ownerUrl, publication, publish, releaseHistory, releasePreview, statusOf,
   type HistoryEntry,
 } from "./api";
+import { publishFailure } from "./release";
+import { PUBLISH_BLOCKS } from "./talk";
 import "./release-history.css";
 
 type Preview = Awaited<ReturnType<typeof releasePreview>> & { entry: HistoryEntry };
@@ -111,7 +113,9 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
       }, key);
       if (id !== current.current) return;
       if (result.status === "failed")
-        return load("복원하지 못했어요. 기존 공개본은 유지돼요.");
+        return load(result.errorCode === "LINK_TARGET_CHANGED"
+          ? publishFailure(result, true)
+          : "복원하지 못했어요. 기존 공개본은 유지돼요.");
       if (result.status !== "live") {
         uncertain = true;
         setError("복원 처리 중이에요. 같은 요청으로 결과를 다시 확인해 주세요.");
@@ -131,7 +135,10 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
       if (status === 501) return load("이 환경에서는 복원할 수 없어요.");
       if (status === 503 && detailOf(e) === "Publishing is paused by operators")
         return load("게시가 일시 중지되어 복원하지 못했어요. 게시가 재개된 뒤 다시 시도해 주세요.");
-      if (status === 409 && detailOf(e) === DRAFT_CHANGED)
+      const detail = detailOf(e);
+      if ((status === 409 || status === 422) && Object.hasOwn(PUBLISH_BLOCKS, detail))
+        return load(PUBLISH_BLOCKS[detail]);
+      if (status === 409 && detail === DRAFT_CHANGED)
         return load("다른 창에서 초안을 변경했어요. 새로고침하고 초안을 확인해 주세요.");
       if (status === 409) return load("공개 상태가 바뀌어 복원하지 못했어요. 최신 이력을 확인해 주세요.");
       if (status && status < 500) return load("복원할 수 없어요. 권한과 공개 상태를 확인해 주세요.");
