@@ -36,7 +36,8 @@ def incident_feed(request: Request):
     return IncidentFeed(
         asOf=datetime.now(UTC),
         mfaUntil=until,
-        incidents=sorted(found, key=lambda i: i.openedAt, reverse=True)[:100],
+        # Open incidents first, so the limit never hides one.
+        incidents=sorted(found, key=lambda i: (i.status != "closed", i.openedAt), reverse=True)[:100],
     )
 
 

@@ -2,6 +2,7 @@ import json
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -593,6 +594,17 @@ def test_closed_incidents_are_kept_for_90_days(site):
     site.clock[0] += 86400
     assert feed(site) == []
     assert approve(site, incident).status_code == 404
+
+
+def test_newer_closed_incidents_never_hide_an_open_one(site):
+    incident = fail_twice(site)
+    later = datetime.fromtimestamp(site.clock[0] + 1, UTC).isoformat()
+    with db() as conn:
+        for number in range(100):
+            closed = {**incident, "id": f"closed-{number}", "status": "closed", "openedAt": later, "closedAt": later}
+            put(conn, "*", incidents.INCIDENT, closed["id"], {"restoredGeneration": None, **closed})
+    found = feed(site)
+    assert (found[0]["id"], len(found)) == (incident["id"], 100)
 
 
 def test_approval_needs_an_administrator_with_recent_mfa(site):
