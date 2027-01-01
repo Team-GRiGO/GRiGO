@@ -14,6 +14,7 @@ from main import app as control
 from runtime import app as runtime
 from packages.sitespec import Landing, A, B
 from packages.local import CANDIDATE_HASH
+from packages.visits import Event
 
 for name, schema in [
     ("control", control.openapi()),
@@ -29,13 +30,14 @@ for name, schema in [
                 request="제목을 더 짧게 바꿔줘.",
                 selected=A["spec"]["blocks"][0]["id"],
             ),
-            event=dict(
+            event=Event(
+                consent=True,
                 eventId="e-7f3a",
                 visitorId="v-19c2",
                 releaseId="v1",
                 type="seen",
                 blockId="intro",
-            ),
+            ).model_dump(exclude_unset=True),
             collect=dict(collect=False),
             saveDraft=dict(jobId=A["jobId"], revision=1, spec=A["spec"], version=1),
             publishA=dict(jobId=A["jobId"], revision=1, spec=A["spec"]),
