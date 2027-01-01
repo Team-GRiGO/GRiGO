@@ -574,7 +574,10 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     spec = snapshot["spec"]
     version = snapshot["releaseId"]
     pages = snapshot.get("pages", [])
-    require_publishable(spec, pages)
+    # A split-DB receipt only records the worker's completed public switch.
+    # A newer photo policy must not prevent that history from catching up.
+    if not delivered:
+        require_publishable(spec, pages)
     if release_hash(spec, pages) != snapshot["specHash"]:
         fail(conn, site, request_id, "HASH_MISMATCH")
         return

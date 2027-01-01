@@ -187,7 +187,7 @@ def photo_history(site, tmp_path, monkeypatch):
                     old["mainSpecHash"] = releases.spec_hash(old["spec"])
                 else:
                     old["spec"] = page
-                old["specHash"] = releases.release_hash(old["spec"], old["pages"])
+                old["specHash"] = releases.release_hash(old["spec"], old.get("pages", []))
                 original = get(conn, A, incidents.CHECK, gen)
                 assert original["status"] == "passed"
                 put(conn, A, "release-history", gen, old)

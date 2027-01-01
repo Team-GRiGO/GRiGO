@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 STOCK = re.compile(
     r"assets/(stock_[\w-]+)\.svg|(?:asset_)?(stock_[\w-]+)|/?sections/photos/(stock_[\w-]+)\.webp"
 )
+# Shared by the API preflight and AI edit scope without importing the private catalog.
+HERO_SCOPE = re.compile(r"첫\s*(?:화면|섹션)|히어로|hero|메인|맨\s*위", re.I)
 
 
 def references(value, *, section=False):
@@ -139,7 +141,7 @@ def check_photo_edit(page, request, selected):
     # Only an explicit, unrestricted replacement can fix a held image through
     # AI. No prompt construction or private component files are needed here.
     replace = re.search(r"사진|이미지|\b(?:photo|image)s?\b", request, re.I)
-    scoped = selected or re.search(r"첫\s*화면|히어로|메인|hero|제목|컬러|색상|title|colou?r", request, re.I)
+    scoped = selected or HERO_SCOPE.search(request) or re.search(r"제목|컬러|색상|title|colou?r", request, re.I)
     if not affected or not replace or scoped:
         raise HTTPException(409, "STOCK_PHOTO_REPLACE_FIRST:" + affected)
 

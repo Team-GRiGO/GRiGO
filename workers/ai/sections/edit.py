@@ -5,7 +5,7 @@ import json
 import os
 import re
 
-from packages.stock_photos import edit_choices, references, require_available
+from packages.stock_photos import HERO_SCOPE, edit_choices, references, require_available
 from workers.ai import provider
 from workers.ai.edit import FORM_WORDS
 from packages.sitespec import section_limit
@@ -175,7 +175,7 @@ def match_header(page):
 
 
 def targets_hero(request, picked):
-    return picked in compose.HEROES or re.search("첫 ?(화면|섹션)|히어로|hero|메인|맨 ?위", request, re.I)
+    return picked in compose.HEROES or HERO_SCOPE.search(request)
 
 
 def usable(page, request, images=(), picked=None):

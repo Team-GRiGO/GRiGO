@@ -9,7 +9,7 @@ from shutil import copyfile
 
 import pytest
 import releases
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
 from main import app
 
@@ -144,6 +144,48 @@ def test_restore_checks_old_versions_without_rewriting_history(release, tmp_path
         assert get(conn, site, "release-history", "2") == safe
 
 
+@pytest.mark.parametrize("missing,code", [(False, 409), (True, 503)])
+def test_delivered_receipt_survives_photo_approval_change(release, tmp_path, monkeypatch, missing, code):
+    """Simulate only the outbox receipt, without a real worker or a second database."""
+    site, request = "founder-a", "req-1"
+    page = section("stock_class__01")
+    monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "1")
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.execute("CREATE TABLE records(site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))")
+        conn.execute("ATTACH DATABASE ':memory:' AS grigo_delivery")
+        conn.execute("CREATE TABLE grigo_delivery.outbox(request_id TEXT PRIMARY KEY, delivered INTEGER)")
+        accepted = releases.accept(
+            conn, site, request, BackgroundTasks(), spec=page, pages=[], source={},
+            releaseId="v1", baseRelease=None, baseGeneration=0,
+        )
+        assert accepted["status"] == "pending"
+        conn.execute("INSERT INTO grigo_delivery.outbox VALUES (?,0)", (request,))
+        assert releases.pending_request(conn, site) == request
+        assert get(conn, site, "active", "current") is None
+        conn.execute("UPDATE grigo_delivery.outbox SET delivered=1 WHERE request_id=?", (request,))
+        if missing:
+            (tmp_path / ".local-data/component-release.json").write_text("{}")
+        else:
+            (tmp_path / "apps/studio/out/sections/photos" / PHOTO).write_bytes(b"changed")
+
+        # A receipt acknowledges an already visible release exactly once.
+        assert releases.pending_request(conn, site) is None
+        assert releases.pending_request(conn, site) is None
+        assert get(conn, site, "release", request)["status"] == "live"
+        assert get(conn, site, "release-generation", "current") == 1
+        assert get(conn, site, "release-history", "1")["spec"] == page
+        assert get(conn, site, "active", "current")["spec"] == page
+        # A new request and a not-yet-sent snapshot must still pass the photo check.
+        with pytest.raises(HTTPException) as denied:
+            releases.accept(conn, site, "req-2", BackgroundTasks(), spec=page, pages=[], source={})
+        assert denied.value.status_code == code
+        next_snapshot = dict(get(conn, site, "release-input", request), releaseId="v2",
+                             baseRelease="v1", baseGeneration=1)
+        with pytest.raises(HTTPException) as denied:
+            releases.activate(conn, site, "req-2", next_snapshot)
+        assert denied.value.status_code == code
+
+
 @pytest.mark.parametrize("deadline", [1, 4102444800])
 @pytest.mark.parametrize("kind", saved.PAGE_KINDS)
 def test_offline_pages_warn_but_live_sites_still_block(release, kind, deadline, capsys):
@@ -192,6 +234,7 @@ def test_two_withheld_pages_can_be_renamed_then_removed_separately(release, tmp_
 
 @pytest.mark.parametrize(("request_text", "selected"), [
     ("제목만 바꿔줘", None), ("대표 색상을 바꿔줘", None), ("첫 화면 사진을 바꿔줘", None),
+    ("맨 위 사진을 바꿔줘", None), ("첫 섹션 이미지를 바꿔줘", None),
     ("사진을 바꿔줘", "cards"),
 ])
 def test_narrow_edits_stop_before_charge(release, tmp_path, monkeypatch, request_text, selected):
@@ -199,8 +242,13 @@ def test_narrow_edits_stop_before_charge(release, tmp_path, monkeypatch, request
 
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "blocked-edit"))
     monkeypatch.setenv("GRIGO_ROLE", "all")
+    monkeypatch.setattr(jobs, "claim", lambda *args, **kwargs: pytest.fail("claimed a slot"))
     monkeypatch.setattr(jobs, "consume_generation", lambda *args, **kwargs: pytest.fail("charged"))
     page = section("stock_held")
+    page["blocks"][:0] = [
+        dict(id="top", type="SiteHeader", variant="basic", props={}),
+        dict(id="hero", type="HeroStats", variant="basic", props={"title": "Welcome"}),
+    ]
     with db() as conn:
         put(conn, "founder-a", "job", "prior", dict(jobId="prior", revision=1, status="succeeded", spec=page))
     with TestClient(app) as client:
@@ -209,8 +257,8 @@ def test_narrow_edits_stop_before_charge(release, tmp_path, monkeypatch, request
             headers={"Authorization": "Bearer dev-a", "Idempotency-Key": "narrow"},
             json=dict(spec=page, revision=1, request=request_text, selected=selected),
         )
-        assert response.status_code == 409
-        assert response.json()["detail"] == "STOCK_PHOTO_REPLACE_FIRST:1"
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "STOCK_PHOTO_REPLACE_FIRST:3"
 
 
 @pytest.mark.parametrize("missing", [False, True])
