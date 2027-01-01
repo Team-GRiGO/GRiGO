@@ -216,3 +216,54 @@ it("keeps 7-day and 30-day buttons disabled on synthetic demo reports", () => {
     (screen.getByRole("button", { name: "최근 30일" }) as HTMLButtonElement).disabled,
   ).toBe(true);
 });
+
+it("refreshes selected period detail when a new report object arrives on the same day", async () => {
+  vi.stubGlobal("React", React);
+  const onDetail = vi
+    .fn<(days: 7 | 30) => Promise<ReportDetail>>()
+    .mockResolvedValueOnce(DETAIL_7)
+    .mockResolvedValueOnce({
+      ...DETAIL_7,
+      baseRelease: "r3",
+      releases: [
+        {
+          releaseId: "r3",
+          current: true,
+          visitors: 10,
+          clicked: 5,
+          firstDay: "2026-12-29",
+          lastDay: "2026-12-29",
+        },
+      ],
+    });
+
+  const { rerender } = render(
+    <Analysis
+      report={REAL_REPORT}
+      proposing={false}
+      onProposal={vi.fn()}
+      onDetail={onDetail}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "최근 7일" }));
+  await waitFor(() => {
+    expect(screen.getByText("r2")).toBeTruthy();
+  });
+  expect(onDetail).toHaveBeenCalledTimes(1);
+
+  // Same reportId and asOf, new report object (e.g., re-opening 분석 tab on the same day)
+  rerender(
+    <Analysis
+      report={{ ...REAL_REPORT, dailyVisitors: [0, 0, 0, 0, 1, 2, 4] }}
+      proposing={false}
+      onProposal={vi.fn()}
+      onDetail={onDetail}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(screen.getByText("r3")).toBeTruthy();
+  });
+  expect(onDetail).toHaveBeenCalledTimes(2);
+});

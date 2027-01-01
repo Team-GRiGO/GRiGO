@@ -954,34 +954,23 @@ export function Analysis({
   const canRange = !!onDetail && report.synthetic === false;
   // 고른 기간. 어제를 고른 뒤 전날 반응이 없는 보고로 바뀌면 오늘로 돌아간다.
   const [picked, setPicked] = useState<Period>(0);
+  const pickedRef = useRef<Period>(0);
+  pickedRef.current = picked;
   const [details, setDetails] = useState<Partial<Record<7 | 30, ReportDetail>>>(
     {},
   );
   const [detailError, setDetailError] = useState<string>();
   const reqId = useRef(0);
-
-  // 보고 대상이나 기준일이 바뀌면 이전 상세 캐시를 비운다.
-  useEffect(() => {
-    reqId.current += 1;
-    setDetails({});
-    setDetailError(undefined);
-    setPicked((cur) => (cur === 7 || cur === 30 ? 0 : cur));
-  }, [report.reportId, report.asOf]);
-
-  const period: Period =
-    picked === 1 && !reaction.before
-      ? 0
-      : (picked === 7 || picked === 30) && !canRange
-        ? 0
-        : picked;
-  const rangeDays = period === 7 || period === 30 ? period : undefined;
-  const detail = rangeDays ? details[rangeDays] : undefined;
+  const onDetailRef = useRef(onDetail);
+  onDetailRef.current = onDetail;
+  const prevReportKey = useRef(`${report.reportId}:${report.asOf}`);
 
   function loadRange(days: 7 | 30) {
-    if (!onDetail) return;
+    const fetchDetail = onDetailRef.current;
+    if (!fetchDetail) return;
     const id = ++reqId.current;
     setDetailError(undefined);
-    onDetail(days)
+    fetchDetail(days)
       .then((res) => {
         if (reqId.current !== id) return;
         setDetails((prevMap) => ({ ...prevMap, [days]: res }));
@@ -996,6 +985,33 @@ export function Analysis({
         );
       });
   }
+
+  // 새 report 객체를 받을 때마다 상세 캐시를 비우고, 같은 날 새로고침이면 선택된 기간을 다시 조회한다.
+  useEffect(() => {
+    const key = `${report.reportId}:${report.asOf}`;
+    const changedTarget = prevReportKey.current !== key;
+    prevReportKey.current = key;
+    reqId.current += 1;
+    setDetails({});
+    setDetailError(undefined);
+    const current = pickedRef.current;
+    if (changedTarget || !canRange) {
+      if (current === 7 || current === 30) setPicked(0);
+      return;
+    }
+    if (current === 7 || current === 30) {
+      loadRange(current);
+    }
+  }, [report, canRange]);
+
+  const period: Period =
+    picked === 1 && !reaction.before
+      ? 0
+      : (picked === 7 || picked === 30) && !canRange
+        ? 0
+        : picked;
+  const rangeDays = period === 7 || period === 30 ? period : undefined;
+  const detail = rangeDays ? details[rangeDays] : undefined;
 
   function handlePick(next: Period) {
     setPicked(next);

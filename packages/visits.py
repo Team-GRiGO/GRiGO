@@ -248,85 +248,96 @@ def visit_detail(conn, site, days=7):
     cur_id = page["releaseId"]
     blocks = page["spec"]["blocks"]
     button_blocks = [b for b in blocks if has_button(b)]
-    seen = {b["id"]: set() for b in blocks}
-    clicked = {b["id"]: set() for b in button_blocks}
-    any_clicked = set()
 
-    cur_rows = conn.execute(
-        "SELECT day, block_id, visitor_id, type FROM visits "
-        "WHERE site=? AND day>=? AND day<=? AND release_id=?",
-        (site, start, end, cur_id),
-    ).fetchall()
-    for day, block, visitor, kind in cur_rows:
-        who = (day, visitor)
-        if block and block in seen:
-            seen[block].add(who)
-            if kind == "click" and block in clicked:
-                clicked[block].add(who)
-                any_clicked.add(who)
+    # Aggregate in SQL so 30-day queries never materialize raw event rows in Python.
+    # visitor_id matches [a-zA-Z0-9-], so day || ':' || visitor_id is collision-free
+    # and works identically in SQLite and PostgreSQL.
+    block_stats = {
+        block_id: (seen_cnt, clicked_cnt)
+        for block_id, seen_cnt, clicked_cnt in conn.execute(
+            "SELECT block_id, "
+            "COUNT(DISTINCT day || ':' || visitor_id), "
+            "COUNT(DISTINCT CASE WHEN type = 'click' THEN day || ':' || visitor_id END) "
+            "FROM visits "
+            "WHERE site=? AND day>=? AND day<=? AND release_id=? AND block_id IS NOT NULL "
+            "GROUP BY block_id",
+            (site, start, end, cur_id),
+        ).fetchall()
+    }
 
     parts = [b for b in blocks if not b["type"].startswith("SiteHeader")]
-    reach = [{"name": name_of(b), "seen": len(seen[b["id"]])} for b in parts]
+    reach = [{"name": name_of(b), "seen": block_stats.get(b["id"], (0, 0))[0]} for b in parts]
     buttons = [
         {
             "blockId": b["id"],
             "name": name_of(b),
-            "seen": len(seen[b["id"]]),
-            "clicked": len(clicked[b["id"]]),
+            "seen": block_stats.get(b["id"], (0, 0))[0],
+            "clicked": block_stats.get(b["id"], (0, 0))[1],
         }
         for b in button_blocks
     ]
-    cta = (
-        {
-            "seen": len(set().union(*(seen[b["id"]] for b in button_blocks))),
-            "clicked": len(any_clicked),
-        }
-        if button_blocks
-        else None
-    )
+    if button_blocks:
+        placeholders = ",".join("?" for _ in button_blocks)
+        btn_ids = [b["id"] for b in button_blocks]
+        cta_seen, cta_clicked = conn.execute(
+            f"SELECT COUNT(DISTINCT day || ':' || visitor_id), "
+            f"COUNT(DISTINCT CASE WHEN type = 'click' THEN day || ':' || visitor_id END) "
+            f"FROM visits "
+            f"WHERE site=? AND day>=? AND day<=? AND release_id=? "
+            f"AND block_id IN ({placeholders})",
+            (site, start, end, cur_id, *btn_ids),
+        ).fetchone()
+        cta = {"seen": cta_seen, "clicked": cta_clicked}
+    else:
+        cta = None
 
-    hour_rows = conn.execute(
-        "SELECT DISTINCT h.hour, v.day, v.visitor_id FROM visits v "
+    by_hour = {h: 0 for h in range(24)}
+    for hour, count in conn.execute(
+        "SELECT h.hour, COUNT(DISTINCT v.day || ':' || v.visitor_id) "
+        "FROM visits v "
+        "JOIN visit_hours h ON v.site = h.site AND v.event_id = h.event_id "
+        "WHERE v.site=? AND v.day>=? AND v.day<=? AND h.hour IS NOT NULL "
+        "GROUP BY h.hour",
+        (site, start, end),
+    ).fetchall():
+        if 0 <= hour <= 23:
+            by_hour[hour] = count
+    hourly = [{"hour": h, "visitors": by_hour[h]} for h in range(24)]
+    hourly_visitor_days = conn.execute(
+        "SELECT COUNT(DISTINCT v.day || ':' || v.visitor_id) "
+        "FROM visits v "
         "JOIN visit_hours h ON v.site = h.site AND v.event_id = h.event_id "
         "WHERE v.site=? AND v.day>=? AND v.day<=? AND h.hour IS NOT NULL",
         (site, start, end),
-    ).fetchall()
-    by_hour = {h: 0 for h in range(24)}
-    hourly_people: set[tuple[str, str]] = set()
-    for hour, day, visitor in hour_rows:
-        if 0 <= hour <= 23:
-            by_hour[hour] += 1
-            hourly_people.add((day, visitor))
-    hourly = [{"hour": h, "visitors": by_hour[h]} for h in range(24)]
+    ).fetchone()[0]
 
-    rel_rows = conn.execute(
-        "SELECT release_id, day, visitor_id, type FROM visits "
-        "WHERE site=? AND day>=? AND day<=?",
-        (site, start, end),
-    ).fetchall()
-    rel_visitors: dict[str, set[tuple[str, str]]] = {}
-    rel_clicked: dict[str, set[tuple[str, str]]] = {}
-    rel_days: dict[str, list[str]] = {}
-    for rid, day, visitor, kind in rel_rows:
-        who = (day, visitor)
-        rel_visitors.setdefault(rid, set()).add(who)
-        rel_days.setdefault(rid, []).append(day)
-        if kind == "click":
-            rel_clicked.setdefault(rid, set()).add(who)
+    rel_stats = {
+        rid: (v_cnt, c_cnt, first_day, last_day)
+        for rid, v_cnt, c_cnt, first_day, last_day in conn.execute(
+            "SELECT release_id, "
+            "COUNT(DISTINCT day || ':' || visitor_id), "
+            "COUNT(DISTINCT CASE WHEN type = 'click' THEN day || ':' || visitor_id END), "
+            "MIN(day), MAX(day) "
+            "FROM visits "
+            "WHERE site=? AND day>=? AND day<=? "
+            "GROUP BY release_id",
+            (site, start, end),
+        ).fetchall()
+    }
 
     release_ids = [cur_id] + sorted(
-        (rid for rid in rel_visitors if rid != cur_id),
-        key=lambda rid: (max(rel_days[rid]), len(rel_visitors[rid])),
+        (rid for rid in rel_stats if rid != cur_id),
+        key=lambda rid: (rel_stats[rid][3], rel_stats[rid][0]),
         reverse=True,
     )
     releases = [
         {
             "releaseId": rid,
             "current": rid == cur_id,
-            "visitors": len(rel_visitors.get(rid, ())),
-            "clicked": len(rel_clicked.get(rid, ())),
-            "firstDay": min(rel_days[rid]) if rid in rel_days else None,
-            "lastDay": max(rel_days[rid]) if rid in rel_days else None,
+            "visitors": rel_stats[rid][0] if rid in rel_stats else 0,
+            "clicked": rel_stats[rid][1] if rid in rel_stats else 0,
+            "firstDay": rel_stats[rid][2] if rid in rel_stats else None,
+            "lastDay": rel_stats[rid][3] if rid in rel_stats else None,
         }
         for rid in release_ids
     ]
@@ -337,7 +348,7 @@ def visit_detail(conn, site, days=7):
         "timezone": "Asia/Seoul",
         "baseRelease": cur_id,
         "totalVisitorDays": sum(daily),
-        "hourlyVisitorDays": len(hourly_people),
+        "hourlyVisitorDays": hourly_visitor_days,
         "dailyVisitors": daily,
         "reach": reach,
         "buttons": buttons,
