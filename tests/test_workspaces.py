@@ -278,7 +278,18 @@ def test_personal_workspace_funnel_and_approval(monkeypatch):
         assert data["devices"]=={"mobile":30} and data["sources"]=={"external":30}
         assert data["move"] is None
     assert owner.get(root+"journey?base=r1&days=1&yesterday=true").json() is None
-    offer=owner.get(root+f"reports/visits-{site}/proposal?base=r1").json()
+    url = root + f"reports/visits-{site}/proposal?base=r1"
+    assert owner.get(url).status_code == 409
+    with visit_store() as c:
+        from datetime import datetime, timedelta
+        from packages.visits import KST
+
+        yesterday = (datetime.now(KST).date() - timedelta(days=1)).isoformat()
+        for i in range(9):
+            record(c, site, Event(eventId=f"prior{i}", visitorId=f"prior{i}",
+                                  releaseId="r1", consent=True, type="visit"))
+        c.execute("UPDATE visits SET day=? WHERE site=? AND event_id LIKE 'prior%'", (yesterday, site))
+    offer = owner.get(url).json()
     approval={k:offer[k] for k in ("proposalId","candidateHash","baseRelease")}
     assert owner.post(root+"releases",headers={"Idempotency-Key":"approve"},json=approval).status_code==202
     assert owner.get(root+"journey?base=r1&days=7").status_code==409

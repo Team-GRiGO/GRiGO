@@ -235,6 +235,9 @@ def comparison(conn, site, day, page, paths, groups):
                     seenAfter=sum(key in p for p in new),
                 )
             )
+    # A past release cannot gain observations after its comparison window.
+    if not matched:
+        return None
     return dict(day=previous, groups=matched, block=baseline["block"])
 
 
@@ -255,7 +258,7 @@ def daily_paths(conn, site, day, page, days, audience):
         yield paths, groups, limited
 
 
-def journey(conn, site, day, page, days=1):
+def journey(conn, site, day, page, days=1, *, eligible=False):
     audience, sources, devices, routes = Counter(), Counter(), Counter(), Counter()
     impressions, clicks, active_counts, missing_counts = Counter(), Counter(), Counter(), Counter()
     start = (datetime.fromisoformat(day).date() - timedelta(days=days - 1)).isoformat()
@@ -314,6 +317,8 @@ def journey(conn, site, day, page, days=1):
                 advice = "일부 기록이 빠져 아직 개선 방향을 정하기 어려워요."
             elif total < 30:
                 advice = "아직 방문이 적어요. 30회 이상 모이면 다시 살펴보세요."
+            elif not eligible:
+                advice = "개선 제안은 방문 기록이 조금 더 모인 뒤에 보여드릴게요."
             elif total - seen > seen - clicked:
                 advice = (
                     "이 부분이 화면에 나타나지 않은 방문이 더 많아요. 중요한 내용을 위쪽에서도 안내해 보세요."
@@ -336,7 +341,7 @@ def journey(conn, site, day, page, days=1):
             )
     move = None
     if (
-        not limited and days == 1 and page["spec"].get("pageType") == "landing"
+        eligible and not limited and days == 1 and page["spec"].get("pageType") == "landing"
         # A section impression does not establish visibility of a nested button.
         and page["spec"]["schemaVersion"] == 1
         and total >= 30
@@ -397,35 +402,46 @@ def reaction(conn, site, day, page):
     return result, bool(rows)
 
 
+def week_visitors(conn, site, today):
+    days = [(today - timedelta(days=ago)).isoformat() for ago in range(6, -1, -1)]
+    visitors = dict(
+        conn.execute(
+            "SELECT day, COUNT(DISTINCT visitor_id) FROM visits "
+            "WHERE site=? AND day BETWEEN ? AND ? GROUP BY day",
+            (site, days[0], days[-1]),
+        ).fetchall()
+    )
+    return [visitors.get(day, 0) for day in days]
+
+
+def can_advise(counts):
+    # The first day is excluded even if several people reload many times.
+    return any(counts[:-1]) and sum(counts) >= 10
+
+
 def visit_report(conn, site):
     """The last seven days in Korean time, or None when the site is not public."""
     page = live_page(conn, site)
     if not page:
         return None
     today = datetime.now(KST).date()
-    days = [(today - timedelta(days=ago)).isoformat() for ago in range(6, -1, -1)]
-    visitors = dict(
-        conn.execute(
-            "SELECT day, COUNT(DISTINCT visitor_id) FROM visits "
-            "WHERE site=? AND day>=? GROUP BY day",
-            (site, days[0]),
-        ).fetchall()
-    )
+    day = today.isoformat()
+    counts = week_visitors(conn, site, today)
     spec = page["spec"]
     name = spec.get("siteName") or next(
         (b["text"] for b in spec["blocks"] if b["type"] == "heading"), None
     )
-    before, known = reaction(conn, site, days[-2], page)
+    before, known = reaction(conn, site, (today - timedelta(days=1)).isoformat(), page)
     return {
         "synthetic": False,
-        "journey": journey(conn,site,days[-1],page),
+        "journey": journey(conn, site, day, page, eligible=can_advise(counts)),
         "reportId": f"visits-{site}",
-        "asOf": days[-1],
+        "asOf": day,
         "timezone": "Asia/Seoul",
-        "dailyVisitors": [visitors.get(day, 0) for day in days],
+        "dailyVisitors": counts,
         "baseRelease": page["releaseId"],
         "siteName": name,
-        **reaction(conn, site, days[-1], page)[0],
+        **reaction(conn, site, day, page)[0],
         # No comparison when this release had no visitor the day before.
         "before": before if known else None,
     }

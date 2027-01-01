@@ -59,12 +59,14 @@ export function JourneyPanel({
   site,
   base,
   today,
+  eligible,
   onProposal,
   proposing,
 }: {
   site: string;
   base: string;
   today?: Journey;
+  eligible: boolean;
   onProposal: () => void;
   proposing: boolean;
 }) {
@@ -159,7 +161,7 @@ export function JourneyPanel({
               </div>
             ))}
           </div>
-          {target && (
+          {eligible && target && (
             <div className="g-path-step">
               <strong>‘{target.name}’ 버튼을 조금 더 위에 놓아 볼까요?</strong>
               <p>
@@ -288,17 +290,11 @@ export function JourneyPanel({
               </p>
             </details>
           ))}
-          {data.comparison && (
+          {!!data.comparison?.groups.length && (
             <div className="g-path-step">
               <strong>
                 버튼 위치 변경 전후 · {data.comparison.day}과 오늘
               </strong>
-              {!data.comparison.groups.length && (
-                <p>
-                  같은 종류의 기기로 같은 경로에서 온 방문이 두 날짜에 각각 30회
-                  이상 모이면 비교해요.
-                </p>
-              )}
               {data.comparison.groups.map((g) => (
                 <p key={g.device + g.source}>
                   {names[g.device]} · {names[g.source]} · 버튼이 보인 비율{" "}

@@ -68,9 +68,8 @@ export const stageOf = (r: Report): Stage => {
 
 // 개선 제안은 최근 7일 방문자를 더해 10명부터 한다(2026-12-29 사용자 확정). 첫날에는 하지 않는다.
 const ENOUGH = 10;
-// 실제로 모은 기록에는 아직 시안을 주는 API가 없어 권하지 않는다.
 export const canAdvise = (r: Report) =>
-  !!r.journey?.move || r.synthetic !== false &&
+  (r.synthetic !== false || !!r.journey?.move) &&
   stageOf(r) === "ready" &&
   r.dailyVisitors.reduce((sum, count) => sum + count, 0) >= ENOUGH;
 
@@ -170,7 +169,7 @@ export function briefing(stage: Stage, r?: Report) {
     stop = stopOf(reach);
   if (r.synthetic === false && r.baseRelease && !r.journey && today > 0)
     return `오늘 사이트 전체 방문자는 ${num(today)}명이에요. 지금 공개된 화면에는 아직 오늘의 방문 기록이 없어 클릭률을 계산할 수 없어요.`;
-  if (r.journey?.move)
+  if (r.journey?.move && canAdvise(r))
     return "오늘 방문 " + r.journey.visits + "회 중 절반 이상이 버튼을 보지 못했어요. 버튼 위치를 바꾼 시안을 비교해 보세요.";
   const seen = [
     r.synthetic !== false && stop && `${stop.name}까지 보고 ${stop.count}명이 멈췄어요.`,
@@ -843,7 +842,7 @@ export function Analysis({
       </Chapter>
       {site && report.synthetic === false && report.baseRelease && (
         <JourneyPanel key={report.baseRelease + report.asOf} site={site}
-          base={report.baseRelease} today={report.journey} proposing={proposing}
+          base={report.baseRelease} eligible={canAdvise(report)} today={report.journey} proposing={proposing}
           onProposal={onProposal} />
       )}
       {report.synthetic!==false && seenChapter && (

@@ -284,6 +284,30 @@ def test_sessions_require_consent_and_order():
     assert "journey" not in report().json()
 
 
+def prior_visitors(monkeypatch, count=9):
+    with monkeypatch.context() as clock:
+        at(clock, "2026-12-28T10:00:00+09:00")
+        for i in range(count):
+            assert send(f"prior{i}", f"person{i}") == 204
+
+
+def test_move_requires_a_prior_day_and_ten_daily_visitors(monkeypatch):
+    title, button, course = PAGE["blocks"]
+    live(spec={**PAGE, "blocks": [title, course, button]})
+    for i in range(30):
+        send(f"v{i}", f"person{i}", visitId=f"s{i}")
+        send(f"s{i}", f"person{i}", kind="seen", block="title", visitId=f"s{i}", sequence=1)
+    first = report().json()["journey"]
+    assert not first.get("move")  # first day, even with 30 people
+    assert "조금 더" in first["steps"][2]["advice"]
+    with db() as c:
+        c.execute("UPDATE visits SET visitor_id='same' WHERE site='founder-a'")
+    prior_visitors(monkeypatch, 8)
+    assert not report().json()["journey"].get("move")
+    send("tenth", "other")
+    assert report().json()["journey"]["move"] == "details"
+
+
 def test_reach_offer_requires_owner_approval_and_fresh_release(monkeypatch):
     monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
     title, button, course = PAGE["blocks"]
@@ -293,6 +317,7 @@ def test_reach_offer_requires_owner_approval_and_fresh_release(monkeypatch):
         send(f"s{i}", kind="seen", block="title", visitId=f"s{i}", sequence=1)
     headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "first"}
     root = "/v1/sites/founder-a/"
+    prior_visitors(monkeypatch)
     send("orphan", kind="seen", block="title", visitId="lost", sequence=1)
     journey = report().json()["journey"]
     assert journey["visits"] == 30 and journey["move"]
@@ -319,6 +344,10 @@ def test_reach_offer_requires_owner_approval_and_fresh_release(monkeypatch):
     approval = {
         key: offer.json()[key] for key in ("candidateHash", "proposalId", "baseRelease")
     }
+    with monkeypatch.context() as clock:
+        at(clock, "2027-01-09T10:00:00+09:00")
+        stale = {**headers, "Idempotency-Key": "expired"}
+        assert control.post(root + "releases", json=approval, headers=stale).status_code == 409
     assert (
         control.post(root + "releases", json=approval, headers=headers).status_code
         == 202
@@ -348,6 +377,9 @@ def test_reach_offer_requires_owner_approval_and_fresh_release(monkeypatch):
         and matched[0]["seenBefore"] == 0
         and matched[0]["seenAfter"] == 30
     )
+    at(monkeypatch, "2027-01-06T10:00:00+09:00")
+    send("day8", visitId="later", release=version, device="mobile", source="external")
+    assert not report().json()["journey"].get("comparison")
     headers["Idempotency-Key"] = "second"
     assert (
         control.post(root + "releases", json=approval, headers=headers).status_code
@@ -433,6 +465,7 @@ def test_move_keeps_editable_draft_and_republish(monkeypatch, separate_draft):
     title, button, course = PAGE["blocks"]
     page = {**PAGE, "blocks": [title, course, button]}
     live(spec=page)
+    prior_visitors(monkeypatch)
     draft = deepcopy(page)
     if separate_draft:
         draft["blocks"][0]["text"] = "아직 공개하지 않은 초안"

@@ -28,6 +28,7 @@ from packages.sitespec import (
     Strict,
     within_edits,
 )
+from packages.visits import can_advise, week_visitors
 from packages.visits import KST, journey, live_page, move_target, collecting, set_collecting, split, visit_report, visit_store
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
@@ -630,8 +631,9 @@ def period(siteId: str, base: str, days: Literal["1","7","30"], yesterday: bool=
         page=live_page(c,siteId)
         if not page or page["releaseId"]!=base:
             raise HTTPException(409,"refresh report")
-    day = datetime.now(KST).date() - timedelta(days=int(yesterday))
-    result = journey(None, siteId, day.isoformat(), page, int(days))
+        day = datetime.now(KST).date() - timedelta(days=int(yesterday))
+        eligible = can_advise(week_visitors(c, siteId, day))
+    result = journey(None, siteId, day.isoformat(), page, int(days), eligible=eligible)
     if result and page["spec"].get("form") and not split():
         result["receivedCount"] = forms.received_count(siteId, base, result["start"], result["end"])
     with db(read_only=True) as c:

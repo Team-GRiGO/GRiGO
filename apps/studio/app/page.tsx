@@ -256,7 +256,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     add({
       who: "ai",
       text: briefing(stage, r),
-      briefing: !!r && (stage === "ready" || stage === "first") && canAdvise(r),
+      briefing: !!r && stage === "ready" && canAdvise(r),
     });
   }, [view, stage, r]);
   // 만든 뒤 AI가 묻는 것. 요소를 골라 둔 동안에는 입력창이 그 요소를 고치는 데 쓰인다.
@@ -1103,7 +1103,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       );
   }
   function openProposal() {
-    if (!r || busy) return;
+    if (!r || busy || !canAdvise(r)) return;
     const at = visit.current;
     lock(true);
     say("");

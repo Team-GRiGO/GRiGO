@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field
 
+from packages.visits import visit_report
 from packages.local import blocked, db, get, once, owner, put
 from packages.sitespec import ROOT, A, B, Page, Strict, within_edits
 
@@ -498,6 +499,10 @@ def publish(
                     or body.candidateHash!=spec_hash(offer["candidate"])
                     or get(c,siteId,"publication","reopenUntil") is not None):
                 raise HTTPException(409,"stale or unapproved proposal")
+            report = visit_report(c, siteId)
+            path = (report or {}).get("journey")
+            if not path or path["move"] != offer["block"]:
+                raise HTTPException(409, "refresh report")
             spec = offer["candidate"]
             version = "a-" + request_id
             put(c,siteId,"reach-baseline",version,{"release":base,"block":offer["block"]})
