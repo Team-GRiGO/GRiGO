@@ -120,10 +120,11 @@ export function useRelease(site: string, spec?: Spec) {
       else sessionStorage.removeItem(TAB.fresh);
     },
     restored(url: string, hash: string, requestId: string) {
+      // B의 개선안 이력은 Studio 초안의 공개 상태와 별개다.
+      if (site === "b") return;
       acted.current = true;
       setPublished({ url, hash, requestId });
       setClosed("");
-      settle();
     },
     done(url: string, requestId: string) {
       acted.current = true;

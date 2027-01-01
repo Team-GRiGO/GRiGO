@@ -40,6 +40,7 @@ test("공개 이력 · 모바일 미리보기와 승인 후 같은 주소의 새
   expect(next).toMatchObject({ generation: generation + 1, restoredFrom: 1, specHash: first.specHash });
   expect((await current()).releaseId).toBe(next.releaseId);
   await expect(page.getByRole("link", { name: "공개 사이트 보기" })).toHaveAttribute("href", /owner=1/);
+  await expect(page.getByRole("banner").getByRole("button", { name: "공개하기", exact: true })).toBeDisabled();
 });
 
 test("공개 이력 · 오래된 승인 거절 후 유실된 응답은 같은 요청으로 확인", async ({ page }) => {
