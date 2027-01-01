@@ -202,6 +202,12 @@ def test_restore_b_creates_new_generation_and_preserves_session(clients):
     assert history[0]["restoredFrom"] == 1
     assert history[0]["requestId"] == result.json()["requestId"]
     assert all("spec" not in v for v in history)
+    # The previous single-page API removes only spec before validating
+    # the history response. Empty pages must not leak into that response.
+    with db() as conn:
+        for item in history:
+            stored = get(conn, releases.B["siteId"], "release-history", str(item["generation"]))
+            assert {k: v for k, v in stored.items() if k != "spec"} == item
 
 
 def test_reapply_after_restore_requires_fresh_matching_proposal(clients):
