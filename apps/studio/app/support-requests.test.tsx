@@ -59,6 +59,20 @@ it("명시 접수만 보내고 중복 클릭과 응답 유실 뒤 재시도를 �
   expect(randomUUID).toHaveBeenCalledTimes(1);
 });
 
+it("하루 접수 한도를 넘으면 쓴 내용을 두고 내일 보내도록 안내한다", async () => {
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(response([]))
+    .mockResolvedValueOnce({ ok: false, status: 429 }));
+  render(<SupportRequests />);
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "문의 내용" });
+  fireEvent.change(field, { target: { value: saved.message } });
+  fireEvent.click(screen.getByRole("button", { name: "문의 접수하기" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "오늘 보낼 수 있는 문의를 모두 보냈어요. 내일 다시 보내주세요.",
+  );
+  expect(field.value).toBe(saved.message);
+});
+
 it("조회 실패 후 다시 불러오면 요청과 답변을 표시한다", async () => {
   const reply = "게시 상태를 확인했어요.";
   const fetchMock = vi.fn()

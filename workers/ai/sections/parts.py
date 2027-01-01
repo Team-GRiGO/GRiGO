@@ -20,9 +20,9 @@ RULES = """
 - siteName에는 운영자가 준 사이트나 단체 이름을 쓰고, 없으면 강좌명을 짧게 쓰세요. logo에는 운영자가 로고라고 올린 이미지만 쓰세요.
 - HeroFull과 HeroScreen의 두 줄은 이어 읽으면 한 문장이 되게 쓰고, 둘째 줄에 강좌명이나 핵심 낱말을 두세요. HeroStats와 HeroCenter의 title에는 강좌명을 넣으세요. HeroBrand는 siteName이 크게 보이니 title에는 무엇을 배우는지 쓰세요.
 - 헤더 메뉴에는 이 페이지의 본문 섹션을 나온 순서대로 넣으세요. LogoMarquee, PhotoStrip, CtaBanner는 메뉴에 넣을 수 없어요.
-- HeroFull과 HeroScreen의 secondaryButton은 이 페이지의 다른 섹션으로 보내세요. ClassCards가 있으면 그곳, 없으면 CategoryCards나 ToolCards예요.
+- HeroFull과 HeroScreen의 secondaryButton은 이 페이지의 다른 섹션으로 보내세요. 실제로 배치한 섹션만 선택하세요.
 - theme은 모서리 모양이에요. 요청에 모서리나 분위기에 대한 말이 없으면 clean-blue(둥근 모서리)를 쓰세요.
-- FeatureCards에는 이 수업을 찾는 사람이 겪을 만한 고민 세 가지를, ToolCards에는 수업에서 쓰는 도구나 하는 활동 세 가지를 쓰세요. 결과나 효과를 약속하지 마세요.
+- FeatureCards에는 방문자가 겪을 만한 고민 세 가지를 쓰세요. 결과나 효과를 약속하지 마세요.
 - 푸터 links는 운영자가 따로 말하지 않으면 terms, privacy, refund를 모두 넣으세요.
 
 ## 운영자가 준 자료
@@ -37,8 +37,12 @@ RULES = """
 ## 사진
 - 이미지가 있으면 첫 화면에 먼저 쓰고(HeroStats와 HeroBrand는 visual을 photo로), 남은 것은 숫자 카드의 사진, CtaBanner 순서로 쓰세요. 같은 사진을 두 번 쓰지 마세요.
 - 숫자 카드 배경(covers)과 ClassCards의 photo에는 운영자가 올린 사진만 쓰세요.
-- 예비 사진도 PhotoStrip, AboutSplit, ServiceGrid, OverviewBand, PostCards, EventCards, ScheduleList의 사진 칸에 쓸 수 있어요. PhotoStrip의 alt에는 그 사진의 설명을 짧게 옮기세요. ContactBand의 side와 photo는 운영자가 올린 사진이 있거나 띠에 사진을 넣어 달라고 했을 때만 쓰세요.
+- 예비 사진도 PhotoStrip, AboutSplit, ServiceGrid, PostCards, EventCards, ScheduleList의 사진 칸에 쓸 수 있어요. PhotoStrip의 alt에는 그 사진의 설명을 짧게 옮기세요. ContactBand의 side와 photo는 운영자가 올린 사진이 있거나 띠에 사진을 넣어 달라고 했을 때만 쓰세요.
 - "예비 사진"은 다른 곳에서 찍은 참고용이에요. 운영자가 올린 사진을 먼저 쓰고, 새로 올린 사진이 있으면 예비 사진부터 바꾸세요. 첫 화면에는 "첫 화면용"이라고 적힌 예비 사진을 쓰세요. 예비 사진은 로고, 사람, 기관 사례(CaseCards) 자리에 쓰지 말고, 우리 공간, 수강생, 완성 작품이라고 쓰지 마세요."""
+
+# These remain editable on their original blocks until stored pages are migrated.
+# Keep them out of compose and the instructions for new generations.
+LEGACY_SECTIONS = frozenset({"ToolCards", "ServiceTiles", "OverviewBand"})
 
 # 운영자가 준 글에 그대로 있어야 하는 칸. 지어낸 후기와 실적을 막는다.
 VERBATIM = {
@@ -101,24 +105,22 @@ def fill(page):
         if s["type"] == "CategoryCards" and not all(c.get("icon") for c in p["cards"]):  # 일부 카드에만 있으면 빠뜨린 것처럼 보인다
             for card in p["cards"]:
                 card.pop("icon", None)
-        if s["type"] == "ToolCards":  # 색만 채운 칸은 강조 카드에서만 쓴다. 그림 카드에는 그 모양이 없어 빈칸이 된다
+        if s["type"] == "ToolCards":
+            allowed = ok | {"open-apply"}
             for card in p["cards"]:
                 if card["visual"]["kind"] == "color":
                     card["visual"] = {"kind": "graphic", "graphic": "practice"}
+                target = card.get("button", {}).get("target")
+                if target not in allowed:
+                    card.pop("button", None)
+                if target == "open-apply":
+                    allowed.discard(target)
         if s["type"] == "FeatureCards":
             if p["heading"].get("button", {}).get("target") not in ok:
                 p["heading"].pop("button", None)
             for card in p["cards"]:
                 if card["mark"]["kind"] == "arrow" and card["mark"]["target"] not in ok:
                     card["mark"] = {"kind": "icon", "icon": "check_circle"}
-        if s["type"] == "ToolCards":
-            allowed = ok | {"open-apply"}
-            for card in p["cards"]:
-                target = card.get("button", {}).get("target")
-                if target not in allowed:
-                    card.pop("button", None)
-                if target == "open-apply":  # 신청 버튼은 한 장에만 둔다
-                    allowed.discard(target)
         if s["type"] == "StepCards" and s["variant"] == "stagger" and len({c["visual"]["kind"] for c in p["steps"]}) > 1:
             for card in p["steps"]:
                 card["visual"] = {"kind": "color"}

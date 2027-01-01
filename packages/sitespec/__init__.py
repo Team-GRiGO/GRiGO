@@ -1,5 +1,6 @@
 from typing import Any, Literal, Annotated
 from pydantic import BaseModel, ConfigDict, StringConstraints, Field, TypeAdapter, model_validator
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -8,6 +9,15 @@ ROOT = Path(__file__).resolve().parents[2]
 DEMO = json.loads((ROOT / "fixtures/demo.json").read_text(encoding="utf8"))
 A, B = DEMO["a"], DEMO["b"]
 ID = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")]
+
+
+def spec_hash(spec) -> str:
+    return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+
+
+def release_hash(spec, pages) -> str:
+    # Preserve hashes of historical single-page versions.
+    return spec_hash({"spec": spec, "pages": pages}) if pages else spec_hash(spec)
 
 
 class InvalidOutput(RuntimeError):
@@ -209,6 +219,17 @@ def within_edits(original: dict, spec: dict) -> bool:
         or (b["type"] == "button" and b.get("targetId") == APPLY and allowed.get(b["id"], ("button",))[0] == "button")
         for b in spec["blocks"]
     )
+
+
+def has_unknown_feature(value) -> bool:
+    """Whether a button opens a feature that is not registered. Other targets are parts of the page."""
+    if isinstance(value, dict):
+        return any(
+            bool(v) and v != APPLY and (k == "action" or k == "target" and v.startswith("open-"))
+            if isinstance(v, str) else has_unknown_feature(v)
+            for k, v in value.items()
+        )
+    return isinstance(value, list) and any(map(has_unknown_feature, value))
 
 
 class ExistingPage(Strict):

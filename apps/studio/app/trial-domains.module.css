@@ -1,0 +1,166 @@
+.section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 24px 0 0;
+  font: 15px/1.5 var(--g-font);
+  color: var(--g-ink);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.section header, .actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.section h2, .section p {
+  margin: 0;
+}
+.section h2 {
+  color: var(--g-ink);
+  font-size: 15px;
+  font-weight: 700;
+}
+.section header span {
+  padding: 4px 8px;
+  border-radius: var(--g-r-tag);
+  background: var(--g-fill);
+  color: var(--g-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.section small {
+  color: var(--g-mute);
+  font-size: 13px;
+}
+.monthly, .review, .item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 8px;
+}
+.monthly {
+  padding: 12px 16px;
+  border-radius: var(--g-r-panel);
+  background: var(--g-fill-panel);
+}
+.monthly span {
+  color: var(--g-text-sub);
+  font-size: 13px;
+}
+.form, .review {
+  padding: 16px;
+  border-radius: var(--g-r-panel);
+  border: 1px solid var(--g-line);
+  background: var(--g-bg);
+  gap: 12px;
+}
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+.form label {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  font-weight: 600;
+}
+.form input, .form select, .section button {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--g-line-strong);
+  border-radius: var(--g-r-field);
+  font: inherit;
+  background: var(--g-bg);
+  color: var(--g-ink);
+}
+.form input, .form select {
+  box-sizing: border-box;
+  width: 100%;
+  font-size: 16px;
+  font-weight: 400;
+}
+.section button {
+  position: relative;
+  min-height: 34px;
+  padding: 0 13px;
+  font-size: 13px;
+  color: var(--g-text-sub);
+  border: 0;
+  border-radius: var(--g-r-full);
+  box-shadow: 0 0 0 1px var(--g-line);
+  cursor: pointer;
+}
+.section button:hover:not(:disabled) {
+  background: var(--g-lime-tint);
+}
+.form button, .form small {
+  grid-column: 1 / -1;
+}
+.section button.primary {
+  padding-inline: 18px;
+  background: var(--g-lime);
+  color: var(--g-ink);
+  font-weight: 700;
+  box-shadow: none;
+}
+.section button.primary:hover:not(:disabled) {
+  background: var(--g-lime-hover);
+}
+.section button:disabled {
+  background: var(--g-fill-disabled);
+  color: var(--g-weak);
+  opacity: 1;
+  cursor: default;
+}
+.section :is(button, input, select):focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+.review label {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 8px;
+  cursor: pointer;
+}
+.review input {
+  margin: 0;
+  accent-color: var(--g-ink);
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.actions {
+  width: 100%;
+}
+.item {
+  padding: 12px 0;
+  border-top: 1px solid var(--g-line);
+}
+.error {
+  color: var(--g-error-text);
+}
+@media (max-width: 860px), (pointer: coarse) {
+  .section button::after {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
+@media (max-width: 480px) {
+  .form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .actions button {
+    flex: 1 1 auto;
+  }
+}

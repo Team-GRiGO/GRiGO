@@ -93,7 +93,6 @@ def test_operating_support_hides_sensitive_fields_and_checks_roles(clients):
         return result.json()
 
     assert change(1, "assign")["assignee"] == "ops"
-    assert other_admin.post(path, json={"version": 2, "action": "unassign"}).status_code == 409
     assert change(2, "reply", reply=REPLY)["replies"] == [REPLY]
     assert change(3, "status", status="in_progress")["status"] == "in_progress"
     assert change(4, "unassign")["assignee"] is None
@@ -112,6 +111,49 @@ def test_operating_support_hides_sensitive_fields_and_checks_roles(clients):
     assert all(set(item) == {"id", "status", "assigned", "version", "createdAt", "updatedAt"} for item in summaries)
     assert summaries[0]["assigned"] is False
     assert founder.get(FOUNDER).json()[0] == {**recent, "replies": [REPLY], "status": "resolved"}
+
+
+def test_another_admin_can_take_over_or_release_an_assignment(clients):
+    _, founder, _, admin, viewer, other_admin = clients
+    path = f"{ADMIN}/{create(founder, draft())['id']}"
+
+    def change(client, version, action):
+        return client.post(path, json={"version": version, "action": action})
+
+    assert change(admin, 1, "unassign").status_code == 409
+    assert change(admin, 1, "assign").json()["assignee"] == "ops"
+    assert change(admin, 2, "assign").status_code == 409
+    assert change(viewer, 2, "assign").status_code == 403
+    assert change(other_admin, 1, "assign").status_code == 409
+    taken = change(other_admin, 2, "assign").json()
+    assert taken["assignee"] == "other-ops" and taken["assigned"] is True
+    released = change(admin, 3, "unassign").json()
+    assert released["assignee"] is None and released["assigned"] is False
+    assert [(item["action"], item["actor"]) for item in released["history"]] == [
+        ("created", None), ("assigned", "ops"), ("assigned", "other-ops"), ("unassigned", "ops"),
+    ]
+
+
+def test_daily_limit_counts_new_requests_per_founder(clients, monkeypatch):
+    _, founder, other, admin, _, _ = clients
+    monkeypatch.setattr(support_requests, "DAILY_LIMIT", 2)
+    body = draft()
+    first = create(founder, body)
+    assert create(founder, body) == first
+    with ThreadPoolExecutor(3) as pool:
+        results = list(pool.map(lambda _: founder.post(FOUNDER, json=draft()), range(3)))
+    assert sorted(result.status_code for result in results) == [200, 429, 429]
+    assert create(founder, body) == first
+    assert len(founder.get(FOUNDER).json()) == len(admin.get(ADMIN).json()) == 2
+    create(other, draft())
+
+    class Tomorrow(support_requests.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return super().now(tz) + support_requests.timedelta(days=1)
+
+    monkeypatch.setattr(support_requests, "datetime", Tomorrow)
+    create(founder, draft())
 
 
 def test_bad_payloads_are_private_and_do_not_mutate(clients):
