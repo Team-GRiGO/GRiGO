@@ -9,6 +9,12 @@ import subprocess
 import time
 
 READ_ATTEMPTS = 3
+SERVICE_ERRORS = frozenset({
+    "AccessDenied", "AccessDeniedException", "ExpiredToken", "ExpiredTokenException",
+    "InvalidInputException", "ResourceNotFound", "ResourceNotFoundException",
+    "Throttling", "ThrottlingException", "AccountLimitExceededException",
+    "InvalidClientTokenId", "UnrecognizedClientException", "ServiceUnavailableException",
+})
 cancelled = False
 
 
@@ -39,7 +45,10 @@ def aws(*args):
         env={**os.environ, "AWS_MAX_ATTEMPTS": "1"},
     )
     if result.returncode:
-        print(f"CodeBuild {args[0]} failed (exit {result.returncode})", flush=True)
+        # Keep account IDs, IAM principals, request details and unknown text private.
+        match = re.search(r"An error occurred \(([A-Za-z0-9]+)\)", result.stderr)
+        code = f", {match[1]}" if match and match[1] in SERVICE_ERRORS else ""
+        print(f"CodeBuild {args[0]} failed (exit {result.returncode}{code})", flush=True)
         result.check_returncode()
     return json.loads(result.stdout)
 
@@ -149,14 +158,18 @@ def main():
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             # Resolve an ambiguous start using the same token, including on cancellation.
             build = aws(*args)["build"]
-        if build.get("projectName") != project or not build.get("arn"):
-            raise RuntimeError("Unexpected CodeBuild project or missing execution ARN")
+        # A start can succeed even if the response lacks metadata. Retain the
+        # requested project's build ID for cancellation, never a foreign ID.
+        if not re.fullmatch(re.escape(project) + r":[A-Za-z0-9-]+", build.get("id", "")):
+            raise RuntimeError("Unexpected CodeBuild project ID")
         build_id = build["id"]
-        build_arn = build["arn"]
         region = os.environ["AWS_REGION"]
         summary(
             f"- [CodeBuild {build_id}](https://{region}.console.aws.amazon.com/codesuite/codebuild/projects/{project}/build/{build_id}/?region={region})"
         )
+        if build.get("projectName") != project or not build.get("arn"):
+            raise RuntimeError("Unexpected CodeBuild project or missing execution ARN")
+        build_arn = build["arn"]
         while not finished:
             result = read_aws("batch-get-builds", "--ids", build_id, deadline=deadline)
             builds = result["builds"]
@@ -208,4 +221,8 @@ def main():
 if __name__ == "__main__":
     signal.signal(signal.SIGINT, cancel)
     signal.signal(signal.SIGTERM, cancel)
-    main()
+    try:
+        main()
+    except subprocess.SubprocessError:
+        # A CalledProcessError traceback includes the AWS command and report ARN.
+        raise SystemExit("AWS CLI failed. Check the operation and exit code above.") from None
