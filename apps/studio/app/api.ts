@@ -487,6 +487,53 @@ export async function setTakesForms(site: string, open: boolean): Promise<boolea
   turning = sent.catch(() => {});
   return (await sent).open;
 }
+// 방문자 로그인과 예약. 모의 실행에는 이 API가 없어 꺼져 있고, 바꾸려 하면 아직 켤 수 없는 서버처럼 답한다.
+export type BookingSession = {
+  sessionId: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  closesAt: string;
+  cancelUntil: string;
+  capacity: number;
+  booked: number;
+  open: boolean;
+};
+export type SessionInput = Omit<BookingSession, "sessionId" | "booked" | "closesAt" | "cancelUntil"> & {
+  closesAt?: string;
+  cancelUntil?: string;
+};
+export type BookingRecord = {
+  bookingId: string;
+  status: "confirmed" | "cancelled";
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  name: string;
+  phone: string;
+};
+// customers는 방문자 로그인, booking은 예약 접수다.
+export type VisitorSwitch = "customers" | "booking";
+const live = (site: string, path: string, body?: unknown, key?: string) =>
+  offline ? Promise.reject(new ApiError(503)) : call(site, path, body, key, patience());
+export const isOpen = async (site: string, what: VisitorSwitch): Promise<boolean> =>
+  !offline && (await live(site, what)).open;
+export const setOpen = async (site: string, what: VisitorSwitch, open: boolean): Promise<boolean> =>
+  (await live(site, what, { open })).open;
+export const bookingSessions = async (site: string): Promise<BookingSession[]> =>
+  offline ? [] : live(site, "booking/sessions");
+// id가 없으면 새로 만든다. 같은 key로 다시 보내면 하나만 생긴다.
+export const saveSession = (
+  site: string,
+  session: SessionInput,
+  key: string,
+  id?: string,
+): Promise<BookingSession> => live(site, "booking/sessions" + (id ? "/" + id : ""), session, key);
+export const bookingRecords = async (
+  site: string,
+  before?: string,
+): Promise<{ items: BookingRecord[]; next: string | null }> =>
+  offline ? { items: [], next: null } : live(site, "bookings" + (before ? "?before=" + before : ""));
 // AI가 쓴 폼. 저장하지 않으므로 창업자가 확인하고 페이지에 넣는다. 서버는 AI의 답을 25초까지 기다린다.
 export const proposeForm = (
   site: string,

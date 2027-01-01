@@ -51,7 +51,9 @@ export const STEPS = [
 const REVIEW_CHIP = "고객 후기를 추가해줘";
 // 신청 받기 칩은 폼을 만드는 화면을 연다.
 const FORM_CHIP = "신청 받기";
-const CHIPS = [REVIEW_CHIP, "배너 문구를 바꿔줘", FORM_CHIP];
+// 예약 받기 칩은 예약을 관리하는 화면을 연다.
+const BOOK_CHIP = "예약 받기";
+const CHIPS = [REVIEW_CHIP, "배너 문구를 바꿔줘", FORM_CHIP, BOOK_CHIP];
 
 // 공개 확인·완료 화면에서는 선택된 탭이 없다.
 // locked는 공개나 접수 요청을 보내고 기다리는 중이다.
@@ -274,6 +276,7 @@ export function ViewBar({
   onPage,
   formLocked,
   onForm,
+  onBooking,
   pageNames,
   addPage,
   ...tabs
@@ -289,6 +292,7 @@ export function ViewBar({
   onPage: (page: number) => void;
   formLocked: boolean;
   onForm: () => void;
+  onBooking: () => void;
 }) {
   return (
     <div className={"g-pages" + (pages ? "" : " g-pages--tabs")}>
@@ -305,6 +309,16 @@ export function ViewBar({
           onClick={onForm}
         >
           신청 받기
+        </button>
+      )}
+      {pages && (
+        <button
+          type="button"
+          className="g-pages-form"
+          disabled={formLocked}
+          onClick={onBooking}
+        >
+          예약 받기
         </button>
       )}
       {pages && addPage}
@@ -540,6 +554,7 @@ export function Chat({
   onAnswers,
   onAskReviews,
   onForm,
+  onBooking,
 }: {
   messages: Message[];
   step: number;
@@ -574,6 +589,7 @@ export function Chat({
   onAnswers: () => void;
   onAskReviews: () => void;
   onForm: () => void;
+  onBooking: () => void;
 }) {
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -694,6 +710,8 @@ export function Chat({
                       ? onAskReviews()
                       : text === FORM_CHIP
                         ? onForm()
+                        : text === BOOK_CHIP
+                          ? onBooking()
                         : onSend(text, 0)
                   }
                 >

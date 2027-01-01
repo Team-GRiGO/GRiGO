@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Apply, Landing, Brand, isSections, offline, Sections, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
+import { Booking, comeBack } from "./booking";
 import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
 import { Login } from "./login";
@@ -69,7 +70,12 @@ function PageMenu({ site }: { site?: PublicSite }) {
 
 export default function Runtime() {
   const [site, set] = useState<PublicSite>();
-  const form = useRef<HTMLDialogElement>(null);
+  const form = useRef<HTMLDialogElement>(null),
+    loginPop = useRef<HTMLDialogElement>(null),
+    bookPop = useRef<HTMLDialogElement>(null);
+  // 예약을 받고 있는지와, 예약하기를 누른 횟수
+  const [booking, setBooking] = useState(false),
+    [asked, book] = useState(0);
   const [message, say] = useState(""),
     // 사이트 대신 보여줄 화면
     [instead, show] = useState<"" | "closed" | "missing" | "broken">("");
@@ -187,6 +193,12 @@ export default function Runtime() {
         if (!r.ok) throw Error();
         return r.json().then((found: PublicSite) => {
           set(found);
+          // 예약은 로그인을 받는 사이트에서만 켤 수 있다. 확인하지 못하면 버튼을 보여주지 않는다.
+          if (found.login)
+            fetch(api + "/sites/" + id + "/booking", { cache: "no-store" })
+              .then((res) => (res.ok ? res.json() : { open: false }))
+              .then(({ open }) => setBooking(open))
+              .catch(() => {});
           if (params.has("loginError"))
             say(
               found.login
@@ -199,6 +211,8 @@ export default function Runtime() {
   }, []);
   function apply() {
     if (site?.formVersion) form.current?.showModal();
+    // 신청 폼이 없는 사이트는 신청 버튼으로 예약을 받는다.
+    else if (booking && !site?.spec.form) book((n) => n + 1);
     else say(site?.spec.form ? "지금은 신청을 받지 않아요." : isDemo ? "신청 기능은 후속 범위입니다." : "지금은 신청할 수 없어요.");
   }
   // 신청하는 사이에 폼이 바뀌었을 때 새 폼을 받는다. 더는 받지 않으면 보던 폼을 그대로 둔다.
@@ -235,13 +249,29 @@ export default function Runtime() {
     />
   );
   const login = site?.login && (
-    <Login
-      api={api}
-      site={site.siteId}
-      color={site.spec.brandColor}
-      real={realLogin}
-      say={say}
-    />
+    <>
+      <Login
+        api={api}
+        site={site.siteId}
+        color={site.spec.brandColor}
+        real={realLogin}
+        say={say}
+        pop={loginPop}
+        // 예약 창에서 연 로그인이면 돌아와서 예약을 잇는다.
+        onStart={() => bookPop.current?.open && comeBack(site.siteId)}
+        onBook={booking ? () => book((n) => n + 1) : undefined}
+      />
+      {booking && (
+        <Booking
+          api={api}
+          site={site.siteId}
+          color={site.spec.brandColor}
+          asked={asked}
+          pop={bookPop}
+          onLogin={() => loginPop.current?.showModal()}
+        />
+      )}
+    </>
   );
   if (instead === "closed") return <Closed />;
   if (instead === "missing") return <Missing />;
