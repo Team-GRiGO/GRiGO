@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import subprocess
 import sys
 import time
@@ -328,6 +329,75 @@ def test_changed_settings_do_not_silently_change_recovered_job(monkeypatch):
     with db() as c:
         assert get(c, SITE, "job", "recover")["status"] == "failed"
         assert get(c, SITE, "job-meta", "recover")["recovery"] == "SETTINGS_CHANGED"
+
+
+def test_sections_recovery_keeps_random_plan_and_reuses_reply(monkeypatch):
+    monkeypatch.setenv("GRIGO_SECTIONS", "1")
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    job = stored("b" * 32)
+    with db() as c:
+        put(c, SITE, "job-lease", job, time.time() + 60)
+    plans, calls = [], []
+
+    def call(*args):
+        calls.append(args)
+        return json.dumps(A["spec"]).encode()
+
+    def sections(prompt, stopped, rng=random, files=()):
+        # Like compose.draw(), the selected plan appears in both model inputs.
+        plan = str(rng.getrandbits(128))
+        plans.append(plan)
+        result = provider.ask("rules:" + plan, prompt + plan, json.loads, stopped,
+                              "sections", files=files)
+        if len(plans) == 1:
+            raise SystemExit("process died after storing section reply")
+        return {"spec": result, "reason": None}
+
+    monkeypatch.setitem(sys.modules, "workers.ai.sections.generate", SimpleNamespace(generate=sections))
+    monkeypatch.setattr(provider, "openai", lambda tokens: call)
+    with pytest.raises(SystemExit):
+        jobs.run_owned("old", SITE, job, A["prompt"], None, 0, None, (), True)
+    queue = pending(monkeypatch)
+    jobs.recover_jobs()
+    execute(queue[0])
+    assert len(plans) == 2 and plans[0] == plans[1]
+    assert len(calls) == 1
+    with db() as c:
+        assert get(c, SITE, "job", job)["status"] == "succeeded"
+
+
+def test_recovery_reads_attachment_data_only_for_claimable_jobs(monkeypatch):
+    queue = pending(monkeypatch)
+    stored("live", files=[("large.webp", b"x" * 1_000_000)])
+    stored("waiting", files=[("large.webp", b"y" * 1_000_000)])
+    with db() as c:
+        put(c, SITE, "job-lease", "live", time.time() + 60)
+    reads = []
+    original = jobs.db
+
+    class TracedConnection:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def execute(self, sql, params=()):
+            if "job-input" in sql or "job-input" in params:
+                reads.append((sql, params))
+            return self.connection.execute(sql, params)
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def traced():
+        with original() as c:
+            yield TracedConnection(c)
+
+    monkeypatch.setattr(jobs, "db", traced)
+    jobs.recover_jobs()
+    assert len(queue) == 1
+    assert reads == [
+        ("SELECT site,id FROM records WHERE kind='job-input' ORDER BY site,id", ()),
+        ("SELECT data FROM records WHERE site=? AND kind=? AND id=?", (SITE, "job-input", "waiting")),
+    ]
 
 
 def test_lifespan_recovers_job_after_process_exit(monkeypatch):

@@ -4,6 +4,7 @@ import base64
 import json
 import logging
 import os
+import random
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
@@ -214,15 +215,15 @@ def recover_jobs():
         with db() as c:
             leases = c.execute("SELECT data FROM records WHERE kind='job-lease'").fetchall()
             available = min(JOBS - len(WORKING), JOBS - sum(json.loads(row[0]) > time.time() for row in leases))
-            rows = c.execute("SELECT site,id,data FROM records WHERE kind='job-input' ORDER BY site,id").fetchall()
-            for site, job, data in rows:
+            rows = c.execute("SELECT site,id FROM records WHERE kind='job-input' ORDER BY site,id").fetchall()
+            for site, job in rows:
                 item = get(c, site, "job", job)
                 if not item or item["status"] != "running":
                     discard_input(c, site, job)
                     continue
                 if available <= 0 or (get(c, site, "job-lease", job) or 0) > time.time():
                     continue
-                snapshot = json.loads(data)
+                snapshot = get(c, site, "job-input", job)
                 if snapshot["settings"] != job_settings():
                     put(c, site, "job", job, dict(jobId=job, status="failed", errorCode="GENERATION_FAILED"))
                     meta = get(c, site, "job-meta", job) or {}
@@ -559,7 +560,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 from workers.ai.sections.generate import generate as generate_sections
 
                 with usage_task(job, site):
-                    made = generate_sections(prompt, stopped=stopped, files=files)
+                    made = generate_sections(prompt, stopped=stopped, rng=random.Random(job), files=files)
                 raw, reason = made["spec"], made["reason"]
                 notices = checked_notes(made.get("notes", []))
             else:
