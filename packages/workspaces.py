@@ -1,4 +1,4 @@
-"""Which private workspace (siteId) an OAuth founder owns. It goes public on the first release."""
+"""The original default workspace and any additional sites owned by a founder."""
 
 import json
 from os import getenv
@@ -49,8 +49,48 @@ def ensure(user):
         return site
 
 
+def create_workspace(conn, user, default, name):
+    if len(owned_ids(conn, user, default)) >= 10:
+        raise HTTPException(409, "SITE_LIMIT")
+    site = "founder-" + uuid4().hex
+    if default is None:
+        put(conn, "studio", "personal-site", user, site)
+    else:
+        put(conn, user, "owned-site", site, name)
+    put(conn, site, "workspace", "name", name)
+    return {"siteId": site, "name": name}
+
+
+def owned_ids(conn, user, default):
+    ids = [default] if default else []
+    rows = conn.execute(
+        "SELECT id FROM records WHERE site=? AND kind='owned-site' ORDER BY id",
+        (user,),
+    )
+    ids.extend(row[0] for row in rows)
+    return ids
+
+
+def site_list(conn, user, default):
+    sites = []
+    for site in owned_ids(conn, user, default):
+        draft = get(conn, site, "draft", "current") or {}
+        name = draft.get("spec", {}).get("siteName") or get(
+            conn, site, "workspace", "name"
+        )
+        sites.append({"siteId": site, "name": name or "내 사이트"})
+    return sites
+
+
 def personal_sites(conn):
     rows = conn.execute(
         "SELECT data FROM records WHERE site='studio' AND kind='personal-site' ORDER BY id"
     ).fetchall()
-    return [json.loads(data) for (data,) in rows]
+    ids = [json.loads(data) for (data,) in rows]
+    ids.extend(
+        row[0]
+        for row in conn.execute(
+            "SELECT id FROM records WHERE kind='owned-site' ORDER BY id"
+        )
+    )
+    return ids

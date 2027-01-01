@@ -568,3 +568,23 @@ def test_edit_keeps_current_hero_variant():
     assert "HeroStats" not in usable(current, "후기를 넣어줘", photos)
     assert "AboutSection" in usable(current, "아래에 섹션을 추가해줘", photos, "HeroScreen")
     assert "AboutSection" not in usable(current, "다른 섹션으로 바꿔줘", photos, "HeroScreen")
+
+
+def test_extra_page_undo_after_main_changed(page, tmp_path, monkeypatch):
+    from packages.local import db, put
+    from sites import AdditionalPage, checked_pages, store_pages
+
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    site = "founder-a"
+    with db() as conn:
+        def save(spec):
+            item = AdditionalPage(path="about", title="About", spec=spec)
+            store_pages(conn, site, checked_pages(conn, site, [item]))
+
+        put(conn, site, "draft", "current", {"spec": page})
+        save(page)
+        put(conn, site, "draft", "current", {"spec": A["spec"]})
+        shortened = deepcopy(page)
+        del shortened["blocks"][3]
+        save(shortened)
+        save(page)
