@@ -231,6 +231,7 @@ def pages(c, site):
         path = entry["path"]
         if (
             (path and not re.fullmatch(domains.LABEL, path))
+            or entry.get("kind") == "detail"  # The bare template has no visitor route.
             or entry.get("hidden")
             or entry.get("visible") is False
         ):

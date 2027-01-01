@@ -11,6 +11,7 @@ export type PublicRoutes = {
   item?: Item;
   formVersion?: string;
   homeAcceptsForms?: boolean;
+  homeFormTitle?: string;
   collect?: boolean;
   current?: string;
 };
@@ -35,7 +36,8 @@ export function readPage<T extends PublicRoutes>(site: T, path: string, itemId: 
   // 신청과 방문 기록은 홈 기준이다. 복제한 블록의 ID도 홈과 같을 수 있다.
   return {
     ...site, spec: page.spec, current: page.path, item, collect: false,
-    homeAcceptsForms: !!(site.formVersion && site.spec.form), formVersion: undefined,
+    homeAcceptsForms: !!(site.formVersion && site.spec.form),
+    homeFormTitle: site.spec.form?.title, formVersion: undefined,
   };
 }
 
@@ -77,8 +79,9 @@ export function needsApplyLink(site: PublicRoutes, drawn?: Document | null) {
     !(site.current ? site.homeAcceptsForms : site.formVersion && site.spec.form)) return false;
   if (site.spec.links?.some(({ target }) => target.kind === "feature" && target.feature === "apply"))
     return false;
-  const actions = drawn?.querySelectorAll("a[data-action]:not([inert] *)");
-  return !actions || ![...actions].some((a) => a.textContent?.includes("신청"));
+  // Published legacy sites have no link editor. Leave their layout intact.
+  if (!site.spec.links?.length && !site.pages?.some((p) => p.pageId && validId(p.pageId))) return false;
+  return !drawn?.querySelector('a[data-action="open-apply"]:not([inert], [inert] *, [hidden], [hidden] *)');
 }
 
 function imagePath(asset?: string) {
@@ -107,6 +110,7 @@ export function PageMenu({ site, published, drawn, feature }: {
 }) {
   if (!site) return null;
   const apply = needsApplyLink(site, drawn);
+  const title = (site.current ? site.homeFormTitle : site.spec.form?.title)?.trim() || "양식 열기";
   if (!apply && !site.pages?.length && !site.spec.links?.length && !site.item) return null;
   const image = imagePath(site.item?.image);
   return (
@@ -126,8 +130,8 @@ export function PageMenu({ site, published, drawn, feature }: {
       {(apply || !!site.spec.links?.length) &&
         <nav className={styles.buttons} aria-label="바로가기">
           {apply && (site.current
-            ? <a href={homeApplyHref(site, published)}>신청하기</a>
-            : <button type="button" aria-haspopup="dialog" onClick={() => feature("apply")}>신청하기</button>)}
+            ? <a href={homeApplyHref(site, published)}>{title}</a>
+            : <button type="button" aria-haspopup="dialog" onClick={() => feature("apply")}>{title}</button>)}
           {site.spec.links?.map(({ id, label, target }) => {
             if (target.kind === "section")
               return <button type="button" key={id} onClick={() => jump(drawn, target.sectionId)}>{label}</button>;

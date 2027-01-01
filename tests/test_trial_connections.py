@@ -149,6 +149,7 @@ def publish(release="v1"):
             "current",
             [
                 {"path": "open", "title": "일정"},
+                {"path": "detail", "title": "상세", "kind": "detail", "pageId": "p_detail", "entries": []},
                 {"path": "hidden", "title": "제외", "hidden": True},
                 {"path": "../else", "title": "잘못된 경로"},
             ],
