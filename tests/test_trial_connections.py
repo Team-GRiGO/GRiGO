@@ -352,6 +352,102 @@ def test_legacy_opt_out_requires_review_without_transferring_text(client):
     assert legacy["pages"][1]["description"] == "별도 설명"
 
 
+@pytest.mark.parametrize("path", ["events", "news"])
+@pytest.mark.parametrize("previous", [False, True])
+def test_restored_legacy_page_needs_review_after_an_id_exclusion(client, path, previous):
+    legacy = {"path": "events", "title": "구형 일정"}
+    published_catalog(client, "v1", legacy)
+    if previous:
+        assert save_search(client, "v1", "events", title="구형 정보", listed=True).status_code == 200
+    current = {"pageId": "P_one", "kind": "article", "path": path, "title": "일정"}
+    published_catalog(client, "v2", current)
+    assert save_search(client, "v2", path, title="개별 페이지 정보").status_code == 200
+    restored = published_catalog(client, "v3", legacy)
+    assert_search_urls(restored, [""])
+    page = restored["pages"][1]
+    assert page["reviewRequired"]
+    assert page["title"] == ("구형 정보" if previous else "구형 일정")
+    assert page["description"] == ("별도 설명" if previous else "구형 일정")
+    assert save_search(client, "v2", path, listed=True).status_code == 409
+    confirmed = save_search(client, "v3", "events", title="복원 확인", listed=True).json()["search"]
+    assert_search_urls(confirmed, ["", "events"])
+    assert "reviewRequired" not in confirmed["pages"][1]
+    again = published_catalog(client, "v4", current)
+    assert_search_urls(again, [""])
+    assert again["pages"][1]["title"] == "개별 페이지 정보"
+    assert_search_urls(published_catalog(client, "v5", legacy), ["", "events"])
+
+
+@pytest.mark.parametrize("last_listed", [True, False])
+def test_reviewing_the_transition_releases_new_id_and_detail_defaults(client, last_listed):
+    legacy = {"path": "events", "title": "구형 일정"}
+    moved = {"path": "news", "title": "일정", "pageId": "P_one"}
+    reused = {"path": "events", "title": "소식", "pageId": "P_two"}
+    extra = {"path": "list", "title": "목록", "pageId": "P_three"}
+    detail = {"path": "more", "title": "상세", "pageId": "P_more", "kind": "detail",
+              "entries": [{"id": "one", "name": "첫 항목"}]}
+    published_catalog(client, "r0", moved)
+    assert save_search(client, "r0", "news", title="이전 정보", listed=True).status_code == 200
+    published_catalog(client, "r1", legacy)
+    assert save_search(client, "r1", "events").status_code == 200
+    pending = published_catalog(client, "r2", moved, reused, detail)
+    assert_search_urls(pending, [""])
+    assert all(p["reviewRequired"] for p in pending["pages"][1:])
+    assert pending["pages"][2]["description"] == "소식"
+    partial = save_search(client, "r2", "news", listed=True).json()["search"]
+    assert_search_urls(partial, ["", "news"])
+    assert save_search(client, "r2", "events").status_code == 200
+    confirmed = save_search(client, "r2", "more?item=one", listed=last_listed).json()["search"]
+    assert not any(p.get("reviewRequired") for p in confirmed["pages"])
+    detail["entries"].append({"id": "two", "name": "추가 항목"})
+    later = published_catalog(client, "r3", moved, extra, detail)
+    expected = ["", "news", "list"]
+    if last_listed:
+        expected.append("more?item=one")
+    assert_search_urls(later, [*expected, "more?item=two"])
+    restored = published_catalog(client, "r4", legacy)
+    assert_search_urls(restored, [""])
+    assert restored["pages"][1]["description"] == "별도 설명"
+    # A fresh opt-out after the previous review starts a new confirmation.
+    assert save_search(client, "r4", "events", listed=True).status_code == 200
+    assert save_search(client, "r4", "events", listed=False).status_code == 200
+    renewed = published_catalog(client, "r5", moved, extra, detail)
+    assert_search_urls(renewed, [""])
+    assert renewed["pages"][1]["reviewRequired"]
+
+
+def test_legacy_path_reuse_does_not_copy_prior_text_or_opt_in(client):
+    first = {"path": "events", "title": "소식"}
+    replacement = {"path": "events", "title": "다른 페이지"}
+    published_catalog(client, "old", first)
+    assert save_search(client, "old", "events", title="기존 설정").status_code == 200
+    changed = published_catalog(client, "new", replacement)
+    assert_search_urls(changed, [""])
+    assert changed["pages"][1]["title"] == changed["pages"][1]["description"] == "다른 페이지"
+    assert save_search(client, "new", "events", title="별개", listed=True).status_code == 200
+    restored = published_catalog(client, "restored", first)
+    assert_search_urls(restored, [""])
+    assert restored["pages"][1]["title"] == "기존 설정"
+
+
+def test_metadata_from_the_old_path_key_requires_matching_publication(client):
+    page = {"path": "events", "title": "소식"}
+    with db() as c:
+        put(c, "founder-a", "trial-seo", "events", {
+            "releaseId": "v1", "path": "events", "listed": False, "title": "구형 제목", "description": "설명"
+        })
+    before = published_catalog(client, "v1", page)
+    assert before["pages"][1]["title"] == "구형 제목"
+    unknown = published_catalog(client, "v2", page | {"title": "새 행사"})
+    assert_search_urls(unknown, [""])
+    assert unknown["pages"][1]["description"] == "새 행사"
+    with db() as c:
+        put(c, "founder-a", "release-history", "1", {"releaseId": "v1", "pages": [page]})
+    restored = published_catalog(client, "v3", page)
+    assert_search_urls(restored, [""])
+    assert restored["pages"][1]["title"] == "구형 제목"
+
+
 @pytest.mark.parametrize(
     "entries", [None, [], [{"id": "x&other=1"}], [{"id": "a", "hidden": True}]]
 )

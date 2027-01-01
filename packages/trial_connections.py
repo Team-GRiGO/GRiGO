@@ -224,6 +224,16 @@ def _visible(entry):
     return not entry.get("hidden") and entry.get("visible") is not False
 
 
+def _legacy_key(page):
+    # Without an ID the address alone cannot distinguish a restored snapshot
+    # from another page that subsequently occupied the same address.
+    identity = {
+        k: v for k, v in page.items() if k not in ("hidden", "visible", "noindex")
+    }
+    digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    return "legacy:" + page["path"] + ":" + digest
+
+
 def _routes(home, published):
     """Return storage key, current visitor route, title and forced exclusion."""
     if _visible(home):
@@ -246,7 +256,7 @@ def _routes(home, published):
             or page_id == "home"
         ):
             continue
-        key = "id:" + page_id if page_id else path
+        key = "id:" + page_id if page_id else _legacy_key(page)
         if page.get("kind") != "detail":
             yield key, path, page["title"], page.get("noindex")
             continue
@@ -281,6 +291,45 @@ def _routes(home, published):
             )
 
 
+def _saved_metadata(c, site, active, published):
+    saved = {
+        key: row for key, row in _records(c, site, "trial-seo") if isinstance(row, dict)
+    }
+    # Old clients wrote a raw path. Resolve it only against the exact release
+    # on which it was saved. With no evidence retain only the exclusion.
+    paths = [key for key in saved if re.fullmatch(domains.LABEL, key)]
+    if not paths:
+        return saved
+    source = {active["releaseId"]: published}
+    if any(saved[path].get("releaseId") not in source for path in paths):
+        wanted = {saved[path]["releaseId"] for path in paths if saved[path].get("releaseId")}
+        for _, snapshot in _records(c, site, "release-history"):
+            if isinstance(snapshot, dict) and snapshot.get("releaseId") in wanted:
+                source.setdefault(snapshot["releaseId"], snapshot.get("pages") or [])
+                if wanted.issubset(source):
+                    break
+    for path in paths:
+        row = saved[path]
+        original = source.get(row.get("releaseId"), [])
+        for page in original:
+            if isinstance(page, dict) and page.get("path") == path and not page.get("pageId"):
+                saved.pop(path)
+                saved.setdefault(_legacy_key(page), row)
+                break
+    return saved
+
+
+def _exclusion(saved, identified):
+    return max(
+        (
+            row.get("decision", 0)
+            for key, row in saved.items()
+            if key and key.startswith("id:") == identified and row.get("listed") is False
+        ),
+        default=-1,
+    )
+
+
 def _metadata(c, site):
     active = live_page(c, site)
     if not active:
@@ -288,25 +337,36 @@ def _metadata(c, site):
     # No arbitrary host or unpublished page can be injected by the browser.
     hostname = "preview-" + hashlib.sha256(site.encode()).hexdigest()[:16] + ".test"
     published = domains.published_pages(c, site)
-    saved = {
-        key: row for key, row in _records(c, site, "trial-seo") if isinstance(row, dict)
-    }
-    # An old address may have moved or been reused during first opt-in.
-    # Seeing the old path again cannot prove identity. Do not copy its text
-    # or opt any unreviewed ID back in until its owner explicitly saves it.
-    unresolved = any(
-        re.fullmatch(domains.LABEL, key) and row.get("listed") is False
-        for key, row in saved.items()
-    )
+    saved = _saved_metadata(c, site, active, published)
+    legacy = _exclusion(saved, identified=False)
+    identified = _exclusion(saved, identified=True)
+    reviewed = get(c, site, "trial-seo-review", "ids")
+    path_exclusions = {}
+    for key, row in saved.items():
+        if key and not key.startswith("id:") and row.get("listed") is False:
+            path = row.get("path", key)
+            path_exclusions[path] = max(path_exclusions.get(path, -1), row.get("decision", 0))
+    # A later exclusion takes precedence over a stale opt-in in the other
+    # format. Text is never copied between different identities.
     for key, path, title, excluded in _routes(active["spec"], published):
         meta = saved.get(key, {})
-        default = not (unresolved and key.startswith("id:"))
+        if key.startswith("id:"):
+            cutoff = legacy if meta or reviewed != legacy else -1
+        elif key:
+            cutoff = max(identified, path_exclusions.get(path, -1))
+        else:
+            cutoff = -1
+        pending = (
+            not excluded and meta.get("listed") is not False
+            and meta.get("decision", 0) <= cutoff
+        )
         yield (
             key,
             {
                 "title": meta.get("title", title),
                 "description": meta.get("description", title),
-                "listed": not excluded and meta.get("listed", default) is True,
+                "listed": not excluded and not pending and meta.get("listed", True) is True,
+                **({"reviewRequired": True} if pending else {}),
                 "path": path,
                 "releaseId": active["releaseId"],
                 "canonical": "https://" + hostname + "/" + path,
@@ -319,14 +379,28 @@ def pages(c, site):
 
 
 def save_metadata(c, site, body):
+    current = list(_metadata(c, site))
     matches = [
         key
-        for key, page in _metadata(c, site)
+        for key, page in current
         if page["path"] == body.path and page["releaseId"] == body.releaseId
     ]
     if len(matches) != 1:
         raise HTTPException(409, "PAGE_CHANGED")
-    put(c, site, "trial-seo", matches[0], body.model_dump())
+    key = matches[0]
+    saved = {
+        k: row for k, row in _records(c, site, "trial-seo") if isinstance(row, dict)
+    }
+    decision = 1 + max((row.get("decision", 0) for row in saved.values()), default=0)
+    put(c, site, "trial-seo", key, {**body.model_dump(), "decision": decision})
+    legacy = _exclusion(saved, identified=False)
+    if legacy >= 0 and key.startswith("id:") and not any(
+        other.startswith("id:") and other != key and page.get("reviewRequired")
+        for other, page in current
+    ):
+        # The owner reviewed the transition. Future pages and items start with
+        # normal defaults. Restoring the legacy page still honors its own row.
+        put(c, site, "trial-seo-review", "ids", legacy)
 
 
 def html_head(page):
