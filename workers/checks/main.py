@@ -73,7 +73,12 @@ def check_page(site, check, views):
         reasons = browse(site, view)
         if reasons != []:
             break
-    if reasons and check["failures"] and not check["incidentId"]:
+    if (
+        reasons
+        and check["failures"]
+        and not check["incidentId"]
+        and not incidents.unsettled(check, reasons)
+    ):
         with db() as conn:
             others = incidents.comparison(conn, site, view)
         seen = []
