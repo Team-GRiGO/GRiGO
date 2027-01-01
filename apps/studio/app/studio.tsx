@@ -1,5 +1,6 @@
 "use client";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
+import { offline } from "@grigo/renderer";
 import { Avatar, HomeLink, nameOf } from "./logo";
 import { selectedFounder } from "./workspaces";
 import { LOGOUT_FAILED, addressOf, domains, me, namedAddress, ownerUrl, publication, releaseResult, type Founder, type Publication, type ReleaseResult } from "./api";
@@ -390,6 +391,7 @@ export function SiteCard({ founder, name, onTab }: {
   const [loading, setLoading] = useState(true);
   const [failed, fail] = useState(false);
   useEffect(() => {
+    if (offline || !founder.siteId) return;
     let current = true;
     async function load() {
       setLoading(true);
@@ -440,6 +442,16 @@ export function SiteCard({ founder, name, onTab }: {
       <button className="g-btn g-btn--primary" onClick={() => onTab("site")}>첫 사이트 만들기</button>
     </section>
   ) : null;
+
+  if (offline) return (
+    <section className="g-owned-site" aria-label="사이트 관리">
+      <div>
+        <h2>{name}</h2>
+        <p>모의 실행에서는 실제 공개 상태와 주소를 확인할 수 없어요.</p>
+      </div>
+      {onTab && <button className="g-btn" onClick={() => onTab("site")}>사이트 편집</button>}
+    </section>
+  );
 
   return (
     <section className="g-owned-site" aria-label="사이트 관리" aria-busy={loading}>
