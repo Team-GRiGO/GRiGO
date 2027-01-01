@@ -372,6 +372,60 @@ def test_checker_error_withdraws_the_approval_until_the_next_check(site, uncheck
     assert approve(site, incident, "again").status_code == 200
 
 
+def checked_at(env):
+    return env.control.get(URL).json()["checkedAt"]
+
+
+def test_heartbeat_follows_the_running_checker(site):
+    with db() as conn:
+        conn.execute("DELETE FROM records WHERE kind='checker-heartbeat'")
+        conn.execute("DELETE FROM records WHERE kind=?", (incidents.CHECK,))
+    assert checked_at(site) is None
+    worker.run_once()
+    first = checked_at(site)
+    assert datetime.fromisoformat(first).timestamp() == pytest.approx(site.clock[0], abs=0.001)
+    site.clock[0] += 29
+    worker.run_once()
+    assert checked_at(site) == first
+    site.clock[0] += 2
+    worker.run_once()
+    assert checked_at(site) > first
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_heartbeat_stops_while_the_checker_cannot_open_a_page(site, raises):
+    def broken(*_):
+        if raises:
+            raise RuntimeError
+
+    found = worker.browse
+    with db() as conn:
+        conn.execute("DELETE FROM records WHERE kind='checker-heartbeat'")
+    site.patch.setattr(worker, "browse", broken)
+    stopped = None
+    for _ in range(3):
+        site.clock[0] += 60
+        worker.run_once()
+        assert checked_at(site) == stopped
+    # It works again within the same round.
+    site.patch.setattr(worker, "browse", found)
+    site.clock[0] += 60
+    worker.run_once()
+    assert checked_at(site)
+
+    site.patch.setattr(worker, "browse", broken)
+    site.clock[0] += 60
+    worker.run_once()
+    stopped = checked_at(site)
+    site.clock[0] += 31
+    worker.run_once()
+    assert checked_at(site) == stopped
+    # A page that was taken down no longer waits for its check.
+    assert site.control.post(f"/v1/sites/{A}/unpublish", headers=headers("down")).status_code == 200
+    worker.run_once()
+    assert checked_at(site) > stopped
+
+
 def test_repeated_run_changes_nothing(site):
     for _ in range(2):
         with db() as conn:

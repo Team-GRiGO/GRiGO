@@ -78,7 +78,7 @@ type Incident = {
     reasons: string[] | null;
   }[];
 };
-export type Feed = { asOf: string; mfaUntil: string | null; incidents: Incident[] };
+export type Feed = { asOf: string; mfaUntil: string | null; checkedAt: string | null; incidents: Incident[] };
 
 const mfaMessage = "최근 5분 안에 인증 앱으로 확인해야 복원할 수 있어요.";
 
@@ -102,6 +102,12 @@ function duration(from: string, to: string) {
 
 export function isOpen(incident: Incident) {
   return incident.status !== "closed";
+}
+
+// 점검기가 최근에 작동했으면 null. 기기 시계가 틀려도 맞게 판단하도록 서버 시각과 비교한다.
+export function checkerPill({ asOf, checkedAt }: Feed) {
+  if (!checkedAt) return <Pill kind="off">점검 기록 없음</Pill>;
+  return Date.parse(asOf) - Date.parse(checkedAt) > 5 * 60_000 ? <Pill kind="off">점검 중단</Pill> : null;
 }
 
 function Release({ releaseId, generation }: { releaseId: string; generation: number }) {
@@ -128,7 +134,8 @@ export function Incidents({
 }: {
   canEdit: boolean;
   onAccessError: () => void;
-  onOpenCount: (count: number) => void;
+  // null이면 조회 실패
+  onOpenCount: (count: number | null) => void;
 }) {
   const [feed, setFeed] = useState<Feed | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -160,6 +167,7 @@ export function Incidents({
         if (request.signal.aborted) return;
         if (isAccessError(error)) return onAccessError();
         setLoadError(true);
+        onOpenCount(null);
       }
       timer = setTimeout(() => void load(true), 15_000);
     }
@@ -168,7 +176,7 @@ export function Incidents({
       request.abort();
       clearTimeout(timer);
     };
-  }, [pending, refresh, onAccessError]);
+  }, [pending, refresh, onAccessError, onOpenCount]);
 
   useEffect(() => {
     if (feed) onOpenCount(feed.incidents.filter(isOpen).length);
@@ -242,7 +250,9 @@ export function Incidents({
     </>
   );
 
-  const { asOf, mfaUntil } = feed;
+  const { asOf, mfaUntil, checkedAt } = feed;
+  const checker = checkerPill(feed);
+  const unknown = loadError ? <Pill kind="bad">조회 실패</Pill> : checker;
   // 기기 시계가 틀려도 맞게 판단하도록 서버 시각과 비교한다.
   const mfaValid = mfaUntil !== null && Date.parse(mfaUntil) > Date.parse(asOf);
   const incidents = [...feed.incidents].sort((a, b) => lastEventAt(b) - lastEventAt(a));
@@ -259,12 +269,23 @@ export function Incidents({
       <Top
         title="장애 관리"
         note={"마지막 조회 " + localTime(asOf, "medium") + " KST"}
-        state={<span role="status"><Pill kind={!open.length ? "ok" : statusPills[urgent.status]}>진행 중 {open.length}건{waiting > 0 && " · 승인 대기 " + waiting + "건"}</Pill></span>}
+        state={(
+          <span role="status">
+            {(open.length > 0 || !unknown) && <Pill kind={!open.length ? "ok" : statusPills[urgent.status]}>진행 중 {open.length}건{waiting > 0 && " · 승인 대기 " + waiting + "건"}</Pill>}
+            {" "}{unknown}
+          </span>
+        )}
         disabled={Boolean(pending)}
         onRefresh={reload}
       />
       {readOnly}
       {loadError && <p role="status" className={styles.error}>최신 상태를 불러오지 못했어요. 아래 내용은 이전 정보일 수 있어요.</p>}
+      {checker && (
+        <p className={styles.notice}>
+          점검기가 실행 중인지 확인되지 않아 공개 사이트가 정상인지 알 수 없어요.
+          {checkedAt && " 마지막 작동 시각은 " + localTime(checkedAt) + " KST예요."}
+        </p>
+      )}
       {notice && <p role="status" className={styles.notice}>{notice}</p>}
       {error && !pending && (
         <div role="alert" className={styles.error} ref={alert} tabIndex={-1}>
@@ -275,8 +296,8 @@ export function Incidents({
       <Grid columns="11">
         {!incident ? (
           <Card title="공개 사이트" note="게시 후 점검">
-            <Pair name="현재 상태"><Pill kind="ok">정상</Pill></Pair>
-            <Note>감지된 장애가 없어요.</Note>
+            <Pair name="현재 상태">{unknown ?? <Pill kind="ok">감지된 장애 없음</Pill>}</Pair>
+            <Note>게시한 직후에 확인하고, 통과한 페이지는 다시 점검하지 않아요.</Note>
           </Card>
         ) : (
           <Card

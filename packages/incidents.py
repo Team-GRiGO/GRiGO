@@ -16,8 +16,10 @@ from packages.visits import live_page, split
 
 CHECK = "release-check"
 INCIDENT = "incident"
+HEARTBEAT = "checker-heartbeat"
 RETRY = 15
 WATCH = 60
+BEAT = 30
 COMPARISONS = 3
 KEEP = timedelta(days=90)
 PAGES = TypeAdapter(Page | ExistingPage)
@@ -330,6 +332,23 @@ def good_version(conn, site, generation):
     return None
 
 
+def checked_at(conn):
+    """When the checker last worked, or None before its first run."""
+    return (get(conn, "*", HEARTBEAT, "current") or {}).get("at")
+
+
+def beat(conn):
+    """Note that the checker works, unless it could not check a page that still waits."""
+    last = checked_at(conn)
+    if last and abs(now() - datetime.fromisoformat(last).timestamp()) < BEAT:
+        return
+    if not any(
+        check["status"] == "pending" and check.get("checkerError") and not moved(conn, site, check)
+        for site, check in rows(conn, CHECK)
+    ):
+        put(conn, "*", HEARTBEAT, "current", {"at": stamp()})
+
+
 def judge(conn, incident, reasons, comparison_ok):
     """Decide what a repeated failure needs. Nothing is stored when that is unchanged."""
     target = None
@@ -373,6 +392,7 @@ def record(conn, site, seen, run_id, reasons, comparison_ok=None):
     # Watching can go on for days. dueAt already refuses results older than these.
     check["runs"] = [*check["runs"], run_id][-20:]
     check["dueAt"] = now() + WATCH
+    check["checkerError"] = reasons is None
     if incident and incident["status"] == "restoring" and not restored:
         pass  # The broken page is about to be replaced. Its check must not undo the approval.
     elif reasons is None:

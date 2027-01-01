@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { control } from "../api";
 import { Logo } from "../logo";
-import { Incidents, incidentStatuses, isOpen, returnTabKey, type Feed } from "./incidents";
+import { checkerPill, Incidents, incidentStatuses, isOpen, returnTabKey, type Feed } from "./incidents";
 import {
   adminRequest, controlLabel, isAccessError, localTime, shortTime, Support, WorkControls,
   type Blocks, type ControlChange, type Overview, type SupportRow,
@@ -70,18 +70,21 @@ function StatusView({
   onOpen: (tab: Tab) => void;
 }) {
   const incidents = feed?.incidents.filter(isOpen);
+  const checker = feed && checkerPill(feed);
   const urgent = urgency.find(([status]) => incidents?.some((incident) => incident.status === status));
   const today = tasks?.filter((task) => task.createdAt && kstDay(task.createdAt) === kstDay(overview.asOf));
   const jobs = today?.filter((task) => task.kind === "job").length;
   const state = !incidents ? <LookupFailed />
-    : incidents.length ? <Pill kind={urgent?.[1] ?? "bad"}>장애 {incidents.length}건</Pill> : <Pill kind="ok">정상</Pill>;
+    : incidents.length ? <><Pill kind={urgent?.[1] ?? "bad"}>장애 {incidents.length}건</Pill>{checker}</>
+      : checker ?? <Pill kind="ok">감지된 장애 없음</Pill>;
   return (
     <>
       <Top title="현황" note={localTime(overview.asOf) + " 조회 · KST"} state={state} onRefresh={onRefresh} />
       <ReadOnly canEdit={canEdit} />
       <Grid columns="4">
-        <Kpi icon="alert" label="진행 중 장애" value={incidents?.length ?? null} unit="건" onClick={() => onOpen("장애 관리")}
-          sub={!incidents ? <LookupFailed /> : urgent ? <Pill kind={urgent[1]}>{incidentStatuses[urgent[0]]}</Pill> : <Pill kind="ok">없음</Pill>} />
+        <Kpi icon="alert" label="진행 중 장애" value={incidents?.length || (incidents && !checker ? 0 : null)} unit="건" onClick={() => onOpen("장애 관리")}
+          sub={!incidents ? <LookupFailed /> : urgent ? <><Pill kind={urgent[1]}>{incidentStatuses[urgent[0]]}</Pill>{checker}</>
+            : checker ?? <Pill kind="ok">없음</Pill>} />
         <Kpi icon="bolt" label="오늘 AI 작업" value={jobs === undefined ? null : jobs + (today?.length === taskLimit ? "+" : "")} unit="건"
           onClick={() => onOpen("작업 기록")} sub={tasks ? "호출 수 수집 전" : <LookupFailed />} />
         <Kpi icon="coin" label="AI 추정 비용" value={null} sub={<NoData />} onClick={() => onOpen("사용량과 비용")} />
@@ -99,10 +102,14 @@ function StatusView({
           <Pair name="공개 태스크"><NoData /></Pair>
           <Pair name="주 DB"><Pill kind="ok">정상</Pill></Pair>
           <Pair name="AI 작업자"><NoData /></Pair>
-          {(["ai", "publish"] as const).map((target) => overview.blocked[target] && (
-            <Pair key={target} name={target === "ai" ? "AI 생성" : "게시"}><Pill kind="off">중지</Pill></Pair>
-          ))}
-          {!incidents && <Pair name="공개 사이트"><LookupFailed /></Pair>}
+          <Pair name="공개 사이트 점검">{!feed ? <LookupFailed /> : checker ?? <Pill kind="ok">정상</Pill>}</Pair>
+          {(["ai", "publish"] as const).map((target) => {
+            const name = target === "ai" ? "AI 생성" : "게시";
+            if (overview.blocked[target]) return <Pair key={target} name={name}><Pill kind="off">중지</Pill></Pair>;
+            return overview.sites.filter((site) => site.blocked[target]).map(({ siteId }) => (
+              <Pair key={target + siteId} name={name + " · " + siteId}><Pill kind="off">중지</Pill></Pair>
+            ));
+          })}
           {incidents?.map((incident) => (
             <Pair key={incident.id} name={incident.siteId}>
               <Pill kind={urgencyKinds.get(incident.status) ?? "bad"}>{incidentStatuses[incident.status]}</Pill>
@@ -277,6 +284,7 @@ export default function AdminPage() {
   const [changes, setChanges] = useState<ControlChange[] | null>(null);
   const [feed, setFeed] = useState<Feed | null>(null);
   const [openCount, setOpenCount] = useState(0);
+  const [countFailed, setCountFailed] = useState(false);
   const [selection, setSelection] = useState<{ siteId: string; target: keyof Blocks } | null>(null);
   const [accessChanged, setAccessChanged] = useState(false);
   const [loginResult, setLoginResult] = useState<string | null>(null);
@@ -286,6 +294,12 @@ export default function AdminPage() {
   const [logoutError, setLogoutError] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const signedIn = useRef(false);
+
+  // null이면 조회 실패. 마지막으로 확인한 수는 남긴다.
+  const updateOpenCount = useCallback((count: number | null) => {
+    setCountFailed(count === null);
+    if (count !== null) setOpenCount(count);
+  }, []);
 
   const reload = useCallback(() => {
     setAccessChanged(false);
@@ -365,7 +379,7 @@ export default function AdminPage() {
         setSupport(requests);
         setChanges(recent);
         setFeed(incidents);
-        if (tab !== "장애 관리") setOpenCount(incidents?.incidents.filter(isOpen).length ?? 0);
+        if (tab !== "장애 관리") updateOpenCount(incidents?.incidents.filter(isOpen).length ?? null);
         setStatus("ready");
       } catch (error) {
         if (request.signal.aborted) return;
@@ -378,7 +392,7 @@ export default function AdminPage() {
     }
     void load();
     return () => request.abort();
-  }, [tab, retry]);
+  }, [tab, retry, updateOpenCount]);
 
   async function logout() {
     setSigningOut(true);
@@ -465,7 +479,9 @@ export default function AdminPage() {
                   navigate(name);
                 }}>
                 <Icon name={icon} />{name}
-                {name === "장애 관리" && openCount > 0 && <>{" "}<em aria-label={"진행 중 " + openCount + "건"}>{openCount}</em></>}
+                {name === "장애 관리" && (countFailed
+                  ? <>{" "}<em aria-label={"장애 수 조회 실패" + (openCount > 0 ? ", 마지막 확인 " + openCount + "건" : "")}>{openCount > 0 ? openCount + "?" : "–"}</em></>
+                  : openCount > 0 && <>{" "}<em aria-label={"진행 중 " + openCount + "건"}>{openCount}</em></>)}
               </button>
             )),
           ])}
@@ -510,7 +526,7 @@ export default function AdminPage() {
                 navigate("작업 제어");
               }} />
             )}
-            {tab === "장애 관리" && <Incidents canEdit={canEdit} onAccessError={recheckAccess} onOpenCount={setOpenCount} />}
+            {tab === "장애 관리" && <Incidents canEdit={canEdit} onAccessError={recheckAccess} onOpenCount={updateOpenCount} />}
             {tab === "방문 및 전환율" && <VisitView {...screen} />}
             {tab === "사용량과 비용" && <CostView {...screen} />}
             {tab === "작업 제어" && overview && (

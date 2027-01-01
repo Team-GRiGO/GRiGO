@@ -137,7 +137,7 @@ function mockOperations(
     if (path === "overview") return json(summary);
     if (path === "support/requests") return json([row]);
     if (path === "controls?limit=20" || path === "controls?limit=3" || path === "tasks?limit=200") return json([]);
-    if (path === "incidents") return json({ asOf: time, mfaUntil: null, incidents: [] });
+    if (path === "incidents") return json({ asOf: time, mfaUntil: null, checkedAt: time, incidents: [] });
     throw new Error("Unexpected request: " + path);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -164,7 +164,7 @@ it("현황은 실제 값만 세고 조회하지 못한 값은 0으로 보이지 
   expect(await card(/^진행 중 장애/)).toMatch(/–조회 실패$/);
   expect(await card(/^AI 추정 비용/)).toMatch(/–수집 전$/);
   expect(screen.getByRole("heading", { name: "현황" }).closest("header")?.textContent).not.toContain("정상");
-  expect(pair("공개 사이트")).toBe("공개 사이트조회 실패");
+  expect(pair("공개 사이트 점검")).toBe("공개 사이트 점검조회 실패");
   expect(pair("AI 생성")).toBe("AI 생성중지");
 });
 
@@ -356,6 +356,7 @@ const recovered = {
 const incidentFeed = {
   asOf: "2026-12-31T00:02:00Z",
   mfaUntil: "2026-12-31T00:04:00Z" as string | null,
+  checkedAt: "2026-12-31T00:02:00Z" as string | null,
   incidents: [recovered, incident],
 };
 const restorePath = "incidents/run-a/restore";
@@ -465,6 +466,91 @@ it.each([
   const posts = fetchMock.mock.calls.filter(([url]) => url.endsWith("/restore"));
   expect(posts).toHaveLength(2);
   expect(posts[0][1]).toEqual(posts[1][1]);
+});
+
+it.each([
+  [null, "점검 기록 없음"],
+  ["2026-12-31T00:04:00Z", "점검 중단"],
+  ["2026-12-31T00:05:00Z", null],
+])("마지막 점검이 %s이면 장애가 없을 때 정상 대신 %s을 표시한다", async (checkedAt, label) => {
+  const asOf = "2026-12-31T00:10:00Z";
+  mockOperations("admin", (path) =>
+    path === "incidents" ? json({ asOf, mfaUntil: null, checkedAt, incidents: [] }) : undefined);
+  const header = (name: string) => screen.getByRole("heading", { name }).closest("header")?.textContent;
+  expect((await screen.findByRole("button", { name: /^진행 중 장애/ })).textContent)
+    .toBe("진행 중 장애" + (label ? "–" + label : "0건없음"));
+  expect(header("현황")).toContain(label ?? "감지된 장애 없음");
+  expect(pair("공개 사이트 점검")).toBe("공개 사이트 점검" + (label ?? "정상"));
+  fireEvent.click(screen.getByRole("button", { name: /^장애 관리/ }));
+  await screen.findByText("현재 상태");
+  expect(pair("현재 상태")).toBe("현재 상태" + (label ?? "감지된 장애 없음"));
+  expect(header("장애 관리")).toContain(label ?? "진행 중 0건");
+  expect(screen.queryByText("정상")).toBeNull();
+  expect(screen.queryAllByText(/진행 중 0건/)).toHaveLength(label ? 0 : 1);
+  expect(screen.queryAllByText(/점검기가 실행 중인지 확인되지 않아/)).toHaveLength(label ? 1 : 0);
+  expect(screen.queryAllByText(/마지막 작동 시각은 .*9:04 KST/)).toHaveLength(label === "점검 중단" ? 1 : 0);
+});
+
+it("장애 목록을 다시 불러오지 못하면 이전에 장애가 없었어도 정상으로 보이지 않는다", async () => {
+  let failing = false;
+  mockOperations("admin", (path) => {
+    if (path === "incidents") return failing ? { ok: false, status: 500 } : json({ ...incidentFeed, incidents: [] });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^장애 관리/ }));
+  await screen.findByText("현재 상태");
+  expect(pair("현재 상태")).toBe("현재 상태감지된 장애 없음");
+  failing = true;
+  fireEvent.click(screen.getByRole("button", { name: "새로고침" }));
+  await waitFor(() => expect(pair("현재 상태")).toBe("현재 상태조회 실패"));
+  expect(screen.queryByText(/진행 중 0건/)).toBeNull();
+});
+
+it("점검이 멈춰도 진행 중인 장애를 함께 표시한다", async () => {
+  mockOperations("admin", (path) => path === "incidents" ? json({ ...incidentFeed, checkedAt: null }) : undefined);
+  expect((await screen.findByRole("button", { name: /^진행 중 장애/ })).textContent).toBe("진행 중 장애1건승인 대기점검 기록 없음");
+  await openIncidents();
+  expect(screen.getByText("진행 중 1건 · 승인 대기 1건")).toBeTruthy();
+  expect(screen.getByText("점검 기록 없음")).toBeTruthy();
+});
+
+it("전체 중지가 아닌 대상만 중지된 사이트를 현황에 표시한다", async () => {
+  const blocked = { ai: true, publish: true };
+  mockOperations("admin", (path) => path === "overview" ? json({
+    ...summary,
+    sites: [
+      { siteId: "site-a", blocked, siteBlocked: blocked },
+      { siteId: "site-b", blocked: summary.blocked, siteBlocked: { ai: false, publish: false } },
+    ],
+  }) : undefined);
+  await screen.findByRole("heading", { name: "구성요소 상태" });
+  expect(pair("게시 · site-a")).toBe("게시 · site-a중지");
+  expect(pair("AI 생성")).toBe("AI 생성중지");
+  expect(screen.getAllByText("중지")).toHaveLength(2);
+});
+
+it("장애 수 조회에 실패하면 메뉴에 알리고 다시 성공하면 수를 표시한다", async () => {
+  let failing = true;
+  mockOperations("admin", (path) => {
+    if (path === "incidents") return failing ? { ok: false, status: 503 } : json(incidentFeed);
+  });
+  const open = async (name: string) => {
+    fireEvent.click(await screen.findByRole("button", { name }));
+    await screen.findByRole("button", { name: "새로고침" });
+  };
+  await open("작업 제어");
+  expect((await screen.findByRole("button", { name: "장애 관리 장애 수 조회 실패" })).textContent).toContain("–");
+  failing = false;
+  await open("방문 및 전환율");
+  expect(await screen.findByRole("button", { name: "장애 관리 진행 중 1건" })).toBeTruthy();
+  failing = true;
+  await open("사용량과 비용");
+  const failed = await screen.findByRole("button", { name: "장애 관리 장애 수 조회 실패, 마지막 확인 1건" });
+  failing = false;
+  fireEvent.click(failed);
+  expect(await screen.findByRole("button", { name: "장애 관리 진행 중 1건" })).toBeTruthy();
+  failing = true;
+  fireEvent.click(screen.getByRole("button", { name: "새로고침" }));
+  expect(await screen.findByRole("button", { name: /장애 수 조회 실패/ })).toBeTruthy();
 });
 
 it("15초마다 배경 조회하고 확인 중에는 멈추며 실패하면 이전 목록을 유지한다", async () => {

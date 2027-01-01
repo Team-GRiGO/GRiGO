@@ -8,7 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from pydantic import Field
 
 from packages.admin_login import Operator, mfa_until, operator
-from packages.incidents import INCIDENT, Incident, change, incidents, settle
+from packages.incidents import INCIDENT, Incident, change, checked_at, incidents, settle
 from packages.local import db, get, once
 from packages.sitespec import Strict
 
@@ -20,6 +20,8 @@ class IncidentFeed(Strict):
     asOf: datetime
     # Until when this login may approve a restore. None asks for a new login.
     mfaUntil: datetime | None
+    # When the checker last worked. None or an old time means no incident can be found.
+    checkedAt: datetime | None
     incidents: list[Incident]
 
 
@@ -33,9 +35,11 @@ def incident_feed(request: Request):
     with db() as conn:
         settle(conn)
         found = [Incident.model_validate(item) for item in incidents(conn)]
+        checked = checked_at(conn)
     return IncidentFeed(
         asOf=datetime.now(UTC),
         mfaUntil=until,
+        checkedAt=checked,
         # Open incidents first, so the limit never hides one.
         incidents=sorted(found, key=lambda i: (i.status != "closed", i.openedAt), reverse=True)[:100],
     )
