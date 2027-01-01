@@ -1532,6 +1532,18 @@
             "title": "Asof",
             "type": "string"
           },
+          "checkedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkedat"
+          },
           "incidents": {
             "items": {
               "$ref": "#/components/schemas/Incident"
@@ -1550,11 +1562,17 @@
               }
             ],
             "title": "Mfauntil"
+          },
+          "uncheckedSites": {
+            "title": "Uncheckedsites",
+            "type": "integer"
           }
         },
         "required": [
           "asOf",
           "mfaUntil",
+          "checkedAt",
+          "uncheckedSites",
           "incidents"
         ],
         "title": "IncidentFeed",

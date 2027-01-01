@@ -16,8 +16,11 @@ from packages.visits import live_page, split
 
 CHECK = "release-check"
 INCIDENT = "incident"
+HEARTBEAT = "checker-heartbeat"
 RETRY = 15
 WATCH = 60
+BEAT = 30
+OVERDUE = 300  # a check this late crashed before it could leave a result
 # DNS and CDN changes reach visitors late, and an early lookup caches "no such name".
 FIRST_CHECK = 60
 SETTLE = 300
@@ -340,6 +343,29 @@ def good_version(conn, site, generation):
     return None
 
 
+def checked_at(conn):
+    """When the checker last worked, or None before its first run."""
+    return (get(conn, "*", HEARTBEAT, "current") or {}).get("at")
+
+
+def beat(conn):
+    """Note that the checker runs. Pages it cannot open are in unchecked_sites."""
+    last = checked_at(conn)
+    if not last or abs(now() - datetime.fromisoformat(last).timestamp()) >= BEAT:
+        put(conn, "*", HEARTBEAT, "current", {"at": stamp()})
+
+
+def unchecked_sites(conn):
+    """How many sites still wait because their page could not be checked."""
+    return len({
+        site
+        for site, check in rows(conn, CHECK)
+        if check["status"] == "pending"
+        and (check.get("checkerError") or check["dueAt"] < now() - OVERDUE)
+        and not moved(conn, site, check)
+    })
+
+
 def judge(conn, incident, reasons, comparison_ok):
     """Decide what a repeated failure needs. Nothing is stored when that is unchanged."""
     target = None
@@ -389,6 +415,7 @@ def record(conn, site, seen, run_id, reasons, comparison_ok=None):
     # Watching can go on for days. dueAt already refuses results older than these.
     check["runs"] = [*check["runs"], run_id][-20:]
     check["dueAt"] = now() + WATCH
+    check["checkerError"] = reasons is None
     if incident and incident["status"] == "restoring" and not restored:
         pass  # The broken page is about to be replaced. Its check must not undo the approval.
     elif reasons is None:
