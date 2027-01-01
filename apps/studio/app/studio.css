@@ -268,7 +268,7 @@
 .g-pub > .g-switch {
   margin-top: 28px;
 }
-.g-pub > label:not(.g-switch) {
+.g-pub > label:not(.g-switch, .domain-name) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -278,7 +278,7 @@
   font-size: 15px;
   cursor: pointer;
 }
-.g-pub > label:not(.g-switch) input {
+.g-pub > label:not(.g-switch, .domain-name) input {
   width: 16px;
   height: 16px;
   margin: 0;

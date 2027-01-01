@@ -190,10 +190,8 @@ function Blocks({
   return (
     <section className="landing" ref={container}>
       <div className="poster">
-        <b>
-          {spec.siteName || <>WEEKEND<br />CLASS</>}
-        </b>
-        <span>{label}</span>
+        {spec.siteName && <b>{spec.siteName}</b>}
+        {label && label !== spec.siteName && <span>{label}</span>}
         <div className="orbit" />
       </div>
       {spec.blocks.map((b, i) => (

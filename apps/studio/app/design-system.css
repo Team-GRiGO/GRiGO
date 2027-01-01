@@ -426,3 +426,60 @@
 .site-rename button { padding: 10px 18px; font: inherit; font-size: 14px; cursor: pointer; border: 0; border-radius: 25px; background: #eff1f4; }
 .site-rename button[type=submit] { background: #c2ef00; font-weight: 700; }
 .site-rename button:disabled { opacity: 0.45; }
+
+/* 공개 주소는 사용자가 고르는 부분과 고정된 도메인을 한 줄에 보여준다. */
+.g-pub .domain-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 16px;
+  border: 1px solid #a4afbc;
+  border-radius: var(--g-r-field);
+  background: white;
+}
+.domain-name:focus-within { outline: 2px solid var(--g-focus); }
+.domain-name input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  color: var(--g-ink);
+  font: inherit;
+  font-size: 17px;
+}
+.domain-name span { color: var(--g-text-sub); }
+.domain-feedback { margin: 8px 0 14px; font-size: 14px; color: var(--g-text-sub); }
+.domain-feedback[data-valid=true] { color: #156746; }
+.domain-feedback button, .notice button { text-decoration: underline; }
+.workspace-picker { display: grid; gap: 8px; margin: 22px 0; }
+.workspace-picker > button, .workspace-picker form {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.workspace-picker > button {
+  background: var(--g-fill);
+  padding: 14px;
+  border-radius: var(--g-r-item);
+}
+.workspace-picker > button span { overflow-wrap: anywhere; }
+.workspace-picker small { white-space: nowrap; }
+.workspace-picker input {
+  flex: 1;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #a4afbc;
+  border-radius: var(--g-r-item);
+}
+.workspace-picker form button { padding: 12px 16px; }
+.g-pages .add-page { flex-shrink: 0; font-size: 13px; padding: 6px; border-radius: var(--g-r-item); }
+.add-page:hover { background: var(--g-fill); }
+.g-pages .g-pages-list { max-height: 52vh; overflow-y: auto; max-width: min(84vw, 340px); }
+.g-pages .g-pages-list button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-pages .g-pages-btn span { overflow: hidden; text-overflow: ellipsis; max-width: 18vw; white-space: nowrap; }
+.site-rename label + label { display: block; margin-top: 16px; }
+@media (max-width: 580px) {
+  .g-pages:has(.add-page) .g-pages-btn b { max-width: 15vw; }
+  .g-pages:has(.add-page) .g-pages-btn span { max-width: 14vw; }
+}
