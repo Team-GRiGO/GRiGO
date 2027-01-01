@@ -26,6 +26,8 @@ CHANNELS = {
     "kakao": "사업자 채널과 발송 문구",
 }
 ENGINES = {"google": "sitemap", "naver": "sitemap", "daum": "manual"}
+# Same IDs as #294. Older installations do not have packages.page_links yet.
+LINK_ID = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}")
 Channel = Literal["email", "sms", "kakao"]
 Engine = Literal["google", "naver", "daum"]
 Scenario = Literal["ok", "offline", "lost"]
@@ -64,7 +66,7 @@ class MapSettings(Strict):
 
 class Metadata(Strict):
     releaseId: str = Field(min_length=1, max_length=150)
-    path: str = Field(max_length=63)
+    path: str = Field(max_length=63 + len("?item=") + 64)
     title: str = Field(min_length=1, max_length=80)
     description: str = Field(min_length=1, max_length=200)
     listed: bool
@@ -218,48 +220,113 @@ def address(c, site):
     return get(c, site, "trial-address", "current")
 
 
-def pages(c, site):
-    active = live_page(c, site)
-    if not active:
-        return []
-    # No arbitrary host or unpublished page can be injected by the browser.
-    hostname = "preview-" + hashlib.sha256(site.encode()).hexdigest()[:16] + ".test"
-    primary = active["spec"].get("siteName") or "홈"
-    catalog = [{"title": primary, "path": ""}, *domains.published_pages(c, site)]
-    result = []
-    for entry in catalog:
-        path = entry["path"]
+def _visible(entry):
+    return not entry.get("hidden") and entry.get("visible") is not False
+
+
+def _routes(home, published):
+    """Return storage key, current visitor route, title and forced exclusion."""
+    if _visible(home):
+        yield "", "", home.get("siteName") or "홈", home.get("noindex")
+    for page in published:
+        if not isinstance(page, dict):
+            continue
+        path = page.get("path")
         if (
-            (path and not re.fullmatch(domains.LABEL, path))
-            or entry.get("hidden")
-            or entry.get("visible") is False
+            not isinstance(path, str)
+            or not re.fullmatch(domains.LABEL, path)
+            or path.startswith("xn--")
+            or not _visible(page)
         ):
             continue
-        meta = get(c, site, "trial-seo", path)
-        # Search opt-out and editable content belong to the page path.
-        # Only the proof of submission belongs to a particular release.
-        if not meta:
-            meta = {
-                "title": entry["title"],
+        page_id = page.get("pageId")
+        if page_id is not None and (
+            not isinstance(page_id, str)
+            or not LINK_ID.fullmatch(page_id)
+            or page_id == "home"
+        ):
+            continue
+        key = "id:" + page_id if page_id else path
+        if page.get("kind") != "detail":
+            yield key, path, page["title"], page.get("noindex")
+            continue
+        # The bare template is a 404. Only use the entries in this release,
+        # never the mutable item catalog or an address supplied by a client.
+        entries = page.get("entries")
+        if not page_id or not isinstance(entries, list):
+            continue
+        seen = set()
+        for item in entries:
+            if not isinstance(item, dict) or not _visible(item):
+                continue
+            item_id = item.get("id")
+            if (
+                not isinstance(item_id, str)
+                or not LINK_ID.fullmatch(item_id)
+                or item_id in seen
+            ):
+                continue
+            seen.add(item_id)
+            label = item.get("name")
+            title = (
+                label.strip()[:80]
+                if isinstance(label, str) and label.strip()
+                else page["title"]
+            )
+            yield (
+                key + ":item:" + item_id,
+                path + "?item=" + item_id,
+                title,
+                page.get("noindex") or item.get("noindex"),
+            )
+
+
+def _metadata(c, site):
+    active = live_page(c, site)
+    if not active:
+        return
+    # No arbitrary host or unpublished page can be injected by the browser.
+    hostname = "preview-" + hashlib.sha256(site.encode()).hexdigest()[:16] + ".test"
+    published = domains.published_pages(c, site)
+    saved = {
+        key: row for key, row in _records(c, site, "trial-seo") if isinstance(row, dict)
+    }
+    # An old address may have moved or been reused during first opt-in.
+    # Seeing the old path again cannot prove identity. Do not copy its text
+    # or opt any unreviewed ID back in until its owner explicitly saves it.
+    unresolved = any(
+        re.fullmatch(domains.LABEL, key) and row.get("listed") is False
+        for key, row in saved.items()
+    )
+    for key, path, title, excluded in _routes(active["spec"], published):
+        meta = saved.get(key, {})
+        default = not (unresolved and key.startswith("id:"))
+        yield (
+            key,
+            {
+                "title": meta.get("title", title),
+                "description": meta.get("description", title),
+                "listed": not excluded and meta.get("listed", default) is True,
                 "path": path,
-                "description": entry["title"],
                 "releaseId": active["releaseId"],
-                "listed": True,
-            }
-        meta["releaseId"] = active["releaseId"]
-        if entry.get("noindex"):
-            meta = {**meta, "listed": False}
-        result.append({**meta, "canonical": "https://" + hostname + "/" + path})
-    return result
+                "canonical": "https://" + hostname + "/" + path,
+            },
+        )
+
+
+def pages(c, site):
+    return [page for _, page in _metadata(c, site)]
 
 
 def save_metadata(c, site, body):
-    if not any(
-        p["path"] == body.path and p["releaseId"] == body.releaseId
-        for p in pages(c, site)
-    ):
+    matches = [
+        key
+        for key, page in _metadata(c, site)
+        if page["path"] == body.path and page["releaseId"] == body.releaseId
+    ]
+    if len(matches) != 1:
         raise HTTPException(409, "PAGE_CHANGED")
-    put(c, site, "trial-seo", body.path, body.model_dump())
+    put(c, site, "trial-seo", matches[0], body.model_dump())
 
 
 def html_head(page):

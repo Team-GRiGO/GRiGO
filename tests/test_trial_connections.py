@@ -1,6 +1,7 @@
 """Connection exercises use disposable data and never consume live notices."""
 
 from concurrent.futures import ThreadPoolExecutor
+from inspect import signature
 from xml.etree import ElementTree
 
 import pytest
@@ -261,6 +262,220 @@ def test_sitemap_and_submission_are_bound_to_published_metadata(client):
         ).status_code
         == 409
     )
+
+
+def published_catalog(client, release, *pages):
+    publish(release)
+    with db() as c:
+        put(c, "founder-a", "published-pages", "current", list(pages))
+    return client.get(A, headers=AUTH).json()["search"]
+
+
+def save_search(client, release, path, *, listed=False, title="저장한 제목"):
+    return client.post(
+        A + "/metadata",
+        json={
+            "releaseId": release,
+            "path": path,
+            "title": title,
+            "description": "별도 설명",
+            "listed": listed,
+        },
+        headers=AUTH,
+    )
+
+
+def assert_search_urls(search, paths):
+    locs = ElementTree.fromstring(search["sitemap"]).findall(".//{*}loc")
+    root = search["pages"][0]["canonical"]
+    assert [loc.text for loc in locs] == [root + path for path in paths]
+    for page in search["pages"]:
+        assert page["canonical"] == root + page["path"]
+        assert f'<link rel="canonical" href="{page["canonical"]}">' in page["head"]
+        assert ("noindex,nofollow" in page["head"]) == (page["path"] not in paths)
+
+
+def test_search_identity_survives_rename_reuse_and_restore(client):
+    original = {"pageId": "P_one", "kind": "article", "path": "events", "title": "소식"}
+    published_catalog(client, "r1", original)
+    first = save_search(client, "r1", "events").json()["search"]
+    assert_search_urls(first, [""])
+    changed = published_catalog(
+        client,
+        "r2",
+        original | {"path": "news"},
+        {"pageId": "P_two", "kind": "list", "path": "events", "title": "새 목록"},
+    )
+    assert changed["revision"] != first["revision"]
+    assert_search_urls(changed, ["", "events"])
+    _, moved, replacement = changed["pages"]
+    assert moved["title"] == "저장한 제목" and moved["description"] == "별도 설명"
+    assert replacement["title"] == replacement["description"] == "새 목록"
+    assert save_search(client, "r1", "events").status_code == 409
+    assert save_search(client, "r2", "events", title="목록 전용").status_code == 200
+    restored = published_catalog(client, "r3", original)
+    assert_search_urls(restored, [""])
+    assert restored["pages"][1]["head"] == first["pages"][1]["head"]
+    with db() as c:
+        put(c, "founder-b", "published-pages", "current", [original])
+    second = client.get(B, headers=SECOND).json()["search"]
+    assert second["pages"][1]["title"] == "소식" and second["pages"][1]["listed"]
+    assert second["pages"][1]["canonical"] != restored["pages"][1]["canonical"]
+
+
+def test_legacy_opt_out_requires_review_without_transferring_text(client):
+    publish()
+    assert save_search(client, "v1", "open").status_code == 200
+    moved = {
+        "pageId": "pageA",
+        "kind": "article",
+        "path": "program",
+        "title": "프로그램",
+    }
+    reused = {"pageId": "pageB", "kind": "article", "path": "open", "title": "소개"}
+    review = published_catalog(client, "v2", moved, reused)
+    assert_search_urls(review, [""])
+    for page in review["pages"][1:]:
+        assert page["title"] == page["description"] in {"프로그램", "소개"}
+    old_address = {"path": "open", "title": "일정"}
+    assert_search_urls(published_catalog(client, "v2b", moved, old_address), [""])
+    published_catalog(client, "v2c", moved, reused)
+    confirmed = save_search(client, "v2c", "program", listed=True).json()["search"]
+    assert_search_urls(confirmed, ["", "program"])
+    assert_search_urls(
+        published_catalog(client, "v3", moved | {"path": "session"}, reused),
+        ["", "session"],
+    )
+    publish("v4")
+    legacy = client.get(A, headers=AUTH).json()["search"]
+    assert_search_urls(legacy, [""])
+    assert legacy["pages"][1]["description"] == "별도 설명"
+
+
+@pytest.mark.parametrize(
+    "entries", [None, [], [{"id": "x&other=1"}], [{"id": "a", "hidden": True}]]
+)
+def test_detail_template_without_public_items_has_no_search_route(client, entries):
+    detail = {"pageId": "P_more", "kind": "detail", "path": "more", "title": "상세"}
+    if entries is not None:
+        detail["entries"] = entries
+    search = published_catalog(client, "r1", detail)
+    assert [page["path"] for page in search["pages"]] == [""]
+    assert_search_urls(search, [""])
+    assert save_search(client, "r1", "more").status_code == 409
+    assert save_search(client, "r1", "more?item=a").status_code == 409
+
+
+def test_detail_metadata_is_per_item_and_follows_only_the_public_snapshot(client):
+    first = {"id": "item_one", "name": "가방 & 지갑", "price": 1000}
+    second = {"id": "I" + "b" * 63, "name": "운동화", "price": 2000}
+    detail = {
+        "pageId": "product",
+        "kind": "detail",
+        "path": "products",
+        "title": "상세",
+        "entries": [
+            first,
+            second,
+            first,
+            {"id": "hidden", "visible": False},
+            {"id": "../invalid"},
+        ],
+    }
+    with db() as c:
+        put(c, "founder-a", "trial-page-item", "draft", {"available": True})
+    search = published_catalog(client, "r1", detail)
+    assert_search_urls(
+        search, ["", "products?item=item_one", "products?item=" + second["id"]]
+    )
+    assert "가방 &amp; 지갑" in search["pages"][1]["head"]
+    for path in (
+        "products",
+        "products?item=draft",
+        "products?item=hidden",
+        "products?item=item_one&other=x",
+    ):
+        assert save_search(client, "r1", path).status_code == 409
+    saved = save_search(client, "r1", "products?item=item_one").json()["search"]
+    assert_search_urls(saved, ["", "products?item=" + second["id"]])
+    moved = detail | {"path": "p" * 63, "entries": [second, first]}
+    updated = published_catalog(client, "r2", moved)
+    longest = moved["path"] + "?item=" + second["id"]
+    assert_search_urls(updated, ["", longest])
+    assert updated["pages"][1]["title"] == "운동화"
+    assert updated["pages"][2]["title"] == "저장한 제목"
+    assert (
+        save_search(client, "r2", longest, title="운동화", listed=True).status_code
+        == 200
+    )
+    hidden = published_catalog(
+        client, "r3", detail | {"entries": [second], "noindex": True}
+    )
+    assert_search_urls(hidden, [""])
+    assert len(hidden["pages"]) == 2
+    assert save_search(client, "r3", "products?item=item_one").status_code == 409
+
+
+def test_search_routes_do_not_trust_invalid_ids_or_hidden_content():
+    from packages.trial_connections import _routes
+
+    item = {"path": "valid", "title": "공개", "kind": "article", "pageId": "p_ok"}
+    routes = _routes(
+        {"hidden": True},
+        [
+            None,
+            item | {"path": ""},
+            item | {"pageId": "home"},
+            item | {"pageId": "else:owner"},
+            item | {"path": "xn--test"},
+            item | {"hidden": True},
+            item | {"visible": False},
+            item,
+        ],
+    )
+    assert list(routes) == [("id:p_ok", "valid", "공개", None)]
+
+
+def test_search_canonical_matches_the_installed_visitor_api(client):
+    from runtime import app as runtime
+    from runtime import published_page
+
+    from packages import domains
+    from packages.sitespec import A as sample
+
+    page = {"path": "events", "title": "소식", "spec": sample["spec"]}
+    catalog = [page]
+    paths = ["", "events"]
+    # Both the legacy runtime and #294 must resolve every proposed location.
+    if "item" in signature(published_page).parameters:
+        catalog.append(
+            page
+            | {
+                "pageId": "product",
+                "kind": "detail",
+                "path": "details",
+                "entries": [{"id": "session", "name": "오전", "price": 1000}],
+            }
+        )
+        paths.append("details?item=session")
+    with db() as c:
+        domains.bind(c, "founder-a", ["search-sample"])
+        put(
+            c,
+            "founder-a",
+            "active",
+            "current",
+            {"releaseId": "r1", "spec": sample["spec"]},
+        )
+        put(c, "founder-a", "published-pages", "current", catalog)
+    search = client.get(A, headers=AUTH).json()["search"]
+    assert_search_urls(search, paths)
+    visitor = TestClient(runtime)
+    for path in paths:
+        result = visitor.get("/hosts/search-sample" + ("/" + path if path else ""))
+        assert result.status_code == 200 and result.json()["releaseId"] == "r1"
+    if len(paths) > 2:
+        assert visitor.get("/hosts/search-sample/details").status_code == 404
 
 
 def test_disabled_untrusted_and_cross_owner_requests_fail(client, monkeypatch):
