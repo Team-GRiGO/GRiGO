@@ -752,7 +752,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = hashOf(answered);
     let key = "";
-    sending.current = hash;
     try {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
       const elsewhere = !choice && (await saving.flush());
@@ -761,6 +760,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       editing.reset();
       // 보내지 않은 요청이 접수됐을지 모르는 요청으로 남지 않게 보내기 직전에 만든다.
       key = keyFor(hash);
+      sending.current = hash;
       const j = await start(target, body, key);
       // 접수된 뒤에 다시 보내는 것은 새 요청이다.
       dropKey(hash, key);
