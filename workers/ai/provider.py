@@ -120,6 +120,10 @@ Files = Sequence[tuple[str, str | bytes]]  # name and content; an image is WebP 
 _usage_task = ContextVar("usage_task", default=None)
 
 
+class Stopped(RuntimeError):
+    """Nobody waits for the result any more, so nothing was sent."""
+
+
 @contextmanager
 def usage_task(job_id: str | None = None, site_id: str | None = None):
     """Group the model attempts made while handling one user task."""
@@ -191,7 +195,7 @@ def ask(
     retry_group_id = uuid4().hex
     for attempt in (1, 2):
         if stopped():
-            raise RuntimeError("stopped")
+            raise Stopped("stopped")
         start = monotonic()
         if start >= deadline:
             raise GenerationTimeout("provider timeout")
@@ -202,7 +206,7 @@ def ask(
             "attemptId": attempt_id, "startedAt": started_at.isoformat(timespec="microseconds"),
         }
         # The call fills this in, so a refused reply still leaves its tokens.
-        used = {"record": record, "order": order, "saving": 0}
+        used = {"record": record, "order": order, "saving": 0, "stopped": stopped}
         try:
             raw = model_call(call, rules, parts, deadline - start, used, tokens=tokens, kind=kind)
             try:
@@ -264,11 +268,27 @@ def ask(
 def sending(used: dict, model: str) -> None:
     """Call just before a request is sent: the call counts from here, even without a result."""
     # An inference profile ARN holds the AWS account number: keep only its last part.
-    used["model"] = model = model.rpartition("/")[2]
+    model = model.rpartition("/")[2]
     if record := used.get("record"):
         record.update(model=model, order=next(used["order"]))
         save_usage(used)
-    used["sent_at"] = monotonic()
+        if cancelled(used):
+            record["result"] = "stopped"  # never sent: left out of every count
+            save_usage(used)
+            raise Stopped("stopped")
+    used.update(model=model, sent_at=monotonic())
+
+
+def cancelled(used: dict) -> bool:
+    """Ask again: saving the start can wait for the DB. If this check fails, the first answer stands."""
+    start = monotonic()
+    try:
+        return used["stopped"]()
+    except Exception as error:  # noqa: BLE001
+        log.warning("cancellation not checked again: %s", type(error).__name__)
+        return False
+    finally:
+        used["saving"] += monotonic() - start
 
 
 def save_usage(used: dict) -> None:
@@ -566,6 +586,8 @@ def claude(rules: str, parts: list[str | bytes], seconds: float, used: dict) -> 
             "stopReason": reply["stop_reason"],
         }
         return json.dumps(converse).encode()
+    except Stopped:
+        raise
     except subprocess.TimeoutExpired:
         raise GenerationTimeout("provider timeout") from None
     except Exception as error:  # noqa: BLE001 - sanitize subprocess errors
