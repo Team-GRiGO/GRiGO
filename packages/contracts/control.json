@@ -1336,6 +1336,7 @@
                   "NO_COMPARISON",
                   "NO_GOOD_VERSION",
                   "RESTORE_FAILED",
+                  "SWITCH_INTERRUPTED",
                   "VERSION_CHANGED",
                   "UNPUBLISHED",
                   "RECOVERED"
@@ -1476,6 +1477,7 @@
               "restore_approved",
               "restore_published",
               "restore_failed",
+              "switch_interrupted",
               "version_changed",
               "unpublished",
               "recovered"

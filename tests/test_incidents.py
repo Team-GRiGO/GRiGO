@@ -14,7 +14,15 @@ from test_admin import ACCOUNTS, COGNITO_SETTINGS, control, enter
 from test_releases import draft, headers
 from test_visits import SECTIONS
 
-from packages import admin_cognito, admin_login, domains, incidents, login, publish_assets
+from packages import (
+    admin_cognito,
+    admin_login,
+    domains,
+    edge_recovery,
+    incidents,
+    login,
+    publish_assets,
+)
 from packages.local import db, get, put
 from packages.login import digest, login_store
 from workers.checks import main as worker
@@ -429,6 +437,150 @@ def test_failed_restore_release_is_manual_until_approved_again(site, stopped):
     worker.run_once()
     [incident] = feed(site)
     assert (incident["reason"], incident["restoredGeneration"]) == ("RECOVERED", 3)
+
+
+@pytest.fixture
+def halted(site):
+    """A restore of a site with its own address whose server died while switching it."""
+    site.patch.setenv("GRIGO_PUBLISH_STACK", "test")
+    owner = publish_assets._owner(A)
+    before, after = (
+        publish_assets._json({"owner": owner, "data": name}).decode() for name in ("v2", "v3")
+    )
+    site.pointers, site.lookups, site.writes = {"shop": before}, [], []
+    site.offline = False
+
+    def store(action, **args):
+        if action == "describe-key-value-store":
+            return {"ETag": "etag"}
+        if action == "get-key":
+            site.lookups.append(args["Key"])
+            if site.offline:
+                raise publish_assets.PublishError("SECRET")
+            return {"Value": site.pointers[args["Key"]]}
+        site.writes.append(action)
+        site.pointers.update({row["Key"]: row["Value"] for row in args["Puts"]})
+
+    site.patch.setattr(publish_assets, "_store", store)
+    with db() as conn:
+        domains.bind(conn, A, ["shop"])
+        domains.bind(conn, OTHER, ["other"])  # served the same way, to compare with
+    incident = fail_twice(site)
+    site.finish = releases.finish_publish
+    site.patch.setattr(releases, "finish_publish", lambda *_: None)
+    site.request = approve(site, incident).json()["restoreRequestId"]
+    site.journal = {"originals": {"shop": before}, "target": after}
+    return site
+
+
+def halt(env, age=301, **journal):
+    with db() as conn:
+        put(conn, "studio", "edge-reservation", "shop", A)
+        put(conn, A, "edge-switch", "current", {
+            "nonce": "n", "operation": env.request, "slugs": ["shop"],
+            "started": time.time() - age, "stack": "test", **journal,
+        })
+
+
+def marker():
+    with db() as conn:
+        return get(conn, A, "edge-switch", "current")
+
+
+def run_for(env, seconds):
+    """Run the checker as its loop does, every two seconds."""
+    for _ in range(seconds // 2):
+        env.clock[0] += 2
+        worker.run_once()
+    return feed(env)[0]
+
+
+@pytest.mark.parametrize("journalled", [False, True])
+def test_switch_that_changed_nothing_waits_for_a_new_approval(halted, journalled):
+    halt(halted, **(halted.journal if journalled else {}))
+    incident = run_for(halted, 122)
+    assert (incident["status"], incident["reason"]) == ("awaiting_approval", None)
+    assert incident["target"]["generation"] == 1
+    assert kinds(incident)[-3:] == ["restore_approved", "restore_failed", "awaiting_approval"]
+    assert marker() is None and halted.writes == []
+    again = approve(halted, incident, "again")
+    assert (again.status_code, again.json()["status"]) == (200, "restoring")
+
+
+def test_switch_that_reached_visitors_is_left_to_a_person(halted):
+    halt(halted, **halted.journal)
+    halted.pointers["shop"] = halted.journal["target"]
+    incident = run_for(halted, 240)
+    assert (incident["status"], incident["reason"]) == ("manual", "SWITCH_INTERRUPTED")
+    assert kinds(incident).count("switch_interrupted") == 1
+    assert marker() and halted.writes == []
+    assert halted.pointers["shop"] == halted.journal["target"]
+    # The offline tool of infra/publish/README.md.
+    edge_recovery.recover(A)
+    assert halted.pointers == halted.journal["originals"]
+    incident = run_for(halted, 62)
+    assert (incident["status"], incident["reason"]) == ("awaiting_approval", None)
+    assert approve(halted, incident, "again").status_code == 200
+
+
+def test_failed_lookups_are_spaced_and_recover_without_a_person(halted, caplog):
+    halt(halted, **halted.journal)
+    halted.offline = True
+    incident = run_for(halted, 62)
+    assert (incident["status"], incident["reason"]) == ("manual", "SWITCH_INTERRUPTED")
+    assert len(halted.lookups) == 1
+    assert run_for(halted, 120) == incident
+    assert len(halted.lookups) == 3
+    assert "SECRET" not in caplog.text
+    halted.offline = False
+    incident = run_for(halted, 122)
+    assert (incident["status"], incident["reason"]) == ("awaiting_approval", None)
+    assert marker() is None
+
+
+def test_recent_switch_is_left_alone(halted):
+    halt(halted, age=0, **halted.journal)
+    incident = run_for(halted, 120)
+    assert incident["status"] == "restoring"
+    assert marker() and halted.lookups == []
+
+
+def test_switch_without_a_start_time_is_left_to_a_person(halted):
+    halt(halted)
+    with db() as conn:
+        put(conn, A, "edge-switch", "current", {"nonce": "n"})
+    assert run_for(halted, 62)["reason"] == "SWITCH_INTERRUPTED"
+
+
+def test_recovery_error_does_not_stop_other_checks(halted, caplog):
+    def fail(*_, **__):
+        raise RuntimeError("SECRET")
+
+    halted.patch.setattr(edge_recovery, "recover", fail)
+    halt(halted)
+    with db() as conn:
+        old = get(conn, OTHER, incidents.CHECK, "1")
+        put(conn, OTHER, incidents.CHECK, "1", {**old, "status": "pending", "dueAt": 0})
+    halted.clock[0] += 60
+    worker.run_once()
+    assert check(1, OTHER)["status"] == "passed"
+    assert feed(halted)[0]["reason"] == "SWITCH_INTERRUPTED"
+    assert "RECOVERY_FAILED" in caplog.text and "SECRET" not in caplog.text
+
+
+def test_interrupted_switch_that_still_finishes_is_checked(halted):
+    halt(halted, **halted.journal)
+    halted.offline = True
+    assert run_for(halted, 62)["reason"] == "SWITCH_INTERRUPTED"
+    with db() as conn:
+        put(conn, A, "edge-switch", "current", None)
+    halted.patch.setattr(publish_assets, "stage", lambda *_: "staged")
+    halted.patch.setattr(publish_assets, "switch", lambda *_: None)
+    halted.finish(A, halted.request)
+    [incident] = feed(halted)
+    assert (incident["status"], incident["reason"]) == ("restoring", None)
+    assert incident["restoredGeneration"] == 3
+    assert run_for(halted, 2)["reason"] == "RECOVERED"
 
 
 def test_closed_incidents_are_kept_for_90_days(site):

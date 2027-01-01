@@ -34,6 +34,7 @@ const blockedReasons: Record<string, string> = {
   NO_COMPARISON: "비교할 정상 사이트가 없어 공용 장애인지 알 수 없어요.",
   NO_GOOD_VERSION: "브라우저 확인을 통과한 이전 버전이 없어요.",
   RESTORE_FAILED: "복원 결과가 정상으로 확인되지 않았어요. 자동으로 다시 복원하지 않아요.",
+  SWITCH_INTERRUPTED: "복원 중 주소 전환이 멈췄어요. 서버 담당자가 공개 주소를 확인하고 복구해야 해요.",
 };
 const eventLabels = {
   check_failed: "공개 페이지 확인 실패",
@@ -46,6 +47,7 @@ const eventLabels = {
   restore_approved: "복원 승인",
   restore_published: "복원 버전 게시",
   restore_failed: "복원 실패",
+  switch_interrupted: "주소 전환 중단, 담당자 확인 필요",
   version_changed: "다른 버전이 게시되어 종료",
   unpublished: "게시를 내려 종료",
   recovered: "정상 복구 확인",

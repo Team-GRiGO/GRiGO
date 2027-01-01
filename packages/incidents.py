@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import TypeAdapter, ValidationError
 
 from packages import domains
+from packages.edge_recovery import GRACE
 from packages.local import get, put
 from packages.sitespec import ExistingPage, Page, Strict, release_hash
 from packages.visits import live_page, split
@@ -42,6 +43,7 @@ class IncidentEvent(Strict):
         "restore_approved",
         "restore_published",
         "restore_failed",
+        "switch_interrupted",
         "version_changed",
         "unpublished",
         "recovered",
@@ -67,6 +69,7 @@ class Incident(Strict):
             "NO_COMPARISON",
             "NO_GOOD_VERSION",
             "RESTORE_FAILED",
+            "SWITCH_INTERRUPTED",
             "VERSION_CHANGED",
             "UNPUBLISHED",
             "RECOVERED",
@@ -152,8 +155,18 @@ def queue_check(conn, site, generation, release_id, digest, incident_id=None):
         },
     )
     incident = get(conn, "*", INCIDENT, incident_id) if incident_id else None
-    if incident and incident["status"] == "restoring":
-        change(conn, incident, "restore_published", restoredGeneration=generation)
+    # A switch taken for interrupted can still finish.
+    if incident and (
+        incident["status"] == "restoring" or incident["reason"] == "SWITCH_INTERRUPTED"
+    ):
+        change(
+            conn,
+            incident,
+            "restore_published",
+            status="restoring",
+            reason=None,
+            restoredGeneration=generation,
+        )
 
 
 def moved(conn, site, check):
@@ -173,6 +186,38 @@ def moved(conn, site, check):
 def switching(conn, site):
     """Whether the address is moving between versions, so visitors may see either."""
     return bool(get(conn, site, "edge-switch", "current"))
+
+
+def abandoned(conn, site):
+    """Whether the switch began too long ago to be still running."""
+    marker = get(conn, site, "edge-switch", "current")
+    return bool(marker) and marker.get("started", 0) + GRACE <= now()
+
+
+def interrupted(conn):
+    """Sites whose restore stopped while switching the address, each at most once per WATCH."""
+    found = []
+    for incident in incidents(conn):
+        site = incident["siteId"]
+        waiting = incident["status"] == "restoring" and incident["restoredGeneration"] is None
+        if not (waiting or incident["reason"] == "SWITCH_INTERRUPTED") or not abandoned(conn, site):
+            continue
+        key = str(incident["generation"])
+        check = get(conn, site, CHECK, key)
+        if check["dueAt"] <= now():
+            # Each attempt looks up the live addresses at AWS.
+            put(conn, site, CHECK, key, {**check, "dueAt": now() + WATCH})
+            found.append(site)
+    return found
+
+
+def flag_interrupted(conn, site):
+    """Hand the restore to a person when the recovery attempt left the switch in place."""
+    incident = open_incident(conn, site)
+    if incident and incident["status"] == "restoring" and abandoned(conn, site):
+        change(
+            conn, incident, "switch_interrupted", status="manual", reason="SWITCH_INTERRUPTED"
+        )
 
 
 def views(conn, site):

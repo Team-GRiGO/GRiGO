@@ -407,6 +407,19 @@ it("인증 앱 확인이 만료되면 승인 대신 재확인 링크를 보이�
   expect(sessionStorage.length).toBe(0);
 });
 
+it("주소 전환이 멈춘 복원은 담당자 확인이 필요하다고 표시하고 승인을 받지 않는다", async () => {
+  const stopped = {
+    ...incident, status: "manual", reason: "SWITCH_INTERRUPTED",
+    events: [...incident.events, { kind: "switch_interrupted", at: "2026-12-31T00:06:00Z", actor: null, generation: 5, reasons: [] }],
+  };
+  mockOperations("admin", (path) => path === "incidents" ? json({ ...incidentFeed, incidents: [stopped] }) : undefined);
+  await openIncidents();
+  expect(pair("현재 상태")).toContain("수동 조치 필요");
+  expect(screen.getByText(/서버 담당자가 공개 주소를 확인/)).toBeTruthy();
+  expect(screen.getByText("주소 전환 중단, 담당자 확인 필요")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /복원 검토/ })).toBeNull();
+});
+
 it("조회 전용에는 장애 기록만 보이고 복원 검토가 없다", async () => {
   mockOperations("viewer", (path) => path === "incidents" ? json(incidentFeed) : undefined);
   await openIncidents();
