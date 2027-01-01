@@ -457,7 +457,7 @@ export function SiteCard({ founder, name, onTab }: {
     <section className="g-owned-site" aria-label="사이트 관리" aria-busy={loading}>
       <div>
         <h2>{name}</h2>
-        {loading && !info ? <p role="status">사이트를 확인하고 있어요.</p>
+        {loading && !info ? <p aria-live="polite">사이트를 확인하고 있어요.</p>
           : failed ? <p role="alert">사이트 공개 상태를 확인하지 못했어요.</p>
           : info && (
             <>

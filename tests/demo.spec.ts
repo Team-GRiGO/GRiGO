@@ -3861,7 +3861,7 @@ test("분석 · 불러오지 못하면 영어 오류 대신 할 일을 알려준
     tab = page.getByRole("button", { name: "분석", exact: true });
   await page.route("**/report", (route) => route.abort());
   await tab.click();
-  await expect(data.getByRole("status").filter({ hasText: "분석을 불러오지" })).toHaveText(
+  await expect(data.getByRole("status")).toHaveText(
     "분석을 불러오지 못했어요.\n잠시 후 ‘분석’을 다시 눌러 주세요.",
   );
   await expect(data).not.toContainText(/Error|fetch/);
