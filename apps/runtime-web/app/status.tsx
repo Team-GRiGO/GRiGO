@@ -50,3 +50,14 @@ export function Broken() {
     </main>
   );
 }
+
+// 사이트를 불러오는 동안 보이는 화면. 글은 0.5초 뒤에 나타난다(closed.css).
+export function Loading() {
+  return (
+    <main className="closed">
+      <p role="status">
+        <span className="closed-wait">사이트를 불러오고 있어요</span>
+      </p>
+    </main>
+  );
+}
