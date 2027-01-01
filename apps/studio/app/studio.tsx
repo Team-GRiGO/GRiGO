@@ -261,8 +261,8 @@ export function SessionCheck({
   );
 }
 
-// 오프라인 시연의 페이지 목록
-export const PAGES = ["메인 페이지", "상세페이지 1", "상세페이지 2"];
+// 모든 사이트에 있는 페이지. 추가한 페이지는 이 뒤에 붙는다.
+export const PAGES = ["메인 페이지"];
 
 // 미리보기 위의 바. 860px 이하에서는 상단 바에 자리가 없어 사이트·분석 탭도 여기에 둔다.
 export function ViewBar({

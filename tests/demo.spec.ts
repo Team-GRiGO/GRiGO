@@ -205,7 +205,7 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   // 되돌리면 고치기 전의 작업으로 함께 돌아가 아래에서 그대로 공개된다.
   await tools.getByRole("button", { name: "되돌리기" }).click();
   await expect(title).toContainText(demo.a.spec.blocks[0].text);
-  // 미리보기 위의 사이트 이름으로 페이지를 옮기고, 돌아와도 수정한 내용이 남는다.
+  // 미리보기 위의 사이트 이름으로 페이지 목록을 열고, 메인 페이지를 골라도 수정한 내용이 남는다.
   await title.click();
   await expect(field).toBeHidden();
   await tools.getByRole("button", { name: "글 고치기" }).click();
@@ -218,15 +218,11 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await page.keyboard.press("Escape");
   await expect(site).toHaveAttribute("aria-expanded", "false");
   await site.click();
-  await pages.getByRole("button", { name: "상세페이지 2" }).click();
-  await expect(
-    page.getByRole("heading", { name: "상세페이지 2" }),
-  ).toBeVisible();
-  await expect(title).toBeHidden();
-  // 고칠 내용이 없어 PC·모바일 전환만 남는다.
-  await expect(tools.getByRole("button")).toHaveText(["PC", "모바일"]);
-  await site.click();
+  // 추가한 페이지가 없으면 메인 페이지만 있다.
+  await expect(pages.getByRole("listitem")).toHaveText(["메인 페이지"]);
   await pages.getByRole("button", { name: "메인 페이지" }).click();
+  await expect(site).toHaveAttribute("aria-expanded", "false");
+  await expect(pages.getByRole("listitem")).toHaveCount(0);
   await expect(title).toContainText("토요 클래스");
   await page.locator(".handle").first().click();
   await page.getByRole("button", { name: "사이트 이름 변경" }).click();
@@ -350,18 +346,13 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await words.fill(" ");
   await words.press("Enter");
   await expect(block("course")).toContainText(before);
-  // 막대 오른쪽에서 미리보기 너비를 바꾼다. 상세페이지에서는 이 전환만 남는다.
+  // 막대 오른쪽에서 미리보기 너비를 바꾼다.
   const sheet = page.locator(".g-sheet");
   await expect(tool("PC")).toHaveAttribute("aria-pressed", "true");
   await tool("모바일").click();
   await expect(sheet).toHaveCSS("max-width", "380px");
-  await page.getByRole("navigation", { name: "페이지 이동" }).getByRole("button", { expanded: false }).click();
-  await tool("상세페이지 1").click();
-  await expect(tool("선택")).toBeHidden();
   await tool("PC").click();
   await expect(sheet).not.toHaveCSS("max-width", "380px");
-  await page.getByRole("navigation", { name: "페이지 이동" }).getByRole("button", { expanded: false }).click();
-  await tool("메인 페이지").click();
   // 요소를 누르면 채팅에 담기고, 다른 요소를 누르면 바뀐다.
   const about = page.getByRole("list", { name: "요청할 부분" });
   await tool("선택").click();
