@@ -268,7 +268,7 @@ export function EditBar({
   onDevice,
 }: {
   on: ReturnType<typeof useEditor>;
-  // 고칠 내용이 없는 페이지에서는 PC·모바일 전환만 남긴다.
+  // 만들거나 고치거나 공개하는 중에는 PC·모바일 전환만 남긴다.
   tools: boolean;
   device: Device;
   onDevice: (device: Device) => void;

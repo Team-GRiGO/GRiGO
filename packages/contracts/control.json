@@ -268,6 +268,25 @@
         "title": "Block",
         "type": "object"
       },
+      "BlockedCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "ai": {
+            "title": "Ai",
+            "type": "integer"
+          },
+          "publish": {
+            "title": "Publish",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ai",
+          "publish"
+        ],
+        "title": "BlockedCounts",
+        "type": "object"
+      },
       "Blocks": {
         "additionalProperties": false,
         "properties": {
@@ -2206,6 +2225,16 @@
           "blocked": {
             "$ref": "#/components/schemas/Blocks"
           },
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewPage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "role": {
             "enum": [
               "admin",
@@ -2229,6 +2258,46 @@
           "sites"
         ],
         "title": "Overview",
+        "type": "object"
+      },
+      "OverviewPage": {
+        "additionalProperties": false,
+        "properties": {
+          "blockedCounts": {
+            "$ref": "#/components/schemas/BlockedCounts"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "nextOffset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextoffset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "offset",
+          "limit",
+          "total",
+          "nextOffset",
+          "blockedCounts"
+        ],
+        "title": "OverviewPage",
         "type": "object"
       },
       "PageSave": {
@@ -2345,14 +2414,30 @@
             "type": "string"
           },
           "candidate": {
-            "$ref": "#/components/schemas/ExistingPage"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExistingPage"
+              },
+              {
+                "$ref": "#/components/schemas/Sections"
+              }
+            ],
+            "title": "Candidate"
           },
           "candidateHash": {
             "title": "Candidatehash",
             "type": "string"
           },
           "current": {
-            "$ref": "#/components/schemas/ExistingPage"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExistingPage"
+              },
+              {
+                "$ref": "#/components/schemas/Sections"
+              }
+            ],
+            "title": "Current"
           },
           "prepared": {
             "title": "Prepared",
@@ -3013,12 +3098,29 @@
       "Sections": {
         "additionalProperties": false,
         "description": "A page made of component sections. workers/ai/sections checks the props.",
+        "else": {
+          "properties": {
+            "blocks": {
+              "maxItems": 9
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "set": {
+              "const": "photo"
+            }
+          },
+          "required": [
+            "set"
+          ]
+        },
         "properties": {
           "blocks": {
             "items": {
               "$ref": "#/components/schemas/Section"
             },
-            "maxItems": 9,
+            "maxItems": 12,
             "minItems": 1,
             "title": "Blocks",
             "type": "array"
@@ -3087,6 +3189,18 @@
             "const": 2,
             "title": "Schemaversion",
             "type": "integer"
+          },
+          "set": {
+            "anyOf": [
+              {
+                "const": "photo",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set"
           },
           "siteName": {
             "maxLength": 20,
@@ -4416,7 +4530,56 @@
     },
     "/v1/admin/overview": {
       "get": {
+        "description": "Omit limit for the legacy list. siteId selects the page containing that site.",
         "operationId": "overview_v1_admin_overview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "siteId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^founder-([ab]|[0-9a-f]{32})$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Siteid"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4427,6 +4590,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Overview"

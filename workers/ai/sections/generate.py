@@ -7,7 +7,7 @@ import random
 import re
 from unicodedata import normalize
 
-from packages.sitespec import NotPageRequest, site_name
+from packages.sitespec import NotPageRequest, section_limit, site_name
 from packages.generation import NOTES, RULES as NOTE_RULES, checked as checked_notes
 from workers.ai import provider
 
@@ -45,16 +45,18 @@ SERVER = {"siteId": "site_draft", "courseId": "course_draft", "baseVersion": 1} 
 TOKENS = 12000  # 섹션 9개의 JSON이 4096을 넘을 수 있다. 추론에 쓰는 양도 여기에 든다
 STYLE = {"fill": ["gradient", "solid"], "space": ["narrow", "normal", "wide"]}  # 카탈로그에 없고 화면 코드가 직접 입히는 값
 LOOK = ("siteName", "theme", "tone", "font", "brandColor", *STYLE)
+# The server keeps the original set. A model editing style cannot change it.
+PAGE_KEYS = (*LOOK, "set")
 
 
 # ---------------------------------------------------------------- 저장하는 모양
 def to_spec(page):
     blocks = [{k: s[k] for k in ("id", "type", "variant", "props", "hidden") if k in s} for s in page["sections"]]
-    return {"schemaVersion": 2, "pageType": "landing", **{k: page[k] for k in LOOK if page.get(k)}, "blocks": blocks}
+    return {"schemaVersion": 2, "pageType": "landing", **{k: page[k] for k in PAGE_KEYS if page.get(k)}, "blocks": blocks}
 
 
 def to_page(spec):
-    return {**SERVER, **{k: spec[k] for k in LOOK if k in spec}, "sections": [{k: v for k, v in b.items() if k != "hidden"} for b in copy.deepcopy(spec["blocks"])]}
+    return {**SERVER, **{k: spec[k] for k in PAGE_KEYS if k in spec}, "sections": [{k: v for k, v in b.items() if k != "hidden"} for b in copy.deepcopy(spec["blocks"])]}
 
 
 # ---------------------------------------------------------------- AI에게 줄 형식
@@ -158,8 +160,13 @@ def quote(error, page):
 
 def page_errors(page, facts, assets):
     """facts는 운영자가 준 글이고, 여기에 없는 숫자는 지어낸 것으로 본다."""
-    known = {k: v for k, v in page.items() if k not in STYLE}
-    errors = [quote(e, page) for e in validate(parts.catalog(), known, parts.catalog())] + page_rules(page) + parts.errors(page, facts)
+    known = {k: v for k, v in page.items() if k not in STYLE and k != "set"}
+    # The component catalog is shared and cached. Copy only the path to this limit.
+    catalog = parts.catalog()
+    properties = catalog["properties"]
+    sections = {**properties["sections"], "maxItems": section_limit(page.get("set"))}
+    schema = {**catalog, "properties": {**properties, "sections": sections}}
+    errors = [quote(e, page) for e in validate(schema, known, schema)] + page_rules(known) + parts.errors(page, facts)
     # 별점은 숫자 검사에서 뺀다. 별 그림이나 "별 네 개"로 준 점수를 없는 숫자로 보면 안 된다.
     copy = " ".join(texts([{**s["props"], "cards": [{**c, "score": None} for c in s["props"]["cards"]]} if s["type"] == "ReviewCards" else s["props"] for s in page["sections"]]))
     asset = r"asset_[\w-]+"  # 이미지 ID 속 숫자는 내용이 아니다
@@ -213,6 +220,8 @@ def selection_guide(plan):
 
 def finish(data, prompt, images, plan, facts):
     """AI의 답에 서버가 정하는 값을 붙이고 검사한다."""
+    if "set" in data:
+        raise ValueError("새 페이지에 set을 지정할 수 없습니다.")
     page = {k: v for k, v in data.items() if k not in ("reason", "notes")}
     if not follows(page["sections"], plan):
         raise ValueError("구성의 순서, variant, 필수 자리가 맞지 않음. 아래를 지킨다.\n" + outline(plan))
