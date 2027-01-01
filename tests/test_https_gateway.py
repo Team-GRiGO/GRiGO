@@ -58,6 +58,13 @@ def test_https_launch(tmp_path, monkeypatch):
         assert c.head("/admin").status_code == 200
         assert c.get("/?site=founder-b").text == "runtime-web"
         assert c.get("/docs").status_code == 404
+        # Reject an unreferenced image in the API, never fall through to the Studio mount.
+        image = c.get("/sites/founder-b/images/asset_upload_" + "0" * 32)
+        assert image.status_code == 404 and image.headers["content-type"].startswith("application/json")
+        assert image.request.url.path in {
+            route.path.replace("{siteId}", "founder-b").replace("{assetId}", "asset_upload_" + "0" * 32)
+            for route in c.app.routes if getattr(route, "name", "") == "published_image"
+        }
         for prefix in ("/v1/auth", "/auth"):
             for provider in ("google", "kakao"):
                 path = f"{prefix}/{provider}"

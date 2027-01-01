@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from packages import booking, customers
+from packages import booking, customers, section_images
 from packages.forms import (
     Submission,
     accepting,
@@ -16,7 +16,6 @@ from packages.forms import (
     static_origin_allowed,
     submission_site_id,
 )
-from packages import section_images
 from packages.local import app_for, db, get
 from packages.login import login_router, member_session
 from packages.modules import sender_of

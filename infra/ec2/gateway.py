@@ -77,6 +77,7 @@ def create_app():
     app.include_router(runtime.host_router)
     app.include_router(runtime.booking_router)
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
+    app.get("/sites/{siteId}/images/{assetId}", response_class=runtime.Response)(runtime.published_image)
     app.post("/sites/{siteId}/events", status_code=204)(runtime.events)
     app.post("/sites/{siteId}/submissions", status_code=201)(runtime.submit)
 
