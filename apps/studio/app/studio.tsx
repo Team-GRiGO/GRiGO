@@ -11,6 +11,7 @@ import { DOWN, Icon, RETRY } from "./icons";
 import { TrialConnections } from "./trial-connections";
 import { usePopup } from "./popup";
 import { TrialDomains } from "./trial-domains";
+import { TrialHosting } from "./trial-hosting";
 import { PromptBox } from "./prompt";
 import { TrialPayments } from "./trial-payments";
 import type { Release } from "./release";
@@ -586,6 +587,9 @@ export function Account({
         </button>
       </div>
       <SiteCard key={String(open)} founder={founder} name={siteName} onTab={onTab} />
+      {founder.siteId && (
+        <TrialHosting key={"hosting/" + founder.userId + "/" + founder.siteId} siteId={founder.siteId} />
+      )}
       {failed && (
         <p className="g-account-error" role="alert">
           {LOGOUT_FAILED}

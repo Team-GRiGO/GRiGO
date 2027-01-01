@@ -14,6 +14,7 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
+from packages import section_images
 from packages.generation import Notes, checked as checked_notes
 from packages.job_runs import active as execution_active, execution, owns, running
 from packages.login import Founder
@@ -32,7 +33,6 @@ from packages.sitespec import (
     Page,
     Sections,
     Strict,
-    within_edits,
 )
 from packages.visits import (
     collecting,
@@ -587,6 +587,8 @@ def save_draft(c, site, job, spec, *, submitted=None):
     draft = dict(jobId=job, spec=spec, version=old["version"] + 1, savedAt=now)
     # Keep the original strict draft record readable by a rolled-back API.
     put(c, site, "draft", "current", draft)
+    if submitted:
+        section_images.free_unused_pins(c, site)
     if base is not None:
         choice = dict(jobId=job, version=draft["version"], revision=submitted.revision, baseRelease=base)
         put(c, site, "draft", "confirmation", choice)
@@ -653,6 +655,9 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 asks = questions("\n".join([prompt, *texts]))
         spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
+        # A prompt, title or attachment cannot authorize a private upload.
+        if section_images.selected(spec) - section_images.selected(edit["spec"] if edit else {}):
+            raise InvalidOutput("unselected upload")
         if reason:
             result["reason"] = reason
         if wants_form:
@@ -798,7 +803,7 @@ def edit(
             or (body.baseRelease or source.get("baseRelease")) != base_release
         ):
             raise HTTPException(409, "invalid job or revision")
-        if not within_edits(source["spec"], page):
+        if not section_images.editable(c, siteId, source["spec"], page):
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
@@ -926,7 +931,7 @@ def update_draft(siteId: str, body: DraftSave):
             != (active["releaseId"] if active else None)
         ):
             raise HTTPException(409, "invalid job or revision")
-        if not within_edits(source["spec"], page):
+        if not section_images.editable(c, siteId, source["spec"], page):
             raise HTTPException(422, "unexpected edit")
         return {
             **save_draft(c, siteId, body.jobId, page, submitted=body),
