@@ -7321,7 +7321,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Split visibility switch not configured or unsupported address"
+            "description": "Split visibility or address storage not configured"
           },
           "503": {
             "description": "Visibility storage unavailable"
@@ -7601,7 +7601,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Split visibility switch not configured or unsupported address"
+            "description": "Split visibility or address storage not configured"
           },
           "503": {
             "description": "Visibility storage unavailable"

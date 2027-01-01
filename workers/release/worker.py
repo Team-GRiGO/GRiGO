@@ -11,7 +11,7 @@ from psycopg.conninfo import conninfo_to_dict
 from psycopg.pq import TransactionStatus
 
 from infra.smoke.check_postgres_connection import validate_dsn
-from packages.release_delivery import ReleaseEvent, deliver
+from packages.release_delivery import AddressTaken, ReleaseEvent, deliver
 
 
 def run_once(control: psycopg.Connection, open_target: Callable, *, limit: int = 20) -> tuple[int, int]:
@@ -23,6 +23,7 @@ def run_once(control: psycopg.Connection, open_target: Callable, *, limit: int =
     rows = control.execute(
         "SELECT request_id,payload,attempts FROM grigo_delivery.outbox "
         "WHERE NOT delivered AND next_attempt_at<=clock_timestamp() "
+        "AND last_error IS DISTINCT FROM 'AddressTaken' "
         "ORDER BY next_attempt_at,request_id LIMIT %s", (limit,)
     ).fetchall()
     succeeded = failed = 0
@@ -32,6 +33,14 @@ def run_once(control: psycopg.Connection, open_target: Callable, *, limit: int =
             with open_target(event.target) as runtime:
                 deliver(control, runtime, request_id, target=event.target)
             succeeded += 1
+        except AddressTaken:
+            # A new address requires fresh approval. The existing outbox and
+            # receipt columns suffice, including on older control schemas.
+            failed += 1
+            control.execute(
+                "UPDATE grigo_delivery.outbox SET attempts=attempts+1, next_attempt_at='infinity', "
+                "last_error='AddressTaken' WHERE request_id=%s AND NOT delivered", (request_id,),
+            )
         except Exception as error:  # noqa: BLE001 - failure is stored without details
             failed += 1
             delay = min(300, 2 ** min(attempts, 8))

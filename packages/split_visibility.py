@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
+from packages.release_delivery import AddressTaken, claim_address
 from packages.split_runtime import session
 
 
@@ -30,7 +31,7 @@ def publication(site):
         return _state(raw, site)[0]
 
 
-def change(site, key, action, *, generation, version, pending):
+def change(site, key, action, *, generation, version, pending, slug=None, already_primary=False):
     # Receipt and switch live in the same transaction. No partial second write
     # to the control DB. The worker uses the same per-site transaction lock.
     request = hashlib.sha256(key.encode()).hexdigest()
@@ -40,7 +41,7 @@ def change(site, key, action, *, generation, version, pending):
             (site, request),
         ).fetchone()
         if receipt:
-            if receipt[0] != action:
+            if receipt[0] != action or receipt[1].pop("slug", None) != slug:
                 raise HTTPException(409, "Idempotency key already used")
             return receipt[1]
         if pending:
@@ -55,6 +56,13 @@ def change(site, key, action, *, generation, version, pending):
             if deadline is None or time.time() >= deadline:
                 raise HTTPException(409, "publish required")
             deadline = None
+        elif action == "reopen" and slug is not None and not already_primary:
+            raise HTTPException(409, "Site is already live")
+        if action == "reopen" and slug is not None:
+            try:
+                claim_address(raw, site, slug)
+            except AddressTaken:
+                raise HTTPException(409, "DOMAIN_TAKEN") from None
         if row and row[2] != deadline:
             if raw.execute(
                 "UPDATE grigo_delivery.active SET reopen_until=%s WHERE site_id=%s AND generation=%s AND release_id=%s",
@@ -64,6 +72,6 @@ def change(site, key, action, *, generation, version, pending):
             state, _ = _state(raw, site)
         raw.execute(
             "INSERT INTO grigo_delivery.visibility_receipts (site,request_key,action,result) VALUES (%s,%s,%s,%s)",
-            (site, request, action, Jsonb(state)),
+            (site, request, action, Jsonb(state if slug is None else {**state, "slug": slug})),
         )
         return state
