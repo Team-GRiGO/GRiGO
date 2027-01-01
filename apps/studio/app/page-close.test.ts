@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { type ExtraPage, sitePages } from "./api";
+import { type ExtraPage, saveDraft, sitePages } from "./api";
 import { useDraftSave } from "./save";
 import { TAB } from "./tab";
 import { usePages } from "./workspaces";
@@ -17,7 +17,7 @@ afterEach(() => {
 
 const page: ExtraPage = {
   title: "안내", path: "info",
-  spec: { schemaVersion: 1, blocks: [{ id: "title", type: "heading", text: "첫 문구" }] },
+  spec: { schemaVersion: 1, pageType: "landing", blocks: [{ id: "title", type: "heading", text: "첫 문구" }] },
 };
 const home = { jobId: "home", revision: 1, spec: page.spec };
 const ok = (version: number) => Response.json({ pages: [page], version, changed: true });
@@ -97,4 +97,51 @@ it("조회와 큰 페이지는 일반 요청으로 보내고 작은 삭제 저�
   await sitePages("a", [{ ...page, title: "글".repeat(21000) }], 1);
   await sitePages("a", [], 2);
   expect(fetcher.mock.calls.map(([, init]) => init.keepalive)).toEqual([false, false, true]);
+});
+
+const fullPage: ExtraPage = {
+  ...page,
+  spec: { ...page.spec, blocks: Array.from({ length: 20 }, (_, i) =>
+    ({ id: "copy" + i, type: "text", text: "이용안내".repeat(100) })) },
+};
+const twoPages = [fullPage, { ...fullPage, path: "map", title: "오시는 길" }];
+
+it.each([true, false])("메인과 추가 페이지의 동시 저장은 전송 중인 본문만 합산한다 (메인 먼저 %s)", async (mainFirst) => {
+  const main = () => saveDraft("a", { ...home, version: 1, spec: fullPage.spec });
+  const extra = () => sitePages("a", twoPages, 1);
+  const [first, second] = mainFirst ? [main, extra] : [extra, main];
+  let finish!: () => void;
+  // 응답 헤더를 받아도 본문을 다 읽기 전까지는 진행 중인 요청이다.
+  const pending = new Response(new ReadableStream({
+    start(controller) {
+      finish = () => {
+        controller.enqueue(new TextEncoder().encode('{"version":2}'));
+        controller.close();
+      };
+    },
+  }));
+  const fetcher = vi.fn(async (_url: string, _init: RequestInit) => ok(2))
+    .mockResolvedValueOnce(pending);
+  vi.stubGlobal("fetch", fetcher);
+  const saving = first();
+  await second();
+  // 한도를 넘긴 요청이 끝나도 먼저 보낸 요청의 몫은 남아 있다.
+  await second();
+  await sitePages("a", [], 1);
+  finish();
+  await saving;
+  await second();
+  const sizes = fetcher.mock.calls.slice(0, 2).map(([, init]) => new Blob([String(init.body)]).size);
+  expect(sizes[0] + sizes[1]).toBeGreaterThan(65536);
+  expect(fetcher.mock.calls.map(([, init]) => init.keepalive)).toEqual([true, false, false, true, true]);
+});
+
+it("저장 중 연결이 끊기면 다음 저장에 용량을 돌려준다", async () => {
+  const fetcher = vi.fn(async (_url: string, _init: RequestInit) => ok(2))
+    .mockRejectedValueOnce(new TypeError("network"));
+  vi.stubGlobal("fetch", fetcher);
+  const send = () => sitePages("a", twoPages, 1);
+  await expect(send()).rejects.toThrow("network");
+  await send();
+  expect(fetcher.mock.calls.map(([, init]) => init.keepalive)).toEqual([true, true]);
 });

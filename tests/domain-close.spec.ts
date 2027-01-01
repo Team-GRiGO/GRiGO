@@ -1,19 +1,15 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 // 빌드와 시험 모두 NEXT_PUBLIC_DOMAIN_PUBLISH=1로 실행한다.
 // 일반 빌드에는 추가 페이지 편집기가 없다.
 if (process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1") {
-  test("추가 페이지를 쓰던 중 닫거나 저장이 실패하면 묻고 다시 저장하면 묻지 않는다", async ({ page, baseURL }) => {
-    const studio = baseURL ?? "http://127.0.0.1:3000";
-    const spec = { schemaVersion: 1, blocks: [{ id: "title", type: "heading", text: "첫 제목" }] };
-    const draft = { jobId: "home", revision: 1, version: 1, spec, savedAt: new Date().toISOString() };
-    const extra = {
-      title: "행사 안내", path: "events",
-      spec: { ...spec, blocks: [{ id: "title", type: "heading", text: "행사 제목" }] },
-    };
-    const writes: { pages: (typeof extra)[]; version: number }[] = [];
-    let release!: () => void;
-    const pending = new Promise<void>((resolve) => { release = resolve; });
+  const spec = { schemaVersion: 1, pageType: "landing", blocks: [{ id: "title", type: "heading", text: "첫 제목" }] };
+  const extra = {
+    title: "행사 안내", path: "events",
+    spec: { ...spec, blocks: [{ id: "title", type: "heading", text: "행사 제목" }] },
+  };
+  async function setup(page: Page, home = spec) {
+    const draft = { jobId: "home", revision: 1, version: 1, spec: home, savedAt: new Date().toISOString() };
     await page.route("**/v1/auth/me", (route) => route.fulfill({ json: {
       userId: "test", provider: "google", name: "창업자", siteId: "founder-a", profileImageUrl: null,
     } }));
@@ -24,6 +20,14 @@ if (process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1") {
       route.fulfill({ json: { status: "never", reopenUntil: null } }));
     await page.route("**/sites/founder-a/collect", (route) => route.fulfill({ json: { collect: false } }));
     await page.route("**/sites/founder-a/releases", (route) => route.fulfill({ json: [] }));
+  }
+
+  test("추가 페이지를 쓰던 중 닫거나 저장이 실패하면 묻고 다시 저장하면 묻지 않는다", async ({ page, baseURL }) => {
+    const studio = baseURL ?? "http://127.0.0.1:3000";
+    const writes: { pages: (typeof extra)[]; version: number }[] = [];
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    await setup(page);
     await page.route("**/sites/founder-a/pages", async (route) => {
       if (route.request().method() === "GET")
         return route.fulfill({ json: { pages: [extra], version: 7, changed: true } });
@@ -65,5 +69,48 @@ if (process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1") {
     await page.close({ runBeforeUnload: true });
     await closed;
     expect(prompts).toEqual([]);
+  });
+
+  test("이름 변경으로 메인·추가 페이지 저장이 겹쳐도 두 요청이 모두 서버에 닿는다", async ({ page, baseURL }) => {
+    // 페이지당 20개 블록, 문구당 400자 이내인 상태에서도 세 페이지가 64KiB를 넘는다.
+    const large = {
+      ...spec,
+      blocks: [...spec.blocks, ...Array.from({ length: 19 }, (_, i) =>
+        ({ id: "copy" + i, type: "text", text: "이용안내".repeat(100) }))],
+    };
+    const pages = [{ ...extra, spec: large }, { title: "오시는 길", path: "map", spec: large }];
+    await setup(page, large);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const writes: { path: string; bytes: number; name: string }[] = [];
+    await page.route("**/sites/founder-a/{draft,pages}", async (route) => {
+      const request = route.request();
+      const isPages = request.url().endsWith("/pages");
+      if (request.method() === "GET")
+        return isPages
+          ? route.fulfill({ json: { pages, version: 7, changed: false } })
+          : route.fallback();
+      const body = request.postDataJSON();
+      writes.push({
+        path: isPages ? "pages" : "draft",
+        bytes: request.postDataBuffer()!.length,
+        name: (isPages ? body.pages[0] : body).spec.siteName,
+      });
+      if (isPages) await pending;
+      return route.fulfill({ json: { ...body, version: body.version + 1, changed: true } });
+    });
+    await page.goto((baseURL ?? "http://127.0.0.1:3000") + "/#make");
+    await page.getByRole("button", { name: "사이트 이름 변경" }).click();
+    const rename = page.getByRole("dialog", { name: "사이트 이름 변경" });
+    await rename.getByRole("textbox").fill("새 이름");
+    await rename.getByRole("button", { name: "저장" }).click();
+    try {
+      await expect.poll(() => writes.map((write) => write.path)).toEqual(["pages", "draft"]);
+      expect(writes[0].bytes + writes[1].bytes).toBeGreaterThan(65536);
+      expect(writes.every((write) => write.bytes < 60_000 && write.name === "새 이름")).toBe(true);
+    } finally {
+      release();
+    }
+    await expect(page.getByRole("button", { name: "사이트 이름 변경" })).toBeEnabled();
   });
 }
