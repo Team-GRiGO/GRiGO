@@ -87,6 +87,7 @@ def create_app():
 
     @app.middleware("http")
     async def protect(request, call_next):
+        from starlette.concurrency import run_in_threadpool
         from packages.forms import static_cors_headers, static_origin_allowed, submission_site_id
 
         path = request.url.path.rstrip("/")
@@ -94,7 +95,10 @@ def create_app():
         sub_site = submission_site_id(path)
         static_sub_origin = (
             origin
-            if sub_site and origin and origin != ORIGIN and static_origin_allowed(sub_site, origin)
+            if sub_site
+            and origin
+            and origin != ORIGIN
+            and await run_in_threadpool(static_origin_allowed, sub_site, origin)
             else None
         )
         if request.method == "OPTIONS" and static_sub_origin:

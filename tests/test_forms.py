@@ -477,6 +477,37 @@ def test_forms_switch_and_publish_sync_static_host_snapshot(monkeypatch):
     with db() as conn:
         put(conn, "founder-a", "release-pending", "current", None)
 
+    # Opening during reopen (reopenUntil set + edge-switch active) is also rejected with 409.
+    with db() as conn:
+        put(conn, "founder-a", "publication", "reopenUntil", 1e18)
+        put(conn, "founder-a", "edge-switch", "current", {"nonce": "n1", "operation": "reopen", "slugs": ["my-shop"]})
+    assert manage("forms", json={"open": True}).status_code == 409
+    with db() as conn:
+        put(conn, "founder-a", "publication", "reopenUntil", None)
+        put(conn, "founder-a", "edge-switch", "current", None)
+
+    # Closing when edge_switch hits EDGE_RECOVERY_REQUIRED still closes DB first and returns 503.
+    assert manage("forms", json={"open": True}).status_code == 200
+
+    def fail_switch_with_journal(site_id, slugs, payload):
+        from packages.local import get
+
+        with db() as conn:
+            marker = get(conn, site_id, "edge-switch", "current")
+            marker["originals"] = {"my-shop": "{}"}
+            put(conn, site_id, "edge-switch", "current", marker)
+        raise publish_assets.PublishError("timeout")
+
+    monkeypatch.setattr(publish_assets, "switch", fail_switch_with_journal)
+    recovery = manage("forms", json={"open": False})
+    assert recovery.status_code == 503
+    assert recovery.json()["detail"] == "EDGE_RECOVERY_REQUIRED"
+    assert manage("forms").json() == {"open": False}
+    assert send("k-after-recovery").status_code == 403
+    with db() as conn:
+        put(conn, "founder-a", "edge-switch", "current", None)
+    monkeypatch.setattr(publish_assets, "switch", fake_switch)
+
     # Publishing a new form (second industry: JOIN) while open passes its formVersion.
     assert manage("forms", json={"open": True}).status_code == 200
     headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "make-static"}

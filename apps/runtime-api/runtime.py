@@ -28,9 +28,11 @@ app.include_router(login_router(founder=False))
 
 @app.middleware("http")
 async def static_submissions_cors(request: Request, call_next):
+    from starlette.concurrency import run_in_threadpool
+
     origin = request.headers.get("origin")
     sub_site = submission_site_id(request.url.path)
-    if sub_site and origin and static_origin_allowed(sub_site, origin):
+    if sub_site and origin and await run_in_threadpool(static_origin_allowed, sub_site, origin):
         if request.method == "OPTIONS":
             return Response(status_code=204, headers=static_cors_headers(origin, preflight=True))
         response = await call_next(request)

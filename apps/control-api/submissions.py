@@ -129,12 +129,17 @@ def update_forms(siteId: str, body: FormSwitch):
                                     "forms-close",
                                     lambda: publish_assets.switch(siteId, slugs, staged),
                                 )
-                except (publish_assets.PublishError, HTTPException) as exc:
+                except HTTPException as exc:
+                    if exc.detail == "EDGE_RECOVERY_REQUIRED":
+                        log.error("EDGE_RECOVERY_REQUIRED while closing forms for %s", siteId)
+                        raise
+                    log.warning("Static snapshot refresh skipped after closing forms for %s: %s", siteId, exc.detail)
+                except publish_assets.PublishError as exc:
                     log.warning("Static snapshot refresh failed after closing forms for %s: %s", siteId, exc)
             return body
 
         with db() as conn:
-            if pending_request(conn, siteId):
+            if pending_request(conn, siteId) or get(conn, siteId, "edge-switch", "current"):
                 raise HTTPException(409, "Publication in progress")
             active = live_page(conn, siteId)
             slugs = domains.addresses(conn, siteId) if active else []
@@ -150,7 +155,7 @@ def update_forms(siteId: str, body: FormSwitch):
             except publish_assets.PublishError as exc:
                 raise HTTPException(503, "FORMS_PUBLISH_FAILED") from exc
         with db() as conn:
-            if pending_request(conn, siteId):
+            if pending_request(conn, siteId) or get(conn, siteId, "edge-switch", "current"):
                 raise HTTPException(409, "Publication in progress")
             if staged is not None:
                 current_active = live_page(conn, siteId)

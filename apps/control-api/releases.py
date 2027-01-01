@@ -236,6 +236,50 @@ def _static_form_version(conn, site, spec):
     return form_version(form) if form and accepting(conn, site) else None
 
 
+def _reconcile_static_forms(site, release_id, spec, pages, slugs, staged_fv):
+    """If forms were toggled while edge_switch held no DB lock, push a follow-up snapshot."""
+    if not slugs or not isinstance(spec, dict) or not spec.get("form"):
+        return
+    with db() as conn:
+        active = get(conn, site, "active", "current")
+        if (
+            not active
+            or active["releaseId"] != release_id
+            or get(conn, site, "publication", "reopenUntil") is not None
+            or get(conn, site, "edge-switch", "current")
+        ):
+            return
+        latest_fv = _static_form_version(conn, site, spec)
+        current_slugs = domains.addresses(conn, site)
+    if latest_fv == staged_fv or current_slugs != slugs:
+        return
+    from packages import publish_assets
+
+    extra = {"form_version": latest_fv} if latest_fv else {}
+    try:
+        followup = publish_assets.stage(site, release_id, spec, pages, slugs, **extra)
+        if followup is None:
+            return
+        with db() as conn:
+            active = get(conn, site, "active", "current")
+            if (
+                active
+                and active["releaseId"] == release_id
+                and domains.addresses(conn, site) == slugs
+                and _static_form_version(conn, site, spec) == latest_fv
+                and not get(conn, site, "edge-switch", "current")
+            ):
+                edge_switch(
+                    conn,
+                    site,
+                    slugs,
+                    "forms-reconcile",
+                    lambda: publish_assets.switch(site, slugs, followup),
+                )
+    except (publish_assets.PublishError, HTTPException):
+        pass
+
+
 def ensure_idle(conn, site):
     if get(conn, site, "edge-switch", "current"):
         raise HTTPException(409, "Edge switch in progress")
@@ -431,7 +475,9 @@ def change_visibility(site, key, action, slug=None):
 
     # A competing request may have consumed the same key while we staged.
     with db() as conn:
-        return once(conn, site, "publication", key, payload, resume)
+        result = once(conn, site, "publication", key, payload, resume)
+    _reconcile_static_forms(site, active["releaseId"], active["spec"], pages, slugs, fv)
+    return result
 
 
 VISIBILITY_ERRORS = {501: {"description": "Visibility changes unavailable in split DB test mode"}}
@@ -581,6 +627,7 @@ def finish_publish(site, request_id):
         staged = publish_assets.stage(
             site, snapshot["releaseId"], snapshot["spec"], pages, slugs, **extra
         )
+        committed_fv = fv
         with db() as conn:
             if pending_request(conn, site) != request_id:
                 return
@@ -590,22 +637,27 @@ def finish_publish(site, request_id):
             latest_fv = _static_form_version(conn, site, snapshot["spec"])
             if latest_fv == fv:
                 activate(conn, site, request_id, snapshot, staged)
-                return
-        # Forms switch changed while staging; re-stage once with the latest state.
-        extra = {"form_version": latest_fv} if latest_fv else {}
-        staged = publish_assets.stage(
-            site, snapshot["releaseId"], snapshot["spec"], pages, slugs, **extra
-        )
-        with db() as conn:
-            if pending_request(conn, site) != request_id:
-                return
-            if blocked(conn, site, "publish"):
-                fail(conn, site, request_id, "PUBLISH_CANCELLED")
-                return
-            if _static_form_version(conn, site, snapshot["spec"]) != latest_fv:
-                fail(conn, site, request_id, "PUBLISH_FAILED")
-                return
-            activate(conn, site, request_id, snapshot, staged)
+                committed_fv = fv
+            else:
+                committed_fv = None
+        if committed_fv is None:
+            # Forms switch changed while staging; re-stage once with the latest state.
+            extra = {"form_version": latest_fv} if latest_fv else {}
+            staged = publish_assets.stage(
+                site, snapshot["releaseId"], snapshot["spec"], pages, slugs, **extra
+            )
+            with db() as conn:
+                if pending_request(conn, site) != request_id:
+                    return
+                if blocked(conn, site, "publish"):
+                    fail(conn, site, request_id, "PUBLISH_CANCELLED")
+                    return
+                if _static_form_version(conn, site, snapshot["spec"]) != latest_fv:
+                    fail(conn, site, request_id, "PUBLISH_FAILED")
+                    return
+                activate(conn, site, request_id, snapshot, staged)
+                committed_fv = latest_fv
+        _reconcile_static_forms(site, snapshot["releaseId"], snapshot["spec"], pages, slugs, committed_fv)
     except Exception as exc:  # noqa: BLE001 - background task boundary, record unexpected failures too
         logging.getLogger(__name__).error(
             "PUBLISH_FAILED request_id=%s error_type=%s", request_id, type(exc).__name__

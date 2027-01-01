@@ -63,15 +63,35 @@ def static_origin_allowed(site_id: str, origin: str | None) -> bool:
     match = _STATIC_HOST_ORIGIN.fullmatch(origin)
     if not match:
         return False
+    import os
+    import sqlite3
+
     from packages import domains
     from packages.local import db
+    from packages.sitespec import ROOT
     from packages.visits import split
 
     if split():
         return False
     slug = match.group(1)
-    with db("runtime") as conn:
-        return slug in domains.addresses(conn, site_id)
+    try:
+        if os.getenv("GRIGO_STORAGE", "sqlite") == "sqlite":
+            path = ROOT / os.getenv("GRIGO_DATA", ".local-data") / "mock.sqlite"
+            if not path.exists():
+                return False
+            # Read-only lookup with a short timeout so untrusted Origin headers never
+            # acquire BEGIN IMMEDIATE or block the event loop / writers.
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
+            try:
+                return slug in domains.addresses(conn, site_id)
+            except sqlite3.OperationalError:
+                return False
+            finally:
+                conn.close()
+        with db("runtime") as conn:
+            return slug in domains.addresses(conn, site_id)
+    except Exception:
+        return False
 
 
 def static_cors_headers(origin: str, *, preflight: bool = False) -> dict[str, str]:
