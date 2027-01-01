@@ -139,10 +139,13 @@ export function FormSetup({
     else say(message);
   }
   async function propose(words: string) {
+    // AI가 읽지 못하는 폼이면 새로 만든 폼이 덮어쓴다. 먼저 고치게 한다.
+    if (clean && problemOf(clean))
+      return say("지금 폼의 빈 곳이나 잘못된 곳을 먼저 고친 뒤 다시 요청해 주세요.");
     ask(true);
     say("");
     try {
-      const made = await proposeForm(site, words, clean && !problem ? withForm(spec, clean) : spec);
+      const made = await proposeForm(site, words, clean ? { ...spec, form: clean } : spec);
       if (!here.current) return;
       if (made.form) onForm(made.form);
       say(made.reason ?? "폼을 만들었어요. 항목을 확인하고 ‘페이지에 넣기’를 눌러 주세요.");
@@ -163,12 +166,15 @@ export function FormSetup({
       failed(e, "신청을 받고 있는지 확인하지 못했어요. 새로고침해 주세요."),
     );
     here.current = true;
-    if (request) {
-      onAsked();
-      void propose(request);
-    }
     return () => void (here.current = false);
   }, []);
+  // 이 화면을 연 채로 채팅에서 다시 요청해도 만든다.
+  useEffect(() => {
+    if (!request) return;
+    onAsked();
+    setText(request);
+    if (!asking) void propose(request);
+  }, [request]);
   async function toggle(on: boolean) {
     setSwitching(true);
     say("");

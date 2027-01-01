@@ -4401,3 +4401,38 @@ test("신청 받기 · 지운 신청 버튼을 다시 넣고, 버튼만 남은 �
   await expect(sheet.getByText("신청 버튼만 남아 있어")).toBeVisible();
   await expect(remove).toBeVisible();
 });
+
+test("신청 받기 · 고칠 곳이 있는 폼은 AI가 덮어쓰지 않고, 화면을 연 채 채팅으로도 바꾼다", async ({ page }) => {
+  const sent: { spec: { form?: { fields: object[] } } }[] = [];
+  await page.route(/\/forms\/proposal$/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    sent.push(route.request().postDataJSON());
+    return route.fulfill(answer({ form: sent.at(-1)!.spec.form }));
+  });
+  await signIn(page);
+  const chat = await make(page);
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  await chat.getByRole("button", { name: "신청 받기" }).click();
+  const sheet = page.getByRole("region", { name: "미리보기" }),
+    words = sheet.getByLabel("AI에게 바꿔 달라고 하기"),
+    send = sheet.getByRole("button", { name: "AI로 만들기" });
+  await sheet.getByRole("button", { name: "직접 만들기" }).click();
+  await sheet.getByLabel("폼 제목").fill("내가 쓴 폼");
+  await sheet.getByLabel("3번 항목 이름").fill("");
+  await words.fill("날짜 항목도 넣어줘");
+  await send.click();
+  await expect(sheet.getByText("먼저 고친 뒤")).toBeVisible();
+  await expect(sheet.getByLabel("폼 제목")).toHaveValue("내가 쓴 폼");
+  await expect(words).toHaveValue("날짜 항목도 넣어줘");
+  expect(sent).toHaveLength(0);
+
+  await sheet.getByLabel("3번 항목 이름").fill("날짜");
+  await send.click();
+  await expect(sheet.getByText("폼을 만들었어요")).toBeVisible();
+  expect(sent[0].spec.form).toMatchObject({ title: "내가 쓴 폼" });
+  const ask = page.getByLabel("바꾸고 싶은 점");
+  await ask.fill("견적 신청도 받게 해줘");
+  await ask.press("Enter");
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1].spec.form).toMatchObject({ title: "내가 쓴 폼" });
+});

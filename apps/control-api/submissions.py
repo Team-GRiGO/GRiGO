@@ -101,9 +101,10 @@ def propose_form(siteId: str, body: FormRequest, caller: Caller):
     if os.getenv("GRIGO_ROLE") == "be1":
         raise HTTPException(502, "The AI is off on this server")
     from workers.ai.form import write_form
+    from workers.ai.provider import usage_task
 
     try:
-        with asking(siteId, "-forms", caller):
+        with asking(siteId, "-forms", caller), usage_task():
             return write_form(body.request, body.spec.model_dump(exclude_none=True))
     except HTTPException:
         raise

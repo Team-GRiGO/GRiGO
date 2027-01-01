@@ -87,8 +87,9 @@ def test_public_server_takes_submissions_while_management_is_down(tmp_path):
             assert call(site + "forms", {"open": True})[0] == 200
             page = call(public + "/sites/founder-a")[1]
         # The management API is gone. 10 sends at the same time, then one more.
-        with pytest.raises(URLError):
+        with pytest.raises(OSError) as down:  # refused, or reset while Windows closes it
             urlopen(control + "/health", timeout=5)
+        assert not isinstance(down.value, HTTPError)  # no answer at all
         entry = {"formVersion": page["formVersion"], "answers": {"email": "test@example.com"}, "consent": True}
         target = public + "/sites/founder-a/submissions"
         with ThreadPoolExecutor(10) as pool:
