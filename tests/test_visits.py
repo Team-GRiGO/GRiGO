@@ -308,6 +308,24 @@ def test_move_requires_a_prior_day_and_ten_daily_visitors(monkeypatch):
     assert report().json()["journey"]["move"] == "details"
 
 
+@pytest.mark.parametrize("destination, expected", [("course", None), ("title", "second")])
+def test_only_first_button_for_each_destination_can_move(monkeypatch, destination, expected):
+    title, button, course = PAGE["blocks"]
+    second = dict(button, id="second", targetId=destination)
+    live(spec={**PAGE, "blocks": [title, button, course, second]})
+    prior_visitors(monkeypatch)
+    for i in range(30):
+        send(f"v{i}", visitId=f"s{i}")
+        for seq, block in enumerate(("title", "details"), 1):
+            send(f"{block}{i}", kind="seen", block=block, visitId=f"s{i}", sequence=seq)
+    assert report().json()["journey"].get("move") == expected
+    response = control.get(
+        "/v1/sites/founder-a/reports/visits-founder-a/proposal?base=r1",
+        headers={"Authorization": "Bearer dev-a"},
+    )
+    assert response.status_code == (200 if expected else 409)
+
+
 def test_reach_offer_requires_owner_approval_and_fresh_release(monkeypatch):
     monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
     title, button, course = PAGE["blocks"]

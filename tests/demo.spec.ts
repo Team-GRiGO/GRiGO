@@ -3187,7 +3187,7 @@ test("방문 기록 · 창업자 A의 방문과 클릭이 A의 분석에 사람 
   await visitor.close();
   await button("대시보드").click();
   const data = page.getByLabel("미리보기", { exact: true });
-  await expect(data.getByRole("heading", { level: 1 })).toContainText(`${before[0] + 1}명이 방문했어요`);
+  await expect(data.getByRole("heading", { level: 1 })).toContainText(`방문 기록에 동의한 분은 ${before[0] + 1}명이에요`);
   await expect(data.getByRole("heading", {name:"방문한 뒤 무엇을 했나요?"})).toBeVisible();
   // 실제 기록에는 아직 시안이 없어 권하지 않는다.
   await expect(data).not.toContainText(/개선 시안|개선 제안/);

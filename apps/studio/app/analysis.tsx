@@ -168,9 +168,9 @@ export function briefing(stage: Stage, r?: Report) {
     { cta, reach } = reactionOf(r).today,
     stop = stopOf(reach);
   if (r.synthetic === false && r.baseRelease && !r.journey && today > 0)
-    return `오늘 사이트 전체 방문자는 ${num(today)}명이에요. 지금 공개된 화면에는 아직 오늘의 방문 기록이 없어 클릭률을 계산할 수 없어요.`;
+    return `오늘 방문 기록에 동의한 분은 ${num(today)}명이에요. 지금 공개된 화면에는 아직 오늘의 방문 기록이 없어 클릭률을 계산할 수 없어요.`;
   if (r.journey?.move && canAdvise(r))
-    return "오늘 방문 " + r.journey.visits + "회 중 절반 이상이 버튼을 보지 못했어요. 버튼 위치를 바꾼 시안을 비교해 보세요.";
+    return "오늘 기록된 방문 " + r.journey.visits + "회 중 절반 이상에서 이 버튼이 화면에 보이지 않았어요. 버튼 위치를 바꾼 시안을 비교해 보세요.";
   const seen = [
     r.synthetic !== false && stop && `${stop.name}까지 보고 ${stop.count}명이 멈췄어요.`,
     cta && `버튼은 ${cta.clicked}명이 눌렀어요.`,
@@ -787,7 +787,7 @@ export function Analysis({
         {waiting
           ? "방문 기록을 모으고 있어요"
           : liveReport
-            ? `오늘 사이트에 ${num(today)}명이 방문했어요`
+            ? `오늘 방문 기록에 동의한 분은 ${num(today)}명이에요`
           : cta
             ? `오늘 ${num(today)}명이 왔고, ${num(cta.clicked)}명이 버튼을 눌렀어요`
             : stopOf(reach)
@@ -830,7 +830,7 @@ export function Analysis({
                 : "최근 7일 동안 하루에 몇 명이 방문했는지 보여드려요."}
           </p>
           {liveReport && !waiting && (
-            <p className="g-count-note">이전 화면과 현재 화면을 모두 포함해요. 같은 브라우저로 하루에 여러 번 와도 한 명으로 세요.</p>
+            <p className="g-count-note">방문 기록에 동의한 분만 집계해요. 이전 화면과 현재 화면을 모두 포함해요. 같은 브라우저로 하루에 여러 번 와도 한 명으로 세요.</p>
           )}
           {waiting ? (
             <Dates report={report} />

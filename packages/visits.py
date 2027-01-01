@@ -346,11 +346,15 @@ def journey(conn, site, day, page, days=1, *, eligible=False):
         and page["spec"]["schemaVersion"] == 1
         and total >= 30
     ):
-        blocks=page["spec"]["blocks"]
-        positions={b["id"]:i for i,b in enumerate(blocks) if not b["type"].startswith("SiteFooter")}
+        # A repeated closing button must stay with its own section.
+        first_buttons = {}
+        for position, block in enumerate(blocks):
+            if block["type"] == "button":
+                first_buttons.setdefault(block["targetId"], (position, block["id"]))
+        movable = {key for position, key in first_buttons.values() if position > move_target(page["spec"])}
         for step in steps:
             if (
-                positions.get(step["id"],-1) > move_target(page["spec"])
+                step["id"] in movable
                 and step["action"] == "click"
                 and not step["missing"]
                 and step["seen"] * 2 < total
