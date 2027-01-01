@@ -1226,6 +1226,46 @@ test("섹션 페이지 · 아이콘을 골라서 뺀다", async ({ page }) => {
   await expect(icon).toBeVisible();
 });
 
+test("섹션 페이지 · 손가락으로 누를 때마다 부분을 더하고 뺀다", async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true });
+  const page = await context.newPage();
+  // Safari의 click에는 pointerType이 없다.
+  await page.addInitScript(() => {
+    const kind = Object.getOwnPropertyDescriptor(PointerEvent.prototype, "pointerType")!.get!;
+    Object.defineProperty(PointerEvent.prototype, "pointerType", {
+      get() {
+        return this.type === "click" ? undefined : kind.call(this);
+      },
+    });
+  });
+  await fakeSections(page);
+  const html = '<section id="courses" style="padding:80px"><h2>수업 목록</h2><p>주말에 만나요</p></section>';
+  const spec = { ...socialSpec, blocks: socialSpec.blocks.map((b) => (b.id === "courses" ? { ...b, props: { html } } : b)) };
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill(answer({ spec, jobId: "touch", revision: 1, version: 1 }))
+      : route.fulfill(answer({ ...route.request().postDataJSON(), version: 2 })),
+  );
+  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "touch", status: "succeeded", revision: 1, spec })));
+  await signIn(page);
+  await page.goto("http://127.0.0.1:3000/#make");
+  const frame = page.frameLocator("iframe.section-page");
+  const title = frame.getByRole("heading", { name: "수업 목록" });
+  const text = frame.getByText("주말에 만나요");
+  const picks = page.getByRole("list", { name: "요청할 부분" }).getByRole("listitem");
+  await expect(frame.locator("body")).toHaveClass(/edit/);
+
+  await title.tap();
+  await text.tap();
+  await expect(picks).toHaveText(["수업 목록", "주말에 만나요"]);
+  await title.tap();
+  await expect(picks).toHaveText(["주말에 만나요"]);
+  // 마우스로 누르면 그것만 고른다.
+  await title.click();
+  await expect(picks).toHaveText(["수업 목록"]);
+  await context.close();
+});
+
 test("섹션 페이지 · 편집 화면과 미리보기에서는 외부 링크로 이동하지 않는다", async ({ page, context }) => {
   await fakeSections(page);
   const saved = { spec: socialSpec, jobId: "social", revision: 1, version: 1 };

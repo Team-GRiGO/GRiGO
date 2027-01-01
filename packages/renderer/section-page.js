@@ -318,8 +318,10 @@ function follow() {
   }
   requestAnimationFrame(follow);
 }
+let touched = false; // 손가락으로 눌렀는지. Safari의 click에는 pointerType이 없어 여기서 적어 둔다.
 document.addEventListener("pointerdown", (e) => {
   dragged = false;
+  touched = e.pointerType === "touch";
   // 손가락으로 끄는 것은 화면을 내리는 것이라, 마우스로만 끌어서 고른다.
   if (!view.edit || view.tool !== "select" || writing || e.button || e.pointerType !== "mouse" || e.target.closest(".tools")) return;
   pull = { x: e.clientX, y: e.clientY, base: e.shiftKey ? (view.parts ?? []) : [], id: e.pointerId };
@@ -417,7 +419,7 @@ document.addEventListener("click", (e) => {
     const name = nameOf(part);
     const now = view.parts ?? [];
     // Shift를 누르거나 손가락으로 누르면 하나씩 더 고르고 뺀다.
-    if (!e.shiftKey && e.pointerType !== "touch") return choose([name]);
+    if (!e.shiftKey && !touched) return choose([name]);
     return choose(now.includes(name) ? now.filter((x) => x !== name) : [...now, name]);
   }
   if (!link || view.still) return;
