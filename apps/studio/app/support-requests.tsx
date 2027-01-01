@@ -26,7 +26,7 @@ export function SupportRequests() {
   const [load, setLoad] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
   const [expired, setExpired] = useState(false);
-  const [submitFailed, setSubmitFailed] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const pending = useRef(false);
   const unconfirmed = useRef(new Map<string, string>());
@@ -55,7 +55,7 @@ export function SupportRequests() {
     if (!body || pending.current || expired || requests === null) return;
     pending.current = true;
     setSubmitting(true);
-    setSubmitFailed(false);
+    setSubmitError("");
     try {
       const requestId = unconfirmed.current.get(body) ?? crypto.randomUUID();
       unconfirmed.current.set(body, requestId);
@@ -69,13 +69,17 @@ export function SupportRequests() {
         setExpired(true);
         return;
       }
+      if (response.status === 429) {
+        setSubmitError("오늘 보낼 수 있는 문의를 모두 보냈어요. 내일 다시 보내주세요.");
+        return;
+      }
       if (!response.ok) throw new Error("Support request failed");
       const saved: Request = await response.json();
       unconfirmed.current.delete(body);
       setRequests((previous) => [saved, ...(previous ?? []).filter((item) => item.id !== saved.id)]);
       setMessage("");
     } catch {
-      setSubmitFailed(true);
+      setSubmitError("접수를 확인하지 못했어요. 다시 시도해 주세요.");
     } finally {
       pending.current = false;
       setSubmitting(false);
@@ -113,7 +117,7 @@ export function SupportRequests() {
             <button className="g-btn g-btn--md g-btn--primary" disabled={submitting || !message.trim()}>
               {submitting ? "접수 중…" : "문의 접수하기"}
             </button>
-            {submitFailed && <p className="g-account-error" role="alert">접수를 확인하지 못했어요. 다시 시도해 주세요.</p>}
+            {submitError && <p className="g-account-error" role="alert">{submitError}</p>}
           </form>
           <h3>내 지원 요청</h3>
           {requests.length === 0 ? (
