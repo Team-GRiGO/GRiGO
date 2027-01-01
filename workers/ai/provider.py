@@ -148,7 +148,7 @@ def generate(
 
 def generate_real(prompt: str, stopped: Callable[[], bool], files: Files = ()) -> dict:
     facts = "\n".join([prompt, *written(files)])
-    return ask(RULES, prompt, lambda raw: parse(raw, facts), stopped, "generate", files=files)
+    return ask(RULES, prompt, lambda raw: parse(raw, facts), stopped, "generate", tokens=8192, files=files)
 
 
 def written(files: Files) -> list[str]:
@@ -576,12 +576,12 @@ def send(request: Request, seconds: float) -> bytes:
 
 def parse(raw: bytes, prompt: str) -> dict:
     data = read(raw)
+    notices = data.pop("notes", []) if isinstance(data, dict) else []
     if data == {"pageType": "none"}:  # RULES asks for exactly this
         raise NotPageRequest("not a page request")
     # Landing allows a form for saved pages, but a new page must not bring its own.
     if isinstance(data, dict) and data.get("form") is not None:
         raise ValueError("form은 쓸 수 없는 필드")
-    notices = data.pop("notes", []) if isinstance(data, dict) else []
     page = validate(data)
     check_numbers(page, prompt)
     result = page.model_dump(exclude_none=True)

@@ -237,6 +237,8 @@ Runtime의 GET /sites/{siteId}는 내린 동안 503과 `{"errorCode":"SITE_UNPUB
 
 실제 모드의 생성은 기존 모델 호출에서 확인할 점도 함께 받는다. 성공 작업의 `notes`는 선택 항목이며 없거나 빈 목록이어도 기존 동작을 유지한다. 수정 작업에는 새 확인할 점과 생성 후 질문을 붙이지 않는다.
 
+기본 API 생성의 출력 여유는 안내를 포함해 8192토큰으로 늘리고, 안내는 중요한 한두 개를 짧게 쓰도록 지시한다. `{"pageType":"none","notes":[]}`처럼 안내 항목이 붙은 비페이지 응답도 `NOT_PAGE_REQUEST`로 처리한다.
+
 ```json
 {
   "notes": [{"id": "example", "title": "예시 내용을 확인해 주세요", "detail": "실제 안내와 맞는지 확인해 주세요.", "required": true}],

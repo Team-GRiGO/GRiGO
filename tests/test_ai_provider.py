@@ -490,6 +490,7 @@ def test_generation_notes_are_validated_with_the_existing_model_call(real):
     replies.append(json.dumps({**PAGE, "notes": [note]}, ensure_ascii=False))
     assert provider.generate(PROMPT) == {**PAGE, "notes": [note]}
     assert len(calls) == 1
+    assert json.loads(calls[0][0].data)["inferenceConfig"]["maxTokens"] == 8192
 
 
 def test_invalid_generation_notes_do_not_retry_a_valid_page(real):
@@ -920,7 +921,7 @@ def test_token_api_caller_context(real, caplog, monkeypatch, tmp_path, sections)
 NOT_PAGE = json.dumps({"pageType": "none"})
 
 
-@pytest.mark.parametrize("text", [NOT_PAGE, f"```json\n{NOT_PAGE}\n```"])
+@pytest.mark.parametrize("text", [NOT_PAGE, f"```json\n{NOT_PAGE}\n```", json.dumps({"pageType": "none", "notes": []})])
 def test_not_page(real, caplog, text):
     # 페이지 요청이 아니면 다시 부르지 않고, 토큰 로그에 error가 아닌 not_page로 남긴다.
     caplog.set_level(logging.INFO)

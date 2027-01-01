@@ -314,7 +314,7 @@ def test_generate(reply, monkeypatch, notices):
         assert found
     # 인사나 질문이면 페이지로 만들지 않는다(#93).
     page = reply["answer"]
-    reply["answer"] = {"pageType": "none"}
+    reply["answer"] = {"pageType": "none", "notes": []}
     with pytest.raises(NotPageRequest):
         generate("안녕")
     reply["answer"] = page

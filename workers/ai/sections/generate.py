@@ -248,10 +248,11 @@ def generate(prompt, stopped=lambda: False, rng=random, files=()):
 
     def check(raw):
         data = answer(raw)
+        notices = data.pop("notes", []) if isinstance(data, dict) else []
         if data == {"pageType": "none"}:  # NOT_PAGE가 시킨 답 그대로일 때만
             raise NotPageRequest("not a page request")
         page = finish(data, prompt, images, plan, facts)
-        notices = checked_notes(data.get("notes", []))
+        notices = checked_notes(notices)
         return {"page": page, "reason": data.get("reason"),
                 "notes": [note.model_dump() for note in notices]}
 
