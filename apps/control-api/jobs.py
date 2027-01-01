@@ -318,6 +318,9 @@ def current(c, site, job):
             result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
             put(c, site, "job", job, result)
         result.pop("startedAt", None)
+    until = get(c, site, "job-lease", job)
+    if until is not None and until <= time.time():
+        release_lease(c, site, job)
     return result
 
 

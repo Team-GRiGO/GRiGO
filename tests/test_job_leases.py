@@ -76,6 +76,7 @@ def test_operator_and_owner_share_lease_expiration(live):
         assert get(c, "founder-a", "job", "slow")["status"] == "running"
         result = jobs.current(c, "founder-a", "slow")
         assert result["status"] == ("running" if live else "failed")
+        assert (get(c, "founder-a", "job-lease", "slow") is not None) == live
 
 
 def test_expired_lease_cannot_be_renewed_or_start_model(monkeypatch):
