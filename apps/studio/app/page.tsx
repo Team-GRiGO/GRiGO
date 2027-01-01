@@ -27,6 +27,7 @@ import {
   openSite,
   login,
   logout,
+  siteImageIssue,
   statusOf,
   GIVE_UP_MS,
   RETRY_MS,
@@ -893,6 +894,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) return expire();
+      const image = siteImageIssue(e);
+      if (image) return unfixed(next, image);
       const other = status === 409 && (await canChoose(from));
       if (turn !== run.current) return;
       unfixed(next, other ? FIX_CHOICE : detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : FIX_REASONS[status ?? ""]);
