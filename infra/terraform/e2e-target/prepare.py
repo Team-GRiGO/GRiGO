@@ -164,7 +164,9 @@ def main():
     if not args.check:
         require(not destination.exists(), "Review already exists. Use --check or a fresh checkout.")
         REVIEW.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=REVIEW) as fresh:
+        # A long Windows checkout can exceed MAX_PATH inside npm's dependency
+        # tree. Keep the private transient build short; export only reviewed files.
+        with tempfile.TemporaryDirectory(prefix="grigo-e2e-") as fresh:
             assets, manifest = build(args.sha, args.origin, Path(fresh), args.offline)
         destination.mkdir()
         for name, value in assets.items():
@@ -180,4 +182,8 @@ if __name__ == "__main__":
     try:
         main()
     except (ValueError, OSError, subprocess.SubprocessError, tarfile.TarError) as exc:
-        raise SystemExit(str(exc) if isinstance(exc, ValueError) else "Studio preparation failed") from None
+        if isinstance(exc, ValueError):
+            raise SystemExit(str(exc)) from None
+        kind = type(exc).__name__
+        code = getattr(exc, "winerror", None) or getattr(exc, "errno", None) or getattr(exc, "returncode", None)
+        raise SystemExit(f"Studio preparation failed ({kind}, code={code})") from None
