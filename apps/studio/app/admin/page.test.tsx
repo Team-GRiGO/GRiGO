@@ -727,6 +727,30 @@ it("직접 지정은 두 날짜를 정한 뒤 조회하고 실패를 0으로 바
   expect(screen.queryByText("확인된 토큰")).toBeNull();
 });
 
+it("같은 날짜로 다시 조회하면 새로 불러오고 늦게 온 이전 응답과 이전 합계는 쓰지 않는다", async () => {
+  const withTotal = (total: number) => json({ ...usage, total: { ...totals, tokens: { ...totals.tokens, total } } });
+  const waiting: ((value: unknown) => void)[] = [];
+  mockOperations("admin", (path) => path === "usage?period=month" || path.startsWith("usage?period=custom")
+    ? new Promise((resolve) => waiting.push(resolve)) : undefined);
+  const select = await openCost();
+  const shown = () => screen.queryByText("확인된 토큰")?.parentElement?.textContent ?? null;
+  await waitFor(() => expect(shown()).toContain("2,000"));
+  fireEvent.change(select, { target: { value: "month" } });
+  fireEvent.change(select, { target: { value: "custom" } });
+  fireEvent.change(screen.getByLabelText("시작일"), { target: { value: "2026-12-01" } });
+  fireEvent.change(screen.getByLabelText("종료일(제외)"), { target: { value: "2026-12-31" } });
+  fireEvent.click(screen.getByRole("button", { name: "조회" }));
+  await waitFor(() => expect(waiting).toHaveLength(2));
+  await act(async () => waiting[1](withTotal(7001)));
+  await act(async () => waiting[0](withTotal(6001)));
+  expect(shown()).toContain("7,001");
+  fireEvent.click(screen.getByRole("button", { name: "조회" }));
+  await waitFor(() => expect(waiting).toHaveLength(3));
+  expect(shown()).toBeNull();
+  await act(async () => waiting[2](withTotal(8001)));
+  expect(shown()).toContain("8,001");
+});
+
 it("사용량 조회가 403이면 세션 역할을 다시 확인한다", async () => {
   let denied = false;
   mockOperations("admin", (path) => {
@@ -768,6 +792,15 @@ it("작업 상세는 호출을 차례대로 보이고 모르는 토큰을 0으�
     ["2", "모름", "미확인", "모름", "모름", "모름", "모름", "모름"],
   ]);
   expect(pair("AI 호출 2회 · 미확인 1건 · 진행 중 0건")).toContain("확인된 토큰 1,000");
+});
+
+it.each([
+  [0, "확인된 토큰 0"],
+  [null, "확인된 토큰 모름"],
+])("일부만 확인한 호출의 출력이 %s이면 %s으로 합친다", async (output, expected) => {
+  await openTask(usage.since, [{ ...call, status: "partial", input: null, cacheRead: null, output }]);
+  await screen.findByRole("region", { name: "AI 호출 내역" });
+  expect(pair("AI 호출 1회 · 미확인 1건 · 진행 중 0건")).toContain(expected);
 });
 
 it.each([

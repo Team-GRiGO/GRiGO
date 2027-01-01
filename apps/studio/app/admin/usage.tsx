@@ -43,12 +43,14 @@ const DAY = 86_400_000;
 const periods = { today: "오늘", month: "이번 달", custom: "직접 지정" };
 const callKinds: Record<string, string> = {
   generate: "페이지 생성", edit: "AI 수정", questions: "생성 전 질문", form: "신청 양식", analyze: "개선 분석",
+  sections: "섹션 생성", "sections-edit": "섹션 수정",
 };
 const callStatuses = {
   confirmed: ["ok", "확인"], partial: ["wait", "일부 확인"], unknown: ["wait", "미확인"], running: ["run", "진행 중"],
 } as const satisfies Record<string, readonly [PillKind, string]>;
 const callResults: Record<string, string> = {
   ok: "완료", invalid: "답변 형식 오류", timeout: "시간 초과", not_page: "페이지 요청 아님", error: "호출 오류",
+  refused: "모델이 거절", incomplete: "답변이 잘림",
 };
 
 const count = (value: number | null) => value === null ? "모름" : value.toLocaleString("ko-KR");
@@ -57,7 +59,7 @@ const gaps = (totals: Pick<Totals, "unconfirmed" | "running">) =>
 const dayAfter = (day: string, days: number) => new Date(Date.parse(day) + days * DAY).toISOString().slice(0, 10);
 const isBefore = (a: string, b: string) => Date.parse(a) < Date.parse(b);
 
-// 확인된 호출이 하나도 없으면 합계 0은 실제 0이 아니라 모르는 값이다.
+// 확인된 호출이 하나도 없으면 합계 0은 모르는 값으로 본다. 집계 API가 null을 0으로 더해 실제 0과 나눌 수 없다.
 function amount(value: number, { calls, unconfirmed, running }: Pick<Totals, "calls" | "unconfirmed" | "running">) {
   return count(value === 0 && calls > 0 && calls === unconfirmed + running ? null : value);
 }
@@ -202,9 +204,9 @@ export function CostView({
   const usage = current?.usage;
 
   useEffect(() => {
+    setResult(null);
     if (!query) return;
     const request = new AbortController();
-    setResult(null);
     adminRequest<Usage>("usage?" + query, { signal: request.signal }).then((found) => {
       if (!request.signal.aborted) setResult({ query, usage: found });
     }).catch((error) => {
@@ -213,7 +215,8 @@ export function CostView({
       else setResult({ query, usage: null });
     });
     return () => request.abort();
-  }, [query, retry, onAccessError]);
+    // period는 조회를 누를 때마다 새 객체다. 같은 날짜로 눌러도 다시 불러온다.
+  }, [period, query, retry, onAccessError]);
 
   const first = usage && kstDay(usage.start);
   const last = usage && kstDay(Date.parse(usage.end) - 1);
@@ -293,10 +296,11 @@ export function TaskCalls({
     unconfirmed: calls.filter(({ status }) => status === "partial" || status === "unknown").length,
     running: calls.filter(({ status }) => status === "running").length,
   };
-  const tokens = calls.reduce((sum, call) => sum + (call.input ?? 0) + (call.output ?? 0), 0);
+  const known = calls.flatMap(({ input, output }) => [input, output]).filter((value) => value !== null);
+  const tokens = known.length ? known.reduce((sum, value) => sum + value, 0) : null;
   return (
     <>
-      <Pair name={`AI 호출 ${count(calls.length)}회 · ${gaps(totals)}`}>확인된 토큰 {amount(tokens, totals)}</Pair>
+      <Pair name={`AI 호출 ${count(calls.length)}회 · ${gaps(totals)}`}>확인된 토큰 {count(tokens)}</Pair>
       <Table label="AI 호출 내역" columns={["순서", "종류", "시작", "결과", "토큰 확인", "입력", "캐시 읽기", "캐시 쓰기", "출력", "걸린 시간", "모델"]}>
         {calls.map((call) => {
           const [kind, label] = callStatuses[call.status];
