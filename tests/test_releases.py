@@ -453,6 +453,36 @@ SITE = "/v1/sites/founder-a"
 VISITOR = "/sites/founder-a"
 
 
+def test_restore_continues_only_confirmed_draft(clients):
+    control, public = clients
+    path = SITE + "/releases"
+    first = draft(control, "first")
+    assert control.post(path, headers=headers("first"), json=first).status_code == 202
+    second = draft(control, "second")
+    assert control.post(path, headers=headers("second"), json=second).status_code == 202
+    saved = control.get(SITE + "/draft", headers=headers("read")).json()
+    target = control.get(path, headers=headers("read")).json()[-1]
+    ref = {key: saved[key] for key in ("jobId", "revision", "version")}
+    body = dict(expectedGeneration=2, targetGeneration=1, targetHash=target["specHash"], draft=ref)
+    for field in ("revision", "version"):
+        stale = {**body, "draft": {**ref, field: ref[field] + 1}}
+        assert control.post(path, headers=headers("stale"), json=stale).status_code == 409
+    key = headers("restore")
+    response = control.post(path, headers=key, json=body)
+    assert response.status_code == 202
+    assert control.post(path, headers=key, json=body).json() == response.json()
+    assert public.get(VISITOR).json()["spec"] == first["spec"]
+    assert control.post(path, headers=headers("old-tab"), json={**second, "revision": saved["revision"]}).status_code == 409
+    draft_now = control.get(SITE + "/draft", headers=headers("read")).json()
+    assert draft_now == {**saved, "revision": saved["revision"] + 1}
+    draft_now.pop("savedAt")
+    draft_now["spec"]["blocks"][0]["text"] = "edited after restore"
+    assert control.post(SITE + "/draft", headers=key, json=draft_now).status_code == 200
+    draft_now.pop("version")
+    assert control.post(path, headers=headers("again"), json=draft_now).status_code == 202
+    assert public.get(VISITOR).json()["spec"] == draft_now["spec"]
+
+
 @pytest.mark.parametrize("action", ["unpublish", "reopen"])
 def test_split_visibility_rejected_before_storage(clients, monkeypatch, action):
     control, _ = clients

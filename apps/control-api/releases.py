@@ -75,10 +75,17 @@ class Approved(Strict):
     baseRelease: str
 
 
+class DraftReference(Strict):
+    jobId: str = Field(min_length=1)
+    revision: int = Field(strict=True, ge=1)
+    version: int = Field(strict=True, ge=1)
+
+
 class Restore(Strict):
     expectedGeneration: int = Field(strict=True, ge=1)
     targetGeneration: int = Field(strict=True, ge=1)
     targetHash: str = Field(pattern="^[0-9a-f]{64}$")
+    draft: DraftReference | None = None
 
 
 class HistoryEntry(Strict):
@@ -561,6 +568,14 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
                              release_id=version, spec=spec)
         enqueue(conn.conn, event)
         return
+    # Only the draft confirmed by this founder can continue from the new base.
+    # A later save must keep its content and its own conflict checks.
+    draft = snapshot["source"].get("draft")
+    if draft:
+        draft_job = confirmed_draft(conn, site, draft)
+        if not draft_job:
+            fail(conn, site, request_id, "STALE_BASE")
+            return
     # The address is checked again under the same writer lock as activation.
     # A competing publication can claim it between acceptance and activation.
     slug = snapshot["source"].get("slug")
@@ -608,6 +623,10 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     # that saw this result: other tabs still hold the old revision.
     job_id = snapshot["source"].get("jobId")
     job = get(conn, site, "job", job_id) if job_id else None
+    if draft:
+        put(conn, site, "job", draft["jobId"], {
+            **draft_job, "baseRelease": version, "revision": draft_job["revision"] + 1,
+        })
     if job:
         put(
             conn,
@@ -745,10 +764,24 @@ def preview(siteId: str, generation: int, targetHash: str):
         return ReleasePreview(spec=spec, pages=pages)
 
 
+def confirmed_draft(conn, site, draft):
+    saved = get(conn, site, "draft", "current")
+    job = get(conn, site, "job", draft["jobId"])
+    if (
+        saved and saved["jobId"] == draft["jobId"]
+        and saved["version"] == draft["version"]
+        and job and job["status"] == "succeeded"
+        and job["revision"] == draft["revision"]
+    ):
+        return job
+
+
 def restore_page(conn, site, body: Restore, generation, request_id):
     """The stored page and additional pages to restore, and their new release ID."""
     if body.expectedGeneration != generation or body.targetGeneration >= generation:
         raise HTTPException(409, "stale generation or invalid target")
+    if body.draft and not confirmed_draft(conn, site, body.draft.model_dump()):
+        raise HTTPException(409, "draft changed elsewhere")
     spec, pages = verified_snapshot(conn, site, body.targetGeneration, body.targetHash)
     version = f"v{generation + 1}" if site == B["siteId"] else "a-" + request_id
     return spec, pages, version
@@ -790,6 +823,8 @@ def publish(
         base, generation = publish_base(c, siteId)
         extra_pages = []
         if isinstance(body, Restore):
+            if body.draft and os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+                raise HTTPException(501, "Draft-aware restore is unavailable in split DB test mode")
             spec, extra_pages, version = restore_page(c, siteId, body, generation, request_id)
         elif isinstance(body, Edited):
             if siteId == B["siteId"]:
@@ -863,6 +898,8 @@ def publish(
 
     with db() as c:
         fields = body.model_dump()
+        if isinstance(body, Restore) and body.draft is None:
+            fields.pop("draft")
         if isinstance(body, Edited):
             for field in ("baseRelease", "slug", "pages", "pagesVersion"):
                 if fields[field] is None:

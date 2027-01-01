@@ -1398,7 +1398,15 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 onBack={() => onTab("data")}
                 onExpired={expire}
                 onBusy={lock}
+                prepareDraft={async () => {
+                  if (!made) return;
+                  if (choice || await saving.flush() || !saving.isSaved() || !(await extras.saved()))
+                    return false;
+                  return { jobId: made.jobId, revision: made.revision, version: saving.version };
+                }}
                 onRestored={(url, hash, requestId) => {
+                  if (made) editing.published(made.jobId);
+                  void extras.published();
                   publication.restored(url, hash, requestId);
                   setApplied(undefined);
                   compare(undefined);

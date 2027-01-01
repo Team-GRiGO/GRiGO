@@ -178,6 +178,7 @@ export function useDraftSave({
     trouble,
     conflict,
     flush,
+    get version() { return version.current; },
     isSaved() {
       const draft = latest.current;
       return !draft || !on || saved.current === keyOf(draft.jobId, draft.spec);

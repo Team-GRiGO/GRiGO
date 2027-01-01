@@ -7,12 +7,14 @@ import {
 import "./release-history.css";
 
 type Preview = Awaited<ReturnType<typeof releasePreview>> & { entry: HistoryEntry };
+type DraftReference = {jobId: string; revision: number; version: number};
 
-export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored }: {
+export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, prepareDraft }: {
   site: string;
   onBack: () => void;
   onExpired: () => void;
   onBusy: (busy: boolean) => void;
+  prepareDraft: () => Promise<DraftReference | false | undefined>;
   onRestored: (url: string, hash: string, requestId: string) => void;
 }) {
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
@@ -23,14 +25,14 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored }: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState<{generation: number; url: string}>();
-  const [retryKey, setRetryKey] = useState("");
+  const [retry, setRetry] = useState<{key: string; draft?: DraftReference}>();
   const current = useRef(0);
   const first = entries[0];
 
   function clearPreview() {
     setPreview(undefined);
     setConfirming(false);
-    setRetryKey("");
+    setRetry(undefined);
     setPage(0);
   }
 
@@ -83,13 +85,21 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored }: 
   async function restore() {
     if (!preview || busy || !live) return;
     const id = ++current.current;
-    const key = retryKey || crypto.randomUUID();
+    const key = retry?.key ?? crypto.randomUUID();
     const target = preview.entry;
     setBusy(true);
     onBusy(true);
     setError("");
     try {
+      const draft = retry ? retry.draft : await prepareDraft();
+      if (id !== current.current) return;
+      if (draft === false) {
+        setError("초안을 먼저 저장하고 다시 확인해 주세요.");
+        return;
+      }
+      setRetry({key, draft});
       const result = await publish(site, {
+        draft,
         expectedGeneration: first.generation,
         targetGeneration: target.generation,
         targetHash: target.specHash,
@@ -98,7 +108,6 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored }: 
       if (result.status === "failed")
         return load("복원하지 못했어요. 기존 공개본은 유지돼요.");
       if (result.status !== "live") {
-        setRetryKey(key);
         setError("복원 처리 중이에요. 같은 요청으로 결과를 다시 확인해 주세요.");
         return;
       }
@@ -111,7 +120,6 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored }: 
       if (status === 401) return onExpired();
       if (status === 409) return load("공개 상태가 바뀌어 복원하지 못했어요. 최신 이력을 확인해 주세요.");
       if (status && status < 500) return load("복원할 수 없어요. 권한과 공개 상태를 확인해 주세요.");
-      setRetryKey(key);
       setError("복원 결과를 확인하지 못했어요. 같은 요청으로 다시 확인해 주세요.");
     } finally {
       onBusy(false);
@@ -165,18 +173,18 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored }: 
             <div className="g-history-approval">
               {confirming ? (
                 <>
-                  <p>현재 {first.generation}번 대신 {preview.entry.generation}번의 모든 페이지를 같은 주소에 새 버전으로 공개할까요? 편집 중인 초안과 접수 기록은 유지돼요.</p>
+                  <p>현재 {first.generation}번 대신 {preview.entry.generation}번의 모든 페이지를 같은 주소에 새 버전으로 공개할까요? 편집 중인 초안과 접수 기록은 유지돼요. 다음 공개에는 초안의 내용이 반영돼요.</p>
                   <button className="g-btn" disabled={busy} onClick={() => {
                     setConfirming(false);
                     setError("");
                   }}>취소</button>
                   <button className="g-btn g-btn--primary" disabled={busy} onClick={restore}>
-                    {retryKey ? "같은 요청 다시 확인" : "복원 승인"}
+                    {retry ? "같은 요청 다시 확인" : "복원 승인"}
                   </button>
                 </>
               ) : (
                 <button className="g-btn g-btn--primary" onClick={() => setConfirming(true)}>
-                  {retryKey ? "복원 결과 확인" : "이 버전으로 복원"}
+                  {retry ? "복원 결과 확인" : "이 버전으로 복원"}
                 </button>
               )}
             </div>
