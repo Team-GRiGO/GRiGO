@@ -288,25 +288,30 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
             raw = edit["spec"] if edit else A["spec"]
             reason = "BE1 단독 모드에서는 페이지를 고치지 않습니다." if edit else None
         elif edit:
+            from workers.ai.provider import usage_task
+
             if edit["spec"]["schemaVersion"] == 2:
                 from workers.ai.sections.edit import edit as edit_page
             else:
                 from workers.ai.edit import edit as edit_page
 
-            edited = edit_page(**edit, prompt=prompt, stopped=stopped, files=files)
+            with usage_task(job):
+                edited = edit_page(**edit, prompt=prompt, stopped=stopped, files=files)
             raw, reason = edited["spec"], edited["reason"]
         else:
-            from workers.ai.provider import LIVE, generate
+            from workers.ai.provider import LIVE, generate, usage_task
             from workers.ai.questions import questions
 
             # Pages made of components. Without it, the text blocks of schemaVersion 1.
             if os.getenv("GRIGO_SECTIONS") == "1":
                 from workers.ai.sections.generate import generate as generate_sections
 
-                made = generate_sections(prompt, stopped=stopped, files=files)
+                with usage_task(job):
+                    made = generate_sections(prompt, stopped=stopped, files=files)
                 raw, reason = made["spec"], made["reason"]
             else:
-                raw, reason = generate(prompt, stopped=stopped, files=files), None
+                with usage_task(job):
+                    raw, reason = generate(prompt, stopped=stopped, files=files), None
             # The mock page is a fixed example, so nothing is missing from it.
             if os.getenv("GRIGO_AI_MODE") in LIVE and not asked:
                 # Code is left out: its 1/2 would read as a date.
@@ -358,7 +363,7 @@ def ask_first(siteId: str, body: Prompt):
         raise HTTPException(403)
     if os.getenv("GRIGO_ROLE") == "be1":
         return dict(questions=[])
-    from workers.ai.provider import LIVE
+    from workers.ai.provider import LIVE, usage_task
     from workers.ai.questions import ask_first as ask
 
     # The mock page is a fixed example, so answers would change nothing.
@@ -372,7 +377,8 @@ def ask_first(siteId: str, body: Prompt):
         with db() as c:
             # Counted apart, so asking never uses up the pages left for today.
             consume_generation(c, siteId, "-questions")
-        return dict(questions=ask(body.prompt))
+        with usage_task():
+            return dict(questions=ask(body.prompt))
     except NotPageRequest:
         return dict(questions=[], errorCode="NOT_PAGE_REQUEST")
     except HTTPException:
@@ -708,8 +714,10 @@ def choose(site: str, report_id: str, ready: dict) -> dict:
 def propose(ready: dict) -> dict:
     """Ask the AI for one change and return it as a proposal, ready to store."""
     from workers.ai.analyze import analyze
+    from workers.ai.provider import usage_task
 
-    found = analyze(B, ready["current"], seconds=PROPOSAL_SECONDS)
+    with usage_task():
+        found = analyze(B, ready["current"], seconds=PROPOSAL_SECONDS)
     page = found.pop("spec")
     digest = spec_hash(page)
     return {
