@@ -211,7 +211,8 @@ async function request(
   signal?: AbortSignal,
   keep = false,
 ) {
-  const json = body ? JSON.stringify(body) : undefined;
+  const binary = body instanceof Blob;
+  const json = body && !binary ? JSON.stringify(body) : undefined;
   const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
   return fetch(
     control() + "/v1/sites" + (site ? "/founder-" + site + "/" + path : ""),
@@ -223,12 +224,12 @@ async function request(
         ...(useSession || !site || !["a","b"].includes(site) ? {} : { Authorization: "Bearer dev-" + site }),
         ...(body
           ? {
-              "Content-Type": "application/json",
+              "Content-Type": binary ? "application/octet-stream" : "application/json",
               "Idempotency-Key": key || crypto.randomUUID(),
             }
           : {}),
       },
-      body: json,
+      body: binary ? body : json,
       signal,
       // 탭을 닫아도 보내던 저장은 끝까지 보낸다. 브라우저가 64KB까지만 받아 큰 페이지는 평소처럼 보낸다.
       keepalive: keep && !!json && new Blob([json]).size < 60_000,
@@ -260,6 +261,55 @@ export type SavedDraft = {
 };
 export const loadDraft = (site: string): Promise<SavedDraft> =>
   call(site, "draft", undefined, undefined, patience());
+export type EditorImage = {
+  id: string;
+  label: string;
+  hero: boolean;
+  source: "stock" | "upload";
+};
+export const imageMessages = {
+  SITE_IMAGE_LIMIT: "모든 페이지에서 직접 올린 사진을 합쳐 50장까지 쓸 수 있어요. 한 장을 공용 사진이나 지금 쓰는 다른 사진으로 바꾸고 저장한 뒤 다시 시도해 주세요.",
+  SITE_IMAGE_STORAGE_LIMIT: "복원용 사진을 포함해 250MB까지 보관할 수 있어요. 이미 쓰던 사진이나 더 작은 파일을 고르세요. 공간이 더 필요하면 관리자에게 문의해 주세요.",
+  UNKNOWN_SITE_IMAGE: "이 사이트에서 사진을 찾지 못했어요. 색과 사진 바꾸기에서 다른 사진을 골라 주세요.",
+  SITE_IMAGE_UNAVAILABLE: "지금 사용할 수 없는 사진이 있어요. 색과 사진 바꾸기에서 다른 사진을 골라 주세요.",
+};
+export function siteImageIssue(error: unknown) {
+  const detail = detailOf(error);
+  if (statusOf(error) === 409 && (detail === "SITE_IMAGE_LIMIT" ||
+      detail === "SITE_IMAGE_STORAGE_LIMIT" || detail === "SITE_IMAGE_UNAVAILABLE"))
+    return imageMessages[detail];
+  if (statusOf(error) === 422 && detail === "UNKNOWN_SITE_IMAGE") return imageMessages[detail];
+}
+export const uploadsEnabled = (site: string) => !offline && /^(?:[ab]|[0-9a-f]{32})$/.test(site);
+export async function uploadEditorImage(site: string, file: File, key: string, signal: AbortSignal) {
+  if (!uploadsEnabled(site)) throw new ApiError(403);
+  if (!file.size || file.name.length > 200 || /[/\\\x00-\x1f\x7f]/.test(file.name)) throw new ApiError(422);
+  if (file.size > 5_000_000) throw new ApiError(413);
+  if (!/\.(?:jpe?g|png|webp)$/i.test(file.name) ||
+      (file.type && !/^image\/(?:jpe?g|png|webp)$/i.test(file.type))) throw new ApiError(415);
+  const result = await call(site, "files?name=" + encodeURIComponent(file.name) + "&purpose=editor", file, key,
+    AbortSignal.any([signal, AbortSignal.timeout(45_000)]));
+  if (result?.kind !== "image" || !/^[0-9a-f]{32}$/.test(result.fileId)) throw new Error("invalid image response");
+  return "asset_upload_" + result.fileId;
+}
+export async function editorImages(site: string, signal: AbortSignal): Promise<EditorImage[]> {
+  if (!site || offline) return [];
+  const { images } = await call(site, "editor-images", undefined, undefined,
+    AbortSignal.any([signal, patience()]));
+  return images.filter((image: EditorImage) =>
+    typeof image.label === "string" && typeof image.hero === "boolean" &&
+    ((image.source === "stock" && /^asset_stock_[A-Za-z0-9_-]+$/.test(image.id)) ||
+      (image.source === "upload" && /^asset_upload_[a-f0-9]{32}$/.test(image.id))));
+}
+export async function editorPhoto(site: string, id: string, signal: AbortSignal) {
+  if (!site || offline || !/^asset_upload_[a-f0-9]{32}$/.test(id))
+    throw new Error("사진을 찾을 수 없어요.");
+  const response = await request(site, "editor-images/" + id, undefined, undefined,
+    AbortSignal.any([signal, patience()]));
+  if (!response.ok || response.headers.get("Content-Type") !== "image/webp")
+    throw new Error("사진을 불러오지 못했어요.");
+  return response.blob();
+}
 // 같은 내용을 다시 보내도 안전해 Idempotency-Key가 필요 없다.
 export const saveDraft = (
   site: string,
