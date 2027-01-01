@@ -13,6 +13,7 @@ export type Block = {
 export type Spec = {
   blocks: Block[];
   schemaVersion: number;
+  links?: SiteLink[];
   pageType?: string;
   siteName?: string;
   // 섹션 페이지에만 있다.
@@ -24,6 +25,13 @@ export type Spec = {
   brandColor?: string;
   form?: FormConfig;
 };
+export type PageKind = "article" | "list" | "detail" | "feature";
+export type LinkTarget =
+  | { kind: "section"; sectionId: string }
+  | { kind: "page"; pageId: string }
+  | { kind: "item"; pageId: string; itemId: string }
+  | { kind: "feature"; feature: "apply" | "booking" };
+export type SiteLink = { id: string; label: string; target: LinkTarget };
 // 방문자가 채우는 신청 폼. 형식은 packages/sitespec의 FormConfig다.
 export type FormConfig = {
   title: string;
@@ -51,6 +59,12 @@ export const contentOf = (s: Spec) =>
       [s.form.title, s.form.purpose, s.form.submitLabel, s.form.doneMessage],
       s.form.fields.map((f) => [f.id, f.type, f.label, f.required, f.options]),
     ],
+    ...(s.links?.length ? [s.links.map(({ id, label, target }) => [
+      id, label, target.kind,
+      target.kind === "section" ? target.sectionId :
+        target.kind === "feature" ? target.feature : target.pageId,
+      target.kind === "item" ? target.itemId : undefined,
+    ])] : []),
   ]);
 // 요소를 부르는 글. 섹션은 제목을 쓴다.
 export function textOf(b: Block) {

@@ -69,6 +69,7 @@ import {
   ViewBar,
 } from "./studio";
 import { AddPage, SitePicker, selectedFounder, usePages } from "./workspaces";
+import { linkWarning, PageSettings } from "./page-links";
 import { useDraftSave } from "./save";
 import { forget, keepDraft, keepSent, keptDraft, sentDrafts, TAB } from "./tab";
 import {
@@ -187,6 +188,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [notice, say] = useState(""),
     [busy, lock] = useState(false);
   const extras = usePages(site, page, busy, say);
+  function removePage() {
+    extras.editor.reset();
+    editing.clear();
+    extras.save(extras.pages.filter((_, index) => index !== page - 1));
+    setPage(0);
+  }
   const { published, closed, release: mainRelease, open, ...publication } = useRelease(
     site,
     spec,
@@ -1200,7 +1207,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         checking={view === "check"}
         canPublish={!!spec && !busy && !locked && extras.ready && !choice && !saving.conflict}
         // 바로 공개하지 않고 공개할 화면을 먼저 보여준다.
-        onPublish={() => go("check")}
+        onPublish={() => {
+          const warning = extras.enabled && spec && linkWarning(spec, extras.pages);
+          if (warning) return say(warning);
+          go("check");
+        }}
         onTakeDown={askTakeDown}
         onReopen={() => domainPublishing ? go("check") : reopenSite()}
       />
@@ -1297,19 +1308,25 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               onBooking={openBooking}
               pageNames={extras.enabled ? ["메인 페이지", ...extras.pages.map((item) => item.title)] : PAGES}
               addPage={extras.enabled && spec && <>
-                {extras.active && (
+                {extras.linksEnabled ? <PageSettings key={page} home={spec} pages={extras.pages} index={page - 1}
+                  disabled={busy || locked || !extras.ready || extras.writing}
+                  save={(next, home) => {
+                    if (next.some((item, index) => item !== extras.pages[index])) extras.save(next);
+                    if (home) editing.editor.change(home);
+                    // 예전 편집 기록에 있던 링크가 새 설정을 덮어쓰지 않게 한다.
+                    if (extras.active && (!extras.active.pageId ||
+                        extras.active.spec.links !== next[page - 1].spec.links)) extras.editor.reset();
+                  }}
+                  remove={removePage}
+                /> : extras.active && (
                   <button type="button" disabled={busy || locked || !extras.ready}
                     onClick={() => {
-                      if (!window.confirm("선택한 페이지를 삭제할까요? 다음 공개부터 주소에서 제외됩니다.")) return;
-                      extras.editor.reset();
-                      editing.clear();
-                      extras.save(extras.pages.filter((_, index) => index !== page - 1));
-                      setPage(0);
+                      if (window.confirm("선택한 페이지를 삭제할까요? 다음 공개부터 주소에서 제외됩니다.")) removePage();
                     }}>
                     현재 페이지 삭제
                   </button>
                 )}
-                <AddPage spec={spec} pages={extras.pages}
+                <AddPage spec={spec} pages={extras.pages} linksEnabled={extras.linksEnabled}
                 disabled={!extras.ready || busy || locked}
                 onAdd={(next) => {
                   extras.editor.reset();
@@ -1343,7 +1360,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 }}
               >
                 {extras.active ? (
-                  <Landing key={extras.active.path} spec={extras.active.spec}
+                  <Landing key={extras.active.pageId ?? extras.active.path} spec={extras.active.spec}
                     editor={locked || busy ? undefined : extras.editor.editor}
                     label={extras.active.title}/>
                 ) : spec && page > 0 && !extras.enabled ? (

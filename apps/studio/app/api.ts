@@ -1,4 +1,4 @@
-import { type FormConfig, offline, Spec } from "@grigo/renderer";
+import { type FormConfig, offline, type PageKind, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
 import { ANSWERS, Note, Question } from "./questions";
 import { NOTES, QUESTIONS } from "./sample";
@@ -657,8 +657,15 @@ export const namedAddress = (slug: string) => "https://" + slug + ".grigo.site/"
 export const validSlug = (slug: string) =>
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) && !slug.startsWith("xn--");
 export type Workspace = { siteId: string; name: string };
-export type ExtraPage = { title: string; path: string; spec: Spec };
-type PageList = { version: number; pages: ExtraPage[]; changed: boolean };
+export type ExtraPage = {
+  title: string;
+  path: string;
+  spec: Spec;
+  // 예전 주소는 화면을 여는 것만으로 바꾸거나 저장하지 않는다.
+  pageId?: string;
+  kind?: PageKind;
+};
+type PageList = { version: number; pages: ExtraPage[]; changed: boolean; linksEnabled?: true };
 
 export const ownedSites = (): Promise<Workspace[]> =>
   call(null, "", undefined, undefined, patience());

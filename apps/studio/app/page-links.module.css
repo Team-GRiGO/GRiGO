@@ -1,0 +1,86 @@
+.settings {
+  width: min(500px, 100% - 24px);
+  max-width: none;
+  max-height: none;
+  border: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--g-r-ask);
+  background: var(--g-bg);
+  color: var(--g-ink);
+  font: 400 15px/1.5 var(--g-font);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.settings::backdrop { background: rgb(17 18 22 / 42%); }
+.settings form { display: flex; flex-direction: column; margin: 0; max-height: min(800px, 100dvh - 32px); }
+.settings h2 { padding: 18px 22px; margin: 0; font: 700 21px/1.35 var(--g-font); border-bottom: 1px solid var(--g-line); }
+.settings h3 { margin: 8px 0 0; font-size: 17px; }
+.fields { display: flex; flex-direction: column; align-items: stretch; gap: 14px; padding: 20px 22px; overflow: auto; }
+.settings p { margin: 0; font-size: 14px; color: var(--g-mute); }
+.settings p[role=alert] { color: var(--g-error-text); }
+.settings label, .settings legend { font-weight: 600; display: block; }
+.settings input, .settings select, .kind select {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--g-line-strong);
+  border-radius: var(--g-r-field);
+  padding: 8px 12px;
+  color: var(--g-ink);
+  font: 400 16px/1.45 var(--g-font);
+  background: var(--g-bg);
+}
+.settings fieldset {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 0;
+  border: 1px solid var(--g-line);
+  border-radius: var(--g-r-field);
+  background: var(--g-fill-panel);
+  padding: 14px;
+}
+.settings footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--g-line);
+}
+.settings button { min-height: 44px; border: 0; font-family: inherit; cursor: pointer; }
+.settings button:disabled { cursor: default; }
+.settings fieldset button { justify-self: end; }
+.settings .remove { background: transparent; color: var(--g-error-text); width: fit-content; padding: 4px 0; }
+.settings .remove:hover { text-decoration: underline; }
+.settings :is(button, input, select):focus-visible, .kind select:focus-visible, .trigger:focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+:global(.g-pages):has(.trigger) {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 56px;
+}
+:global(.g-pages):has(.trigger) :global(.g-pages-box) {
+  max-width: calc(100% - 140px);
+  flex-shrink: 0;
+}
+:global(.g-pages):has(.trigger) :global(.g-pages-btn) { max-width: 100%; }
+:global(.g-pages):has(.trigger) :global(.g-tabs) { height: 44px; }
+:global(.g-pages):has(.trigger) :global(.add-page) { min-height: 44px; }
+@media (max-width: 860px) {
+  .trigger { margin-left: auto; }
+  .fields { padding-inline: 16px; }
+}
+@media (max-width: 520px) {
+  :global(.g-pages):has(.trigger)::before {
+    content: "";
+    flex-basis: 100%;
+    order: 1;
+  }
+  .trigger, .trigger + :global(.add-page), .trigger + span { order: 2; }
+}

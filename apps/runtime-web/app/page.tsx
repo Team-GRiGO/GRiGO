@@ -6,6 +6,8 @@ import { Booking, comeBack } from "./booking";
 import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
 import { Login } from "./login";
+import { PageMenu, type PublicRoutes, readPage } from "./page-links";
+import styles from "./page-links.module.css";
 import { Broken, Loading, Missing } from "./status";
 const api = (
   process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001"
@@ -31,42 +33,16 @@ function formsOrigin(raw?: string) {
   }
   return api;
 }
-type PublicPage = { path: string; title: string; spec?: Spec };
-type PublicSite = {
-  pages?: PublicPage[];
-  formVersion?: string;
+type PublicSite = PublicRoutes & {
   // 정적 공개본에서 신청을 보낼 공개 API 출처. 없으면 NEXT_PUBLIC_RUNTIME_API를 쓴다.
   formsApi?: string;
   // 방문자 로그인을 받는 동안만 온다.
   login?: boolean;
-  current?: string;
   status?: string;
-  spec: Spec;
   releaseId: string;
-  siteId: string;
   // 창업자가 방문 기록을 켰는지. 공개 API가 알려주기 전에는 세지 않는다.
   collect?: boolean;
 };
-
-function PageMenu({ site }: { site?: PublicSite }) {
-  if (!site?.pages?.length) return null;
-  return (
-    <nav className="public-pages" aria-label="페이지 이동">
-      <a href="/" aria-current={!site.current ? "page" : undefined}>
-        홈
-      </a>
-      {site.pages.map(({ path, title }) => (
-        <a
-          key={path}
-          href={"/" + encodeURIComponent(path)}
-          aria-current={site.current === path ? "page" : undefined}
-        >
-          {title}
-        </a>
-      ))}
-    </nav>
-  );
-}
 
 export default function Runtime() {
   const [site, set] = useState<PublicSite>();
@@ -74,7 +50,7 @@ export default function Runtime() {
     loginPop = useRef<HTMLDialogElement>(null),
     bookPop = useRef<HTMLDialogElement>(null);
   // 예약을 받고 있는지와, 예약하기를 누른 횟수
-  const [booking, setBooking] = useState(false),
+  const [booking, setBooking] = useState<boolean>(),
     [asked, book] = useState(0);
   const [message, say] = useState(""),
     // 사이트 대신 보여줄 화면
@@ -87,7 +63,7 @@ export default function Runtime() {
     if (!site) return;
     const page = site.pages?.find((item) => item.path === site.current);
     document.title =
-      [page?.title, site.spec.siteName].filter(Boolean).join(" · ") || "GRiGO";
+      [site.item?.name, page?.title, site.spec.siteName].filter(Boolean).join(" · ") || "GRiGO";
   }, [site]);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -111,20 +87,10 @@ export default function Runtime() {
           if (data.status === "closed" || data.errorCode === "SITE_UNPUBLISHED")
             return show("closed");
           if (!response.ok) throw Error();
-          const spec =
-            path
-              ? data.pages?.find((item) => item.path === path)?.spec
-              : data.spec;
-          if (!spec) return show("missing");
+          const page = readPage(data, path, params.get("item"));
+          if (!page?.spec) return show("missing");
           markOwner(data.siteId);
-          set({
-            ...data,
-            spec,
-            // 신청 폼은 대표 페이지에서만 연다(runtime.py의 published_page와 같은 규칙).
-            formVersion: path ? undefined : data.formVersion,
-            current: path,
-            collect: false,
-          });
+          set({ ...page, collect: false });
         })
         .catch(() => show("broken"));
       return;
@@ -192,13 +158,15 @@ export default function Runtime() {
           });
         if (!r.ok) throw Error();
         return r.json().then((found: PublicSite) => {
-          set(found);
+          const page = readPage(found, params.get("page") ?? "", params.get("item"));
+          if (!page?.spec) return show("missing");
+          set(page);
           // 예약은 로그인을 받는 사이트에서만 켤 수 있다. 확인하지 못하면 버튼을 보여주지 않는다.
           if (found.login)
             fetch(api + "/sites/" + id + "/booking", { cache: "no-store" })
               .then((res) => (res.ok ? res.json() : { open: false }))
-              .then(({ open }) => setBooking(open))
-              .catch(() => {});
+              .then(({ open }) => setBooking(open === true))
+              .catch(() => setBooking(false));
           if (params.has("loginError"))
             say(
               found.login
@@ -209,6 +177,21 @@ export default function Runtime() {
       })
       .catch(() => show("broken"));
   }, []);
+  function feature(name: "apply" | "booking") {
+    if (name === "apply" && site?.formVersion && site.spec.form) form.current?.showModal();
+    else if (name === "booking" && booking) book((n) => n + 1);
+    else say(name === "booking" ? "지금은 예약을 받지 않아요." : "지금은 신청을 받지 않아요.");
+  }
+  // 다른 페이지의 기능 버튼은 홈으로 돌아와 한 번만 해당 창을 연다.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!site || site.current || opened.current) return;
+    const action = new URLSearchParams(location.search).get("feature");
+    if (action !== "apply" && action !== "booking") return;
+    if (action === "booking" && site.login && !staticPublish && !offline && booking === undefined) return;
+    opened.current = true;
+    feature(action);
+  }, [site, booking]);
   function apply() {
     if (site?.formVersion) form.current?.showModal();
     // 신청 폼이 없는 사이트는 신청 버튼으로 예약을 받는다.
@@ -278,10 +261,11 @@ export default function Runtime() {
   if (instead === "broken") return <Broken />;
   // 모의 모드는 기다리지 않는다. 편집본을 읽지 못하면 아래에서 그 안내만 보여준다.
   if (!site && !offline) return <Loading />;
+  const menu = <PageMenu site={site} drawn={drawn} published={staticPublish} feature={feature} />;
   if (site && sections)
     return (
-      <>
-        <PageMenu site={site} />
+      <div className={site.pages?.length || site.spec.links?.length ? styles.shell : undefined}>
+        {menu}
         {login}
         <Sections spec={site.spec} full onApply={apply} onReady={ready} />
         {dialog}
@@ -290,11 +274,11 @@ export default function Runtime() {
             {message}
           </p>
         )}
-      </>
+      </div>
     );
   return (
     <>
-      <PageMenu site={site} />
+      {menu}
       {login}
       <main>
         <div className="center">

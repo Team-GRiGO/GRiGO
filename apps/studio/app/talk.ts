@@ -103,6 +103,14 @@ export const PUBLISH_REASONS: Record<string, string> = {
 };
 // 서버가 공개 전에 기능을 검사해 막은 이유(apps/control-api/releases.py의 publish).
 export const PUBLISH_BLOCKS: Record<string, string> = {
+  PAGE_NOT_FOUND: "연결한 페이지를 찾지 못했어요. 페이지 설정에서 버튼이 갈 곳을 다시 골라 주세요.",
+  SECTION_NOT_FOUND: "연결한 섹션이 없어요. 페이지 설정에서 다른 섹션을 골라 주세요.",
+  DETAIL_NOT_FOUND: "상세 페이지를 찾지 못했어요. 버튼이 갈 상세 페이지를 선택해 주세요.",
+  DUPLICATE_DETAIL_TEMPLATE: "상세 페이지는 여러 항목이 함께 사용해요. 한 개만 남겨 주세요.",
+  FEATURE_UNAVAILABLE: "연결한 신청 또는 예약 기능이 꺼져 있어요. 기능을 켜거나 연결을 해제해 주세요.",
+  ITEM_NOT_FOUND: "버튼에 연결한 항목을 확인할 수 없어요. 항목 ID와 판매 상태를 확인해 주세요.",
+  ITEM_CATALOG_UNAVAILABLE: "상품·서비스 목록을 확인할 수 없어 공개하지 못했어요.",
+  INCOMPATIBLE_PAGE_LAYOUT: "공통 메뉴와 추가 페이지의 구성을 함께 쓸 수 없어요. 페이지 구성을 확인해 주세요.",
   UNKNOWN_FEATURE: "아직 지원하지 않는 기능으로 가는 버튼이 있어 공개하지 못했어요.\n채팅으로 그 버튼을 바꿔 달라고 하거나 페이지를 새로 만들어주세요.",
 };
 export const PUBLISH_CHOICE =

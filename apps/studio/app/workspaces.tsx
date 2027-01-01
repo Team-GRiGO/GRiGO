@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Spec } from "@grigo/renderer";
+import type { PageKind, Spec } from "@grigo/renderer";
 import {
   createSite,
   domainPublishing,
@@ -8,12 +8,12 @@ import {
   sitePages,
   detailOf,
   statusOf,
-  validSlug,
   type ExtraPage,
   type Founder,
   type Workspace,
 } from "./api";
 import { useEditor } from "./editor";
+import { newPageId, PageKindField, validPagePath } from "./page-links";
 import { forget, TAB } from "./tab";
 
 const selection = "grigo-selected-site";
@@ -146,6 +146,8 @@ export function usePages(
   say: (message: string) => void,
 ) {
   const [pages, setPages] = useState<ExtraPage[]>([]);
+  // 읽는 쪽 배포가 끝났다고 서버가 알린 뒤에만 새 필드를 작성한다.
+  const [linksEnabled, enableLinks] = useState(false);
   const [changed, mark] = useState(false);
   const [error, fail] = useState("");
   const [loaded, ready] = useState(false);
@@ -162,6 +164,7 @@ export function usePages(
         if (stopped) return;
         version.current = result.version;
         setPages(result.pages);
+        enableLinks(result.linksEnabled === true);
         mark(result.changed);
         ready(true);
       })
@@ -193,6 +196,7 @@ export function usePages(
         version.current = result.version;
         if (pending === queue.current) {
           fail("");
+          enableLinks(result.linksEnabled === true);
           mark(result.changed);
         }
         return true;
@@ -213,13 +217,13 @@ export function usePages(
   }
   const active = pages[page - 1];
   const editor = useEditor({
-    draft: active && { spec: active.spec, jobId: active.path, revision: 1 },
+    draft: active && { spec: active.spec, jobId: active.pageId ?? active.path, revision: 1 },
     setDraft: (next) => {
       if (
         !active ||
         !next ||
         typeof next === "function" ||
-        next.jobId !== active.path
+        next.jobId !== (active.pageId ?? active.path)
       )
         return;
       save(
@@ -235,6 +239,7 @@ export function usePages(
   });
   return {
     enabled,
+    linksEnabled,
     pages,
     active,
     save,
@@ -253,6 +258,7 @@ export function usePages(
         if (saved !== queue.current) return;
         version.current = result.version;
         setPages(result.pages);
+        enableLinks(result.linksEnabled === true);
         mark(result.changed);
         fail("");
       } catch {
@@ -269,25 +275,24 @@ export function usePages(
 export function AddPage({
   spec,
   pages,
+  linksEnabled = false,
   onAdd,
   disabled,
 }: {
   spec: Spec;
   pages: ExtraPage[];
+  linksEnabled?: boolean;
   onAdd: (page: ExtraPage) => void;
   disabled: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState("");
   const [path, setPath] = useState("");
-  const invalid =
-    /[<>]/.test(title) ||
-    !validSlug(path) ||
-    ["assets", "sections", "api", "static", "sites", "v1", "auth"].includes(
-      path,
-    );
+  const [kind, setKind] = useState<PageKind>("article");
+  const invalid = /[<>]/.test(title) || !validPagePath(path);
   if (pages.length >= 12) return <span>추가 페이지는 12개까지 만들 수 있어요.</span>;
   const taken = pages.some((page) => page.path === path);
+  const duplicate = linksEnabled && kind === "detail" && pages.some((page) => page.kind === "detail");
   return (
     <>
       <button
@@ -302,11 +307,14 @@ export function AddPage({
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (!title.trim() || invalid || taken || disabled) return;
-            onAdd({ title: title.trim(), path, spec });
+            if (!title.trim() || invalid || taken || duplicate || disabled) return;
+            const copy = { ...spec };
+            delete copy.links;
+            onAdd({ title: title.trim(), path, spec: copy, ...(linksEnabled ? { pageId: newPageId(), kind } : {}) });
             dialog.current?.close();
             setTitle("");
             setPath("");
+            setKind("article");
           }}
         >
           <label>
@@ -327,12 +335,17 @@ export function AddPage({
               onChange={(event) => setPath(event.target.value.toLowerCase())}
             />
           </label>
+          {linksEnabled && <PageKindField value={kind} onChange={setKind} />}
           <p>
-            {path && invalid
+            {duplicate
+              ? "상세 페이지는 한 개만 만들 수 있어요. 기존 상세 페이지를 사용해 주세요."
+              : path && invalid
               ? "영문 소문자, 숫자, 중간 하이픈으로 다른 경로를 입력하세요."
               : taken
                 ? "이미 사용 중인 경로입니다."
-                : "메인 페이지를 복사해 새 페이지를 만들어요. 각 페이지의 글과 배치를 따로 편집할 수 있어요."}
+                : linksEnabled
+                  ? "메인 페이지의 글과 배치를 복사해요. 이동 버튼은 페이지 설정에서 따로 연결해 주세요."
+                  : "메인 페이지를 복사해 새 페이지를 만들어요. 각 페이지의 글과 배치를 따로 편집할 수 있어요."}
           </p>
           <footer>
             <button type="button" onClick={() => dialog.current?.close()}>
@@ -340,7 +353,7 @@ export function AddPage({
             </button>
             <button
               type="submit"
-              disabled={disabled || invalid || taken || !title.trim()}
+              disabled={disabled || invalid || taken || duplicate || !title.trim()}
             >
               추가
             </button>

@@ -1,0 +1,42 @@
+/* 방문자 페이지에는 Studio 토큰을 섞지 않는다. */
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+.shell .routes { flex: none; overflow: auto; max-height: 42dvh; }
+.shell iframe:global(.section-page--full) {
+  position: static;
+  min-height: 0;
+  height: auto;
+  flex: 1 1 0;
+}
+.routes { background: #fff; color: #17181c; }
+.routes :is(a, button):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.routes :is(a, button) { min-height: 44px; overflow-wrap: anywhere; }
+.routes nav { width: 100%; max-width: 1080px; padding: 10px 16px; }
+.routes .buttons, .item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0 auto;
+  height: auto;
+}
+.buttons :is(a, button) {
+  color: inherit;
+  background: transparent;
+  padding: 9px 18px;
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.5;
+  border: 1px solid #8b909b;
+  border-radius: 32px;
+}
+.buttons :is(a, button):hover { text-decoration: underline; }
+.item { max-width: 720px; padding: 14px 16px; overflow-wrap: anywhere; }
+.item img { width: 70px; height: 70px; object-fit: cover; border-radius: 10px; }
+.item h2 { font-size: 20px; margin: 0; }
