@@ -80,10 +80,19 @@ their saved work stays hidden, not deleted. Removing an ID works from the next r
 without a new login. Public pages, visitor logins, the operations API and the
 support chat (fixed answers, no AI) are not affected.
 
-To open Studio to everyone, remove the `GRIGO_TEAM_USER_IDS` default from `gateway.py` and
-the line from `alpha.env`, then restart. An empty value still means A/B only.
-Then anyone who can sign in can start AI jobs. Set `GRIGO_DAILY_JOB_LIMIT` before
-rollout: it counts per workspace, and leaving it unset means no limit.
+Keep team approval enabled. Setting limits does not change the approved users.
+Before any future rollout to all founder OAuth users, agree on two non-negative
+daily request caps. Set `GRIGO_DAILY_JOB_LIMIT` per account across all owned sites
+and `GRIGO_DAILY_TOTAL_JOB_LIMIT` across the shared database. Zero blocks new
+requests. In unrestricted OAuth mode, live AI startup fails without both limits.
+The existing team-only setup has no implicit request caps.
+
+Each account has separate counters for page jobs, preliminary questions and form
+proposals. All three draw on the same service allowance, resetting at midnight KST.
+Live providers may bill multiple attempts for one request. Monitor the usage API
+and provider charges separately. Requests accepted before any limit was enabled
+have no stored counters. For first activation, retain team approval until a full
+KST day starts with counters enabled on every process sharing this database.
 
 The SQLite records store the account assignment.
 Back up the database before rollout. Reverting the app hides personal workspaces

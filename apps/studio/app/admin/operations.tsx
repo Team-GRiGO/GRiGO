@@ -7,6 +7,13 @@ export type Blocks = { ai: boolean; publish: boolean };
 export type Overview = {
   asOf: string;
   blocked: Blocks;
+  page?: {
+    offset: number;
+    limit: number;
+    total: number;
+    nextOffset: number | null;
+    blockedCounts: Record<keyof Blocks, number>;
+  };
   sites: {
     siteId: string;
     blocked: Blocks;
@@ -17,6 +24,90 @@ export type Overview = {
     releases?: Record<string, number>;
   }[];
 };
+
+export const overviewPath = (offset = 0, siteId?: string) =>
+  "overview?limit=50&" + (siteId ? "siteId=" + encodeURIComponent(siteId) : "offset=" + offset);
+
+function SitePager({ page, busy, move }: {
+  page: NonNullable<Overview["page"]>;
+  busy: boolean;
+  move: (offset: number) => void;
+}) {
+  const { offset, limit, nextOffset, total } = page;
+  return (
+    <div className={styles.pager} role="group" aria-label="사이트 목록 페이지">
+      <span aria-live="polite">전체 {total}곳{offset < total
+        ? " 중 " + (offset + 1) + "~" + Math.min(offset + limit, total) + "번째" : " · 이 페이지에 사이트 없음"}</span>
+      <button type="button" className={styles.btn} disabled={busy || !offset}
+        onClick={() => move(Math.max(0, offset - limit))}>이전</button>
+      <button type="button" className={styles.btn} disabled={busy || nextOffset === null}
+        onClick={() => nextOffset !== null && move(nextOffset)}>다음</button>
+    </div>
+  );
+}
+
+// 현황에서는 전체 건수를 항상 보인다. 이 페이지의 개별 중지만 목록에 나누어 표시한다.
+export function SiteStops({ initial, onAccessError }: {
+  initial: Overview;
+  onAccessError: () => void;
+}) {
+  const [overview, set] = useState(initial);
+  const [filter, choose] = useState("");
+  const [busy, loading] = useState(false);
+  const [error, fail] = useState(false);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+  async function move(offset: number) {
+    controller.current?.abort();
+    const request = new AbortController();
+    controller.current = request;
+    loading(true);
+    fail(false);
+    try {
+      const next = await adminRequest<Overview>(overviewPath(offset), { signal: request.signal });
+      if (!request.signal.aborted) set(next);
+    } catch (error) {
+      if (request.signal.aborted) return;
+      if (isAccessError(error)) onAccessError();
+      else fail(true);
+    } finally {
+      if (!request.signal.aborted) loading(false);
+    }
+  }
+  const { page } = overview;
+  const entries = (["ai", "publish"] as const).flatMap((target) => {
+    const name = targets[target];
+    if (!page && overview.blocked[target])
+      return [<Pair key={target} name={name}><Pill kind="off">중지</Pill></Pair>];
+    return overview.sites.filter((site) =>
+      (!filter || filter === target) && (page ? site.siteBlocked : site.blocked)?.[target],
+    ).map(({ siteId }) => (
+      <Pair key={target + siteId} name={name + " · " + siteId}><Pill kind="off">중지</Pill></Pair>
+    ));
+  });
+  if (!page) return <>{entries}</>;
+  return (
+    <div className={styles.siteStops}>
+      {(["ai", "publish"] as const).map((target) => (
+        <Pair key={target} name={targets[target]}>
+          <span>전체 {overview.blocked[target] ? "중지" : "정상"} · 개별 중지 {page.blockedCounts[target]}곳</span>
+        </Pair>
+      ))}
+      <div className={styles.row}>
+        <label htmlFor="stops">이 페이지의 개별 중지</label>
+        <select id="stops" value={filter} onChange={(event) => choose(event.target.value)}>
+          <option value="">모든 작업</option>
+          <option value="ai">AI 생성</option>
+          <option value="publish">게시</option>
+        </select>
+      </div>
+      <SitePager page={page} busy={busy} move={move} />
+      {busy ? <Note>사이트를 조회하고 있어요.</Note> :
+        entries.length ? entries : <Note>이 페이지에는 조건에 맞는 중지 항목이 없어요.</Note>}
+      {error && <p role="alert" className={styles.error}>이전 조회 결과를 표시하고 있어요. 다시 시도해 주세요.</p>}
+    </div>
+  );
+}
 
 const supportStatuses = {
   open: "접수",
@@ -338,7 +429,9 @@ export function WorkControls({
   onAccessError: () => void;
 }) {
   const [overview, setOverview] = useState(initial);
-  const [siteId, setSiteId] = useState(selection?.siteId ?? "");
+  // 빈 문자열은 운영자가 선택한 전체 범위, null은 페이지 전환 후 선택 전이다.
+  const [siteId, setSiteId] = useState<string | null>(selection?.siteId ?? "");
+  const [lookup, setLookup] = useState("");
   const [open, setOpen] = useState<Target | null>(selection?.target ?? null);
   const [reasons, setReasons] = useState(noReasons);
   const [pending, setPending] = useState<{ key: string; body: ControlBody } | null>(null);
@@ -356,21 +449,40 @@ export function WorkControls({
     setHistoryVersion((value) => value + 1);
   }
 
-  async function reload() {
+  async function reload(offset = overview.page?.offset ?? 0, selected = siteId) {
     // 설정이 바뀌면 중지와 재개가 뒤바뀌므로 확인 영역을 닫는다.
     setOpen(null);
     setStale(true);
     reloadHistory();
     try {
-      setOverview(await adminRequest<Overview>("overview"));
+      const next = await adminRequest<Overview>(overviewPath(offset, selected ?? undefined));
+      setOverview(next);
+      setSiteId(selected);
       setStale(false);
     } catch (error) {
       if (isAccessError(error)) onAccessError();
+      else if (error === 404 || error === 422)
+        setError("해당 사이트를 찾지 못했어요. 사이트 ID를 확인해 주세요.");
+    }
+  }
+
+  async function browse(offset: number, requested: string | null = null) {
+    if (busy || pending) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setReasons(noReasons);
+    setSiteId(null);
+    try {
+      await reload(offset, requested);
+    } finally {
+      setBusy(false);
     }
   }
 
   async function refresh() {
     setBusy(true);
+    setError("");
     try { await reload(); } finally { setBusy(false); }
   }
 
@@ -409,16 +521,40 @@ export function WorkControls({
   return (
     <>
       <Top title="작업 제어" note={localTime(overview.asOf) + " 조회 · KST"} disabled={busy || Boolean(pending)} onRefresh={() => void refresh()}>
-        <select aria-label="적용 범위" value={siteId} disabled={Boolean(pending) || busy} onChange={(event) => {
+        <select aria-label="적용 범위" value={siteId ?? "none"} disabled={Boolean(pending) || busy} onChange={(event) => {
           setSiteId(event.target.value);
+          setError("");
+          setNotice("");
+          setLookup("");
           setReasons(noReasons);
           setOpen(null);
         }}>
+          {siteId === null && <option value="none" disabled>적용 범위를 선택해 주세요</option>}
           <option value="">전체 사이트</option>
           {siteId && !site && <option value={siteId}>{siteId} (조회 정보 없음)</option>}
-          {overview.sites.map((item) => <option key={item.siteId}>{item.siteId}</option>)}
+          {overview.sites.map((item) => (
+            <option value={item.siteId} key={item.siteId}>{item.siteId}
+              {item.siteBlocked?.ai ? " · AI 중지" : ""}{item.siteBlocked?.publish ? " · 게시 중지" : ""}
+            </option>
+          ))}
         </select>
       </Top>
+      {overview.page &&
+        <div className={styles.sitePicker}>
+          <SitePager page={overview.page} busy={busy || !!pending} move={(offset) => {
+            setLookup("");
+            void browse(offset);
+          }} />
+          <form aria-label="사이트 찾기" onSubmit={(event) => {
+            event.preventDefault();
+            if (lookup.trim()) void browse(0, lookup.trim());
+          }}>
+            <input aria-label="사이트 ID" placeholder="사이트 ID 전체 입력" type="search" value={lookup}
+              disabled={busy || !!pending} maxLength={40} autoComplete="off" required
+              onChange={(event) => setLookup(event.target.value)} />
+            <button type="submit" className={styles.btn} disabled={!lookup.trim() || busy || !!pending}>찾기</button>
+          </form>
+        </div>}
       {!canEdit && <Shielded>조회 전용 · 운영 조치와 변경이 제한돼요.</Shielded>}
       {error && <p role="alert" className={styles.error}>{error}</p>}
       {notice && <p role="status" className={styles.notice}>{notice}</p>}
@@ -430,10 +566,11 @@ export function WorkControls({
       )}
       <Grid columns="11">
         {(Object.keys(targets) as Target[]).map((target) => {
-          const blocked = siteId ? site?.siteBlocked?.[target] : overview.blocked[target];
+          const blocked = siteId === "" ? overview.blocked[target] : site?.siteBlocked?.[target];
           const action = blocked ? "재개" : "중지";
           return (
-            <Card key={target} title={targets[target]} label={targets[target]} note={(siteId || "전체 범위") + " · 현재 공개본 유지"}>
+            <Card key={target} title={targets[target]} label={targets[target]}
+              note={siteId === null ? "적용 범위를 선택해 주세요." : (siteId || "전체 범위") + " · 현재 공개본 유지"}>
               <Pair name="요청 처리"><Setting blocked={siteId ? site?.blocked[target] : blocked} /></Pair>
               {siteId && (
                 <>
@@ -455,7 +592,7 @@ export function WorkControls({
                 <form aria-label={targets[target] + " " + action + " 확인"} onSubmit={(event) => {
                   event.preventDefault();
                   if (pending) return void apply(pending);
-                  if (stale || busy || !reason.trim()) return;
+                  if (stale || busy || !reason.trim() || siteId === null || (siteId && !site)) return;
                   void apply({
                     key: crypto.randomUUID(),
                     body: { target, blocked: !blocked, siteId: siteId || null, reason: reason.trim() },
