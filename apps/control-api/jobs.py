@@ -328,11 +328,15 @@ def current(c, site, job):
     return result
 
 
-def view(result):
+def view(c, site, result):
     """The API response for a stored job."""
     if not result:
         raise HTTPException(404)
     result.pop("baseRelease", None)
+    if result["status"] == "succeeded":
+        notes = (get(c, site, "job-meta", result["jobId"]) or {}).get("notes")
+        if notes:
+            result["notes"] = notes
     # A reloaded screen continues from the last published edit.
     if published := result.pop("published", None):
         result["spec"] = published
@@ -416,8 +420,6 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
             result["form"] = True
         if asks:
             result["questions"] = asks
-        if notices:
-            result["notes"] = [note.model_dump() for note in notices]
     except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
     except NotPageRequest:
@@ -430,6 +432,9 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
         # Abandoned or cancelled jobs must not accept late results.
         if current(c, site, job)["status"] == "running":
             put(c, site, "job", job, {**result, "baseRelease": base_release})
+            if result["status"] == "succeeded" and notices:
+                meta = get(c, site, "job-meta", job) or {}
+                put(c, site, "job-meta", job, {**meta, "notes": [note.model_dump() for note in notices]})
             active = get(c, site, "active", "current")
             # After another publish this result can no longer be published or saved.
             # A draft saved while the job ran is newer, so it stays (#103).
@@ -609,7 +614,7 @@ def status(siteId: str, jobId: str):
                     "jobId": latest["jobId"],
                     "releaseId": latest["releaseId"],
                 }
-        return view(job)
+        return view(c, siteId, job)
 
 
 @router.post(
@@ -626,7 +631,7 @@ def cancel(siteId: str, jobId: str):
             # dropped. Abort it if real calls show that this lowers the cost.
             job = dict(jobId=jobId, status="failed", errorCode="CANCELLED")
             put(c, siteId, "job", jobId, job)
-        return view(job)
+        return view(c, siteId, job)
 
 
 class DraftFields(Strict):

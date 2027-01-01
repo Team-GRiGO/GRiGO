@@ -2,14 +2,20 @@ from copy import deepcopy
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import create_model
 
 from main import app
+from jobs import Done
 from packages.generation import NOTES
 from packages.local import db, get
-from packages.sitespec import A
+from packages.sitespec import A, Strict
 
 NOTE = {"id": "example", "title": "예시 내용을 확인해 주세요", "detail": "실제 안내와 맞는지 확인해 주세요.", "required": True}
 BASE = "/v1/sites/founder-a/generations"
+LegacyDone = create_model("LegacyDone", __base__=Strict, **{
+    name: (field.annotation, deepcopy(field)) for name, field in Done.model_fields.items()
+    if name != "notes"
+})
 
 
 @pytest.fixture
@@ -35,7 +41,13 @@ def test_generation_notes_are_saved_outside_the_spec(client, monkeypatch, notice
     assert ("questions" in result) == (not asked)
     assert client.post(BASE, json={"prompt": "새 사이트", "asked": asked}).json()["jobId"] == job["jobId"]
     with db() as c:
-        assert get(c, "founder-a", "job", job["jobId"]).get("notes", []) == (notices or [])
+        saved = get(c, "founder-a", "job", job["jobId"])
+        assert "notes" not in saved
+        meta = get(c, "founder-a", "job-meta", job["jobId"])
+        assert meta.get("notes", []) == (notices or [])
+        assert meta["type"] == "generate" and meta["createdAt"] > 0
+        saved.pop("baseRelease", None)
+        assert LegacyDone.model_validate(saved).status == "succeeded"
         assert get(c, "founder-a", "draft", "current")["spec"] == page
     assert "notes" not in client.get("/v1/sites/founder-a/draft").json()["spec"]
 
@@ -63,3 +75,17 @@ def test_invalid_notes_do_not_discard_a_valid_page(client, monkeypatch, bad):
 
 def test_note_ids_are_unique():
     assert NOTES.validate_python([NOTE])[0].id == NOTE["id"]
+
+
+def test_cancelled_generation_cannot_save_late_notes(client, monkeypatch):
+    def generate(*args, **kwargs):
+        with db() as c:
+            [(job,)] = c.execute("SELECT id FROM records WHERE kind='job'").fetchall()
+        assert client.post(BASE + "/" + job + "/cancel").json()["errorCode"] == "CANCELLED"
+        return {**A["spec"], "notes": [NOTE]}
+
+    monkeypatch.setattr("workers.ai.provider.generate", generate)
+    job = client.post(BASE, json={"prompt": "새 사이트"}).json()
+    assert client.get(BASE + "/" + job["jobId"]).json()["errorCode"] == "CANCELLED"
+    with db() as c:
+        assert "notes" not in get(c, "founder-a", "job-meta", job["jobId"])
