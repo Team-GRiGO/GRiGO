@@ -488,6 +488,116 @@ def test_reviewing_one_converted_page_cannot_release_a_still_legacy_exclusion(cl
     assert_search_urls(final, ["", "about", "old"] if include_old else ["", "about"])
 
 
+@pytest.mark.parametrize(("missing", "path", "title"), [
+    (None, "about", "소개"),
+    (None, "about", "새 이름"),
+    (None, "moved", "소개"),
+    (None, "moved", "새 이름"),
+    ({"hidden": True}, "about", "소개"),
+    ({"visible": False}, "moved", "새 이름"),
+])
+def test_reviewing_one_id_does_not_release_an_absent_legacy_page(client, missing, path, title):
+    from packages.trial_connections import _legacy_key
+
+    about = legacy_page("구형")
+    old = {"path": "old", "title": "기록"}
+    known = dict(old, pageId="p_old")
+    published_catalog(client, "v1", about, old)
+    for name in ("about", "old"):
+        assert save_search(client, "v1", name).status_code == 200
+    partial = [] if missing is None else [about | missing]
+    published_catalog(client, "v2", *partial, known)
+    assert save_search(client, "v2", "old", listed=True).status_code == 200
+    with db() as c:
+        saved = get(c, "founder-a", "trial-seo", _legacy_key(about))
+        assert "reviewedForIds" not in saved
+    converted = {"pageId": "p_about", "path": path, "title": title}
+    pending = published_catalog(client, "v3", converted, known)
+    assert_search_urls(pending, ["", "old"])
+    page = pending["pages"][1]
+    assert page["reviewRequired"] and page["title"] == page["description"] == title
+    assert "noindex,nofollow" in page["head"]
+    assert save_search(client, "v3", path, listed=True, title="새 결정").status_code == 200
+    extra = {"pageId": "p_new", "path": "new", "title": "새 글"}
+    later = published_catalog(client, "v4", converted | {"path": "next"}, known, extra)
+    assert_search_urls(later, ["", "next", "old", "new"])
+    assert later["pages"][1]["title"] == "새 결정"
+
+
+def test_id_review_needs_new_proof_and_does_not_release_another_identity(client):
+    from packages.trial_connections import _legacy_key
+
+    old = legacy_page("본문")
+    published_catalog(client, "one", old)
+    assert save_search(client, "one", "about").status_code == 200
+    with db() as c:
+        key = _legacy_key(old)
+        saved = get(c, "founder-a", "trial-seo", key)
+        put(c, "founder-a", "trial-seo", key, {**saved, "reviewedForIds": saved["decision"]})
+    current = dict(old, pageId="p_a")
+    pending = published_catalog(client, "two", current)
+    assert pending["pages"][1]["reviewRequired"]
+    assert save_search(client, "two", "about", listed=True).status_code == 200
+    reused = dict(current, pageId="p_other", title="다른 페이지")
+    moved = dict(current, pageId="p_moved", path="more")
+    new = dict(current, pageId="p_fresh", path="fresh", title="새 제목")
+    result = published_catalog(client, "three", reused, moved, new)
+    assert_search_urls(result, ["", "fresh"])
+    assert all(page["reviewRequired"] for page in result["pages"][1:3])
+    assert result["pages"][1]["title"] == result["pages"][1]["description"] == "다른 페이지"
+    assert_search_urls(published_catalog(client, "back", current, new), ["", "about", "fresh"])
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_later_coexistence_disproves_a_reviewed_conversion(client, hidden):
+    old = legacy_page("구형")
+    published_catalog(client, "old", old)
+    assert save_search(client, "old", "about").status_code == 200
+    claimed = dict(old, pageId="p_first")
+    published_catalog(client, "first", claimed)
+    assert save_search(client, "first", "about", listed=True).status_code == 200
+    separate = dict(claimed, path="another", title="별도 페이지")
+    assert_search_urls(published_catalog(client, "both", dict(old, hidden=hidden), separate), ["", "another"])
+    changed = dict(old, pageId="p_actual", path="moved", title="바뀐 제목")
+    final = published_catalog(client, "new", changed, separate)
+    assert_search_urls(final, ["", "another"])
+    assert final["pages"][1]["reviewRequired"]
+
+
+def test_same_legacy_path_requires_distinct_title_evidence_for_each_decision(client):
+    from packages.trial_connections import _legacy_key
+
+    first = legacy_page("첫 글")
+    second = dict(first, title="다른 제목")
+    for release, page in (("one", first), ("two", second)):
+        published_catalog(client, release, page)
+        assert save_search(client, release, "about").status_code == 200
+    published_catalog(client, "id", dict(first, pageId="p_first"))
+    assert save_search(client, "id", "about", listed=True).status_code == 200
+    with db() as c:
+        assert get(c, "founder-a", "trial-seo", _legacy_key(first))["reviewedByIdV2"] == "id:p_first"
+        assert "reviewedByIdV2" not in get(c, "founder-a", "trial-seo", _legacy_key(second))
+    moved = dict(second, path="moved", pageId="p_second", title="변경")
+    now = published_catalog(client, "moved", moved)
+    assert_search_urls(now, [""])
+    assert now["pages"][1]["reviewRequired"]
+
+
+def test_one_detail_template_cannot_consume_two_legacy_exclusions(client):
+    first, second = legacy_page("본문"), {"path": "archive", "title": "기록"}
+    published_catalog(client, "old", first, second)
+    for path in ("archive", "about"):
+        assert save_search(client, "old", path).status_code == 200
+    detail = dict(second, pageId="p_log", kind="detail", entries=[{"id": "one"}, {"id": "two"}])
+    published_catalog(client, "partial", detail)
+    for item in ("one", "two"):
+        assert save_search(client, "partial", "archive?item=" + item, listed=True).status_code == 200
+    unreviewed = {"path": "moved", "title": "다른 이름", "pageId": "p_a"}
+    later = published_catalog(client, "later", detail, unreviewed)
+    assert_search_urls(later, ["", "archive?item=one", "archive?item=two"])
+    assert later["pages"][-1]["reviewRequired"]
+
+
 def test_later_coexistence_distinguishes_new_ids_without_reviewing_unknown_pages(client):
     old = legacy_page("원본")
     known = {"pageId": "p_new", "path": "news", "title": "소식"}

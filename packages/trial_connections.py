@@ -373,6 +373,87 @@ def _page_key(key):
     return key.partition(":item:")[0] if key.startswith("id:") else key
 
 
+def _reviewed_by(row):
+    # Earlier releases stamped every missing opt-out with a number. Only
+    # trust a receipt naming a distinct reviewed ID for this exact decision.
+    parent = row.get("reviewedByIdV2", "")
+    if (
+        row.get("reviewedForIds") == row.get("decision", 0)
+        and isinstance(parent, str) and parent.startswith("id:") and LINK_ID.fullmatch(parent[3:])
+        and parent not in row.get("separate", ())
+    ):
+        return parent
+    return None
+
+
+def _overlap(source, row, page):
+    # Use the published page title, never the owner's custom search title.
+    path = row.get("path", source)
+    title = page.get("title")
+    same_title = isinstance(title, str) and source == _legacy_key({"path": path, "title": title})
+    return int(path == page["path"]) + int(same_title)
+
+
+def _review_pairs(saved, current, published):
+    """One reviewed parent ID can cover at most one old exclusion."""
+    legacy = _legacy_exclusions(saved)
+    still_old = {p.get("path") for p in published if isinstance(p, dict) and not p.get("pageId")}
+    waiting = {
+        source for source, row in legacy.items()
+        if row.get("path", source) not in still_old and not _reviewed_by(row)
+    }
+    if not waiting:
+        return {}
+    used = {_reviewed_by(row) for row in legacy.values()}
+    reviews = {}
+    for key, _ in current:
+        parent = _page_key(key)
+        if key.startswith("id:") and parent not in used:
+            reviews[parent] = max(reviews.get(parent, -1), saved.get(key, {}).get("confirmedAtV2", -1))
+    direct, strengths, choices = {}, {}, {}
+    for page in published:
+        if not isinstance(page, dict) or not isinstance(page.get("pageId"), str):
+            continue
+        parent = "id:" + page["pageId"]
+        if parent not in reviews:
+            continue
+        scores = {
+            source: _overlap(source, row, page) for source, row in legacy.items()
+            if parent not in row.get("separate", ())
+        }
+        best = max(scores.values(), default=-1)
+        possible = {
+            source for source in waiting if scores.get(source) == best
+            and reviews[parent] > legacy[source].get("decision", 0)
+        }
+        if best > 0 and len(possible) == 1:
+            source = possible.pop()
+            if best > strengths.get(source, 0):
+                direct[source], strengths[source] = parent, best
+        elif possible:
+            choices[parent] = possible
+
+    # A rename and a move can remove both clues. Release unrelated future
+    # defaults only when every remaining exclusion has a distinct review.
+    # Never consume a partial or ambiguous subset by iteration order.
+    assigned = {}
+
+    def assign(source, seen):
+        for parent, candidates in choices.items():
+            if source not in candidates or parent in seen:
+                continue
+            seen.add(parent)
+            if parent not in assigned or assign(assigned[parent], seen):
+                assigned[parent] = source
+                return True
+        return False
+
+    left = waiting - direct.keys()
+    if len(left) <= len(choices) and all(assign(source, set()) for source in sorted(left)):
+        direct.update({source: parent for parent, source in assigned.items()})
+    return direct
+
+
 def _exclusion(rows, target=""):
     parent = _page_key(target)
     return max(
@@ -384,7 +465,7 @@ def _exclusion(rows, target=""):
 def _metadata(c, site, *, migrate=False, remember=False):
     active = live_page(c, site)
     if not active:
-        return [], {}, set()
+        return [], {}, set(), []
     # No arbitrary host or unpublished page can be injected by the browser.
     hostname = "preview-" + hashlib.sha256(site.encode()).hexdigest()[:16] + ".test"
     published = domains.published_pages(c, site)
@@ -392,15 +473,22 @@ def _metadata(c, site, *, migrate=False, remember=False):
     routes = list(_routes(active["spec"], published))
     # A published ID (including its detail items) cannot also be the legacy
     # page next to it. Only absent IDs can represent a rollback to old data.
-    present = {
-        "id:" + p["pageId"] for p in published
+    by_id = {
+        "id:" + p["pageId"]: p for p in published
         if isinstance(p, dict) and isinstance(p.get("pageId"), str) and LINK_ID.fullmatch(p["pageId"])
         and p["pageId"] != "home"
     }
+    present = set(by_id)
     # A page added after an opt-out may have been absent when the owner
     # saved it. Coexistence proves these exact identities are distinct, even
     # after one disappears. Never extend that proof to an unknown ID.
-    old = {key for key, *_ in routes if key.startswith("legacy:")}
+    # A hidden legacy page did not participate in review, but it still
+    # proves a neighbouring ID cannot have been converted from it.
+    old = {
+        _legacy_key(page) for page in published
+        if isinstance(page, dict) and not page.get("pageId")
+        and isinstance(page.get("path"), str) and isinstance(page.get("title"), str)
+    }
     if old and present:
         for key, row in saved.items():
             if row.get("listed") is not False or _page_key(key) not in old | present:
@@ -432,17 +520,21 @@ def _metadata(c, site, *, migrate=False, remember=False):
     ]
     # A later exclusion takes precedence over a stale opt-in in the other
     # format. Text is never copied between different identities.
-    current = []
+    current, cutoffs = [], {}
     for key, path, title, excluded in routes:
         meta = saved.get(key, {})
         if key.startswith("id:"):
-            # Only release defaults for the exact opt-outs already reviewed.
-            # Old site-wide counters cannot prove which pages had converted.
-            cutoff = _exclusion((
-                row for row in legacy.values()
-                if meta or row.get("reviewedForIds") != row.get("decision", 0)
-            ), key)
             parent = _page_key(key)
+            # A new ID reusing the old path or title still needs its own
+            # decision. A later item of an already reviewed parent does not.
+            bucket = (parent, bool(meta))
+            if bucket not in cutoffs:
+                cutoffs[bucket] = _exclusion((
+                    row for source, row in legacy.items()
+                    if meta or not (reviewed := _reviewed_by(row))
+                    or (reviewed != parent and _overlap(source, row, by_id[parent]))
+                ), key)
+            cutoff = cutoffs[bucket]
             related = item_exclusions if key == parent else parent_exclusions
             cutoff = max(cutoff, related.get(parent, -1))
         elif key:
@@ -469,16 +561,16 @@ def _metadata(c, site, *, migrate=False, remember=False):
     # An empty detail template, hidden page or forced opt-out is not an
     # opportunity to review a route. Do not mark the conversion complete.
     unrouted = present - {_page_key(key) for key, _, _, forced in routes if not forced}
-    return current, saved, unrouted
+    return current, saved, unrouted, published
 
 
 def pages(c, site, *, remember=False):
-    current, _, _ = _metadata(c, site, remember=remember)
+    current, *_ = _metadata(c, site, remember=remember)
     return [page for _, page in current]
 
 
 def save_metadata(c, site, body):
-    current, saved, unrouted = _metadata(c, site, migrate=True)
+    current, saved, unrouted, published = _metadata(c, site, migrate=True)
     matches = [
         key
         for key, page in current
@@ -496,32 +588,23 @@ def save_metadata(c, site, body):
             _page_key(other) for other, _ in current
             if other and other.startswith("id:") != key.startswith("id:")
         })
-    put(c, site, "trial-seo", key, row)
-    if not key.startswith("id:"):
-        return
     pending = {
         other for other, page in current
         if other.startswith("id:") and page.get("reviewRequired")
     }
+    if key in pending:
+        row["confirmedAtV2"] = decision
+    elif "confirmedAtV2" in saved.get(key, {}):
+        row["confirmedAtV2"] = saved[key]["confirmedAtV2"]
+    saved[key] = row
+    put(c, site, "trial-seo", key, row)
     if pending != {key} or unrouted:
         return
-    # The last outstanding ID was reviewed. Exclusions on pages that are
-    # still legacy must survive their own later transition, in either order.
-    # Another legacy title can temporarily occupy the old path. Reviewing a
-    # different ID beside it is not proof that this path has been converted.
-    active_legacy = {
-        page["path"] for other, page in current
-        if other and not other.startswith("id:")
-    }
-    ids = {_page_key(other) for other, _ in current if other.startswith("id:")}
-    for source, entry in _legacy_exclusions(saved).items():
-        if entry.get("path", source) in active_legacy:
-            continue
-        if ids.issubset(entry.get("separate", ())):
-            continue
-        reviewed = entry.get("decision", 0)
-        if entry.get("reviewedForIds") != reviewed:
-            put(c, site, "trial-seo", source, {**entry, "reviewedForIds": reviewed})
+    for source, parent in _review_pairs(saved, current, published).items():
+        entry = saved[source]
+        put(c, site, "trial-seo", source, {
+            **entry, "reviewedForIds": entry.get("decision", 0), "reviewedByIdV2": parent,
+        })
 
 
 def html_head(page):
