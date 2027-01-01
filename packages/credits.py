@@ -61,12 +61,24 @@ def reserve(c, site, job, action):
             raise HTTPException(429, "Trial credits exhausted")
         remaining[action] -= 1
         put(c, site, "credits", "balance", remaining)
-    put(c, site, "credit-job", job, dict(action=action, trial=trial, at=time.time()))
+    put(c, site, "credit-job", job, dict(jobId=job, action=action, trial=trial, at=time.time()))
 
 
 def settle(c, site, job, saved, calls=()):
     entry = get(c, site, "credit-job", job)
-    if not entry or "saved" in entry:
+    if not entry:
+        return
+    if "saved" in entry:
+        # A cancelled or timed-out call can return metering after the refund.
+        if calls and not entry.get("calls"):
+            entry["calls"] = list(calls)
+            put(c, site, "credit-job", job, entry)
+            history = get(c, site, "credits", "history") or []
+            for row in history:
+                if row.get("jobId") == job:
+                    row["calls"] = entry["calls"]
+                    put(c, site, "credits", "history", history)
+                    break
         return
     entry["calls"] = list(calls)
     action = entry["action"]

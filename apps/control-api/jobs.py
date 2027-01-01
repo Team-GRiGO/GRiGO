@@ -359,18 +359,20 @@ def finish_measured(site, job, prompt, base_release, draft_base, edit, files, as
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
     with db() as c:
         # Late results must not replace a job that timed out or was cancelled.
-        if current(c, site, job)["status"] == "running":
-            put(c, site, "job", job, {**result, "baseRelease": base_release})
-            credits.settle(c, site, job, result["status"] == "succeeded", calls)
-            active = get(c, site, "active", "current")
-            # After another publish this result can no longer be published or saved.
-            # A draft saved while the job ran is newer, so it stays (#103).
-            if (
-                result["status"] == "succeeded"
-                and base_release == (active["releaseId"] if active else None)
-                and draft_base == draft_version(c, site)
-            ):
-                save_draft(c, site, job, result["spec"])
+        if current(c, site, job)["status"] != "running":
+            credits.settle(c, site, job, False, calls)
+            return
+        put(c, site, "job", job, {**result, "baseRelease": base_release})
+        credits.settle(c, site, job, result["status"] == "succeeded", calls)
+        active = get(c, site, "active", "current")
+        # After another publish this result can no longer be published or saved.
+        # A draft saved while the job ran is newer, so it stays (#103).
+        if (
+            result["status"] == "succeeded"
+            and base_release == (active["releaseId"] if active else None)
+            and draft_base == draft_version(c, site)
+        ):
+            save_draft(c, site, job, result["spec"])
 
 
 async def wait(job):
@@ -765,14 +767,15 @@ def shown(c, site: str, report_id: str, ready: dict) -> dict | None:
 
 def choose(site: str, report_id: str, ready: dict) -> dict:
     job = uuid4().hex
-    with db() as c:
-        if found := shown(c, site, report_id, ready):
-            return found
-        try:
+    try:
+        with db() as c:
+            if found := shown(c, site, report_id, ready):
+                return found
             consume_generation(c, site)
             credits.reserve(c, site, job, "recommend")
-        except HTTPException:
-            return ready
+    except HTTPException:
+        # Roll back both the daily quota and the reservation before falling back.
+        return ready
     try:
         with credits.measure() as calls:
             made = propose(ready)

@@ -103,3 +103,39 @@ def test_operator_estimate_includes_retries_and_missing_rates():
         )
     finally:
         del app.dependency_overrides[operator]
+
+
+@pytest.mark.parametrize("cancelled", [True, False])
+def test_late_metering_refunds_once_and_keeps_failure(monkeypatch, cancelled):
+    import jobs
+    from packages.local import get, put
+    from packages.sitespec import A
+    from workers.ai import provider
+    import time
+
+    with db() as c:
+        credits.grant(c, site, "first", "generate", 1)
+        credits.reserve(c, site, "late", "generate")
+        put(c, site, "job", "late", dict(jobId="late", status="running", startedAt=time.time()))
+
+    def generate(*args, **kwargs):
+        if cancelled:
+            jobs.cancel(site, "late")
+        else:
+            monkeypatch.setenv("GRIGO_TIMEOUT", "0")
+            with db() as c:
+                jobs.current(c, site, "late")
+        credits.meter(dict(model="example", input=10, output=1), 1, 0)
+        return A["spec"]
+
+    monkeypatch.setattr(provider, "generate", generate)
+    jobs.finish(site, "late", "test", None, 0)
+    with db() as c:
+        row = get(c, site, "credit-job", "late")
+        credits.settle(c, site, "late", True, row["calls"])
+        assert get(c, site, "job", "late")["status"] == "failed"
+    data = read()
+    assert data["remaining"]["generate"] == 1
+    assert data["usage"]["generate"] == 0
+    assert data["history"] == [row]
+    assert row["calls"][0]["input"] == 10 and not row["saved"]

@@ -348,3 +348,20 @@ def test_legacy_comparison_before_history_and_after_restore(isolated):
     assert proposal() == {**original, "baseRelease": "v3"}
     assert release(modern, baseRelease="v3").status_code == 409
     isolated.assert_not_called()
+
+
+def test_empty_recommendation_balance_does_not_spend_daily_quota(monkeypatch, isolated):
+    from packages import credits
+
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "1")
+    site = B["siteId"]
+    with db() as c:
+        credits.grant(c, site, "first", "recommend", 1)
+        credits.reserve(c, site, "used", "recommend")
+        credits.settle(c, site, "used", True)
+    assert proposal() == prepared
+    isolated.assert_not_called()
+    with db() as c:
+        credits.grant(c, site, "second", "recommend", 1)
+    assert proposal()["candidate"] == candidate
+    isolated.assert_called_once()
