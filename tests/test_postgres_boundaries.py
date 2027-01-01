@@ -247,9 +247,13 @@ def test_worker_retries_failure_and_acknowledges_once(isolated_databases):
         assert run_once(control, unavailable) == (0, 1)
         row = control.execute("SELECT attempts,last_error,delivered FROM grigo_delivery.outbox").fetchone()
         assert row == (1, "RuntimeError", False)
+        # Target committed; the worker stopped before acknowledging control.
+        apply(live, event, checksum(event), target="live")
+        assert control.execute("SELECT delivered FROM grigo_delivery.outbox").fetchone() == (False,)
         control.execute("UPDATE grigo_delivery.outbox SET next_attempt_at=clock_timestamp()")
         assert run_once(control, lambda target: psycopg.connect(live_url)) == (1, 0)
         assert run_once(control, lambda target: psycopg.connect(live_url)) == (0, 0)
+        assert live.execute("SELECT request_id FROM grigo_delivery.receipts").fetchall() == [("worker-1",)]
         assert live.execute("SELECT generation,release_id FROM grigo_delivery.active").fetchone() == (1, "v1")
 
 
@@ -376,6 +380,15 @@ def test_split_app_publishes_only_after_worker_delivery(isolated_databases, monk
         reject_visibility()
         assert api.get(base_path + "/publication", headers=headers).json() == {"status": "live", "reopenUntil": None}
         assert runtime.get("/sites/founder-a").json()["spec"] == job["spec"]
+        # A delivered page is not proof that domain or business settings crossed databases.
+        assert runtime.get("/hosts/studio-outage").status_code == 503
+        assert api.post(base_path + "/customers", headers=headers, json={"open": True}).status_code == 501
+        assert runtime.get("/sites/founder-a/booking").status_code == 501
+        event = {"type": "visit", "visitorId": "guest", "eventId": "visit", "releaseId": "v1"}
+        assert runtime.post("/sites/founder-a/events", json=event).status_code == 501
+        form = {"formVersion": "v1", "answers": {}, "consent": True}
+        assert runtime.post("/sites/founder-a/submissions", headers={"Idempotency-Key": "form"},
+                            json=form).status_code == 501
         with psycopg.connect(urls["sandbox"]) as sandbox:
             assert sandbox.execute("SELECT count(*) FROM grigo_delivery.active WHERE site_id='founder-a'").fetchone()[0] == 0
         start = runtime.get("/auth/google/start", follow_redirects=False)
@@ -388,7 +401,12 @@ def test_split_app_publishes_only_after_worker_delivery(isolated_databases, monk
         b_request = api.post("/v1/sites/founder-b/releases", headers=b_headers, json=b_body)
         assert b_request.status_code == 202
         with psycopg.connect(urls["control"], autocommit=True) as worker:
+            assert run_once(worker, unavailable) == (0, 1)
+            assert runtime.get("/sites/founder-b").json()["releaseId"] == B["baseRelease"]
+            assert runtime.get("/auth/me").json() == before
+            worker.execute("UPDATE grigo_delivery.outbox SET next_attempt_at=clock_timestamp() WHERE NOT delivered")
             assert run_once(worker, lambda target: psycopg.connect(urls[target])) == (1, 0)
+            assert run_once(worker, lambda target: psycopg.connect(urls[target])) == (0, 0)
         assert runtime.get("/sites/founder-b").json()["releaseId"] == B["expectedRelease"]
         assert runtime.get("/auth/me").json() == before
         b_status = "/v1/sites/founder-b/releases/" + b_request.json()["requestId"]

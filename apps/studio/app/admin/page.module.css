@@ -14,7 +14,7 @@
 .login * { box-sizing: border-box; }
 .app :is(h2, h3, h4, p, dl, dd, ul, ol),
 .login :is(h1, h2, p) { margin: 0; padding: 0; }
-.app :is(button, a, select, textarea, summary):focus-visible,
+.app :is(button, a, select, input, textarea, summary):focus-visible,
 .app [tabindex]:focus-visible,
 .login a:focus-visible,
 .login button:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
@@ -77,7 +77,7 @@
 .card .cardNote { margin-top: 2px; }
 .card .note { margin-top: 12px; }
 
-.kpi { display: block; width: 100%; color: var(--g-ink); font-weight: 400; text-align: left; }
+.kpi { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; color: var(--g-ink); font-weight: 400; text-align: left; }
 button.kpi { cursor: pointer; }
 button.kpi:hover { background: var(--g-fill-panel); box-shadow: 0 0 0 1px var(--g-line-strong); color: var(--g-ink); }
 .kpiLabel { display: flex; align-items: center; gap: 8px; color: var(--g-text-sub); font-size: 14px; font-weight: 600; }
@@ -137,6 +137,10 @@ button.kpi:hover { background: var(--g-fill-panel); box-shadow: 0 0 0 1px var(--
 .field { display: block; margin-top: 14px; font-size: 13px; font-weight: 600; }
 .card select,
 .top select { max-width: 100%; min-height: 36px; padding: 6px 11px; border: 1px solid var(--g-line-strong); border-radius: 10px; background: #fff; color: inherit; font-size: 14px; }
+.period { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.period label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.period input { min-height: 36px; padding: 6px 11px; border: 1px solid var(--g-line-strong); border-radius: 10px; background: #fff; color: inherit; font: inherit; font-size: 14px; font-weight: 400; }
+.period small { align-self: center; color: var(--g-mute); font-size: 13px; }
 .card textarea { display: block; width: 100%; min-height: 96px; margin-top: 6px; padding: 12px; border: 1px solid var(--g-line-strong); border-radius: 10px; background: #fff; color: inherit; font-size: 14px; font-weight: 400; resize: vertical; }
 
 /* 로그인 */
@@ -168,7 +172,8 @@ button.kpi:hover { background: var(--g-fill-panel); box-shadow: 0 0 0 1px var(--
   .btn,
   .primary,
   .card select,
-  .top select { min-height: 44px; }
+  .top select,
+  .period input { min-height: 44px; }
   .card { padding: 16px; }
   .g4 { gap: 10px; }
   .kpiValue b { font-size: 24px; }

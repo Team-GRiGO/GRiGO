@@ -45,6 +45,10 @@ export function NoData() {
   return <Pill kind="off">수집 전</Pill>;
 }
 
+export function LookupFailed() {
+  return <Pill kind="bad">조회 실패</Pill>;
+}
+
 // columns: "4" 네 칸, "21" 넓은 칸과 좁은 칸, "11" 같은 두 칸. 없으면 한 칸.
 export function Grid({ columns, children }: { columns?: "4" | "21" | "11"; children: ReactNode }) {
   return <div className={styles.grid + (columns ? " " + styles["g" + columns] : "")}>{children}</div>;
