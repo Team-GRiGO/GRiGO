@@ -4,6 +4,7 @@ import logging
 import os
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from threading import Lock
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
@@ -39,7 +40,14 @@ SITE_JOBS = 2  # generations and edits one owner can run at once
 Caller = Annotated[Founder | None, Depends(owner)]
 # AI jobs wait on the model for seconds. In the default pool they would take the threads
 # that answer every other request, public pages included.
-POOL = ThreadPoolExecutor(20, "ai-job")
+JOBS = 20  # generations and edits all sites can run at once
+POOL = ThreadPoolExecutor(JOBS, "ai-job")
+# Jobs holding a thread. A cancelled job holds its thread until the model answers, so
+# stored jobs cannot tell whether POOL is full.
+WORKING: set[Future] = set()
+ACCEPTING = Lock()
+# Questions wait in the default pool of 40 threads, which also serves public pages.
+QUESTIONS = 10  # questions all sites can write at once
 # Sites whose questions are being written now, once per request.
 # shortcut: counted in this process only. Store it when the API runs in several.
 ASKING: list[str] = []
@@ -80,12 +88,32 @@ def consume_generation(c, site, counter="", *, sites=None):
     put(c, site, "daily-job-count", day, counts[site] + 1)
 
 
+@contextmanager
+def accepting(background):
+    """db() and start(*args), which runs finish(*args) in POOL once the job is stored.
+
+    The job does not depend on the request, which may fail or be dropped while answering.
+    """
+    waiting = []
+    with ACCEPTING:
+        with db() as c:
+            yield c, lambda *args: waiting.append(args)
+        for args in waiting:
+            job = POOL.submit(finish, *args)
+            WORKING.add(job)
+            job.add_done_callback(WORKING.discard)
+            background.add_task(wait, job)
+
+
 def claim(c, site, job, sites=None):
     """Take one of the owner's job slots in the transaction that stores the job.
 
     Only the ids are kept. Reading each job again frees the slot of one that finished,
     was cancelled or timed out, so nothing has to give a slot back.
     """
+    # A job waiting for a thread would use up its time limit before it starts.
+    if len(WORKING) >= JOBS:
+        raise HTTPException(429, "Too many running jobs on the service")
     running = 0
     local_ids = []
     for owned in sites or [site]:
@@ -332,9 +360,9 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 save_draft(c, site, job, result["spec"])
 
 
-async def run(*args):
-    """finish() in POOL. The request awaits it, so a stopping server still waits for it."""
-    await asyncio.get_running_loop().run_in_executor(POOL, finish, *args)
+async def wait(job):
+    """The request awaits its job, so a stopping server still waits for it."""
+    await asyncio.shield(asyncio.wrap_future(job))
 
 
 @router.post(
@@ -358,7 +386,7 @@ def ask_first(siteId: str, body: Prompt, caller: Caller):
     with ASKING_LOCK:
         with db() as c:
             sites = quota_sites(c, siteId, caller)
-            if sum(active in sites for active in ASKING) >= SITE_JOBS:
+            if len(ASKING) >= QUESTIONS or sum(active in sites for active in ASKING) >= SITE_JOBS:
                 raise HTTPException(429, "Too many running questions")
             # Questions have their own daily counter across the same sites.
             consume_generation(c, siteId, "-questions", sites=sites)
@@ -401,12 +429,10 @@ def generate(
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
         draft_base = draft_version(c, siteId)
-        background.add_task(
-            run, siteId, job, body.prompt, base_release, draft_base, None, files, body.asked
-        )
+        start(siteId, job, body.prompt, base_release, draft_base, None, files, body.asked)
         return result
 
-    with db() as c:
+    with accepting(background) as (c, start):
         # Preserve the idempotency digest of clients predating fileIds and asked.
         fields = body.model_dump(exclude_defaults=True)
         return once(c, siteId, "job", idempotency_key, fields, create)
@@ -454,12 +480,10 @@ def edit(
         put(c, siteId, "job-meta", new, dict(type="edit", createdAt=time.time()))
         change = dict(spec=page, request=body.request, selected=body.selected)
         draft_base = draft_version(c, siteId)
-        background.add_task(
-            run, siteId, new, prompt, base_release, draft_base, change, files
-        )
+        start(siteId, new, prompt, base_release, draft_base, change, files)
         return result
 
-    with db() as c:
+    with accepting(background) as (c, start):
         # Preserve the idempotency digest of clients predating baseRelease.
         fields = body.model_dump()
         if body.baseRelease is None:
