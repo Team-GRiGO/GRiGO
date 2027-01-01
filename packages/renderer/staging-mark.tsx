@@ -20,13 +20,22 @@ export function StagingMark() {
       rel="noreferrer"
       title={`시험 환경 · 배포 버전 ${sha} 확인`}
       style={{
-        position: "fixed", bottom: 4, left: "50%", transform: "translateX(-50%)",
-        zIndex: 9999, borderRadius: 6, padding: "4px 10px", whiteSpace: "nowrap",
-        color: "#fff", background: "#773b00", font: "bold 12px/1.5 system-ui",
-        textDecoration: "underline", textUnderlineOffset: 3,
+        // Keep space at the end of the page so the last control can scroll clear.
+        position: "sticky", bottom: "env(safe-area-inset-bottom, 0px)", zIndex: 1,
+        display: "flex", alignItems: "center", width: "fit-content", maxWidth: "100%",
+        minHeight: 44, marginInline: "auto", borderRadius: "var(--g-r-full, 999px)",
+        color: "var(--g-text-sub, #444)", outlineColor: "var(--g-focus, #1a8fd0)",
+        textDecoration: "underline", textUnderlineOffset: 3, overflowWrap: "anywhere",
       }}
     >
-      스테이징 · {sha.slice(0, 8)}
+      <span style={{
+        display: "flex", alignItems: "center", minHeight: 34, padding: "0 13px",
+        borderRadius: "inherit", background: "var(--g-bg, #fff)",
+        boxShadow: "0 0 0 1px var(--g-line, rgba(17,18,22,.08))",
+        font: "13px/1.5 var(--g-font, system-ui, sans-serif)",
+      }}>
+        스테이징 · {sha.slice(0, 8)}
+      </span>
     </a>
   );
 }
