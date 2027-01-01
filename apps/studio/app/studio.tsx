@@ -3,6 +3,7 @@ import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { Avatar, HomeLink, nameOf } from "./logo";
 import { LOGOUT_FAILED, ownerUrl, type Founder } from "./api";
 import { Confirm } from "./confirm";
+import { TrialBriefing } from "./trial-briefing";
 import { Ask, Find } from "./find";
 import { DOWN, Icon, RETRY } from "./icons";
 import { usePopup } from "./popup";
@@ -409,6 +410,9 @@ export function Account({
   return (
     <div className="g-account-page">
       <h1>계정</h1>
+      {process.env.NEXT_PUBLIC_TRIAL_BRIEFING === "1" && founder.siteId && (
+        <TrialBriefing key={founder.userId + ":" + founder.siteId} site={founder.siteId} />
+      )}
       <div className="g-account-card">
         <Avatar founder={founder} />
         <div>
