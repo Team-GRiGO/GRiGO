@@ -204,7 +204,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     site,
     spec,
   );
-  const release = mainRelease === "live" && extras.changed ? "edited" : mainRelease;
+  // 이전 공개본은 고칠 수 없다. 사진 때문에 다시 열지 못한 경우에만 새 초안의 공개 확인으로 안내한다.
+  const [heldRelease, setHeldRelease] = useState<{site: string; until: string; where: string}>();
+  const blockedAt = mainRelease === "closed" && heldRelease?.site === site && heldRelease.until === closed
+    ? heldRelease.where : undefined;
+  const release = blockedAt ? "draft" : mainRelease === "live" && extras.changed ? "edited" : mainRelease;
   // 방문 기록을 모으는지
   const [collect, setCollect] = useState(true),
     [storing, setStoring] = useState(0),
@@ -1024,7 +1028,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const own = "jobId" in body;
     lock(true);
     say("");
-    const hash = JSON.stringify([site, body]);
+    // 공개를 내리기 전 같은 초안을 공개한 적이 있어도 새 승인에는 별도 접수 번호가 필요하다.
+    const hash = JSON.stringify([site, body, own ? closed : undefined]);
     const key = keyFor(hash);
     try {
       // 남은 저장을 끝낸 뒤 지금처럼 초안을 직접 보낸다. 저장에 실패해도 공개한다.
@@ -1121,8 +1126,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   async function reopenSite(slug?: string) {
     lock(true);
     say("");
+    const token = JSON.stringify(["reopen",site,closed,slug]);
     try {
-      const token = JSON.stringify(["reopen",site,closed,slug]);
       const until = await reopen(site, slug, keyFor(token));
       writes.current.delete(token);
       if (until) {
@@ -1137,10 +1142,22 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     } catch (e) {
       if (statusOf(e) === 401) return expire();
       const photo = stockPhotoIssue(e);
-      const page = heldPhotoPage(e);
-      if (page) return say("사이트를 다시 열지 못했어요. 이전 공개본의 /" + page.path + " 페이지 " +
-        page.sections + "번째 섹션에 사용할 수 없는 공용 사진이 있어요.\n" +
-        "초안을 바꿔도 이전 공개본은 그대로예요. 편집한 글을 별도로 보관한 뒤 운영 담당자에게 알려 주세요.");
+      if (statusOf(e) === 409 && /^STOCK_PHOTO_UNAVAILABLE(?::|$)/.test(detailOf(e))) {
+        writes.current.delete(token);
+        const target = heldPhotoPage(e);
+        const where = target ? "/" + target.path + " 페이지 " + target.sections + "번째 섹션" :
+          detailOf(e) === "STOCK_PHOTO_UNAVAILABLE" ? "메인 페이지" : "페이지";
+        setHeldRelease({ site, until: closed, where });
+        const index = target ? extras.pages.findIndex((p) => p.path === target.path) + 1 : 0;
+        if (index !== page) {
+          extras.editor.reset();
+          editing.clear();
+          setPage(index);
+        }
+        go("a");
+        openView();
+        return;
+      }
       if (photo) return say("사이트를 다시 열지 못했어요.\n" + photo);
       say(
         detailOf(e) === "DOMAIN_TAKEN" ? "이미 사용 중인 주소입니다. 다른 주소를 입력해 주세요." : e instanceof PublicationUnknown
@@ -1417,7 +1434,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             )}
             {view === "a" && closed && release === "draft" && (
               <div className="g-closed" role="status">
-                다시 열기 기한이 지났어요. ‘공개하기’로 현재 초안을 공개해 주세요.
+                {blockedAt ? <>
+                  <b>이전 공개본의 {blockedAt}에 사용할 수 없는 공용 사진이 있어 다시 열지 못했어요.</b>
+                  초안을 바꿔도 이전 공개본은 그대로예요. {spec
+                    ? "초안에도 같은 사진이 있다면 ‘색과 사진 바꾸기’에서 승인된 사진으로 바꿔 주세요."
+                    : "승인된 사진으로 새 초안을 만들어 주세요."}
+                  {" "}‘공개하기’에서 현재 초안을 확인하고 새로 공개해 주세요.
+                </> : "다시 열기 기한이 지났어요. ‘공개하기’로 현재 초안을 공개해 주세요."}
               </div>
             )}
             {/* 오른쪽 내용은 AI 생성 화면이 정해질 때까지 기존 것을 그대로 쓴다. */}
