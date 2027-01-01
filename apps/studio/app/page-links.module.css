@@ -56,6 +56,19 @@
 .settings fieldset button { justify-self: end; }
 .settings .remove { background: transparent; color: var(--g-error-text); width: fit-content; padding: 4px 0; }
 .settings .remove:hover { text-decoration: underline; }
+.preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; font-weight: 600; margin: 12px 0; }
+.preview select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--g-line-strong);
+  border-radius: var(--g-r-field);
+  padding: 8px 12px;
+  background: var(--g-bg);
+  color: var(--g-ink);
+  font: 400 16px/1.4 var(--g-font);
+}
+.preview select:focus-visible,
 .settings :is(button, input, select):focus-visible, .kind select:focus-visible, .trigger:focus-visible {
   outline: 2px solid var(--g-focus);
   outline-offset: 2px;

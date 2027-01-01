@@ -653,6 +653,9 @@ export async function reopen(site: string, slug?: string, key?: string) {
 
 export const domainPublishing =
   !offline && process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1";
+// 로컬 다중 페이지는 기존 방문자 주소를 쓴다. 도메인 등록·조회는 켜지 않는다.
+export const localPageLinks =
+  !offline && !domainPublishing && process.env.NEXT_PUBLIC_PAGE_LINKS === "1";
 export const namedAddress = (slug: string) => "https://" + slug + ".grigo.site/";
 export const validSlug = (slug: string) =>
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) && !slug.startsWith("xn--");

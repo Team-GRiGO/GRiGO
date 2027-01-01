@@ -94,7 +94,7 @@ export default function Runtime() {
             return show("closed");
           if (!response.ok) throw Error();
           const page = readPage(data, path, params.get("item"));
-          if (!page?.spec) return show("missing");
+          if (!page) return show("missing");
           markOwner(data.siteId);
           set({ ...page, collect: false });
         })
@@ -167,7 +167,7 @@ export default function Runtime() {
         if (!r.ok) throw Error();
         return r.json().then((found: PublicSite) => {
           const page = readPage(found, params.get("page") ?? "", params.get("item"));
-          if (!page?.spec) return show("missing");
+          if (!page) return show("missing");
           set(page);
           // 예약은 로그인을 받는 사이트에서만 켤 수 있다. 확인하지 못하면 버튼을 보여주지 않는다.
           if (found.login)

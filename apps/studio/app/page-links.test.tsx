@@ -96,6 +96,12 @@ it("추가 페이지의 이름과 경로를 바꿔도 기존 ID로 새 주소를
   expect(buttonHref({ ...all, pages: [{ ...pages[0], path: "//bad.invalid" }] }, target, true)).toBeUndefined();
 });
 
+it("없는 주소와 API가 본문을 빠뜨린 경우를 구분한다", () => {
+  expect(readPage(all, "missing", null)).toBeUndefined();
+  expect(() => readPage({ siteId: "founder-b" } as PublicRoutes, "", null)).toThrow();
+  expect(() => readPage({ ...all, pages: [{ path: "sale", title: "판매" }] }, "sale", null)).toThrow();
+});
+
 it("상세 틀은 공개된 항목만 읽고 가격을 보여 주며 외부 주소는 사용하지 않는다", () => {
   const target = { kind: "item", pageId: "p_detail", itemId: "product" } as const;
   expect(buttonHref(all, target, true)).toBe("/detail?item=product");

@@ -5,6 +5,7 @@ import {
   askFirst,
   detailOf,
   domainPublishing,
+  localPageLinks,
   namedAddress,
   domains,
   start,
@@ -188,6 +189,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [notice, say] = useState(""),
     [busy, lock] = useState(false);
   const extras = usePages(site, page, busy, say);
+  const localPages = localPageLinks && extras.enabled && !!(extras.pages.length || spec?.links?.length);
   function removePage() {
     extras.editor.reset();
     editing.clear();
@@ -1008,7 +1010,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (own && result.status === "live") {
         sessionStorage.removeItem(TAB.sent);
         await extras.published();
-        publication.done(result.publicUrl, result.requestId);
+        publication.done(localPages ? addressOf(site) : result.publicUrl, result.requestId);
         editing.published(made!.jobId);
         setView((now) => (now === "check" ? "done" : now));
         return;
@@ -1289,7 +1291,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               onTab={onTab}
               locked={busy}
               siteName={spec ? nameOfSite(spec) : "내 사이트"}
-              renameLocked={busy || locked || !extras.ready}
+              renameLocked={busy || locked || !extras.ready || (extras.enabled && extras.readOnly)}
               onRename={(siteName) => {
                 if (!made || locked || busy || !site) return;
                 const next = { ...made, spec: renameSite(made.spec, siteName) };
@@ -1309,7 +1311,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               pageNames={extras.enabled ? ["메인 페이지", ...extras.pages.map((item) => item.title)] : PAGES}
               addPage={extras.enabled && spec && <>
                 {extras.linksEnabled ? <PageSettings key={page} home={spec} pages={extras.pages} index={page - 1}
-                  disabled={busy || locked || !extras.ready || extras.writing}
+                  disabled={busy || locked || !extras.ready || extras.readOnly}
                   save={(next, home) => {
                     if (next.some((item, index) => item !== extras.pages[index])) extras.save(next);
                     if (home) editing.editor.change(home);
@@ -1318,7 +1320,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                         extras.active.spec.links !== next[page - 1].spec.links)) extras.editor.reset();
                   }}
                   remove={removePage}
-                /> : extras.active && (
+                /> : extras.active && !extras.readOnly && (
                   <button type="button" disabled={busy || locked || !extras.ready}
                     onClick={() => {
                       if (window.confirm("선택한 페이지를 삭제할까요? 다음 공개부터 주소에서 제외됩니다.")) removePage();
@@ -1326,13 +1328,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                     현재 페이지 삭제
                   </button>
                 )}
-                <AddPage spec={spec} pages={extras.pages} linksEnabled={extras.linksEnabled}
+                {(!extras.readOnly || extras.writing) && <AddPage spec={spec} pages={extras.pages} linksEnabled={extras.linksEnabled}
                 disabled={!extras.ready || busy || locked}
                 onAdd={(next) => {
                   extras.editor.reset();
                   extras.save([...extras.pages,next]);
                   setPage(extras.pages.length + 1);
-                }}/></>}
+                }}/>}</>}
               onPage={(next) => {extras.editor.reset(); editing.clear(); setPage(next);}}
             />
           )}
@@ -1361,7 +1363,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               >
                 {extras.active ? (
                   <Landing key={extras.active.pageId ?? extras.active.path} spec={extras.active.spec}
-                    editor={locked || busy ? undefined : extras.editor.editor}
+                    editor={locked || busy || extras.readOnly ? undefined : extras.editor.editor}
                     label={extras.active.title}/>
                 ) : spec && page > 0 && !extras.enabled ? (
                   <div className="g-page-empty">
@@ -1425,6 +1427,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               (spec || release === "closed") && (
                 <PublishCheck
                   site={site}
+                  localPages={localPages}
                   pages={extras.pages}
                   spec={spec}
                   address={addressOf(site, published?.url)}
@@ -1437,7 +1440,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   onPublish={(slug) => {
                     if (release === "closed") return reopenSite(slug);
                     if (!made || !extras.ready || busy) return;
-                    return send(site, slug ? {...made, slug, pages:extras.pages, pagesVersion:extras.version} : made);
+                    return send(site, { ...made, ...extras.fieldsForPublish(slug, !!made.spec.links?.length) });
                   }}
                   onForm={() => openForm()}
                   onBack={() => go("a")}
@@ -1447,6 +1450,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             ) : view === "done" ? (
               published && (
                 <PublishDone
+                  localPages={localPages}
                   address={addressOf(site, published.url)}
                   url={published.url}
                   collect={collect}
@@ -1521,7 +1525,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           {view === "a" && spec && (
             <EditBar
               on={extras.active ? extras.editor : editing}
-              tools={(page === 0 || !!extras.active) && !locked && !busy}
+              tools={(page === 0 || (!!extras.active && !extras.readOnly)) && !locked && !busy}
               device={device}
               onDevice={setDevice}
             />

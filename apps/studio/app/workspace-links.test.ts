@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { type ExtraPage, sitePages } from "./api";
+import { usePages } from "./workspaces";
+
+vi.mock("./api", async (original) => ({
+  ...await original<typeof import("./api")>(),
+  domainPublishing: false,
+  localPageLinks: true,
+  sitePages: vi.fn(),
+}));
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+const old: ExtraPage = {
+  path: "old", title: "기록",
+  spec: { schemaVersion: 2, theme: "light", blocks: [
+    { id: "header", type: "SiteHeader", text: "이전 메뉴" },
+    { id: "body", type: "Cards", text: "수업 안내" },
+  ] },
+};
+const moved: ExtraPage = { ...old, path: "schedule", title: "신청 일정", pageId: "p_stable", kind: "list" };
+const identified = { ...old, pageId: moved.pageId, kind: moved.kind };
+const batch = (version: number, pages: ExtraPage[], changed = false) =>
+  ({ version, pages, changed, linksEnabled: true as const });
+const api = vi.mocked(sitePages);
+const view = (site = "a") => renderHook(() => usePages(site, 1, false, vi.fn()));
+
+it("구형 페이지는 기존 경로에서 ID 저장 성공을 확인한 뒤 새 경로와 버전을 보낸다", async () => {
+  let accept!: () => void;
+  api.mockResolvedValueOnce(batch(4, [old]))
+    .mockImplementationOnce(() => new Promise((resolve) => { accept = () => resolve(batch(5, [identified], true)); }))
+    .mockResolvedValueOnce(batch(6, [moved], true));
+  const { result } = view();
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  act(() => {
+    result.current.save([moved]);
+    result.current.save([moved]);
+  });
+  await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+  expect(api).toHaveBeenNthCalledWith(2, "a", [identified], 4);
+  expect(result.current.ready).toBe(false);
+  expect(result.current.readOnly).toBe(true);
+  await act(async () => { accept(); expect(await result.current.saved()).toBe(true); });
+  expect(api).toHaveBeenNthCalledWith(3, "a", [moved], 5);
+  expect(result.current.fieldsForPublish()).toEqual({ pages: [moved], pagesVersion: 6 });
+});
+
+it("ID 저장 실패 시 새 경로를 보내지 않고 명시적인 재시도에서만 동일 요청을 복구한다", async () => {
+  api.mockResolvedValueOnce(batch(4, [old])).mockRejectedValueOnce(Error("response lost"))
+    .mockResolvedValueOnce(batch(5, [identified], true))
+    .mockResolvedValueOnce(batch(6, [moved], true));
+  const { result } = view();
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  await act(async () => { result.current.save([moved]); expect(await result.current.saved()).toBe(false); });
+  expect(result.current.ready).toBe(false);
+  expect(result.current.readOnly).toBe(true);
+  act(() => { result.current.save([{ ...moved, title: "다른 편집" }]); });
+  expect(api).toHaveBeenCalledTimes(2);
+  await act(async () => { result.current.save(result.current.pages); await result.current.saved(); });
+  expect(api).toHaveBeenNthCalledWith(3, "a", [identified], 4);
+  expect(api).toHaveBeenNthCalledWith(4, "a", [moved], 5);
+  expect(result.current.ready).toBe(true);
+});
+
+it("게시 후 홈의 최신 공통 설정과 머리말을 다시 읽고 이전 테마의 기록을 비운다", async () => {
+  const adjusted = { ...moved, spec: { ...moved.spec, siteName: "도서관" } };
+  const merged = { ...adjusted, spec: { ...adjusted.spec, theme: "dark", blocks: [
+    { ...old.spec.blocks[0], id: "new_header", text: "새 메뉴" }, old.spec.blocks[1],
+  ] } };
+  api.mockResolvedValueOnce(batch(6, [moved]))
+    .mockResolvedValueOnce(batch(7, [adjusted], true))
+    .mockResolvedValueOnce(batch(8, [merged]))
+    .mockResolvedValueOnce(batch(9, [], true));
+  const { result } = view();
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  await act(async () => { result.current.editor.editor.change(adjusted.spec); await result.current.saved(); });
+  expect(result.current.editor.canUndo).toBe(true);
+  await act(async () => { await result.current.published(); });
+  expect(result.current.editor.canUndo).toBe(false);
+  expect(result.current.fieldsForPublish()).toEqual({ pages: [merged], pagesVersion: 8 });
+  await act(async () => { result.current.save([]); await result.current.saved(); });
+  expect(result.current.fieldsForPublish()).toEqual({ pages: [], pagesVersion: 9 });
+});
+
+it("B는 요청하지 않고 구버전 서버나 링크 없는 단일 홈에는 로컬 추가 필드를 쓰지 않는다", async () => {
+  const basic = view("b");
+  expect(basic.result.current.enabled).toBe(false);
+  expect(api).not.toHaveBeenCalled();
+  basic.unmount();
+  api.mockResolvedValueOnce({ pages: [], changed: false, version: 0 });
+  const older = view();
+  await waitFor(() => expect(older.result.current.ready).toBe(true));
+  act(() => older.result.current.save([moved]));
+  expect(older.result.current.fieldsForPublish(undefined, true)).toEqual({});
+  expect(api).toHaveBeenCalledOnce();
+  older.unmount();
+  api.mockResolvedValueOnce(batch(0, []));
+  const local = view();
+  await waitFor(() => expect(local.result.current.ready).toBe(true));
+  expect(local.result.current.fieldsForPublish()).toEqual({});
+  expect(local.result.current.fieldsForPublish(undefined, true)).toEqual({ pages: [], pagesVersion: 0 });
+  expect(local.result.current.fieldsForPublish("mine")).toEqual({ slug: "mine", pages: [], pagesVersion: 0 });
+});

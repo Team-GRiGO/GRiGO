@@ -19,10 +19,13 @@ const validId = (id: string) => typeof id === "string" && /^[a-zA-Z][a-zA-Z0-9_-
 
 // 공개 당시에 함께 저장한 경로, 본문, 항목만 읽는다.
 export function readPage<T extends PublicRoutes>(site: T, path: string, itemId: string | null) {
+  // 200 응답에 본문이 없으면 주소 오류가 아니다. 호출자가 다시 시도할 수 있게 한다.
+  if (!site?.spec || !Array.isArray(site.spec.blocks)) throw Error("Invalid home response");
   if (!path) return site;
   if (!validPath(path)) return;
   const page = site.pages?.find((p) => p.path === path);
-  if (!page?.spec) return;
+  if (!page) return;
+  if (!page.spec || !Array.isArray(page.spec.blocks)) throw Error("Invalid page response");
   const item = page.kind === "detail" && itemId && validId(itemId)
     ? site.items?.find((entry) => entry.id === itemId)
     : undefined;

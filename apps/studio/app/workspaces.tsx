@@ -3,6 +3,7 @@ import type { PageKind, Spec } from "@grigo/renderer";
 import {
   createSite,
   domainPublishing,
+  localPageLinks,
   ownedSites,
   publication,
   sitePages,
@@ -139,6 +140,20 @@ export function SitePicker({
   );
 }
 
+// 구형 초안의 비교 기준은 주소에 묶여 있다. 주소와 함께 ID를 처음 바꾸면
+// 서버가 기준을 찾을 수 없으므로, 먼저 예전 내용과 주소 그대로 ID만 저장한다.
+function identifyBeforeMove(before: ExtraPage[], next: ExtraPage[]) {
+  if (before.length !== next.length) return;
+  const index = before.findIndex((old, i) =>
+    !old.pageId && next[i].pageId && old.path !== next[i].path &&
+    !next.some((p) => p.path === old.path) &&
+    !before.some((p) => p.pageId === next[i].pageId));
+  if (index < 0) return;
+  return before.map((page, i) => i === index
+    ? { ...page, pageId: next[i].pageId, kind: next[i].kind }
+    : page);
+}
+
 export function usePages(
   site: string,
   page: number,
@@ -152,17 +167,25 @@ export function usePages(
   const [error, fail] = useState("");
   const [loaded, ready] = useState(false);
   const [writing, setWriting] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const identifying = useRef(false);
+  const interrupted = useRef<ExtraPage[] | undefined>(undefined);
+  const confirmed = useRef<ExtraPage[]>([]);
   const version = useRef(0);
   const queue = useRef(Promise.resolve(true));
   const unconfirmed = useRef<ExtraPage[] | undefined>(undefined);
-  const enabled = domainPublishing && !!site && site !== "b";
+  const read = (domainPublishing || localPageLinks) && !!site && site !== "b";
+  const editable = read && (domainPublishing || linksEnabled);
+  const enabled = read && (editable || pages.length > 0);
+  const readOnly = !editable || !loaded || moving;
   useEffect(() => {
-    if (!enabled) return;
+    if (!read) return;
     let stopped = false;
     sitePages(site)
       .then((result) => {
         if (stopped) return;
         version.current = result.version;
+        confirmed.current = result.pages;
         setPages(result.pages);
         enableLinks(result.linksEnabled === true);
         mark(result.changed);
@@ -175,25 +198,43 @@ export function usePages(
     return () => {
       stopped = true;
     };
-  }, [enabled, site]);
+  }, [read, site]);
   function save(next: ExtraPage[]) {
-    if (!enabled || !loaded) return;
+    if (readOnly || identifying.current || (interrupted.current && interrupted.current !== next)) return;
+    const prepare = identifyBeforeMove(confirmed.current, next);
+    if (prepare) {
+      identifying.current = true;
+      setMoving(true);
+    }
     setPages(next);
     mark(true);
     setWriting(true);
+    async function send(batch: ExtraPage[]) {
+      unconfirmed.current = batch;
+      const result = await sitePages(site, batch, version.current);
+      unconfirmed.current = undefined;
+      version.current = result.version;
+      confirmed.current = result.pages;
+      return result;
+    }
     const pending = queue.current.then(async () => {
       try {
         // A lost response may hide a successful write. Replay exactly that
         // batch before applying a later edit, preserving the cross-tab check.
-        if (unconfirmed.current && unconfirmed.current !== next) {
-          const prior = await sitePages(site, unconfirmed.current, version.current);
-          version.current = prior.version;
-          unconfirmed.current = undefined;
+        const replay = unconfirmed.current && unconfirmed.current !== next
+          ? await send(unconfirmed.current) : undefined;
+        const first = prepare && identifyBeforeMove(confirmed.current, next);
+        if (prepare) {
+          const assigned = first ? await send(first) : replay;
+          if (!assigned?.linksEnabled || !prepare.every((p, i) =>
+            assigned.pages[i]?.path === p.path && assigned.pages[i]?.pageId === p.pageId)) {
+            interrupted.current = next;
+            fail("페이지 ID를 확인하지 못했어요. 새로고침 후 주소를 바꿔 주세요.");
+            return false;
+          }
         }
-        unconfirmed.current = next;
-        const result = await sitePages(site, next, version.current);
-        unconfirmed.current = undefined;
-        version.current = result.version;
+        const result = await send(next);
+        interrupted.current = undefined;
         if (pending === queue.current) {
           fail("");
           enableLinks(result.linksEnabled === true);
@@ -201,6 +242,7 @@ export function usePages(
         }
         return true;
       } catch (error) {
+        if (prepare) interrupted.current = next;
         const status = statusOf(error);
         if (status && status >= 400 && status < 500 && status !== 408) unconfirmed.current = undefined;
         if (detailOf(error) === "PAGES_CHANGED") {
@@ -210,6 +252,10 @@ export function usePages(
         fail("페이지를 저장하지 못했어요. 내용을 확인하고 다시 저장해 주세요.");
         return false;
       } finally {
+        if (prepare) {
+          identifying.current = false;
+          setMoving(false);
+        }
         if (pending === queue.current) setWriting(false);
       }
     });
@@ -239,6 +285,7 @@ export function usePages(
   });
   return {
     enabled,
+    readOnly: readOnly || !!interrupted.current,
     linksEnabled,
     pages,
     active,
@@ -247,16 +294,25 @@ export function usePages(
     changed,
     error,
     writing,
+    fieldsForPublish(slug?: string, hasLinks = false) {
+      const local = localPageLinks && editable && (pages.length > 0 || changed || hasLinks);
+      if (!slug && !local) return {};
+      return { ...(slug ? { slug } : {}), pages, pagesVersion: version.current };
+    },
     get version() { return version.current; },
     saved: () => queue.current,
     async published() {
-      if (!enabled || !(await queue.current)) return;
+      if (!read || !(await queue.current)) return;
       const saved = queue.current;
       setWriting(true);
       try {
         const result = await sitePages(site);
         if (saved !== queue.current) return;
         version.current = result.version;
+        // 게시 시 서버가 홈의 테마와 머리말·꼬리말을 합친다. 예전 편집
+        // 기록으로 공통 디자인을 되돌리지 않게 새 원본과 함께 갱신한다.
+        confirmed.current = result.pages;
+        editor.reset();
         setPages(result.pages);
         enableLinks(result.linksEnabled === true);
         mark(result.changed);
@@ -268,7 +324,7 @@ export function usePages(
         setWriting(false);
       }
     },
-    ready: !enabled || (loaded && !writing && !error),
+    ready: !read || (loaded && !writing && !error),
   };
 }
 
