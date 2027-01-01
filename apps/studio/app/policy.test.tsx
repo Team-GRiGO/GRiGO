@@ -17,7 +17,7 @@ function html(view: React.ReactElement) {
 }
 
 it("비로그인 홈과 로그인 화면에서 개인 정보와 약관을 직접 연다", () => {
-  const home = <Home session="ready" founder={null} busy={false} hasDraft={false}
+  const home = <Home session="ready" founder={null} busy={false} finding="" hasDraft={false}
     onRetry={vi.fn()} onLogin={vi.fn()} onLogout={vi.fn()} onMySite={vi.fn()}
     onAccount={vi.fn()} onStart={vi.fn()} />;
   for (const view of [home, <Login failed={false} onLogin={vi.fn()} />]) {
