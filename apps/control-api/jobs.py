@@ -1,4 +1,3 @@
-from typing import Annotated, Literal
 import asyncio
 import base64
 import json
@@ -10,25 +9,30 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from threading import Event, Lock, Thread
+from typing import Annotated, Literal
 from uuid import uuid4
+
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
-from pydantic import Field, ValidationError
 from files import attached
-from packages.generation import Notes, checked as checked_notes
-from packages.job_runs import active as execution_active, execution, owns, running
-from packages.login import Founder
-from packages.workspaces import owned_ids
-from packages.local import blocked, db, get, put, once, owner
+from pydantic import Field, ValidationError
 from releases import current_generation, proposal_pages, spec_hash
+
+from packages.generation import Notes
+from packages.generation import checked as checked_notes
+from packages.job_runs import active as execution_active
+from packages.job_runs import execution, owns, running
+from packages.local import blocked, db, get, once, owner, put
+from packages.login import Founder
+from packages.page_links import guard_write
 from packages.sitespec import (
+    ID,
+    PAGE,
     A,
     B,
-    ID,
     ExistingPage,
     GenerationTimeout,
     InvalidOutput,
     NotPageRequest,
-    PAGE,
     Page,
     Strict,
     within_edits,
@@ -41,6 +45,8 @@ from packages.visits import (
     visit_report,
     visit_store,
 )
+from packages.workspaces import owned_ids
+
 
 @asynccontextmanager
 async def lifespan(_):
@@ -620,7 +626,10 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 # Code is left out: its 1/2 would read as a date.
                 texts = [text for name, text in files if name.lower().endswith((".txt", ".md"))]
                 asks = questions("\n".join([prompt, *texts]))
+        if edit and edit["spec"].get("links"):
+            raw = {**raw, "links": edit["spec"]["links"]}
         spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
+        guard_write(spec)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         if reason:
             result["reason"] = reason
@@ -754,6 +763,7 @@ def edit(
     if siteId == B["siteId"]:
         raise HTTPException(403)
     page = body.spec.model_dump(exclude_none=True)
+    guard_write(page)
 
     def create(new):
         source = current(c, siteId, jobId)
@@ -878,6 +888,7 @@ def update_draft(siteId: str, body: DraftSave):
     if siteId == B["siteId"]:
         raise HTTPException(403)
     page = body.spec.model_dump(exclude_none=True)
+    guard_write(page)
     with db() as c:
         source = current(c, siteId, body.jobId)
         if not source:

@@ -1,0 +1,193 @@
+"""#229. Old pages, stable destinations and whole-site release snapshots."""
+
+from copy import deepcopy
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from main import app
+from runtime import app as runtime
+
+from packages import domains, page_links
+from packages.local import db, get, put
+from packages.sitespec import PAGE, A
+
+SITE = A["siteId"]
+ROOT = f"/v1/sites/{SITE}/"
+AUTH = {"Authorization": "Bearer dev-a"}
+FORM = {
+    "title": "문의", "purpose": "답변", "doneMessage": "접수", "submitLabel": "보내기",
+    "fields": [{"id": "contact", "type": "email", "label": "이메일", "required": True}],
+}
+
+
+@pytest.fixture
+def clients(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    monkeypatch.setenv("GRIGO_AI_MODE", "mock")
+    monkeypatch.setenv("GRIGO_TRIAL_PAGE_ITEMS", "1")
+    monkeypatch.setenv("GRIGO_PAGE_LINKS", "1")
+    monkeypatch.setenv("GRIGO_STORAGE", "sqlite")
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    for name in ("GRIGO_PUBLISH_STACK", "GRIGO_PUBLISH_DIR", "GRIGO_AUTH_MODE", "GRIGO_FOUNDER_AUTH_MODE"):
+        monkeypatch.delenv(name, raising=False)
+    with db() as conn:
+        put(conn, SITE, "forms", "open", True)
+        put(conn, SITE, "trial-page-item", "item_one", {
+            "available": True, "public": dict(id="item_one", name="오전 프로그램", price=24000),
+            "internal": "private",
+        })
+    with TestClient(app, headers=AUTH) as owner, TestClient(runtime) as visitor:
+        yield owner, visitor
+
+
+def button(name, **target):
+    return dict(id=name, label="열기", target=target)
+
+
+def article(path="more", **changes):
+    return {**dict(path=path, title="More", spec=deepcopy(A["spec"]), pageId="p_more", kind="article"), **changes}
+
+
+def publish(owner, name, pages, links, version=0, home=None):
+    spec = dict(home or A["spec"], form=FORM, links=links)
+    with db() as conn:
+        prior = get(conn, SITE, "active", "current") or {}
+        put(conn, SITE, "job", name, dict(jobId=name, revision=1, spec=spec, status="succeeded",
+                                        baseRelease=prior.get("releaseId")))
+        put(conn, SITE, "draft", "current", dict(spec=spec, jobId=name, version=1))
+    return owner.post(
+        ROOT + "releases", headers={"Idempotency-Key": name},
+        json=dict(jobId=name, revision=1, spec=spec, pages=pages, pagesVersion=version),
+    )
+
+
+def test_reader_rollout_does_not_enable_writes(clients, monkeypatch):
+    owner, visitor = clients
+    assert owner.get(ROOT + "pages").json()["linksEnabled"] is True
+    assert publish(owner, "published", [article()], []).status_code == 202
+    monkeypatch.delenv("GRIGO_PAGE_LINKS")
+    previous = owner.get(ROOT + "pages").json()
+    assert "linksEnabled" not in previous
+    assert previous["pages"][0]["pageId"] == "p_more"
+    assert visitor.get("/sites/" + SITE).json()["pages"][0]["pageId"] == "p_more"
+    rejected = owner.post(ROOT + "pages", json=dict(version=previous["version"], pages=[article("elsewhere")]))
+    assert rejected.status_code == 409 and rejected.json()["detail"] == "PAGE_LINKS_NOT_ENABLED"
+    assert owner.get(ROOT + "pages").json() == previous
+
+
+def test_identity_survives_address_and_order_changes_and_restore_preserves_answers(clients):
+    owner, visitor = clients
+    links = [button("read", kind="page", pageId="p_more"), button("apply", kind="feature", feature="apply")]
+    pages = [article(), article("news", title="News", pageId="p_news")]
+    assert publish(owner, "first", pages, links).status_code == 202
+    live = visitor.get("/sites/" + SITE).json()
+    assert live["spec"]["links"] == links
+    assert live["pages"][0]["pageId"] == "p_more"
+    assert visitor.post(
+        f"/sites/{SITE}/submissions", headers={"Idempotency-Key": "answer-one"},
+        json=dict(formVersion=live["formVersion"], answers={"contact": "nobody@example.test"}, consent=True),
+    ).status_code == 201
+    pending = owner.get(ROOT + "pages").json()
+    assert pending["changed"] is False
+    pages = [pages[1], article("new-path")]
+    assert publish(owner, "second", pages, links, pending["version"]).status_code == 202
+    after = visitor.get("/sites/" + SITE).json()
+    assert {p["pageId"]: p["path"] for p in after["pages"]}["p_more"] == "new-path"
+    assert after["spec"]["links"] == links
+    history = owner.get(ROOT + "releases").json()
+    assert len(history) == 2
+    result = owner.post(
+        ROOT + "releases", headers={"Idempotency-Key": "restore"},
+        json=dict(expectedGeneration=2, targetGeneration=1, targetHash=history[1]["specHash"]),
+    )
+    assert result.status_code == 202, result.text
+    restored = visitor.get("/sites/" + SITE).json()
+    assert restored["pages"] == live["pages"] and restored["spec"] == live["spec"]
+    assert restored["releaseId"] != live["releaseId"]
+    assert "nobody@example.test" in owner.get(ROOT + "submissions").text
+
+
+@pytest.mark.parametrize(("target", "detail"), [
+    (dict(kind="section", sectionId="absent"), "SECTION_NOT_FOUND"),
+    (dict(kind="page", pageId="absent"), "PAGE_NOT_FOUND"),
+    (dict(kind="item", pageId="p_more", itemId="item_one"), "DETAIL_NOT_FOUND"),
+    (dict(kind="feature", feature="booking"), "FEATURE_UNAVAILABLE"),
+])
+def test_broken_targets_do_not_change_a_release(clients, target, detail):
+    owner, visitor = clients
+    assert publish(owner, "first", [article()], []).status_code == 202
+    before = visitor.get("/sites/" + SITE).json()
+    version = owner.get(ROOT + "pages").json()["version"]
+    invalid = publish(owner, "invalid", [article()], [button("link", **target)], version)
+    assert invalid.status_code == 422 and invalid.json()["detail"] == detail
+    assert visitor.get("/sites/" + SITE).json() == before
+    assert len(owner.get(ROOT + "releases").json()) == 1
+
+
+def test_legacy_upgrade_duplicate_id_and_disabled_forms(clients):
+    owner, visitor = clients
+    url = ROOT + "pages"
+    legacy = {"path": "more", "title": "More", "spec": A["spec"]}
+    saved = owner.post(url, json=dict(pages=[legacy], version=0))
+    assert saved.status_code == 200 and saved.json()["pages"] == [legacy]
+    assert owner.post(url, json=dict(pages=[article()], version=1)).status_code == 200
+    for bad in ([article(pageId="home")], [article(), article("second")], [article(pageId="replacement")],
+                [article(pageId="http://example.test")], [article(kind=None)]):
+        assert owner.post(url, json=dict(pages=bad, version=2)).status_code == 422
+    with db() as conn:
+        put(conn, SITE, "forms", "open", False)
+    invalid = publish(owner, "closed", [article()], [button("form", kind="feature", feature="apply")], 2)
+    assert invalid.status_code == 422 and invalid.json()["detail"] == "FEATURE_UNAVAILABLE"
+    assert visitor.get("/sites/" + SITE).status_code == 404
+
+
+def test_item_lookup_is_site_owned_and_release_bound(clients, monkeypatch):
+    owner, visitor = clients
+    pages = [article(kind="detail")]
+    links = [button("details", kind="item", pageId="p_more", itemId="item_one")]
+    with db() as conn:
+        with pytest.raises(HTTPException, match="ITEM_NOT_FOUND"):
+            page_links.prepare(conn, "another", dict(A["spec"], links=links), pages)
+    monkeypatch.delenv("GRIGO_TRIAL_PAGE_ITEMS")
+    assert publish(owner, "disabled", pages, links).json()["detail"] == "ITEM_CATALOG_UNAVAILABLE"
+    monkeypatch.setenv("GRIGO_TRIAL_PAGE_ITEMS", "1")
+    assert publish(owner, "open", pages, links).status_code == 202
+    with db() as conn:
+        put(conn, SITE, "trial-page-item", "item_one", {"available": False})
+        domains.bind(conn, SITE, ["demo-one"])
+    live = visitor.get("/sites/" + SITE).json()
+    expected = dict(id="item_one", name="오전 프로그램", price=24000)
+    assert live["items"] == [expected] and "entries" not in live["pages"][0]
+    response = visitor.get("/hosts/demo-one/more?item=item_one")
+    assert response.status_code == 200 and response.json()["item"] == expected
+    for suffix in ("/more", "/more?item=missing", "?item=item_one"):
+        assert visitor.get("/hosts/demo-one" + suffix).status_code == 404
+    version = owner.get(ROOT + "pages").json()["version"]
+    assert publish(owner, "closed", pages, links, version).json()["detail"] == "ITEM_NOT_FOUND"
+
+
+def test_scene_stores_frame_once_and_checks_inherited_section_ids(clients):
+    def section(key, name):
+        return dict(id=key, type=name, variant="basic", props={"title": key})
+
+    home = dict(
+        schemaVersion=2, pageType="landing", theme="clean-blue", siteName="Studio", brandColor="#123456",
+        blocks=[section("top", "SiteHeader"), section("middle", "Cards"), section("end", "SiteFooter")],
+    )
+    extra = deepcopy(home)
+    extra["blocks"][1]["props"]["title"] = "Another"
+    extra["links"] = [button("go", kind="section", sectionId="middle")]
+    owner, visitor = clients
+    result = publish(owner, "framed", [article(spec=extra)], [], home=home)
+    assert result.status_code == 202, result.text
+    with db() as conn:
+        stored = domains.published_pages(conn, SITE)[0]
+        assert stored["inheritsHome"] is True
+        assert "brandColor" not in stored["spec"]
+        assert [b["id"] for b in stored["spec"]["blocks"]] == ["middle"]
+    assert visitor.get("/sites/" + SITE).json()["pages"][0]["spec"] == extra
+    assert owner.get(ROOT + "pages").json()["changed"] is False
+    assert PAGE.validate_python(extra).model_dump(exclude_none=True) == extra

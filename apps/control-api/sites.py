@@ -1,12 +1,12 @@
 """Owner-scoped management for sites and their drafts and public addresses."""
 
 from os import getenv
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import Field, model_validator
 
-from packages import domains, workspaces, oauth
+from packages import domains, oauth, page_links, workspaces
 from packages.local import db, get, once, owner, put
 from packages.login import Founder, founder_session
 from packages.sitespec import Page, SiteName, Strict, within_edits
@@ -35,6 +35,15 @@ class Availability(Strict):
 
 
 class AdditionalPage(Strict):
+    pageId: page_links.LinkID | None = Field(default=None, exclude_if=lambda v: v is None)
+    kind: page_links.Kind | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def identity(self):
+        if (self.pageId is None) != (self.kind is None) or self.pageId == "home":
+            raise ValueError("Set a non-home page id and kind together")
+        return self
+
     path: str = Field(pattern=domains.LABEL)
     title: str = Field(min_length=1, max_length=80, pattern=r"^[^<>\x00-\x1f\x7f]+$")
     spec: Page
@@ -46,6 +55,9 @@ class Pages(Strict):
     @model_validator(mode="after")
     def unique_paths(self):
         used = {"assets", "sections", "api", "static", "sites", "v1", "auth"}
+        ids = [p.pageId for p in self.pages if p.pageId]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Duplicate page id")
         for page in self.pages:
             if page.path in used:
                 raise ValueError("Reserved or duplicate page path")
@@ -59,6 +71,7 @@ class PageSave(Pages):
 
 class DraftPages(PageSave):
     changed: bool
+    linksEnabled: Literal[True] | None = None
 
 
 def account(request: Request):
@@ -147,10 +160,11 @@ def check_version(conn, site, version):
 
 
 def store_pages(conn, site, pages):
-    current = {item["path"]: item["spec"] for item in current_pages(conn, site)}
-    originals = get(conn, site, "page-originals", "current") or {}
+    trusted = page_links.originals(
+        get(conn, site, "page-originals", "current") or {}, current_pages(conn, site),
+    )
     originals = {
-        item["path"]: originals.get(item["path"], current.get(item["path"], item["spec"]))
+        page_links.key(item): page_links.original_for(item, trusted, item["spec"])
         for item in pages
     }
     put(conn, site, "page-originals", "current", originals)
@@ -162,17 +176,24 @@ def checked_pages(conn, site, pages):
     # Section properties may include destinations and image sources. Only
     # permit text edits of sections generated for this specific workspace.
     draft = get(conn, site, "draft", "current") or {}
-    originals = {item["path"]: item["spec"] for item in current_pages(conn, site)}
-    originals.update(get(conn, site, "page-originals", "current") or {})
+    current = current_pages(conn, site)
+    originals = page_links.originals(get(conn, site, "page-originals", "current") or {}, current)
     result = []
     for page in pages:
         item = page.model_dump(exclude_none=True)
         spec = item["spec"]
-        original = originals.get(page.path) or draft.get("spec")
+        original = page_links.original_for(item, originals, draft.get("spec"))
         if spec["schemaVersion"] == 2 and (not original or not within_edits(original, spec)):
             raise HTTPException(422, "unexpected section edit")
         result.append(item)
+    page_links.guard_write({}, result)
+    page_links.check_identity(current, result)
     return result
+
+
+def released_pages(conn, site):
+    active = get(conn, site, "active", "current") or {}
+    return page_links.visible_pages(active.get("spec", {}), domains.published_pages(conn, site))
 
 
 @owned.get("/pages", response_model=DraftPages, response_model_exclude_none=True)
@@ -182,7 +203,8 @@ def load_pages(siteId: str):
         return {
             "pages": pages,
             "version": page_version(conn, siteId),
-            "changed": pages != domains.published_pages(conn, siteId),
+            "changed": pages != released_pages(conn, siteId),
+            "linksEnabled": page_links.enabled() or None,
         }
 
 
@@ -197,7 +219,8 @@ def save_pages(siteId: str, body: PageSave):
         return {
             "pages": pages,
             "version": page_version(conn, siteId),
-            "changed": pages != domains.published_pages(conn, siteId),
+            "changed": pages != released_pages(conn, siteId),
+            "linksEnabled": page_links.enabled() or None,
         }
 
 

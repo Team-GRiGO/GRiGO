@@ -20,7 +20,7 @@ from sites import (
 )
 from sites import router as sites
 
-from packages import domains
+from packages import domains, page_links
 from packages.incidents import queue_check, settle
 from packages.local import blocked, db, get, once, owner, put
 from packages.sitespec import (
@@ -460,6 +460,11 @@ def change_visibility(site, key, action, slug=None):
             raise HTTPException(409, "publish required")
         if pending_request(conn, site):
             raise HTTPException(409, "release in progress")
+        existing = get(conn, site, "active", "current")
+        if existing:
+            page_links.prepare(
+                conn, site, existing["spec"], domains.published_pages(conn, site), restore=True,
+            )
         return domains.requested(conn, site, slug)
 
     def change(_):
@@ -581,6 +586,13 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
         enqueue(conn.conn, event)
         return
     # The address is checked again under the same writer lock as activation.
+    # A feature might have been closed since preflight. Do not switch the
+    # live version or expose the staged data if any target stopped working.
+    try:
+        page_links.prepare(conn, site, spec, pages, restore=True)
+    except HTTPException:
+        fail(conn, site, request_id, "LINK_TARGET_CHANGED")
+        return
     # A competing publication can claim it between acceptance and activation.
     slug = snapshot["source"].get("slug")
     if slug and domains.unavailable(conn, site, slug):
@@ -594,8 +606,9 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     domains.bind(conn, site, slugs)
     put(conn, site, "published-pages", "current", pages)
     # Do not roll back a newer tab's edits when publishing an explicit page set.
-    if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)) and pages != current_pages(conn, site):
-        store_pages(conn, site, pages)
+    draft_pages = page_links.visible_pages(spec, pages)
+    if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)) and draft_pages != current_pages(conn, site):
+        store_pages(conn, site, draft_pages)
     archive(
         conn,
         site,
@@ -756,6 +769,8 @@ def restore_page(conn, site, body: Restore, generation, request_id):
 
 def accept(conn, site, request_id, background, *, spec, pages, source, **fields):
     """Store an approved release and publish it after this transaction."""
+    page_links.guard_write(spec, pages)
+    pages = page_links.prepare(conn, site, spec, pages, restore="targetGeneration" in source)
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and (
         pages or source.get("slug") or domains.addresses(conn, site)
     ):

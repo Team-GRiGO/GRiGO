@@ -175,6 +175,33 @@
         "title": "BookedList",
         "type": "object"
       },
+      "DetailTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Itemid",
+            "type": "string"
+          },
+          "kind": {
+            "const": "item",
+            "title": "Kind",
+            "type": "string"
+          },
+          "pageId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Pageid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "pageId",
+          "itemId"
+        ],
+        "title": "DetailTarget",
+        "type": "object"
+      },
       "Event": {
         "additionalProperties": false,
         "properties": {
@@ -246,6 +273,30 @@
           "blocks"
         ],
         "title": "ExistingPage",
+        "type": "object"
+      },
+      "FeatureTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "feature": {
+            "enum": [
+              "apply",
+              "booking"
+            ],
+            "title": "Feature",
+            "type": "string"
+          },
+          "kind": {
+            "const": "feature",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "feature"
+        ],
+        "title": "FeatureTarget",
         "type": "object"
       },
       "FormConfig": {
@@ -400,6 +451,21 @@
               }
             ]
           },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SiteButton"
+                },
+                "maxItems": 12,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links"
+          },
           "pageType": {
             "const": "landing",
             "title": "Pagetype",
@@ -553,6 +619,35 @@
       "PageLink": {
         "additionalProperties": false,
         "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "article",
+                  "list",
+                  "detail",
+                  "feature"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "pageId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pageid"
+          },
           "path": {
             "title": "Path",
             "type": "string"
@@ -567,6 +662,27 @@
           "title"
         ],
         "title": "PageLink",
+        "type": "object"
+      },
+      "PageTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "page",
+            "title": "Kind",
+            "type": "string"
+          },
+          "pageId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Pageid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "pageId"
+        ],
+        "title": "PageTarget",
         "type": "object"
       },
       "Public": {
@@ -594,6 +710,20 @@
             ],
             "title": "Formversion"
           },
+          "items": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PublicItem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items"
+          },
           "login": {
             "anyOf": [
               {
@@ -605,6 +735,20 @@
               }
             ],
             "title": "Login"
+          },
+          "pages": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RuntimePage"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages"
           },
           "releaseId": {
             "title": "Releaseid",
@@ -648,6 +792,48 @@
         "title": "Public",
         "type": "object"
       },
+      "PublicItem": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "pattern": "^asset_[A-Za-z0-9_-]{1,96}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "price": {
+            "maximum": 99999999999.0,
+            "minimum": 0.0,
+            "title": "Price",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "price"
+        ],
+        "title": "PublicItem",
+        "type": "object"
+      },
       "PublishedPage": {
         "additionalProperties": false,
         "properties": {
@@ -672,6 +858,16 @@
               }
             ],
             "title": "Formversion"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "login": {
             "anyOf": [
@@ -767,6 +963,73 @@
         "title": "Reservation",
         "type": "object"
       },
+      "RuntimePage": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "article",
+                  "list",
+                  "detail",
+                  "feature"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "pageId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pageid"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "spec": {
+            "discriminator": {
+              "mapping": {
+                "1": "#/components/schemas/Landing",
+                "2": "#/components/schemas/Sections"
+              },
+              "propertyName": "schemaVersion"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Landing"
+              },
+              {
+                "$ref": "#/components/schemas/Sections"
+              }
+            ],
+            "title": "Spec"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "path",
+          "spec"
+        ],
+        "title": "RuntimePage",
+        "type": "object"
+      },
       "Section": {
         "additionalProperties": false,
         "description": "One section of a component page. The component catalog defines its props.",
@@ -799,6 +1062,27 @@
           "props"
         ],
         "title": "Section",
+        "type": "object"
+      },
+      "SectionTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "section",
+            "title": "Kind",
+            "type": "string"
+          },
+          "sectionId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Sectionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "sectionId"
+        ],
+        "title": "SectionTarget",
         "type": "object"
       },
       "Sections": {
@@ -869,6 +1153,21 @@
               }
             ]
           },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SiteButton"
+                },
+                "maxItems": 12,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links"
+          },
           "pageType": {
             "const": "landing",
             "title": "Pagetype",
@@ -935,6 +1234,56 @@
           "blocks"
         ],
         "title": "Sections",
+        "type": "object"
+      },
+      "SiteButton": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 60,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Label",
+            "type": "string"
+          },
+          "target": {
+            "discriminator": {
+              "mapping": {
+                "feature": "#/components/schemas/FeatureTarget",
+                "item": "#/components/schemas/DetailTarget",
+                "page": "#/components/schemas/PageTarget",
+                "section": "#/components/schemas/SectionTarget"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SectionTarget"
+              },
+              {
+                "$ref": "#/components/schemas/PageTarget"
+              },
+              {
+                "$ref": "#/components/schemas/DetailTarget"
+              },
+              {
+                "$ref": "#/components/schemas/FeatureTarget"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "target"
+        ],
+        "title": "SiteButton",
         "type": "object"
       },
       "Submission": {
@@ -1279,6 +1628,23 @@
               "title": "Path",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "item",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Item"
+            }
           }
         ],
         "responses": {
@@ -1327,6 +1693,23 @@
             "schema": {
               "title": "Path",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "item",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Item"
             }
           }
         ],
