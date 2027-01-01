@@ -5216,7 +5216,7 @@
         "summary": "Forms"
       },
       "post": {
-        "description": "Open or close the form at once. Closing keeps the submissions already stored.",
+        "description": "Open or close the form at once. Closing stops intake in DB first even if CDN fails.",
         "operationId": "update_forms_v1_sites__siteId__forms_post",
         "parameters": [
           {
@@ -5251,7 +5251,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "Publication changed while updating forms"
+            "description": "Publication in progress or changed while updating forms"
           },
           "422": {
             "content": {

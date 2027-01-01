@@ -84,18 +84,37 @@ def create_app():
 
     @app.middleware("http")
     async def protect(request, call_next):
+        from packages.forms import static_cors_headers, static_origin_allowed, submission_site_id
+
+        path = request.url.path.rstrip("/")
+        origin = request.headers.get("origin")
+        sub_site = submission_site_id(path)
+        static_sub_origin = (
+            origin
+            if sub_site and origin and origin != ORIGIN and static_origin_allowed(sub_site, origin)
+            else None
+        )
+        if request.method == "OPTIONS" and static_sub_origin:
+            response = Response(status_code=204, headers=static_cors_headers(static_sub_origin, preflight=True))
+            response.headers["Cache-Control"] = "private, no-store"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Frame-Options"] = "DENY"
+            return response
         if request.method not in ("GET", "HEAD", "OPTIONS"):
-            if request.headers.get("origin") != ORIGIN:
+            if origin != ORIGIN and not (request.method == "POST" and static_sub_origin):
                 return Response(status_code=403)
         # CloudFront replaces Host. Canonicalize before creating the state
         # cookie even when the EC2 origin cannot see the viewer hostname.
-        path = request.url.path.rstrip("/")
         if (ORIGIN == "https://grigo.site" and request.method == "GET" and path in starts
                 and (request.query_params.get("_root") != "1" or request.url.hostname == "api.grigo.site")):
             query = request.url.include_query_params(_root="1").query
             response = RedirectResponse(f"{ORIGIN}{path}?{query}", status_code=307)
         else:
             response = await call_next(request)
+        if static_sub_origin:
+            for k, v in static_cors_headers(static_sub_origin).items():
+                response.headers[k] = v
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"

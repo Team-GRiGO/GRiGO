@@ -1,5 +1,7 @@
+import logging
 import os
 from datetime import datetime
+from threading import Lock
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,13 +10,21 @@ from pydantic import Field
 
 from packages import domains, publish_assets
 from packages.forms import accepting, checked, enabled, form_store, form_version, listing, set_open
-from packages.local import db, owner
+from packages.local import db, get, owner
 from packages.sitespec import B, FormConfig, Page, Strict
 from packages.visits import live_page, split
-from releases import edge_switch
+from releases import edge_switch, pending_request
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 SPLIT = {501: {"description": "Forms unavailable in split DB test mode"}}
+_FORM_LOCKS_GUARD = Lock()
+_FORM_LOCKS: dict[str, Lock] = {}
+
+
+def _site_lock(site_id: str) -> Lock:
+    with _FORM_LOCKS_GUARD:
+        return _FORM_LOCKS.setdefault(site_id, Lock())
 
 
 class FormSwitch(Strict):
@@ -75,53 +85,94 @@ def forms(siteId: str):
     "/forms",
     response_model=FormSwitch,
     responses={
-        409: {"description": "Publication changed while updating forms"},
+        409: {"description": "Publication in progress or changed while updating forms"},
         503: {"description": "This server may not take submissions yet"},
         **SPLIT,
     },
 )
 def update_forms(siteId: str, body: FormSwitch):
-    """Open or close the form at once. Closing keeps the submissions already stored."""
+    """Open or close the form at once. Closing stops intake in DB first even if CDN fails."""
     if split():
         raise HTTPException(501, "Forms are unavailable in split DB test mode")
     if body.open and not enabled():
         raise HTTPException(503, "Forms are not ready on this server")
-    with db() as conn:
-        active = live_page(conn, siteId)
-        slugs = domains.addresses(conn, siteId) if active else []
-        pages = domains.published_pages(conn, siteId) if slugs else []
-        form = active["spec"].get("form") if active else None
-    staged = None
-    if active and slugs and form:
-        fv = form_version(form) if body.open else None
-        try:
-            staged = publish_assets.stage(
-                siteId, active["releaseId"], active["spec"], pages, slugs, form_version=fv
-            )
-        except publish_assets.PublishError as exc:
-            raise HTTPException(503, "FORMS_PUBLISH_FAILED") from exc
-    with db() as conn:
-        if staged is not None:
-            current_active = live_page(conn, siteId)
-            current_slugs = domains.addresses(conn, siteId) if current_active else []
-            if (
-                not current_active
-                or current_active["releaseId"] != active["releaseId"]
-                or current_slugs != slugs
-            ):
-                raise HTTPException(409, "Publication changed while updating forms")
+    with _site_lock(siteId):
+        if not body.open:
+            # Stop accepting submissions immediately in DB so CDN outages never block closing.
+            with db() as conn:
+                set_open(conn, siteId, False)
+                active = live_page(conn, siteId)
+                slugs = domains.addresses(conn, siteId) if active else []
+                pages = domains.published_pages(conn, siteId) if slugs else []
+                form = active["spec"].get("form") if active else None
+                busy = bool(pending_request(conn, siteId) or get(conn, siteId, "edge-switch", "current"))
+            if active and slugs and form and not busy:
+                try:
+                    staged = publish_assets.stage(
+                        siteId, active["releaseId"], active["spec"], pages, slugs
+                    )
+                    if staged is not None:
+                        with db() as conn:
+                            current_active = live_page(conn, siteId)
+                            current_slugs = domains.addresses(conn, siteId) if current_active else []
+                            if (
+                                current_active
+                                and current_active["releaseId"] == active["releaseId"]
+                                and current_slugs == slugs
+                                and not pending_request(conn, siteId)
+                                and not accepting(conn, siteId)
+                            ):
+                                edge_switch(
+                                    conn,
+                                    siteId,
+                                    slugs,
+                                    "forms-close",
+                                    lambda: publish_assets.switch(siteId, slugs, staged),
+                                )
+                except (publish_assets.PublishError, HTTPException) as exc:
+                    log.warning("Static snapshot refresh failed after closing forms for %s: %s", siteId, exc)
+            return body
+
+        with db() as conn:
+            if pending_request(conn, siteId):
+                raise HTTPException(409, "Publication in progress")
+            active = live_page(conn, siteId)
+            slugs = domains.addresses(conn, siteId) if active else []
+            pages = domains.published_pages(conn, siteId) if slugs else []
+            form = active["spec"].get("form") if active else None
+        staged = None
+        if active and slugs and form:
+            fv = form_version(form)
             try:
-                edge_switch(
-                    conn,
-                    siteId,
-                    slugs,
-                    "forms-open" if body.open else "forms-close",
-                    lambda: publish_assets.switch(siteId, slugs, staged),
+                staged = publish_assets.stage(
+                    siteId, active["releaseId"], active["spec"], pages, slugs, form_version=fv
                 )
             except publish_assets.PublishError as exc:
                 raise HTTPException(503, "FORMS_PUBLISH_FAILED") from exc
-        set_open(conn, siteId, body.open)
-    return body
+        with db() as conn:
+            if pending_request(conn, siteId):
+                raise HTTPException(409, "Publication in progress")
+            if staged is not None:
+                current_active = live_page(conn, siteId)
+                current_slugs = domains.addresses(conn, siteId) if current_active else []
+                if (
+                    not current_active
+                    or current_active["releaseId"] != active["releaseId"]
+                    or current_slugs != slugs
+                ):
+                    raise HTTPException(409, "Publication changed while updating forms")
+                try:
+                    edge_switch(
+                        conn,
+                        siteId,
+                        slugs,
+                        "forms-open",
+                        lambda: publish_assets.switch(siteId, slugs, staged),
+                    )
+                except publish_assets.PublishError as exc:
+                    raise HTTPException(503, "FORMS_PUBLISH_FAILED") from exc
+            set_open(conn, siteId, True)
+        return body
 
 
 @router.post(

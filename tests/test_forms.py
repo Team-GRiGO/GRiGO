@@ -451,7 +451,7 @@ def test_forms_switch_and_publish_sync_static_host_snapshot(monkeypatch):
     assert switched_calls[-1] == ("founder-a", ["my-shop"], True)
     assert manage("forms").json() == {"open": False}
 
-    # A staging failure returns 503 and leaves the DB switch unchanged.
+    # A staging failure on open returns 503 and leaves the DB switch unchanged.
     def fail_stage(*args, **kwargs):
         raise publish_assets.PublishError("edge down")
 
@@ -459,8 +459,25 @@ def test_forms_switch_and_publish_sync_static_host_snapshot(monkeypatch):
     assert manage("forms", json={"open": True}).status_code == 503
     assert manage("forms").json() == {"open": False}
 
-    # Publishing a new form (second industry: JOIN) while open passes its formVersion.
+    # Closing succeeds in DB immediately even when CDN staging fails, blocking new submissions.
     monkeypatch.setattr(publish_assets, "stage", fake_stage)
+    assert manage("forms", json={"open": True}).status_code == 200
+    monkeypatch.setattr(publish_assets, "stage", fail_stage)
+    assert manage("forms", json={"open": False}).status_code == 200
+    assert manage("forms").json() == {"open": False}
+    assert send("k-after-close").status_code == 403
+
+    # Opening while a publish is pending is rejected with 409.
+    monkeypatch.setattr(publish_assets, "stage", fake_stage)
+    with db() as conn:
+        put(conn, "founder-a", "release", "req-pending", {"status": "pending"})
+        put(conn, "founder-a", "release-pending", "current", "req-pending")
+        put(conn, "founder-a", "release-input", "req-pending", {"deadline": 1e18})
+    assert manage("forms", json={"open": True}).status_code == 409
+    with db() as conn:
+        put(conn, "founder-a", "release-pending", "current", None)
+
+    # Publishing a new form (second industry: JOIN) while open passes its formVersion.
     assert manage("forms", json={"open": True}).status_code == 200
     headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "make-static"}
     assert control.post("/v1/sites/founder-a/generations", headers=headers, json={"prompt": A["prompt"]}).status_code == 202
@@ -473,3 +490,35 @@ def test_forms_switch_and_publish_sync_static_host_snapshot(monkeypatch):
     ).status_code == 202
     assert staged_calls[-1][2] == ["my-shop"]
     assert staged_calls[-1][3] == forms.form_version(JOIN)
+
+
+def test_runtime_static_host_submissions_cors():
+    from packages import domains
+
+    live(QUOTE, on=True)
+    with db() as conn:
+        domains.bind(conn, "founder-a", ["my-shop"])
+
+    origin = "https://my-shop.grigo.site"
+    pre = public.options(
+        "/sites/founder-a/submissions",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type, idempotency-key",
+        },
+    )
+    assert pre.status_code == 204
+    assert pre.headers["access-control-allow-origin"] == origin
+    assert "access-control-allow-credentials" not in pre.headers
+
+    posted = send("cors-k1", Origin=origin)
+    assert posted.status_code == 201
+    assert posted.headers["access-control-allow-origin"] == origin
+    assert "access-control-allow-credentials" not in posted.headers
+
+    unregistered = public.options(
+        "/sites/founder-a/submissions",
+        headers={"Origin": "https://other-shop.grigo.site", "Access-Control-Request-Method": "POST"},
+    )
+    assert unregistered.headers.get("access-control-allow-origin") != "https://other-shop.grigo.site"

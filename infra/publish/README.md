@@ -72,7 +72,11 @@ For a withdrawn site, use `python -m packages.edge_recovery SITE_ID --release-al
 to relinquish a secondary address. DNS continues to point to the shared edge.
 Verify the hostname returns no content before resuming writes.
 Accounts can own ten sites, each with five addresses including its primary.
-Static hostnames cannot accept form submissions. Keep intake on the runtime URL.
+When forms are open on a site's home page, `/__published.json` includes `formVersion`
+(and optional `formsApi` from `GRIGO_FORMS_API_ORIGIN`). The runtime API and EC2 gateway
+accept credential-free cross-origin `OPTIONS`/`POST /sites/{siteId}/submissions` only from
+registered `https://<slug>.grigo.site` aliases bound to that `siteId`. Closing forms stops
+intake in the DB immediately even if CDN snapshot refresh fails.
 
 ## Cutover and recovery
 

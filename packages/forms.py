@@ -45,6 +45,44 @@ def form_version(form):
     return hashlib.sha256(json.dumps(form, sort_keys=True).encode()).hexdigest()[:16]
 
 
+_SUBMISSION_PATH = re.compile(r"^/sites/([a-zA-Z0-9-]+)/submissions$")
+_STATIC_HOST_ORIGIN = re.compile(
+    r"^https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.grigo\.site$"
+)
+
+
+def submission_site_id(path: str) -> str | None:
+    match = _SUBMISSION_PATH.fullmatch(path.rstrip("/"))
+    return match.group(1) if match else None
+
+
+def static_origin_allowed(site_id: str, origin: str | None) -> bool:
+    """Allow credential-free cross-origin submissions only from registered *.grigo.site hosts of site_id."""
+    if not origin:
+        return False
+    match = _STATIC_HOST_ORIGIN.fullmatch(origin)
+    if not match:
+        return False
+    from packages import domains
+    from packages.local import db
+    from packages.visits import split
+
+    if split():
+        return False
+    slug = match.group(1)
+    with db("runtime") as conn:
+        return slug in domains.addresses(conn, site_id)
+
+
+def static_cors_headers(origin: str, *, preflight: bool = False) -> dict[str, str]:
+    headers = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"}
+    if preflight:
+        headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        headers["Access-Control-Allow-Headers"] = "Content-Type, Idempotency-Key"
+        headers["Access-Control-Max-Age"] = "600"
+    return headers
+
+
 @contextmanager
 def form_store(scope="control"):
     # infra/postgres/prototype/runtime.sql has the same table with its permissions.

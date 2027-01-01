@@ -405,8 +405,9 @@ def change_visibility(site, key, action, slug=None):
     from packages import publish_assets
 
     try:
+        extra = {"form_version": fv} if fv else {}
         staged = publish_assets.stage(
-            site, active["releaseId"], active["spec"], pages, slugs, form_version=fv
+            site, active["releaseId"], active["spec"], pages, slugs, **extra
         )
     except publish_assets.PublishError as exc:
         raise HTTPException(503, "REOPEN_FAILED") from exc
@@ -418,6 +419,8 @@ def change_visibility(site, key, action, slug=None):
             raise HTTPException(409, "Publication changed during reopen")
         if check_reopen(conn, state) != slugs:
             raise HTTPException(409, "Addresses changed during reopen")
+        if _static_form_version(conn, site, active["spec"]) != fv:
+            raise HTTPException(409, "Forms changed during reopen")
         try:
             edge_switch(conn, site, slugs, action, lambda: publish_assets.switch(site, slugs, staged))
         except publish_assets.PublishError as exc:
@@ -574,14 +577,33 @@ def finish_publish(site, request_id):
                 if pending_request(conn, site) == request_id:
                     fail(conn, site, request_id, "HASH_MISMATCH")
             return
+        extra = {"form_version": fv} if fv else {}
         staged = publish_assets.stage(
-            site, snapshot["releaseId"], snapshot["spec"], pages, slugs, form_version=fv
+            site, snapshot["releaseId"], snapshot["spec"], pages, slugs, **extra
         )
         with db() as conn:
             if pending_request(conn, site) != request_id:
                 return
             if blocked(conn, site, "publish"):
                 fail(conn, site, request_id, "PUBLISH_CANCELLED")
+                return
+            latest_fv = _static_form_version(conn, site, snapshot["spec"])
+            if latest_fv == fv:
+                activate(conn, site, request_id, snapshot, staged)
+                return
+        # Forms switch changed while staging; re-stage once with the latest state.
+        extra = {"form_version": latest_fv} if latest_fv else {}
+        staged = publish_assets.stage(
+            site, snapshot["releaseId"], snapshot["spec"], pages, slugs, **extra
+        )
+        with db() as conn:
+            if pending_request(conn, site) != request_id:
+                return
+            if blocked(conn, site, "publish"):
+                fail(conn, site, request_id, "PUBLISH_CANCELLED")
+                return
+            if _static_form_version(conn, site, snapshot["spec"]) != latest_fv:
+                fail(conn, site, request_id, "PUBLISH_FAILED")
                 return
             activate(conn, site, request_id, snapshot, staged)
     except Exception as exc:  # noqa: BLE001 - background task boundary, record unexpected failures too
