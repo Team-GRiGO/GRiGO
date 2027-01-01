@@ -26,7 +26,7 @@ export function Logo() {
   );
 }
 
-// GRIGO가 직접 제안하는 상자와 404·500 화면에만 쓰는 로고의 별
+// GRIGO가 직접 제안하는 상자, 404·500 화면, 제작 화면을 열기 전 확인 중 화면에만 쓰는 로고의 별
 export function Star({ className = "g-star" }: { className?: string }) {
   return (
     <svg className={className} viewBox="294 90 24 24" aria-hidden="true">
