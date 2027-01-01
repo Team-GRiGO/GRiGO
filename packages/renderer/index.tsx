@@ -68,6 +68,8 @@ export function Brand() {
   );
 }
 // 제작 화면에서만 넘긴다. 없으면 공개 화면처럼 보여주기만 한다.
+// 섹션 안에서 고른 부분. name은 "섹션 id/부분 이름", text는 그 부분의 글이다.
+export type Part = { name: string; kind: string; text: string };
 export type Editor = {
   selected: string;
   editing: string;
@@ -79,7 +81,7 @@ export type Editor = {
   tool?: string;
   // 고른 부분. "섹션 id/부분 이름"이고, 섹션 전체면 이름이 비어 있다.
   parts?: string[];
-  onParts?: (parts: string[]) => void;
+  onParts?: (parts: Part[]) => void;
   // 이 섹션에서 뺀 부분을 모두 다시 넣는다.
   onRestore?: (id: string) => void;
   // 섹션을 to의 자리로 옮긴다.

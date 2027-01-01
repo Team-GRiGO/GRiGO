@@ -57,6 +57,8 @@ export function PromptBox({
   input,
   about,
   onAboutClear,
+  picks = [],
+  onUnpick,
   children,
 }: {
   label: string;
@@ -81,6 +83,9 @@ export function PromptBox({
   // 미리보기에서 고른 요소의 종류(제목, 버튼, 글)
   about?: string;
   onAboutClear?: () => void;
+  // 섹션 안에서 고른 것마다 하나씩. 있으면 about 대신 보여준다.
+  picks?: { name: string; label: string }[];
+  onUnpick?: (name: string) => void;
   children?: ReactNode;
 }) {
   const [files, setFiles] = useState<File[]>([]),
@@ -157,10 +162,23 @@ export function PromptBox({
       }}
       onDrop={onDrop}
     >
-      {about && (
-        <ul className="g-files" aria-label="요청할 부분">
-          <Chip name={about} picked onRemove={() => onAboutClear?.()} />
+      {picks.length > 0 ? (
+        <ul className="g-files g-picks" aria-label="요청할 부분">
+          {picks.map((p) => (
+            <Chip
+              key={p.name}
+              name={p.label}
+              picked
+              onRemove={() => onUnpick?.(p.name)}
+            />
+          ))}
         </ul>
+      ) : (
+        about && (
+          <ul className="g-files" aria-label="요청할 부분">
+            <Chip name={about} picked onRemove={() => onAboutClear?.()} />
+          </ul>
+        )
       )}
       {files.length > 0 && (
         <ul ref={list} className="g-files" aria-label="첨부한 파일">

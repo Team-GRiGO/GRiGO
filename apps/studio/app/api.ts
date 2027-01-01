@@ -52,6 +52,8 @@ type Edit = {
   request: string;
   // 고른 블록 id
   selected?: string;
+  // 섹션 안에서 고른 부분: "섹션 id/부분 이름"
+  parts?: string[];
 };
 const b = demo.b;
 // 서버에 닿지 않으면 이 간격으로 다시 확인하고, 이 시간을 넘으면 멈춘다.

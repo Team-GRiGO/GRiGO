@@ -33,15 +33,15 @@ body { margin: 0; }
 .edit [data-block] { cursor: pointer; }
 .edit[data-tool="text"] [data-block] { cursor: text; }
 .edit [data-block]:hover { outline: 1px solid rgba(17, 18, 22, 0.2); outline-offset: -1px; }
-.edit [data-block].picked, .edit [data-block]:focus-visible { outline: 3px solid #caf301; outline-offset: -3px; box-shadow: inset 0 0 0 4px rgba(17, 18, 22, 0.35); }
+.edit [data-block].picked, .edit [data-block]:focus-visible { outline: 1.5px solid #caf301; outline-offset: -1.5px; }
 .edit [data-block].over { outline: 3px dashed #1fa8f5; outline-offset: -3px; }
 .edit[data-tool="select"] { -webkit-user-select: none; user-select: none; }
 .edit[data-tool="select"] [data-part] { cursor: pointer; }
-.edit[data-tool="select"] [data-part]:hover:not(:has([data-part]:hover)) { outline: 2px solid #caf301; outline-offset: -2px; }
+.edit[data-tool="select"] [data-part]:hover:not([data-on], :has([data-part]:hover)) { outline: 1px solid #caf301; outline-offset: -1px; }
 .edit[data-tool="select"] [data-block]:has([data-part]:hover) { outline: 0; }
 .marks i, .lasso { position: absolute; z-index: 60; box-sizing: border-box; pointer-events: none; }
-.marks i { border: 3px solid #caf301; border-radius: 6px; box-shadow: 0 0 0 1px #111216, inset 0 0 0 1px #111216; }
-.lasso { border: 2px solid #111216; background: rgba(202, 243, 1, 0.25); }
+.marks i { border: 1.5px solid #caf301; border-radius: 6px; }
+.lasso { border: 1px solid #fff; background: rgba(202, 243, 1, 0.12); }
 .fixing { outline: 3px solid #1fa8f5; outline-offset: -3px; }
 [contenteditable] { outline: 2px solid #caf301; outline-offset: 3px; cursor: text; }
 .tools { position: absolute; right: 12px; z-index: 50; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
@@ -207,8 +207,25 @@ const partOf = (name) => {
   if (!key) return roots[0];
   return roots.flatMap((x) => [...x.querySelectorAll("[data-part]")]).find((e) => e.dataset.part === key && nameOf(e) === name);
 };
+// 채팅 입력창에 보여 줄 종류와 글
+function about(name) {
+  const e = partOf(name);
+  const has = (q) => e?.matches(q) || e?.querySelector(q);
+  const kind = !e ? "꾸밈"
+    : !e.dataset.part || name.endsWith("/") ? "섹션"
+    : e.querySelector("[data-part]") ? "카드"
+    : e.closest("a[class*=button], a[class*=btn]") || has("a[class*=button], a[class*=btn]") ? "버튼"
+    : has("img, video") ? "사진"
+    : e.textContent.trim() ? "텍스트"
+    : has("svg") ? "아이콘" : "꾸밈";
+  return { name, kind, text: e?.innerText.replace(/\s+/g, " ").trim().slice(0, 60) ?? "" };
+}
+const choose = (names) => on.parts(names.map(about));
 function mark(names) {
   let layer = document.querySelector(".marks");
+  // 고른 것에는 마우스를 올렸을 때의 선을 겹쳐 그리지 않는다.
+  document.querySelectorAll("[data-on]").forEach((e) => delete e.dataset.on);
+  names.forEach((name) => partOf(name)?.setAttribute("data-on", ""));
   if (!names.length) return layer?.remove();
   if (!layer) {
     layer = document.createElement("div");
@@ -309,7 +326,7 @@ function drop(save) {
   if (!box) return;
   box.remove();
   dragged = true;
-  if (save) on.parts(names);
+  if (save) choose(names);
   else mark(view.parts ?? []);
 }
 document.addEventListener("pointerup", () => drop(true));
@@ -382,8 +399,8 @@ document.addEventListener("click", (e) => {
     const name = nameOf(part);
     const now = view.parts ?? [];
     // Shift를 누르거나 손가락으로 누르면 하나씩 더 고르고 뺀다.
-    if (!e.shiftKey && e.pointerType !== "touch") return on.parts([name]);
-    return on.parts(now.includes(name) ? now.filter((x) => x !== name) : [...now, name]);
+    if (!e.shiftKey && e.pointerType !== "touch") return choose([name]);
+    return choose(now.includes(name) ? now.filter((x) => x !== name) : [...now, name]);
   }
   if (!link || view.still) return;
   if (link.dataset.action) return on.apply?.();

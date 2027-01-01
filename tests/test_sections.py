@@ -424,6 +424,32 @@ def test_edit(reply):
 
 
 @components
+def test_edit_picked_parts(draft):
+    """고른 부분은 섹션이 달라도 함께 보내고, 그 글만 바뀐다."""
+    blocks = draft["spec"]["blocks"]
+    block = next(b for b in blocks if isinstance(b["props"].get("cards"), list) and "title" in b["props"]["cards"][0])
+    path = "generations/" + draft["jobId"] + "/edits"
+    body = {"revision": draft["revision"], "spec": draft["spec"], "request": "새 글"}
+    for bad in ([], ["el_999/title"], ["title"], ["el_001/<b>"]):
+        assert post(path, dict(body, parts=bad)).status_code == 422
+    parts = [f"{block['id']}/cards.0.title", f"{blocks[1]['id']}/"]
+    spec = read(post(path, dict(body, parts=parts)))["spec"]
+    block["props"]["cards"][0]["title"] = "새 글"
+    assert spec == draft["spec"]
+
+
+@components
+def test_picked_parts_prompt(reply, monkeypatch):
+    from workers.ai.sections.edit import picked_parts
+
+    page = {"sections": reply["blocks"]}
+    banner = reply["blocks"][4]
+    text = picked_parts(page, [banner["id"] + "/title", banner["id"] + "/@site-icon.0", banner["id"] + "/"])
+    assert json.dumps(banner["props"]["title"], ensure_ascii=False) in text
+    assert "꾸밈 @site-icon.0" in text and "섹션 전체" in text
+
+
+@components
 def test_edit_keeps_hidden_parts(reply):
     """AI가 글만 고치면 뺀 부분은 그대로 빠져 있고, 모양을 바꾸면 이어 쓰지 않는다."""
     from workers.ai.sections.edit import edit, keep_hidden

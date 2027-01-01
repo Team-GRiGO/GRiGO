@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { Editor, Spec } from "./index";
+import type { Editor, Part, Spec } from "./index";
 
 // 받은 화면 코드는 비공개라 빌드에 넣지 않고 실행할 때 /sections에서 불러온다. CSS가 서로 섞이지 않게 iframe에 그린다.
 const FRAME = `<!doctype html><html lang="ko"><meta charset="utf-8"><link rel="stylesheet" href="/sections/site.css"><script type="module" src="/sections/page.js"></script><body></body></html>`;
@@ -22,7 +22,7 @@ type Frame = Window & {
       pick: (id: string) => void;
       text: (id: string, text: string, path: Path) => void;
       move: (id: string, to: string) => void;
-      parts: (parts: string[]) => void;
+      parts: (parts: Part[]) => void;
       restore: (id: string) => void;
       key: (e: KeyboardEvent) => void;
       apply?: () => void;

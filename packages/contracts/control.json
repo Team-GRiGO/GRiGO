@@ -714,6 +714,24 @@
             ],
             "title": "Fileids"
           },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 190,
+                  "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}/[A-Za-z0-9_.-]*(@[A-Za-z0-9_-]+\\.[0-9]+)?$",
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
           "request": {
             "maxLength": 2000,
             "minLength": 1,

@@ -531,6 +531,8 @@ export function Chat({
   input,
   about,
   onAboutClear,
+  picks,
+  onUnpick,
   shown,
   preview,
   onView,
@@ -562,6 +564,8 @@ export function Chat({
   input: RefObject<HTMLTextAreaElement | null>;
   about?: string;
   onAboutClear: () => void;
+  picks?: { name: string; label: string }[];
+  onUnpick?: (name: string) => void;
   shown: boolean;
   // 860px 이하에서만 넘긴다. PC는 화면이 바로 옆에 있다.
   preview?: ReactNode;
@@ -715,6 +719,8 @@ export function Chat({
         input={input}
         about={about}
         onAboutClear={onAboutClear}
+        picks={picks}
+        onUnpick={onUnpick}
         busy={busy}
         onStop={onStop}
         stopLabel={stopLabel}

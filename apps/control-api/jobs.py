@@ -19,6 +19,7 @@ from packages.sitespec import (
     A,
     B,
     ID,
+    PickedPart,
     ExistingPage,
     GenerationTimeout,
     InvalidOutput,
@@ -301,6 +302,8 @@ class Edit(Strict):
     spec: Page
     request: str = Field(min_length=1, max_length=2000)
     selected: ID | None = None
+    # Parts picked inside sections: "el_001/cards.0.title", or "el_001/" for a whole section.
+    parts: list[PickedPart] | None = Field(default=None, min_length=1, max_length=200)
     fileIds: FileIds | None = None
 
 
@@ -562,6 +565,8 @@ def edit(
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
+        if body.parts and (page["schemaVersion"] != 2 or {p.split("/")[0] for p in body.parts} - {b["id"] for b in page["blocks"]}):
+            raise HTTPException(422, "unknown selected part")
         files = attached(c, siteId, body.fileIds or [])
         sites = quota_sites(c, siteId, caller)
         claim(c, siteId, new, sites)
@@ -573,6 +578,8 @@ def edit(
         put(c, siteId, "job-prompt", new, prompt)
         put(c, siteId, "job-meta", new, dict(type="edit", createdAt=time.time()))
         change = dict(spec=page, request=body.request, selected=body.selected)
+        if body.parts:
+            change["picked"] = body.parts
         draft_base = draft_version(c, siteId)
         start(siteId, new, prompt, base_release, draft_base, change, files)
         return result
@@ -584,6 +591,8 @@ def edit(
             fields.pop("baseRelease")
         if body.fileIds is None:
             fields.pop("fileIds")
+        if body.parts is None:
+            fields.pop("parts")
         key_body = {"jobId": jobId, **fields}
         return once(c, siteId, "job", idempotency_key, key_body, create)
 

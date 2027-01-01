@@ -252,7 +252,35 @@ def keep_hidden(old, new):
     return new
 
 
-def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=()):
+def value_at(props, key):
+    """부분 이름이 가리키는 값. 화면이 만든 꾸밈처럼 값이 없으면 None."""
+    for k in key.split("."):
+        if isinstance(props, list) and k.isdigit() and int(k) < len(props):
+            props = props[int(k)]
+        elif isinstance(props, dict) and k in props:
+            props = props[k]
+        else:
+            return None
+    return props
+
+
+def picked_parts(page, parts):
+    """창업자가 고른 부분을 AI가 알아볼 수 있게 한 줄씩 적는다."""
+    sections = {s["id"]: s for s in page["sections"]}
+    lines = []
+    for part in parts:
+        ident, key = part.split("/", 1)
+        section = sections[ident]
+        value = value_at(section["props"], key) if key else None
+        what = f"props.{key} = {json.dumps(value, ensure_ascii=False)}" if value is not None else f"꾸밈 {key}" if key else "섹션 전체"
+        lines.append(f"- {ident}({section['type']}): {what}")
+    return (
+        "<고른부분>\n" + "\n".join(lines) + "\n화면에서 이 부분들을 고르고 한 요청이에요. '이거', '여기', '이것들'은 이 부분들이에요. "
+        "다른 곳을 말하지 않았으면 이 부분만 고치고, 같은 섹션의 나머지 값은 글자까지 그대로 두세요.\n</고른부분>"
+    )
+
+
+def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(), picked=()):
     """{"spec", "reason"}. spec은 고친 페이지, reason은 하지 못한 것이다."""
     if not request.strip():
         raise ValueError("empty request")
@@ -266,6 +294,14 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
     if os.getenv("GRIGO_AI_MODE") not in provider.LIVE:  # 모의 모드는 고른 섹션(없으면 첫 화면)의 제목만 바꾼다
         if FORM_WORDS.search(request):
             return {"spec": spec, "reason": None, "form": True}
+        for part in picked:  # 고른 글이 있으면 그 글만 바꾼다
+            ident, key = part.split("/", 1)
+            props = next(s for s in page["sections"] if s["id"] == ident)["props"]
+            where, _, last = key.rpartition(".")
+            holder = value_at(props, where) if where else props
+            if isinstance(holder, dict) and isinstance(value_at(props, key), str) and not holder[last].startswith("asset_"):
+                holder[last] = request.strip()[:20]
+                return {"spec": {**keep_hidden(spec, to_spec(page)), **form_part}, "reason": None}
         section = next(s for s in page["sections"] if s["id"] == selected or (selected is None and "title" in s["props"]))
         if not isinstance(section["props"].get("title"), str):
             return {"spec": spec, "reason": "모의 모드에서는 이 부분을 고치지 않아요."}
@@ -294,7 +330,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
         f"<최초요청>\n{prompt or '없음'}\n</최초요청>",
         f"<현재페이지>\n{json.dumps(now, ensure_ascii=False)}\n</현재페이지>",
         f"<수정요청>\n{request}\n</수정요청>",
-        *([f"<고른부분>\n{selected}({kind}) 섹션을 고르고 한 요청이에요. '이거', '여기'는 이 섹션이고, 다른 곳을 말하지 않았으면 이 섹션만 고치세요.\n</고른부분>"] if kind else []),
+        *([picked_parts(page, picked)] if picked else [f"<고른부분>\n{selected}({kind}) 섹션을 고르고 한 요청이에요. '이거', '여기'는 이 섹션이고, 다른 곳을 말하지 않았으면 이 섹션만 고치세요.\n</고른부분>"] if kind else []),
     ])
     facts = "\n".join([prompt, request, spec.get("siteName", ""), *texts([s["props"] for s in page["sections"]]), *provider.written(files)])
 

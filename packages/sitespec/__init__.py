@@ -115,6 +115,8 @@ class Landing(Strict):
 # A part the founder took off: a place in props ("cards.0.title") or a decoration ("cards.0@site-icon.0").
 # packages/renderer/section-parts.js names them. One that no longer matches is ignored.
 PartKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]*(@[A-Za-z0-9_-]+\.[0-9]+)?$", min_length=1, max_length=120)]
+# A part picked for an edit request, with its section: "el_001/cards.0.title". "el_001/" is the whole section.
+PickedPart = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}/[A-Za-z0-9_.-]*(@[A-Za-z0-9_-]+\.[0-9]+)?$", max_length=190)]
 
 
 class Section(Strict):

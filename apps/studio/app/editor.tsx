@@ -1,6 +1,6 @@
 "use client";
 import { Dispatch, SetStateAction, useEffect, useState } from "react";
-import { isSections, type Editor, type Spec } from "@grigo/renderer";
+import { isSections, type Editor, type Part, type Spec } from "@grigo/renderer";
 import { Icon } from "./icons";
 import { Segment } from "./segment";
 
@@ -61,18 +61,30 @@ export function useEditor({
   const [tool, setTool] = useState<Tool>("select"),
     [selected, setSelected] = useState(""),
     [editing, setEditing] = useState(""),
-    // 섹션 안에서 고른 부분: "섹션 id/부분 이름"
-    [parts, setParts] = useState<string[]>([]),
+    // 섹션 안에서 고른 부분들
+    [chosen, setChosen] = useState<Part[]>([]),
     [past, setPast] = useState<Draft[]>([]),
     [future, setFuture] = useState<Draft[]>([]);
   const spec = draft?.spec;
+  const parts = chosen.map((p) => p.name);
+  // 글이 있으면 그 글로, 사진처럼 글이 없으면 종류로 부른다. 글 없는 같은 종류가 여럿일 때만 번호를 붙인다.
+  const picks = chosen.map((p, i) => {
+    if (p.text)
+      return { ...p, label: p.kind === "텍스트" ? p.text : `${p.kind} · ${p.text}` };
+    const same = chosen.filter((x) => !x.text && x.kind === p.kind);
+    return {
+      ...p,
+      label: same.length > 1 ? `${p.kind} ${same.indexOf(chosen[i]) + 1}` : p.kind,
+    };
+  });
+
   // 공개 결과는 지금 초안의 작업에 반영된다. 기다리는 동안 다른 작업의 초안으로 옮겨 가지 않게 한다.
   const reachable = (to?: Draft) =>
     !!to && !(busy && to.jobId !== draft?.jobId);
   function clear() {
     setSelected("");
     setEditing("");
-    setParts([]);
+    setChosen([]);
   }
   function replace(next: Draft) {
     if (!draft) return;
@@ -92,7 +104,7 @@ export function useEditor({
   const change = (next: Spec) => draft && replace({ ...draft, spec: next });
   function use(next: Tool, id: string) {
     setSelected(id);
-    setParts([]);
+    setChosen([]);
     setEditing(next === "text" ? id : "");
     // 채팅에 담고 나면 다시 고를 수 있게 선택으로 돌아온다.
     setTool(next === "ask" && id ? "select" : next);
@@ -130,11 +142,13 @@ export function useEditor({
     tool,
     parts,
     onParts: (next) => {
-      const ids = [...new Set(next.map((p) => p.slice(0, p.indexOf("/"))))];
+      const ids = [
+        ...new Set(next.map((p) => p.name.slice(0, p.name.indexOf("/")))),
+      ];
       setEditing("");
       // 섹션 하나를 통째로 고른 것은 섹션을 누른 것과 같다.
       setSelected(ids.length === 1 ? ids[0] : "");
-      setParts(next.length === 1 && next[0].endsWith("/") ? [] : next);
+      setChosen(next.length === 1 && next[0].name.endsWith("/") ? [] : next);
     },
     onRestore: (id) => {
       if (!spec) return;
@@ -196,6 +210,9 @@ export function useEditor({
       setPast([]);
       setFuture([]);
     },
+    picks,
+    unpick: (name: string) =>
+      editor.onParts?.(chosen.filter((p) => p.name !== name)),
     // 고른 것이 있으면 바로 그 부분에 적용한다.
     pickTool: (next: Tool) => use(next, selected),
     remove() {
