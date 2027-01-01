@@ -794,6 +794,19 @@
     "/auth/logout": {
       "post": {
         "operationId": "logout_auth_logout_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "site",
+            "required": false,
+            "schema": {
+              "default": "founder-b",
+              "pattern": "^founder-(a|b|[0-9a-f]{32})$",
+              "title": "Site",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -808,6 +821,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Logout"
@@ -816,6 +839,19 @@
     "/auth/me": {
       "get": {
         "operationId": "me_auth_me_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "site",
+            "required": false,
+            "schema": {
+              "default": "founder-b",
+              "pattern": "^founder-(a|b|[0-9a-f]{32})$",
+              "title": "Site",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -834,6 +870,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Me"
@@ -941,6 +987,17 @@
               "default": false,
               "title": "Deny",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site",
+            "required": false,
+            "schema": {
+              "default": "founder-b",
+              "pattern": "^founder-(a|b|[0-9a-f]{32})$",
+              "title": "Site",
+              "type": "string"
             }
           }
         ],

@@ -44,14 +44,15 @@ if (checkFadmin) {
       expect(response?.ok()).toBeTruthy();
       expect(page.url() === admin.href, "같은 오리진의 운영 화면").toBeTruthy();
 
-      await expect(page.getByRole("heading", { name: "운영자 인증 필요" })).toBeVisible();
-      const login = page.getByRole("link", { name: "운영자 계정으로 로그인" });
+      await expect(page.getByRole("heading", { name: "운영자 로그인" })).toBeVisible();
+      const login = page.getByRole("link", { name: "로그인하기" });
       await expect(login).toBeVisible();
       const loginHref = await login.getAttribute("href");
       expect(loginHref && new URL(loginHref, admin).href === new URL("/v1/admin/cognito/start", origin).href,
         "같은 오리진의 Cognito 로그인 시작 경로").toBeTruthy();
+      await page.getByText("처음 로그인해요").click();
       await expect(page.getByText(/인증 앱.*6자리/)).toBeVisible();
-      await expect(page.getByText(/세션이 만료되면 다시 로그인/)).toBeVisible();
+      await page.getByText("인증 앱을 잃어버렸어요").click();
       await expect(page.getByText(/인증 기기를 잃어버렸다면 지정 관리자에게 문의/)).toBeVisible();
 
       const retry = page.getByRole("button", { name: "접근 다시 확인" });

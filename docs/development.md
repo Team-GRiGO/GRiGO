@@ -85,12 +85,13 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET report (A) | 실제로 모은 방문 기록의 집계(synthetic=false). 공개 중이 아니면 404. 모두 하루의 사람 수이고 날짜는 한국 시간이다. cta와 reach는 지금 공개본의 기록만 세고, 어제 같은 공개본의 기록이 있을 때만 before를 준다. 시안(proposal)은 아직 B에만 있다 |
 | GET collect, POST collect | 방문 기록을 모을지. 처음에는 true. collect 예제를 보내면 다시 공개하지 않아도 바로 적용되고 이미 모은 기록은 남는다. 같은 값을 다시 보내도 같아 Idempotency-Key가 없다 |
 | GET forms, POST forms | 신청을 받을지. 처음에는 false. 본문은 {"open": true}이고 다시 공개하지 않아도 바로 적용된다. 실제 로그인을 쓰는 서버는 GRIGO_FORMS=1과 GRIGO_FORWARDED_HOPS가 모두 없으면 켤 때 503이다. Idempotency-Key가 없다 |
+| GET customers, POST customers | 방문자 로그인을 받을지. 본문은 {"open": true}이고 바로 적용된다. 처음에는 false다. B는 배포 점검에 쓰여 항상 true이고 바꾸면 403이다. 끄면 새 로그인은 403이고 이미 로그인한 방문자도 로그아웃 상태로 본다. 회원 번호는 남는다. 실제 로그인을 쓰는 서버는 GRIGO_CUSTOMERS=1과 GRIGO_FORWARDED_HOPS가 모두 없을 때 켜기가 503이다. Idempotency-Key가 없다 |
 | GET submissions | 받은 신청을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 항목 이름은 신청할 때의 폼 그대로다. 폼을 바꾸거나 페이지를 되돌려도 남는다 |
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 이력이 없는 구버전 B도 기존 공개본이 fixtures/legacy-b.json의 v2와 일치하면 해당 예시의 신청 코드 안내 시안을 사용한다. V1 내용을 V3로 복원하면 시안을 다시 조회해 새 baseRelease(v3)와 새 Idempotency-Key로 V4를 적용한다. 이전 V1 기준 요청은 새 키로 보내면 409다. 202 pending 후 live 또는 failed까지 조회 |
 | GET /sites/{siteId} | 8001 공개 API에서 B의 최신 releaseId와 내용을 확인한다. 복원도 새 번호를 발급한다. A는 첫 게시 전 404. collect가 true일 때만 공개 페이지가 방문 기록을 보낸다 |
 | POST /sites/{siteId}/events | 8001에서 event 예제 → 204. 로그인과 Idempotency-Key는 없고 같은 eventId는 한 번만 저장한다. 방문 기록을 끔 403, 공개본 없음 404, 예전 releaseId 409, 없는 blockId나 형식 오류 422, 사이트별 하루 5만 건 초과 429 |
 | POST /sites/{siteId}/submissions | 8001에서 {formVersion, answers: {항목 id: 값}, consent: true}와 Idempotency-Key → 201 submissionId. formVersion은 GET /sites/{siteId}가 신청을 받을 때만 준다. 같은 키와 내용은 처음 결과를 돌려준다. 끔 403, 폼 없음 404, 폼이 바뀌었거나 같은 키로 다른 내용 409, 틀린 답 422(detail.fields에 항목별 안내), 한 사람이 10분에 5건이나 사이트가 하루 300건을 넘으면 429 |
-| GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |
+| GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료. 세 주소 모두 ?site={siteId}로 사이트를 고르고 없으면 founder-b다. 로그인은 사이트마다 따로다. 공개본이 없는 사이트는 404, 로그인을 끈 사이트는 403, 형식이 틀린 siteId는 422 |
 
 생성과 수정은 합쳐서 한 사이트가 동시에 2건, 서비스 전체가 동시에 20건까지 한다. 넘으면 접수하지 않고 429이며 하루 횟수도 쓰지 않는다. 취소한 작업은 AI 응답이 올 때까지 전체 20건에 든다. 앞 작업이 끝나거나 취소되면 다시 보낼 수 있다.
 
@@ -151,6 +152,8 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 | `GET /v1/admin/tasks` | 둘 다 | AI 작업과 공개 작업 목록, 최신순. `siteId`, `kind`(`job`, `release`), `outcome`, `limit`(기본 50, 최대 200) |
 | `POST /v1/admin/controls` | 관리자 | `{target: "ai" 또는 "publish", blocked, siteId, reason}`. `siteId`를 빼면 전체 사이트. `Idempotency-Key` 필요 |
 | `GET /v1/admin/controls` | 둘 다 | 차단·재개 이력, 최신순 |
+| `GET /v1/admin/incidents` | 둘 다 | `{asOf, mfaUntil, checkedAt, uncheckedSites, incidents}`. 공개 화면 장애의 상태·사유·복원 대상·처리 이력, 미해결 우선, 그다음 최신 발생순 최대 100건 |
+| `POST /v1/admin/incidents/{id}/restore` | 관리자 | `{version}`으로 마지막 정상본 복원을 승인. `Idempotency-Key`와 5분 이내 MFA 필요. MFA가 없거나 지났으면 428, 상태나 공개본이 달라졌으면 409 |
 | `POST /v1/support/requests` | 로그인한 창업자 | `{message, requestId}`로 직접 접수하고 요청 1건을 반환 |
 | `GET /v1/support/requests` | 로그인한 창업자 | 본인 요청의 `id`, `message`, `replies`, `status`, `createdAt`을 최신순으로 반환 |
 | `GET /v1/admin/support/requests` | 둘 다 | `id`, `status`, `assigned`, `version`, `createdAt`, `updatedAt`만 최신 접수순으로 반환 |
@@ -164,6 +167,10 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 지원 요청은 창업자별 UUID `requestId`로 중복 접수를 막는다. 같은 식별자와 내용으로 재시도하면 기존 요청을 반환하며 같은 식별자로 내용을 바꾸면 409다. 관리자 변경에는 조회한 `version`이 필요하며 다른 변경이 먼저 적용되면 409다. 상태는 `open`, `in_progress`, `resolved`다. 관리자는 누구나 요청을 자신에게 배정하거나 다른 관리자에게서 넘겨받고, 배정을 해제할 수 있다. 누가 바꿨는지는 `history`에 남는다. 새 접수는 창업자마다 한국 시간 기준 하루 10건까지이고 넘으면 429다. 같은 요청의 재시도는 세지 않는다.
 
 관리자 상세와 창업자 본인의 요청 목록에서 원문과 답변을 확인할 수 있다. 처리 이력에는 조치, 시각, 내부 운영자 ID, 변경 후 상태만 기록한다. 현황과 작업 목록은 페이지 내용, 생성 요청 문장, 회원 정보를 제외한다.
+
+새로 공개하거나 다시 연 페이지는 점검 프로그램이 실제 공개 주소를 브라우저로 열어 버전, 각 부분의 표시, 신청 버튼을 확인한다. 자체 주소가 있는 사이트는 추가 페이지도 모두 확인하고 복원할 때 함께 되돌린다. 로컬에서는 서버와 공개 화면을 켠 뒤 `.venv` Python으로 `python -m workers.checks.main --loop`를 실행한다. `--loop`를 빼면 지금 점검할 것만 한 번 확인한다. 설치된 Chrome을 쓰려면 `BROWSER_CHANNEL=chrome`을 설정한다. 점검은 읽기 요청만 보내므로 방문이나 신청으로 기록되지 않는다. 점검 프로그램은 실행 중 약 30초마다 작동 시각(`checkedAt`)을 남기며, 운영자 화면은 이 시각이 없거나 5분 넘게 지나면 정상 대신 `점검 기록 없음`이나 `점검 중단`을 표시한다. 페이지를 열지 못했거나 점검이 5분 넘게 밀린 사이트는 `uncheckedSites`로 세고, 있으면 정상 대신 `N곳 점검 못 함`을 표시한다.
+
+점검에 실패하면 15초 뒤 다시 확인한다. 자체 주소가 있는 사이트는 DNS와 CDN 변경이 퍼질 시간을 두고 공개 60초 뒤 처음 점검하며, 공개 후 5분 동안은 페이지가 열리지 않거나 이전 버전이 보여도 실패로 세지 않고 1분마다 다시 확인한다. 내용이나 신청 버튼이 깨진 경우는 바로 실패로 센다. 두 번 실패하고 비교용 사이트는 정상이면 승인 대기 장애가 된다. 자동으로 복원하지 않으며, 관리자가 승인하면 점검을 통과한 이전 공개본을 새 세대로 공개하고 다시 확인해야 복구로 끝난다. 점검을 통과한 이전 공개본이 없으면 수동 조치가 필요하다. 복원 중 주소 전환이 5분 넘게 멈추면 점검 프로그램이 사이트마다 1분에 한 번까지 정리를 시도하고, 공개 주소가 바뀌지 않았으면 다시 승인을 기다린다. 이미 바뀌었거나 확인할 수 없으면 되돌리지 않고 수동 조치로 표시하며, `infra/publish/README.md`의 절차로 복구한다. 이 기능 전에 공개한 세대는 점검 기록이 없어 복원 대상이 아니다. 종료된 장애는 90일 뒤 삭제한다. 로컬 ID/PW 로그인에는 MFA가 없어 복원 승인이 항상 428이다.
 
 ### Operator Cognito login
 
