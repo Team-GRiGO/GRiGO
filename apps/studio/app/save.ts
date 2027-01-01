@@ -177,7 +177,13 @@ export function useDraftSave({
       if (status && status < 500) {
         keepSaves(before);
         // 다른 탭이 먼저 저장했으면 서버의 내용은 이 탭이 알던 것이 아니다.
-        if (!changed) saved.current = known;
+        if (!changed) {
+          saved.current = known;
+          // 보내는 중에 저장한 내용으로 되돌렸으면 남은 편집이 없다.
+          const now = latest.current;
+          if (now && keyOf(now.jobId, now.spec) === known)
+            sessionStorage.removeItem(TAB.unsaved);
+        }
       }
       if (status === 401) {
         halt("stopped");
