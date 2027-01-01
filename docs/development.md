@@ -243,10 +243,20 @@ OpenAI 서버 배포에서는 `GRIGO_OPENAI_SECRET_ARN`을 지정하면 같은 �
 ### 개인 사이트 목록과 방문 기록 분리 (#105)
 
 ```powershell
-python -m pytest -q -s tests/test_workspaces.py::test_dashboard_isolation_and_collection_after_restart
+python -m pytest -q -s tests/test_workspaces.py::test_dashboard_isolation_and_collection_after_restart tests/test_trial_listing.py
 ```
 
-임시 SQLite에서 시험 계정 2개의 관리 API와 공개 API를 호출하고 새 Python 프로세스에서도 같은 DB를 읽는다. 성공하면 `owners=2 visitors=1,2 collect=off,on cross_access=403 private=404 restart=ok`가 나온다. 내 목록에는 소유한 사이트의 번호와 이름만 나온다. 타인의 공개 사이트를 모아서 보여주는 목록과 탈퇴 처리는 이 시험에 포함하지 않는다.
+임시 SQLite에서 시험 계정 2개의 관리 API와 공개 API를 호출하고 새 Python 프로세스에서도 같은 DB를 읽는다. 성공하면 `owners=2 visitors=1,2 collect=off,on cross_access=403 private=404 restart=ok`가 나온다. 내 목록에는 소유한 사이트의 번호와 이름만 나온다.
+
+| 대상 | 확인할 결과 |
+| --- | --- |
+| 소유자 | 관리 API의 `GET /v1/sites`에서 본인 사이트의 `siteId`와 `name`만 받는다. 이 이름은 초안에서 올 수 있어 방문자 목록에 재사용하지 않는다. |
+| 방문자 | 모의 로그인 후 공개 주소에서 한 사이트는 읽지만 공개 API의 `/sites`와 `/hosts` 목록은 404다. 방문자 세션으로 관리 API의 소유자 목록을 요청하면 401이다. |
+| 합성 목록 예시 | `trial_only=true entries=1 fields=title,url preview=https://atelier.example.test/`가 나온다. 시험 주소는 실제로 연결되지 않는다. |
+
+`infra/smoke/trial_listing.py`는 서버에 연결하지 않은 검토용 함수다. 예시에서는 별도 목록 동의가 유효하고 소유 계정과 사이트가 존속하며 현재 주소·게시 세대와 승인 내용이 모두 일치할 때만 검토한 제목과 시험 주소를 남긴다. 수집 동의는 목록 동의와 따로 다룬다. 동의 철회·기한 만료, 탈퇴·삭제, 비공개·미게시, 다른 소유자·세대·제목과 초안은 제외한다. 원문 블록, 계정·회원 정보와 방문 지표를 복사하지 않는다.
+
+Snoopykid와 #68·#58·#70 담당자가 동의·철회 기준, 표시 필드와 제목·주소의 개인정보 검토 방법을 합의한 뒤 실제 목록의 필요성을 결정한다. 현재는 타인 목록 화면이나 API를 열지 않는다. 탈퇴와 동의 변경은 시험 데이터로만 재현했다.
 
 별도 시험 환경에서 직접 볼 때는 브라우저 프로필 두 개에 서로 다른 개인 계정으로 로그인한다. 예시 지표를 쓰는 B는 제외한다.
 
