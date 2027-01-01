@@ -1992,11 +1992,21 @@ test("만드는 중 · 첫 화면에서 새로 만들면 이전 작업을 취소
   const prompt = page.getByLabel("어떤 홈페이지를 만들고 싶으세요?");
   await prompt.fill("도자기 공방 사이트를 만들어줘");
   await prompt.press("Enter");
+  // 취소 응답이 먼저 오더라도 새 작업이 접수돼야 afterEach가 그 작업까지 기다릴 수 있다.
+  const replacing = page.waitForResponse(
+    (r) => /\/generations$/.test(r.url()) && r.request().method() === "POST",
+  );
   await page
     .getByRole("alertdialog", { name: "새로 만들까요?" })
     .getByRole("button", { name: "새로 만들기" })
     .click();
   await expect.poll(() => cancelled).toEqual([first]);
+  const accepted = await replacing;
+  expect(accepted.status()).toBe(202);
+  const second = (await accepted.json()).jobId;
+  expect(second).toBeTruthy();
+  expect(second).not.toBe(first);
+  await expect.poll(() => job(page)).toBe(second);
 });
 
 test("공개 확인 · 두 번 눌러야 공개되고 실패하면 확인 화면에 남는다", async ({ page }) => {
@@ -3567,31 +3577,31 @@ test("초안 저장 · 탭을 닫은 사이에 끝난 생성 결과를 다시 �
     (r) => /\/generations$/.test(r.url()) && r.request().method() === "POST",
   );
   await make(page);
-  const made = (await (await started).json()).jobId;
+  const accepted = await started;
+  expect(accepted.status()).toBe(202);
+  const made = (await accepted.json()).jobId;
+  expect(made).toBeTruthy();
   const context = page.context();
   await page.close();
-  // 모의 생성이 끝나 서버에 초안이 저장될 때까지 새 탭을 다시 연다. 탭에 남은 값이 없어야 서버의 초안을 연다.
-  const reopen = async () => {
-    const other = await context.newPage();
-    await other.route(HISTORY, (route) =>
-      route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
-    );
-    await other.goto("http://127.0.0.1:3000/#make");
-    await expect(other.locator('[data-block="title"]')).toBeVisible();
-    return other;
-  };
-  let other = await reopen();
+  // 빈 DB에서는 생성 중에 연 탭에 아직 제목이 없다. 닫아 둔 동안 서버가 이 작업을 저장할 때까지 기다린다.
   await expect
     .poll(
       async () => {
-        if ((await job(other)) === made) return made;
-        await other.close();
-        other = await reopen();
-        return job(other);
+        const draft = await context.request.get("http://127.0.0.1:8000/v1/sites/founder-a/draft");
+        if (draft.status() === 404) return null;
+        expect(draft.status()).toBe(200);
+        return (await draft.json()).jobId;
       },
       { timeout: 20_000, intervals: [1000] },
     )
     .toBe(made);
+  const other = await context.newPage();
+  await other.route(HISTORY, (route) =>
+    route.request().method() === "GET" ? route.fulfill(answer([])) : route.fallback(),
+  );
+  await other.goto("http://127.0.0.1:3000/#make");
+  await expect(other.locator('[data-block="title"]')).toBeVisible();
+  await expect.poll(() => job(other)).toBe(made);
   await expect(other.locator('[data-block="title"]')).toContainText(demo.a.spec.blocks[0].text);
 });
 
