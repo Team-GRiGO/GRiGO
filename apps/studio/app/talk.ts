@@ -1,3 +1,4 @@
+import type { Part } from "@grigo/renderer";
 import { LIMIT } from "./questions";
 import { Message, STEPS } from "./studio";
 
@@ -21,7 +22,7 @@ export type Fix = {
   // 미리보기에서 고른 요소. 없으면 페이지 전체를 고친다.
   id?: string;
   // 섹션 안에서 고른 부분들
-  parts?: string[];
+  parts?: Part[];
   kind?: string;
   about?: string;
   // 질문에 답한 내용을 모아 보낸 것이면 그 개수

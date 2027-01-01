@@ -225,7 +225,11 @@ export function useEditor({
           .map((p) => (idOf(p) === idOf({ name }) ? { ...p, last: false } : p)),
       ),
     // 고른 것이 있으면 바로 그 부분에 적용한다.
-    pickTool: (next: Tool) => use(next, selected),
+    pickTool: (next: Tool) =>
+      // 여러 부분을 골랐으면 고른 채로 채팅을 연다.
+      next === "ask" && chosen.length ? onAsk("") : use(next, selected),
+    // 고치지 못했을 때 고른 부분을 다시 고른다.
+    pick: (next: Part[]) => editor.onParts?.(next),
     remove() {
       if (!spec) return;
       if (parts.length) return hide();

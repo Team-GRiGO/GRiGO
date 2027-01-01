@@ -483,6 +483,7 @@ def test_edit_keeps_hidden_parts(reply):
     assert shown >= 1
 
 
+@components
 def test_hidden_cards_follow_ai_edits():
     """AI가 카드를 옮기거나 지워도 다른 카드를 빼지 않는다. 알 수 없으면 다시 보이고 개수를 알린다."""
     from workers.ai.sections.edit import keep_hidden
@@ -551,6 +552,8 @@ def test_public_spec_keeps_what_code_reads():
     title = {"title": "매일 줄여 봐요", "accent": "줄여 봐요", "price": "9,000원"}
     spec = {"blocks": [{"id": "a", "props": title, "hidden": ["accent", "price"]}]}
     assert public_spec(spec)["blocks"][0]["props"] == {"title": "매일 가가 가가", "accent": "가가 가가", "price": "9,000원"}
+    spec["blocks"][0]["hidden"] = ["title"]
+    assert public_spec(spec)["blocks"][0]["props"] == {"title": "가가 가가 가가", "accent": "가가 가가", "price": "9,000원"}
 
 
 @components

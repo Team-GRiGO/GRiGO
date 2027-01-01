@@ -1111,14 +1111,14 @@ test("섹션 페이지 · 여러 부분을 골라 입력창에 담고 한꺼번�
     '<section id="courses" style="padding:80px"><h2 style="margin:0">수업 목록</h2><p>주말에 만나요</p><a class="site-button" href="#courses">신청하기</a></section>';
   const spec = { ...socialSpec, blocks: socialSpec.blocks.map((b) => (b.id === "courses" ? { ...b, props: { html } } : b)) };
   const job = { jobId: "parts", status: "succeeded", revision: 1, spec };
-  let saved: any, sent: any;
+  let saved: any, sent: any, failed = false;
   await page.route(DRAFT, (route) => {
     if (route.request().method() === "GET") return route.fulfill(answer({ spec, jobId: "parts", revision: 1, version: 1 }));
     saved = route.request().postDataJSON();
     return route.fulfill(answer({ ...saved, version: saved.version + 1 }));
   });
   await page.route(POLL, (route) =>
-    route.fulfill(answer(route.request().url().endsWith("/parts") ? job : { jobId: "held", status: "running", revision: 1 })),
+    route.fulfill(answer(route.request().url().endsWith("/parts") ? job : failed ? { jobId: "held", status: "failed", revision: 1, errorCode: "GENERATION_FAILED" } : { jobId: "held", status: "running", revision: 1 })),
   );
   await page.route(EDITS, (route) => {
     sent = route.request().postDataJSON();
@@ -1175,6 +1175,16 @@ test("섹션 페이지 · 여러 부분을 골라 입력창에 담고 한꺼번�
   await page.getByLabel("바꾸고 싶은 점").fill("더 짧게");
   await page.getByLabel("바꾸고 싶은 점").press("Enter");
   await expect.poll(() => sent?.parts).toEqual(["courses/@h2.0", "courses/@p.0"]);
+  // 고치지 못하면 고른 부분도 돌려놓아, 다시 보낼 때 범위가 넓어지지 않는다.
+  failed = true;
+  await expect(page.getByLabel("바꾸고 싶은 점")).toHaveValue("더 짧게");
+  await expect(picks).toHaveText(["수업 목록", "주말에 만나요"]);
+
+  // 좁은 화면에서 AI에게 요청을 눌러도 고른 채로 채팅이 열린다.
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.getByRole("button", { name: "화면 보기", exact: true }).click();
+  await bar.getByRole("button", { name: "AI에게 요청" }).click();
+  await expect(picks).toHaveText(["수업 목록", "주말에 만나요"]);
 });
 
 test("섹션 페이지 · 편집 화면과 미리보기에서는 외부 링크로 이동하지 않는다", async ({ page, context }) => {

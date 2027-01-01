@@ -103,6 +103,7 @@ def _files(directory, specs):
                 {
                     "sections/site.css",
                     "sections/page.js",
+                    "sections/page-parts.js",
                     "sections/start.js",
                     "sections/lengths.js",
                     "sections/review/render.js",

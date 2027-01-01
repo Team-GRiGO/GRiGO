@@ -34,6 +34,8 @@ def _public(value, hidden, path, key=""):
     if isinstance(value, dict):
         out = {k: _public(v, hidden, [*path, k], k) for k, v in value.items()}
         # The accent is a piece of its title, which finds it by its words.
+        if ".".join([*path, "title"]) in hidden and isinstance(value.get("accent"), str):
+            out["accent"] = _masked(value["accent"], "accent")
         if value.get("accent") and out["accent"] != value["accent"] and isinstance(out.get("title"), str):
             out["title"] = out["title"].replace(value["accent"], out["accent"])
         return out

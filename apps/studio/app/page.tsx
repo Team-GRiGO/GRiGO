@@ -369,7 +369,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     setPhase("done");
     // 모아 보낸 답은 확인하는 자리에 그대로 있다. 새로고침해 질문이 없으면 문장으로 돌려놓는다.
     if (!from.answers || !questions.state) setDraft((now) => now || from.text);
-    if (from.id) editing.select(from.id);
+    if (from.parts) editing.pick(from.parts);
+    else if (from.id) editing.select(from.id);
     add({ who: "ai", text });
   }
   function openForm(request = "") {
@@ -836,7 +837,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     editing.clear();
     add(...fixOpening(next));
     const { spec, jobId, revision } = from;
-    const body = { revision, spec, baseRelease: from.baseRelease, request: next.text, selected: next.id, parts: next.parts?.slice(0, 200) };
+    const body = { revision, spec, baseRelease: from.baseRelease, request: next.text, selected: next.id, parts: next.parts?.slice(0, 200).map((p) => p.name) };
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = JSON.stringify({ jobId, ...body });
     const key = keyFor(hash);
@@ -940,7 +941,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       id: picked?.id,
       ...(picks.length
         ? {
-            parts: picks.map((p) => p.name),
+            parts: picks,
             kind: picks.length === 1 ? picks[0].kind : "고른 부분",
             about:
               picks.slice(0, 3).map((p) => p.label).join(", ") +
