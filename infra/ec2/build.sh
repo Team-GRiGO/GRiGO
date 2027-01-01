@@ -5,6 +5,19 @@ export NEXT_PUBLIC_CONTROL_API="$GRIGO_CONTROL_ORIGIN"
 export NEXT_PUBLIC_RUNTIME_API="$GRIGO_CONTROL_ORIGIN"
 export NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN="$GRIGO_CONTROL_ORIGIN"
 export NEXT_PUBLIC_AUTH_MODE=oauth NEXT_PUBLIC_FOUNDER_AUTH_MODE=oauth
+export NEXT_PUBLIC_ENABLE_NAVER=0
+export NEXT_PUBLIC_GRIGO_STAGE_SHA=
+if [ "$GRIGO_CONTROL_ORIGIN" = https://staging.grigo.site ]; then
+  : "${GRIGO_STAGE_SHA:?Approved staging revision required}"
+  python3 infra/ec2/staging.py
+  export NEXT_PUBLIC_GRIGO_STAGE_SHA="$GRIGO_STAGE_SHA"
+elif [ -n "${GRIGO_STAGE_SHA:-}" ]; then
+  echo "A staging revision cannot be used on another origin." >&2
+  exit 1
+fi
 export GRIGO_RUNTIME_ASSET_PREFIX=/class NEXT_PUBLIC_OFFLINE=0
 npm ci --no-audit --no-fund
 npm run build
+if [ -n "$NEXT_PUBLIC_GRIGO_STAGE_SHA" ]; then
+  python3 infra/ec2/staging.py --seal
+fi
