@@ -950,12 +950,13 @@ def update_draft(siteId: str, body: DraftSave):
             != (active["releaseId"] if active else None)
         ):
             raise HTTPException(409, "invalid job or revision")
-        if not section_images.editable(c, siteId, source["spec"], page):
-            raise HTTPException(422, "unexpected edit")
         # The original job or a historical release cannot reintroduce a removed
         # photo. Only this job's currently stored draft can retain one in place.
         previous = get(c, siteId, "draft", "current") or {}
-        check_page_changes(previous.get("spec") if previous.get("jobId") == body.jobId else None, page)
+        saved = previous.get("spec") if previous.get("jobId") == body.jobId else None
+        if not section_images.editable(c, siteId, source["spec"], page, saved_draft=saved):
+            raise HTTPException(422, "unexpected edit")
+        check_page_changes(saved, page)
         return {
             **save_draft(c, siteId, body.jobId, page, submitted=body),
             "revision": source["revision"],

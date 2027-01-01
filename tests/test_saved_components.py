@@ -339,6 +339,66 @@ def test_private_photos_must_stay_in_same_slot_with_valid_receipt(release, tmp_p
         stock_photos.check_page_changes(page, page)
 
 
+def test_manually_chosen_photo_later_held_is_retained_only_in_its_current_home_slot(release, tmp_path, monkeypatch):
+    import jobs
+
+    from packages import section_images
+
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "manual-before-hold"))
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    monkeypatch.setattr(jobs, "claim", lambda *a, **kw: pytest.fail("started a new AI job"))
+    choices = {"asset_stock_class__01": ("Class", False)}
+    monkeypatch.setattr(section_images, "_stock", lambda: choices)
+
+    def cards(first, second="asset_second", title="Before"):
+        page = section("unused")
+        page["blocks"][0]["props"] = {"title": title, "cards": [{"image": first}, {"image": second}]}
+        return page
+
+    original = cards("asset_first")
+    held = "asset_stock_class__01"
+    with db() as conn:
+        for key in ("prior", "other"):
+            put(conn, "founder-a", "job", key, dict(jobId=key, revision=1, status="succeeded", spec=original))
+    headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "no-reuse"}
+    url = "/v1/sites/founder-a/"
+    with TestClient(app) as client:
+        def save(spec, version, job="prior"):
+            body = dict(jobId=job, revision=1, version=version, spec=spec)
+            return client.post(url + "draft", headers=headers, json=body)
+
+        # The owner chose a valid stock image after generation. The next
+        # approved release withdraws it while the draft is still private.
+        assert save(cards(held), 0).status_code == 200
+        choices.clear()
+        receipt = tmp_path / ".local-data/component-release.json"
+        receipt.write_text(receipt.read_text().replace(PHOTO, "stock_other.webp"))
+        revised = cards(held, title="After")
+        assert save(revised, 1).status_code == 200
+        assert client.get(url + "draft", headers=headers).json()["spec"] == revised
+        proof = receipt.read_bytes()
+        receipt.unlink()
+        denied = save(revised, 2)
+        assert denied.status_code == 503 and denied.json()["detail"] == "STOCK_PHOTO_CHECK_FAILED"
+        receipt.write_bytes(proof)
+        for attempted in (cards(held, held), cards("asset_first", held)):
+            denied = save(attempted, 2)
+            assert denied.status_code == 409 and denied.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
+        assert save(revised, 2, "other").status_code == 422
+        # The draft exception is not authority for a new AI input or release.
+        edit = client.post(url + "generations/prior/edits", headers=headers,
+                           json=dict(revision=1, spec=revised, request="공용 사진을 모두 바꿔줘"))
+        assert edit.status_code == 422 and edit.json()["detail"] == "unexpected edit"
+        public = client.post(url + "releases", headers=headers, json=dict(jobId="prior", revision=1, spec=revised))
+        assert public.status_code == 422 and public.json()["detail"] == "unexpected edit"
+        assert save(original, 2).status_code == 200
+        assert save(revised, 3).status_code == 422
+    with db() as conn:
+        assert get(conn, "founder-a", "job", "prior")["spec"] == original
+        assert get(conn, "founder-a", "draft", "current")["spec"] == original
+        assert get(conn, "founder-a", "active", "current") is None
+
+
 @pytest.mark.parametrize(("request_text", "selected"), [
     ("제목만 바꿔줘", None), ("대표 색상을 바꿔줘", None), ("첫 화면 사진을 바꿔줘", None),
     ("메인 사진을 바꿔줘", None), ("메인 페이지의 첫 화면 사진을 바꿔줘", None),

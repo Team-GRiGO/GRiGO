@@ -91,13 +91,14 @@ def _introduced(before, after):
         yield from references(after)
 
 
-def check_page_changes(before, after):
-    """Keep existing held photos in place while the owner repairs a private draft."""
+def check_page_changes(before, after) -> frozenset[str]:
+    """Return held files only after verifying every use in this exact draft."""
     required = set(references(after))
     if not required:
-        return
+        return frozenset()
     files = require_receipt()
-    if before and before.get("schemaVersion") == after.get("schemaVersion") == 2 and required - files.keys():
+    held = required - files.keys()
+    if before and before.get("schemaVersion") == after.get("schemaVersion") == 2 and held:
         def by_id(page):
             return {**page, "blocks": {block["id"]: block for block in page["blocks"]}}
 
@@ -106,6 +107,7 @@ def check_page_changes(before, after):
         required.intersection_update(files)
         required.update(_introduced(by_id(before), by_id(after)))
     _require_files(required, files)
+    return frozenset(held)
 
 
 def require_publishable(home, pages):

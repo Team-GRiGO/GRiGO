@@ -238,17 +238,29 @@ def choices(c, site):
     return images
 
 
-def editable(c, site, original, spec, *, keep=()):
+def editable(c, site, original, spec, *, keep=(), saved_draft=None):
     stock = None
+    retained = None
 
     def allowed(asset, *, hero, personal):
-        nonlocal stock
+        nonlocal stock, retained
         if UPLOAD.fullmatch(asset):
             return True  # verified below against the site's own file records
         if personal or not STOCK.fullmatch(asset):
             return False
         if stock is None:
             stock = _stock()
+        if asset not in stock and saved_draft:
+            # Only a private home save can keep a previous manual choice.
+            # Do not turn arbitrary unknown IDs into approval-service errors.
+            from packages.stock_photos import check_page_changes, references
+
+            filename = asset.removeprefix("asset_") + ".webp"
+            if retained is None:
+                if filename not in references(saved_draft):
+                    return False
+                retained = check_page_changes(saved_draft, spec)
+            return filename in retained
         if asset not in stock or (hero and not stock[asset][1]):
             return False
         from packages.stock_photos import require_available
