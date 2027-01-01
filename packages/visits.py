@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import StringConstraints, model_validator
 
+from packages.hidden import gone
 from packages.local import db, get, put
 from packages.sitespec import B, ID, Strict
 
@@ -82,15 +83,24 @@ def set_collecting(conn, site, on):
 def has_button(block):
     """Whether pressing something in it counts as a click. collect.ts sends the same ones."""
 
-    def applies(value):
+    hidden = set(block.get("hidden") or [])
+
+    def applies(value, path):
+        # A plain button goes away with its label. A card keeps its link.
+        if gone(hidden, path) or (
+            isinstance(value, dict)
+            and not value.keys() - {"action", "icon", "kind", "label", "target"}
+            and gone(hidden, [*path, "label"])
+        ):
+            return False
         if isinstance(value, dict):
             return any(
-                v == "open-apply" if k in ("action", "target") else applies(v)
+                v == "open-apply" if k in ("action", "target") else applies(v, [*path, k])
                 for k, v in value.items()
             )
-        return isinstance(value, list) and any(map(applies, value))
+        return isinstance(value, list) and any(applies(v, [*path, str(i)]) for i, v in enumerate(value))
 
-    return applies(block["props"]) if "props" in block else block["type"] == "button"
+    return applies(block["props"], []) if "props" in block else block["type"] == "button"
 
 
 def name_of(block):

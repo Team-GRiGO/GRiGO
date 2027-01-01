@@ -1,6 +1,6 @@
 // 섹션 페이지를 그리는 iframe 안에서 돈다. scripts/sync-components.mjs가 받은 화면 코드 옆(/sections/page.js)에 둔다.
 // sections.tsx가 show()를 부르고, 누르거나 고친 일은 on의 함수로 알려준다.
-import { hide, tag, trim } from "./page-parts.js";
+import { hide, hush, tag, trim } from "./page-parts.js";
 import { render } from "./review/render.js";
 import { fonts, start } from "./start.js";
 
@@ -143,7 +143,9 @@ function build() {
       tag(roots, b.type, b.props, shapes);
     }
     const parts = tag(blocks(b.id), b.type, props, shapes);
-    if (b.hidden) hide(parts, b.hidden, !view.edit);
+    if (!b.hidden) continue;
+    hide(parts, b.hidden, !view.edit);
+    hush(blocks(b.id), b.props, b.hidden);
   }
   for (const init of start)
     try {
@@ -220,7 +222,22 @@ function about(name) {
     : has("svg") ? "아이콘" : "꾸밈";
   return { name, kind, text: e?.innerText.replace(/\s+/g, " ").trim().slice(0, 60) ?? "" };
 }
-const choose = (names) => on.parts(names.map(about));
+// 이것들을 빼면 섹션에 아무것도 남지 않는지
+function empties(id, names) {
+  const roots = blocks(id).map((root) => {
+    root.querySelectorAll("[data-part]").forEach((e) => names.includes(nameOf(e)) && e.setAttribute("data-gone", ""));
+    const copy = root.cloneNode(true);
+    root.querySelectorAll("[data-gone]").forEach((e) => e.removeAttribute("data-gone"));
+    copy.querySelectorAll("[data-gone]").forEach((e) => e.remove());
+    return copy;
+  });
+  return !roots.some((x) => x.textContent.trim() || x.querySelector("img, svg, video"));
+}
+function choose(names) {
+  const ids = [...new Set(names.map((n) => n.slice(0, n.indexOf("/"))))];
+  const all = ids.filter((id) => !names.includes(id + "/") && empties(id, names));
+  on.parts(names.map((n) => ({ ...about(n), last: all.includes(n.slice(0, n.indexOf("/"))) })));
+}
 function mark(names) {
   let layer = document.querySelector(".marks");
   // 고른 것에는 마우스를 올렸을 때의 선을 겹쳐 그리지 않는다.

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from packages.forms import Submission, accepting, form_store, form_version, receive
+from packages.hidden import public_spec
 from packages.local import app_for, db, get
 from packages.login import login_router
 from packages.modules import sender_of
@@ -80,7 +81,7 @@ def published_page(slug: str, response: Response, path: str = ""):
             formVersion=form_version(form) if form and accepting(conn, site) else None,
             siteId=site,
             releaseId=active["releaseId"],
-            spec=spec,
+            spec=public_spec(spec),
             collect=collecting(conn, site),
             pages=[PageLink(path=p["path"], title=p["title"]) for p in pages],
         )
@@ -119,7 +120,7 @@ def public(siteId: str, response: Response):
                 if form and accepting(c, siteId):
                     active["formVersion"] = form_version(form)
     if active:
-        return active
+        return {**active, "spec": public_spec(active["spec"])}
     if siteId != B["siteId"]:
         raise HTTPException(404)
     return {"siteId": siteId, "releaseId": "v1", "spec": B["current"]}

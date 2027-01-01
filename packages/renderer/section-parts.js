@@ -211,3 +211,18 @@ export function hide(parts, hidden, whole) {
     if (widget?.isConnected && !widget.querySelector("[data-part]")) drop(widget);
   }
 }
+
+// 뺀 글이 화면낭독기용 이름이나 지도 주소에 남지 않게 한다.
+export function hush(roots, props, hidden) {
+  const off = (path) => path.some((_, i) => hidden.includes(path.slice(0, i + 1).join(".")));
+  const words = values(props).filter((v) => off(v.path) && v.text.trim()).map((v) => v.text.trim());
+  for (const root of roots)
+    for (const e of [root, ...root.querySelectorAll("[aria-label], [data-place]")])
+      for (const name of ["aria-label", "data-place"]) {
+        const now = e.getAttribute(name)?.trim();
+        if (!now) continue;
+        const left = words.includes(now) ? "" : now.split(", ").filter((x) => !words.includes(x)).join(", ");
+        if (!left) e.removeAttribute(name);
+        else if (left !== now) e.setAttribute(name, left);
+      }
+}

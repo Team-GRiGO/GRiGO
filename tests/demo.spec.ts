@@ -1153,6 +1153,21 @@ test("섹션 페이지 · 여러 부분을 골라 입력창에 담고 한꺼번�
   await bar.getByRole("button", { name: "되돌리기" }).click();
   await expect(title).toBeVisible();
 
+  // 하나 남은 섹션과 첫 화면은 안의 것을 모두 빼서 비우지 못한다.
+  await title.click();
+  await frame.getByText("주말에 만나요").click({ modifiers: ["Shift"] });
+  await button.click({ modifiers: ["Shift"] });
+  await expect(picks).toHaveCount(3);
+  await bar.getByRole("button", { name: "지우기" }).click();
+  await expect(page.getByText("페이지에는 내용이 하나 이상 있어야 해요.")).toBeVisible();
+  await expect(title).toBeVisible();
+  const hero = frame.getByRole("heading", { name: "소셜 공방" });
+  await hero.click();
+  await frame.getByText("수업 보기").click({ modifiers: ["Shift"] });
+  await bar.getByRole("button", { name: "지우기" }).click();
+  await expect(page.getByText("메뉴와 첫 화면, 맨 아래에는 내용이 하나 이상 있어야 해요.")).toBeVisible();
+  await expect(hero).toBeVisible();
+
   // 고른 부분만 AI 수정 요청에 담는다.
   await title.click();
   await frame.getByText("주말에 만나요").click({ modifiers: ["Shift"] });

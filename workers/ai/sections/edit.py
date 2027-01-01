@@ -183,7 +183,7 @@ def usable(page, request, images=(), picked=None):
     return {**(heroes if swap else {}), **out}
 
 
-def check_scope(page, new, request, selected, hero_request, changes):
+def check_scope(page, new, request, selected, hero_request, changes, picked=()):
     """명확한 단일 요청에서 바뀌어야 할 부분과 보존할 부분을 검사한다."""
     command = r"\s*(?:바꿔|변경해|수정해)(?:\s*(?:줘|주세요))?[.!]?"
     if page == new:
@@ -197,6 +197,15 @@ def check_scope(page, new, request, selected, hero_request, changes):
     if only_color:
         if {**new, "brandColor": None} != {**page, "brandColor": None}:
             raise ValueError("다른 내용은 유지하고 대표 색상만 변경하세요.")
+        return
+    if re.fullmatch(r"(?:메인\s*|첫\s*화면\s*)?제목[을만]?" + command, request) and picked:
+        expected, made = copy.deepcopy(page), {s["id"]: s for s in new["sections"]}
+        for section in expected["sections"]:
+            for ident, key in (p.split("/", 1) for p in picked):
+                if ident == section["id"] and ident in made:
+                    copy_value(section["props"], made[ident]["props"], key)
+        if new != expected:
+            raise ValueError("고른 부분만 바꾸세요.")
         return
     if re.fullmatch(r"(?:메인\s*|첫\s*화면\s*)?제목[을만]?" + command, request):
         for i, section in enumerate(page["sections"]):
@@ -242,14 +251,68 @@ def shape(value):
     return [shape(v) for v in value] if isinstance(value, list) else None
 
 
+def follow(old, new, path):
+    """path가 가리키던 것이 고친 뒤 어디 있는지. 지웠으면 None, 알 수 없으면 ValueError."""
+    out = []
+    for k in path:
+        if isinstance(old, list):
+            i = int(k)
+            if not isinstance(new, list):
+                raise ValueError
+            same = [j for j, item in enumerate(new) if item == old[i]]
+            if same:
+                # 똑같은 것이 여럿이면 원래 자리를 먼저 본다.
+                j = i if i in same else same[0]
+                if len(same) > 1 and i not in same:
+                    raise ValueError
+            else:
+                # 그대로 남은 것을 빼고 나면 같은 자리끼리 고쳐 쓴 것이다.
+                left = [n for n, item in enumerate(old) if item not in new]
+                made = [n for n, item in enumerate(new) if item not in old]
+                if not made and len(new) < len(old):
+                    return None
+                if left != made or len(new) != len(old):
+                    raise ValueError
+                j = i
+            old, new, k = old[i], new[j], str(j)
+        elif isinstance(old, dict) and isinstance(new, dict):
+            if k not in new:
+                return None
+            old, new = old[k], new[k]
+        else:
+            raise ValueError
+        out.append(k)
+    return out, old, new
+
+
 def keep_hidden(old, new):
-    """창업자가 뺀 부분을 다시 보이지 않게 한다. 모양이 바뀐 섹션은 가리키던 자리가 달라져 이어 쓰지 않는다."""
+    """창업자가 뺀 부분을 AI가 고친 뒤에도 뺀 채로 둔다. 어디로 갔는지 알 수 없어 다시 보이는 개수도 준다."""
     was = {b["id"]: b for b in old["blocks"] if b.get("hidden")}
+    shown = 0
     for block in new["blocks"]:
         before = was.get(block["id"])
-        if before and [before[k] for k in ("type", "variant")] == [block[k] for k in ("type", "variant")] and shape(before["props"]) == shape(block["props"]):
-            block["hidden"] = before["hidden"]
-    return new
+        if not before:
+            continue
+        same = all(before[k] == block[k] for k in ("type", "variant"))
+        keys = []
+        for name in before["hidden"]:
+            key, mark, deco = name.partition("@")
+            try:
+                if not same:
+                    raise ValueError
+                found = follow(before["props"], block["props"], key.split(".") if key else [])
+                if not found:
+                    continue
+                path, was_here, here = found
+                # 꾸밈은 그 카드 안의 순서로 부르므로 카드의 모양이 그대로여야 한다.
+                if mark and shape(was_here) != shape(here):
+                    raise ValueError
+                keys.append(".".join(path) + mark + deco)
+            except (ValueError, IndexError):
+                shown += 1
+        if keys:
+            block["hidden"] = list(dict.fromkeys(keys))
+    return new, shown
 
 
 def value_at(props, key):
@@ -262,6 +325,19 @@ def value_at(props, key):
         else:
             return None
     return props
+
+
+def copy_value(old, new, key):
+    """key가 가리키는 값을 new에서 old로 옮긴다. key가 비었으면 섹션 전체다."""
+    if not key:
+        old.clear()
+        old.update(copy.deepcopy(new))
+        return
+    where, _, last = key.rpartition(".")
+    a, b = (value_at(x, where) if where else x for x in (old, new))
+    if value_at(old, key) is None or value_at(new, key) is None:
+        return
+    a[int(last) if isinstance(a, list) else last] = copy.deepcopy(b[int(last) if isinstance(b, list) else last])
 
 
 def picked_parts(page, parts):
@@ -301,12 +377,12 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
             holder = value_at(props, where) if where else props
             if isinstance(holder, dict) and isinstance(value_at(props, key), str) and not holder[last].startswith("asset_"):
                 holder[last] = request.strip()[:20]
-                return {"spec": {**keep_hidden(spec, to_spec(page)), **form_part}, "reason": None}
+                return {"spec": {**keep_hidden(spec, to_spec(page))[0], **form_part}, "reason": None}
         section = next(s for s in page["sections"] if s["id"] == selected or (selected is None and "title" in s["props"]))
         if not isinstance(section["props"].get("title"), str):
             return {"spec": spec, "reason": "모의 모드에서는 이 부분을 고치지 않아요."}
         section["props"]["title"] = request.strip()[:20]
-        return {"spec": {**keep_hidden(spec, to_spec(page)), **form_part}, "reason": None}
+        return {"spec": {**keep_hidden(spec, to_spec(page))[0], **form_part}, "reason": None}
     before = [s["type"] for s in page["sections"]]
     used = re.findall(r"asset_[\w-]+", " ".join(texts(page["sections"])))
     images = {**dict.fromkeys(used, "페이지에 있는 이미지"), **photos.find(f"{prompt}\n{request}")}
@@ -339,7 +415,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
     def check(raw):
         data = answer(raw)
         new = apply(page, data["changes"])
-        check_scope(page, new, request.strip(), selected, hero_request, data["changes"])
+        check_scope(page, new, request.strip(), selected, hero_request, data["changes"], picked)
         for section in new["sections"]:
             name = section["type"]
             if name in compose.HEROES and section["variant"] not in choices.get(name, []):
@@ -354,7 +430,9 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
             errors.append("바뀐 내용이 없다. 요청대로 고치거나 못 하는 이유를 reason에 쓴다")
         if errors:
             raise ValueError("\n".join(errors))
-        made = {"spec": {**keep_hidden(spec, to_spec(new)), **form_part}, "reason": data.get("reason")}
+        kept, shown = keep_hidden(spec, to_spec(new))
+        notes = [data.get("reason"), f"빼 두었던 부분 {shown}개가 다시 보여요. 확인해 주세요." if shown else None]
+        made = {"spec": {**kept, **form_part}, "reason": "\n".join(filter(None, notes)) or None}
         return {**made, "form": True} if data.get("form") is True else made
 
     rules = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8") + RULES + FORM + json.dumps(form, ensure_ascii=False)

@@ -262,3 +262,14 @@ def test_split_databases_do_not_collect(monkeypatch):
     monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "1")
     assert send("e1") == 501
     assert switch(False).status_code == 501
+
+
+def test_hidden_buttons_are_not_expected():
+    """뺀 신청 버튼은 누를 수 있는 버튼으로 세지 않는다. 공개 점검도 같은 함수를 쓴다."""
+    button = {"label": "신청", "action": "open-apply"}
+    block = {"id": "a", "type": "Cards", "props": {"button": button, "cards": [{"title": "가", "button": button}]}}
+    assert visits.has_button(block)
+    assert visits.has_button({**block, "hidden": ["button.label"]})
+    assert visits.has_button({**block, "hidden": ["cards.0"]})
+    assert not visits.has_button({**block, "hidden": ["button.label", "cards.0"]})
+    assert not visits.has_button({**block, "hidden": ["button.label", "cards.0.button.label"]})

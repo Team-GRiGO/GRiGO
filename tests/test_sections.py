@@ -478,7 +478,79 @@ def test_edit_keeps_hidden_parts(reply):
     del changed["blocks"][4]["hidden"], changed["blocks"][3]["hidden"]
     changed["blocks"][4]["variant"] = "other"
     changed["blocks"][3]["props"]["cards"].pop()
-    assert not any("hidden" in b for b in keep_hidden(page, changed)["blocks"])
+    kept, shown = keep_hidden(page, changed)
+    assert not any("hidden" in b for b in kept["blocks"][4:])
+    assert shown >= 1
+
+
+def test_hidden_cards_follow_ai_edits():
+    """AI가 카드를 옮기거나 지워도 다른 카드를 빼지 않는다. 알 수 없으면 다시 보이고 개수를 알린다."""
+    from workers.ai.sections.edit import keep_hidden
+
+    def run(cards, *hidden):
+        block = {"id": "el_1", "type": "Cards", "variant": "basic"}
+        old = {"blocks": [{**block, "props": {"cards": [{"title": t} for t in "가나다"]}, "hidden": list(hidden)}]}
+        new = {"blocks": [{**block, "props": {"cards": [{"title": t} for t in cards]}}]}
+        kept, shown = keep_hidden(old, new)
+        return kept["blocks"][0].get("hidden"), shown
+
+    assert run("가나다", "cards.0", "cards.1.title") == (["cards.0", "cards.1.title"], 0)
+    assert run("다나가", "cards.0", "cards.0@site-icon.0") == (["cards.2", "cards.2@site-icon.0"], 0)
+    assert run("나다", "cards.0", "cards.2") == (["cards.1"], 0)
+    assert run("라나다", "cards.0") == (["cards.0"], 0)
+    assert run("나라다", "cards.0") == (None, 1)
+    assert run("가나다라", "cards.0") == (["cards.0"], 0)
+
+
+@components
+def test_title_request_changes_picked_title(reply):
+    """고른 카드 제목만 바꾸면 통과하고, 고르지 않은 제목을 바꾸면 거절한다."""
+    from workers.ai.sections.edit import edit
+
+    page = {"schemaVersion": 2, "pageType": "landing", "siteName": "주말데이터", "theme": "clean-blue", "blocks": reply["blocks"]}
+    cards = reply["blocks"][3]
+    path = next(f"cards.0.{k}" for k in ("title", "name") if k in cards["props"]["cards"][0])
+
+    def run(change):
+        section = {k: deepcopy(cards[k]) for k in ("type", "variant", "props")}
+        change(section["props"])
+        reply["answer"] = {"changes": [{"op": "replace", "id": cards["id"], "section": section}], "reason": None}
+        return edit(deepcopy(page), "제목 바꿔줘", selected=cards["id"], prompt="새 카드 제목, 다른 카드 제목", picked=[f"{cards['id']}/{path}"])["spec"]["blocks"][3]
+
+    key = path.rpartition(".")[2]
+    assert run(lambda p: p["cards"][0].update({key: "새 카드 제목"}))["props"]["cards"][0][key] == "새 카드 제목"
+    with pytest.raises(ValueError, match="고른 부분"):
+        run(lambda p: p["cards"][1].update({key: "다른 카드 제목"}))
+
+
+@components
+def test_public_page_masks_hidden_words(draft):
+    """뺀 글은 초안에만 남고 방문자가 읽는 응답에는 없다."""
+    hero = draft["spec"]["blocks"][1]
+    words = hero["props"]["description"]
+    hero["hidden"] = ["description"]
+    assert save(draft).json()["spec"] == draft["spec"]
+    assert post("releases", draft).status_code == 202
+    seen = TestClient(runtime).get("/sites/founder-a").json()["spec"]["blocks"][1]
+    assert words not in json.dumps(seen, ensure_ascii=False)
+    assert seen["hidden"] == ["description"] and seen["props"]["title"] == hero["props"]["title"]
+    assert control.get(SITE + "draft", headers=AUTH).json()["spec"] == draft["spec"]
+
+
+def test_public_spec_keeps_what_code_reads():
+    from packages.hidden import public_spec
+
+    card = {"title": "김하늘", "date": "2027.01.09", "phone": "010-1234-5678", "image": "asset_photo",
+            "url": "https://example.org/me", "button": {"label": "신청", "target": "open-apply"}}
+    spec = {"blocks": [{"id": "a", "props": {"cards": [card, card]}, "hidden": ["cards.0", "cards.1.phone"]}]}
+    first, second = public_spec(spec)["blocks"][0]["props"]["cards"]
+    assert first == {"title": "가가가", "date": "1111.11.11", "phone": "111-1111-1111", "image": "asset_photo",
+                     "url": "https://example.com", "button": {"label": "가가", "target": "open-apply"}}
+    assert second == {**card, "phone": "111-1111-1111"}
+    assert spec["blocks"][0]["props"]["cards"][0] == card
+    title = {"title": "매일 줄여 봐요", "accent": "줄여 봐요", "price": "9,000원"}
+    spec = {"blocks": [{"id": "a", "props": title, "hidden": ["accent", "price"]}]}
+    assert public_spec(spec)["blocks"][0]["props"] == {"title": "매일 가가 가가", "accent": "가가 가가", "price": "9,000원"}
 
 
 @components

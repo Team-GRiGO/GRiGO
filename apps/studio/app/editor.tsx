@@ -13,6 +13,8 @@ const DEVICES = [
 export type Draft = { baseRelease?: string; spec: Spec; jobId: string; revision: number };
 // 자리를 바꾸거나 지우지 않는 섹션. 서버도 같은 것을 막는다.
 const FIXED = /^(SiteHeader|SiteFooter|Hero|SlideHero)/;
+// 고른 부분이 든 섹션
+const idOf = (p: { name: string }) => p.name.slice(0, p.name.indexOf("/"));
 // 섹션 안의 글 하나만 바꾼 사본
 function put(node: unknown, [key, ...rest]: (string | number)[], text: string): unknown {
   if (key === undefined) return text;
@@ -113,7 +115,11 @@ export function useEditor({
   // 고른 부분을 한 번에 뺀다. 내용은 지우지 않아 되돌리거나 다시 넣을 수 있다.
   function hide() {
     if (!spec) return;
-    const whole = parts.filter((p) => p.endsWith("/")).map((p) => p.slice(0, -1));
+    // 안의 것을 모두 빼면 빈 섹션을 남기지 않고 섹션째 지운다. 메뉴, 첫 화면, 푸터는 지우지 못해 하나는 남긴다.
+    const empty = chosen.filter((p) => p.last).map(idOf);
+    if (spec.blocks.some((b) => empty.includes(b.id) && FIXED.test(b.type)))
+      return say("메뉴와 첫 화면, 맨 아래에는 내용이 하나 이상 있어야 해요.");
+    const whole = [...empty, ...chosen.filter((p) => p.name.endsWith("/")).map(idOf)];
     const blocks = spec.blocks
       .filter((b) => !whole.includes(b.id))
       .map((b) => {
@@ -212,7 +218,12 @@ export function useEditor({
     },
     picks,
     unpick: (name: string) =>
-      editor.onParts?.(chosen.filter((p) => p.name !== name)),
+      editor.onParts?.(
+        chosen
+          .filter((p) => p.name !== name)
+          // 하나를 남겼으니 그 섹션은 더는 비지 않는다.
+          .map((p) => (idOf(p) === idOf({ name }) ? { ...p, last: false } : p)),
+      ),
     // 고른 것이 있으면 바로 그 부분에 적용한다.
     pickTool: (next: Tool) => use(next, selected),
     remove() {

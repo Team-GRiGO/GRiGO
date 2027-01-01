@@ -14,6 +14,8 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 
+from packages.hidden import public_spec
+
 
 reservation = ContextVar("publication_reservation", default=None)
 
@@ -402,7 +404,11 @@ def stage(site_id, release_id, spec, pages, slugs):
     config, _, s3 = _aws()
     data = _json(
         dict(
-            siteId=site_id, releaseId=release_id, spec=spec, pages=pages, collect=False
+            siteId=site_id,
+            releaseId=release_id,
+            spec=public_spec(spec),
+            pages=[{**p, "spec": public_spec(p["spec"])} for p in pages],
+            collect=False,
         )
     )
     digest = _digest(data)
