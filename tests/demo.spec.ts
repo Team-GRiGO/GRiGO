@@ -5028,6 +5028,36 @@ for (const kind of ["edit", "generation"]) {
   });
 }
 
+test("초안 버전 · 저장 응답만 끊겨도 첫 AI 요청이 내 저장을 확인하고 한 번만 다시 시도한다", async ({ page }) => {
+  const { send, retitle } = await savedDraft(page);
+  let allow = false;
+  let storedVersion = -1;
+  const posted: { version: number; key?: string }[] = [];
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() !== "POST" || allow) return route.fallback();
+    // Store the body once. Withhold every acknowledgement until the first edit.
+    const saved = await route.fetch();
+    expect(saved.ok()).toBeTruthy();
+    storedVersion = (await saved.json()).version;
+    await route.abort("failed");
+  });
+  await page.route(EDITS, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    allow = true;
+    posted.push({ version: route.request().postDataJSON().version, key: route.request().headers()["idempotency-key"] });
+    return route.continue();
+  });
+  await retitle("저장만 된 수정");
+  const accepted = page.waitForResponse((r) => EDITS.test(r.url()) && r.status() === 202);
+  await send("제목을 더 짧게 고쳐줘");
+  await accepted;
+  expect(posted).toHaveLength(2);
+  expect(posted[0].version).toBeLessThan(storedVersion);
+  expect(posted[1].version).toBe(storedVersion);
+  expect(posted[1].key).not.toBe(posted[0].key);
+  await expect(page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" })).toBeHidden();
+});
+
 for (const kind of ["edit", "generation"])
 test(`초안 버전 · 접수되지 않은 ${kind} 요청은 이 탭의 저장 뒤 현재 버전으로 한 번 새로 보낸다`, async ({ page }) => {
   const { send, ask, retitle, saved } = await savedDraft(page);

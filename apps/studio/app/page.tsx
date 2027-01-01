@@ -331,7 +331,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 접수 응답을 기다리는 만들기나 수정 요청
   const sending = useRef("");
   async function requestAI(hash: string, turn: number, send: (version: number, key: string) => Promise<Job>, shownVersion?: number) {
-    const resending = versions.current.has(hash);
     for (let attempt = 0; ; attempt++) {
       // 재전송은 처음 보낸 version을 유지한다. 대기 중인 저장만 취소한다.
       saving.cancelScheduled();
@@ -346,11 +345,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       } catch (e) {
         const status = statusOf(e);
         if (status && status < 500) dropKey(hash, key);
-        if (shownVersion !== undefined || attempt > 0 || !resending || status !== 409 || detailOf(e) !== DRAFT_CHANGED) throw e;
-        // 이 키는 미접수다. 내 저장 후 알고 있는 version으로 한 번만 새 요청을 보낸다.
+        if (shownVersion !== undefined || attempt > 0 || status !== 409 || detailOf(e) !== DRAFT_CHANGED) throw e;
+        // 첫 저장 응답이 끊겼어도 같은 초안을 다시 저장하면 서버가 이미 반영한 버전을 돌려준다.
         if (turn !== run.current) return;
         const elsewhere = await saving.flush();
         if (turn !== run.current || elsewhere) return;
+        if (saving.currentVersion() === version) throw e;
       }
     }
   }
