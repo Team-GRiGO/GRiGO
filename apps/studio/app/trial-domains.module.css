@@ -1,9 +1,11 @@
 .section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  margin: 26px 0 0;
-  font-size: 14px;
-  line-height: 1.5;
+  margin: 24px 0 0;
+  font: 15px/1.5 var(--g-font);
+  color: var(--g-ink);
+  text-align: left;
   overflow-wrap: anywhere;
 }
 .section header, .actions {
@@ -11,43 +13,49 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 12px;
 }
 .section h2, .section p {
   margin: 0;
 }
 .section h2 {
-  color: var(--g-mute);
+  color: var(--g-ink);
+  font-size: 15px;
+  font-weight: 700;
+}
+.section header span {
+  padding: 4px 8px;
+  border-radius: var(--g-r-tag);
+  background: var(--g-fill);
+  color: var(--g-ink);
   font-size: 13px;
   font-weight: 600;
 }
-.section header span {
-  padding: 3px 9px;
-  border-radius: 20px;
-  background: #eff9cd;
-  color: #445419;
-  font-size: 12px;
-  font-weight: 600;
-}
-.section small, .monthly span {
+.section small {
   color: var(--g-mute);
   font-size: 13px;
 }
 .monthly, .review, .item {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
-  gap: 6px;
+  gap: 8px;
 }
 .monthly {
   padding: 12px 16px;
   border-radius: var(--g-r-panel);
-  background: #f6f7f9;
+  background: var(--g-fill-panel);
+}
+.monthly span {
+  color: var(--g-text-sub);
+  font-size: 13px;
 }
 .form, .review {
   padding: 16px;
   border-radius: var(--g-r-panel);
   border: 1px solid var(--g-line);
-  gap: 10px;
+  background: var(--g-bg);
+  gap: 12px;
 }
 .form {
   display: grid;
@@ -56,39 +64,58 @@
 }
 .form label {
   display: grid;
-  gap: 6px;
+  min-width: 0;
+  gap: 8px;
   font-weight: 600;
 }
 .form input, .form select, .section button {
   min-width: 0;
-  min-height: 42px;
+  max-width: 100%;
+  min-height: 44px;
   padding: 8px 12px;
   border: 1px solid var(--g-line-strong);
   border-radius: var(--g-r-field);
   font: inherit;
-  background: white;
+  background: var(--g-bg);
   color: var(--g-ink);
 }
 .form input, .form select {
   box-sizing: border-box;
   width: 100%;
+  font-size: 16px;
   font-weight: 400;
 }
 .section button {
-  border-radius: 24px;
-  font-weight: 600;
+  position: relative;
+  min-height: 34px;
+  padding: 0 13px;
+  font-size: 13px;
+  color: var(--g-text-sub);
+  border: 0;
+  border-radius: var(--g-r-full);
+  box-shadow: 0 0 0 1px var(--g-line);
   cursor: pointer;
+}
+.section button:hover:not(:disabled) {
+  background: var(--g-lime-tint);
 }
 .form button, .form small {
   grid-column: 1 / -1;
 }
 .section button.primary {
-  background: var(--g-ink);
-  color: #fff;
-  border-color: var(--g-ink);
+  padding-inline: 18px;
+  background: var(--g-lime);
+  color: var(--g-ink);
+  font-weight: 700;
+  box-shadow: none;
+}
+.section button.primary:hover:not(:disabled) {
+  background: var(--g-lime-hover);
 }
 .section button:disabled {
-  opacity: 0.45;
+  background: var(--g-fill-disabled);
+  color: var(--g-weak);
+  opacity: 1;
   cursor: default;
 }
 .section :is(button, input, select):focus-visible {
@@ -97,12 +124,13 @@
 }
 .review label {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  min-height: 44px;
   gap: 8px;
   cursor: pointer;
 }
 .review input {
-  margin: 3px 0 0;
+  margin: 0;
   accent-color: var(--g-ink);
   flex: none;
   width: 16px;
@@ -116,13 +144,23 @@
   border-top: 1px solid var(--g-line);
 }
 .error {
-  color: #a33325;
+  color: var(--g-error-text);
 }
-@media (max-width: 400px) {
+@media (max-width: 860px), (pointer: coarse) {
+  .section button::after {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
+@media (max-width: 480px) {
   .form {
     grid-template-columns: minmax(0, 1fr);
   }
   .actions button {
-    flex: 1 0 auto;
+    flex: 1 1 auto;
   }
 }
