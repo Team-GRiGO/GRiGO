@@ -40,6 +40,10 @@ RULES = """
 - 예비 사진도 PhotoStrip, AboutSplit, ServiceGrid, PostCards, EventCards, ScheduleList의 사진 칸에 쓸 수 있어요. PhotoStrip의 alt에는 그 사진의 설명을 짧게 옮기세요. ContactBand의 side와 photo는 운영자가 올린 사진이 있거나 띠에 사진을 넣어 달라고 했을 때만 쓰세요.
 - "예비 사진"은 다른 곳에서 찍은 참고용이에요. 운영자가 올린 사진을 먼저 쓰고, 새로 올린 사진이 있으면 예비 사진부터 바꾸세요. 첫 화면에는 "첫 화면용"이라고 적힌 예비 사진을 쓰세요. 예비 사진은 로고, 사람, 기관 사례(CaseCards) 자리에 쓰지 말고, 우리 공간, 수강생, 완성 작품이라고 쓰지 마세요."""
 
+# These remain editable on their original blocks until stored pages are migrated.
+# Keep them out of compose and the instructions for new generations.
+LEGACY_SECTIONS = frozenset({"ToolCards", "ServiceTiles", "OverviewBand"})
+
 # 운영자가 준 글에 그대로 있어야 하는 칸. 지어낸 후기와 실적을 막는다.
 VERBATIM = {
     "FactCards": ["items.value"],
@@ -51,6 +55,7 @@ VERBATIM = {
     "SiteFooterColumns": ["notice", "business"],
     "HeroStats": ["stats.value"],
     "AboutSplit": ["stats.value"],
+    "OverviewBand": ["stats.value"],
     "PostCards": ["cards.title"],
     "EventCards": ["cards.title"],
     "NoticeList": ["items.title", "items.description"],
@@ -81,7 +86,7 @@ def menu_limits(kind):
 
 
 NO_BUTTON = {"label": "", "target": "none"}
-MARKED = {"StepCards": "steps", "ServiceRows": "rows", "PlusCards": "cards", "QuickLinks": "links"}
+MARKED = {"StepCards": "steps", "ServiceTiles": "tiles", "ServiceRows": "rows", "PlusCards": "cards", "QuickLinks": "links"}
 LINKED = {"ServiceRows": "rows", "PlusCards": "cards", "FocusTabs": "slides", "PhotoPanels": "panels", "MenuCircles": "items"}  # 갈 곳이 없으면 링크만 뺀다
 
 
@@ -100,6 +105,16 @@ def fill(page):
         if s["type"] == "CategoryCards" and not all(c.get("icon") for c in p["cards"]):  # 일부 카드에만 있으면 빠뜨린 것처럼 보인다
             for card in p["cards"]:
                 card.pop("icon", None)
+        if s["type"] == "ToolCards":
+            allowed = ok | {"open-apply"}
+            for card in p["cards"]:
+                if card["visual"]["kind"] == "color":
+                    card["visual"] = {"kind": "graphic", "graphic": "practice"}
+                target = card.get("button", {}).get("target")
+                if target not in allowed:
+                    card.pop("button", None)
+                if target == "open-apply":
+                    allowed.discard(target)
         if s["type"] == "FeatureCards":
             if p["heading"].get("button", {}).get("target") not in ok:
                 p["heading"].pop("button", None)
@@ -133,7 +148,7 @@ def fill(page):
             p["button"] = dict(NO_BUTTON)
         if s["type"] == "ServiceGrid" and (p["lead"]["button"]["target"] not in ok | {"open-apply"} or not p["lead"]["button"]["label"]):
             p["lead"]["button"] = dict(NO_BUTTON)
-        if s["type"] in ("NewsCards", "TopicCards", "WorkCards", "ServiceTabs", "PostCards", "EventCards", "NoticeList", "ScheduleList", "ServiceGrid"):
+        if s["type"] in ("NewsCards", "TopicCards", "WorkCards", "ServiceTabs", "PostCards", "EventCards", "NoticeList", "ScheduleList", "ServiceGrid", "ServiceTiles"):
             for card in [c for t in p.get("tabs", []) for c in t["items"]] or p.get("cards") or p.get("items") or p["tiles"]:
                 if card["target"] not in ok | {"open-apply"}:
                     card["target"] = "none"
@@ -169,9 +184,9 @@ def fill(page):
     return page
 
 
-MENU = {"AboutSection": "소개", "FeatureCards": "이런 고민", "CategoryCards": "배우는 내용", "ClassCards": "수업 목록", "ReviewCards": "수강 후기",
+MENU = {"AboutSection": "소개", "FeatureCards": "이런 고민", "ToolCards": "수업 도구", "CategoryCards": "배우는 내용", "ClassCards": "수업 목록", "ReviewCards": "수강 후기",
                   "NewsCards": "소식", "ServiceTabs": "수업 분야", "TopicCards": "주제", "LinkCards": "바로 가기", "WorkCards": "작업 보기", "CaseCards": "기관 사례", "ContactBand": "신청 안내",
-        "AboutSplit": "소개", "ItemCards": "하는 일", "ServiceGrid": "수업 방식", "StepCards": "수업 단계", "PostCards": "읽을거리", "EventCards": "행사",
+        "AboutSplit": "소개", "ItemCards": "하는 일", "ServiceGrid": "수업 방식", "ServiceTiles": "수업 종류", "StepCards": "수업 단계", "OverviewBand": "한눈에", "PostCards": "읽을거리", "EventCards": "행사",
         "NoticeList": "공지", "ScheduleList": "일정", "ServiceRows": "수업 안내", "PlusCards": "이어 듣기", "FocusTabs": "과정", "PhotoPanels": "주제", "QuickLinks": "바로 가기", "MenuCircles": "자주 찾기", "ServiceBand": "자료실"}
 
 
@@ -197,7 +212,7 @@ def spare_photo(page, photos):
 
 
 # 주제에 맞는 사진만 채우는 칸. 모자라면 색이나 빈 채로 둔다
-SPARE = {"WorkCards": "cards.visual", "AboutSplit": "photo", "ServiceGrid": "tiles.visual", "ScheduleList": "items.visual", "EventCards": "cards.visual", "PostCards": "cards.visual"}
+SPARE = {"WorkCards": "cards.visual", "AboutSplit": "photo", "ServiceGrid": "tiles.visual", "OverviewBand": "media", "ScheduleList": "items.visual", "EventCards": "cards.visual", "PostCards": "cards.visual"}
 
 
 def fill_photos(page, photos):
