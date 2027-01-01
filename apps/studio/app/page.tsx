@@ -1,6 +1,8 @@
 "use client";
+import { attachmentIdentity } from "./attachment-identity";
 import { useEffect, useState, useRef } from "react";
 import { contentOf, type FormConfig, Landing, offline, Spec, textOf } from "@grigo/renderer";
+import { StudioPhotos } from "./editor-images";
 import {
   askFirst,
   detailOf,
@@ -23,9 +25,11 @@ import {
   reopen,
   addressOf,
   me,
+  loadDraft,
   openSite,
   login,
   logout,
+  siteImageIssue,
   statusOf,
   GIVE_UP_MS,
   MAX_UPLOAD_FILES,
@@ -51,14 +55,17 @@ import { Compare } from "./compare";
 import { Choose, Confirm } from "./confirm";
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
+import { BookingSetup } from "./booking";
 import { FormSetup } from "./forms";
 import { Login } from "./login";
 import { nameOfSite, pitchOf, renameSite } from "./proposal";
 import { LATER, LIMIT, REVIEWS, useQuestions, withAnswers } from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
 import { reopenExpired, useRelease } from "./release";
+import { ReleaseHistory } from "./release-history";
 import {
   Account,
+  SiteCard,
   Chat,
   Message,
   PAGES,
@@ -100,6 +107,8 @@ type Built = Job & { spec: Spec };
 function whose(kept: Draft | null, job: Built) {
   if (!kept || kept.jobId !== job.jobId) return "server";
   if (kept.revision === job.revision) return "kept";
+  // 복원은 초안의 내용이 아니라 공개 기준만 변경한다.
+  if (job.restoredRevision === job.revision && kept.revision < job.revision) return "kept";
   // 응답을 받지 못했지만 이 탭의 공개가 끝난 것이면 그 뒤에 고친 내용을 새 번호로 이어 쓴다.
   const shipped =
     kept.revision + 1 === job.revision &&
@@ -113,7 +122,8 @@ function whose(kept: Draft | null, job: Built) {
   return same(kept.spec, job.spec) ? "server" : "ask";
 }
 
-const draftOf = ({ spec, jobId, revision }: SavedDraft): Draft => ({
+const draftOf = ({ spec, jobId, revision, baseRelease }: SavedDraft): Draft => ({
+  baseRelease,
   spec,
   jobId,
   revision,
@@ -153,7 +163,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
   // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
   const site = founder?.siteId?.replace(/^founder-/, "") || "";
-  // a: 내 사이트, form: 신청 받기, me: 계정, b·review: 분석, check·done: 공개 확인·완료
+  // a: 내 사이트, form: 신청 받기, booking: 예약 받기, me: 계정, b·review: 분석, check·done: 공개 확인·완료
   const [view, setView] = useState("a"),
     [device, setDevice] = useState<Device>("pc"),
     [page, setPage] = useState(0);
@@ -184,6 +194,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [applied, setApplied] = useState<{ id: string; url: string }>();
   const [notice, say] = useState(""),
     [busy, lock] = useState(false);
+  // 서버에 만들던 초안이 있는지. 비어 있지 않으면 아직 모르는 것이라 새로 만들지 않는다.
+  const [finding, setFinding] = useState<"" | "checking" | "failed">("");
+  const looking = useRef(0); // 로그아웃하거나 다시 확인하면 올려 늦은 응답을 버린다.
   const extras = usePages(site, page, busy, say);
   const { published, closed, release: mainRelease, open, ...publication } = useRelease(
     site,
@@ -217,6 +230,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       seq: 0,
       files: [],
     }),
+    attachmentKey = useRef(attachmentIdentity()),
     uploadedFiles = useRef(new Map<string, string>()),
     uploadKeys = useRef(new Map<string, string>()),
     askedFiles = useRef<File[]>([]),
@@ -259,6 +273,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 편집을 마치고 1초 뒤 서버에 초안을 저장한다. 탭을 닫거나 다른 기기에서 열어도 이어 쓴다.
   const saving = useDraftSave({
     site,
+    checking: session !== "ready",
     draft: made,
     paused: working || waiting,
     onExpired: expire,
@@ -349,7 +364,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 화면을 옮긴 횟수. 늦게 온 실패를 이미 떠난 화면의 것으로 가려낸다.
   const visit = useRef(0);
+  // A restore owns the preview until the server confirms its result.
+  const restoring = useRef(false);
   function go(next: string) {
+    if (restoring.current) return;
     visit.current++;
     setView(next);
     say("");
@@ -395,6 +413,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     extras.editor.reset();
     setPage(0);
     go("form");
+    openView();
+  }
+  function openBooking() {
+    go("booking");
     openView();
   }
   function fixed(from: Fix, next: Draft, reason?: string, wantsForm?: boolean) {
@@ -457,7 +479,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }, [site]);
   // 공개 확인·완료 화면과 비교 화면은 늘 처음부터 보여준다.
   useEffect(() => {
-    if (shipping || view === "review") viewBox.current?.scrollTo(0, 0);
+    if (shipping || view === "review" || view === "history") viewBox.current?.scrollTo(0, 0);
   }, [view]);
   // 채팅이 화면에 나온 뒤에 입력창으로 옮긴다. 숨어 있을 때는 포커스가 가지 않는다.
   useEffect(() => {
@@ -472,7 +494,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [loginFailed, setLoginFailed] = useState(false);
   // 주소의 #login, #make, #view로 첫 화면과 로그인, 제작 화면을 나눠 브라우저 뒤로 가기가 동작하게 한다.
   useEffect(() => {
-    const route = () => show(location.hash);
+    const route = () => {
+      if (restoring.current) {
+        history.replaceState(null, "", "#view");
+        show("#view");
+        return;
+      }
+      show(location.hash);
+    };
     route();
     addEventListener("hashchange", route);
     return () => removeEventListener("hashchange", route);
@@ -536,33 +565,47 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       setPhase("making");
       asked.current = sessionStorage.getItem(TAB.prompt) || "";
       setMessages(opening(asked.current));
-    } else {
-      // 이 탭에 이어 쓸 것이 없으면 서버에 저장한 초안을 연다. 없으면 지금처럼 첫 화면이다.
-      // 확인하지 못하면 잠시 뒤 다시 확인한다. 없는 것으로 보고 첫 화면을 열면 새로 만들 때 서버의 초안을 덮어쓴다.
-      const turn = run.current,
-        since = Date.now();
-      let saved: SavedDraft | null = null;
-      for (;;) {
-        try {
-          saved = await saving.load(who.siteId?.replace(/^founder-/, "") || "");
-          break;
-        } catch {
-          if (Date.now() - since >= GIVE_UP_MS || turn !== run.current) return;
-          await new Promise((done) => setTimeout(done, RETRY_MS));
-        }
-      }
-      // 기다리는 사이 새로 만들기 시작했으면 열지 않는다.
-      if (!saved || turn !== run.current) return;
-      // 탭에 남아 있던 초안처럼 연다. 그사이 다른 작업이 공개됐으면 두 내용 중에서 고르게 한다.
-      keepDraft({ ...draftOf(saved), prompt: "" });
-      setId(saved.jobId);
-      wait(true);
-      setPhase("making");
-    }
+    } else await find(who);
   }
+  // 이 탭에 이어 쓸 것이 없으면 서버에 저장한 초안을 연다. 없으면 지금처럼 첫 화면이다.
+  // 확인하지 못하면 잠시 뒤 다시 확인한다. 없는 것으로 보고 첫 화면을 열면 새로 만들 때 서버의 초안을 덮어쓴다.
+  // again은 사용자가 다시 시도한 것이다. 첫 확인이 실패하면 기다리지 않고 바로 알린다.
+  async function find(who: Founder, again = false) {
+    const turn = ++looking.current,
+      live = () => turn === looking.current,
+      since = Date.now(),
+      pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    let saved: SavedDraft | null;
+    // 바로 실패해도 다시 확인한 것이 보이도록 잠깐 둔다.
+    if (again) await pause(600);
+    else setFinding("checking");
+    for (;;) {
+      if (!live()) return;
+      try {
+        saved = await saving.load(
+          who.siteId?.replace(/^founder-/, "") || "",
+          live,
+        );
+        break;
+      } catch {
+        if (!live()) return;
+        if (again || Date.now() - since >= GIVE_UP_MS) return setFinding("failed");
+        await pause(RETRY_MS);
+      }
+    }
+    if (!live()) return;
+    setFinding("");
+    if (!saved) return;
+    // 탭에 남아 있던 초안처럼 연다. 그사이 다른 작업이 공개됐으면 두 내용 중에서 고르게 한다.
+    keepDraft({ ...draftOf(saved), prompt: "" });
+    setId(saved.jobId);
+    wait(true);
+    setPhase("making");
+  }
+  const retry = () => (founder ? find(founder, true) : verify());
   // 다른 탭이 저장한 초안을 불러온다. 되돌리기 기록은 이 초안에서 다시 시작한다.
-  function openSaved(d: SavedDraft) {
-    setMade(draftOf(d));
+  function openSaved(d: SavedDraft, baseRelease = d.baseRelease) {
+    setMade({ ...draftOf(d), baseRelease });
     setForm(undefined);
     setId(d.jobId);
     editing.reset();
@@ -571,6 +614,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 서버에서 로그아웃이 끝난 뒤에만 화면을 비우고 첫 화면(메인 홈)으로 보낸다. 실패하면 로그인 상태를 유지한다.
   function signOut() {
     return logout().then(() => {
+      looking.current++;
       forget();
       location.hash = "";
       onSignedOut();
@@ -578,6 +622,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 로그인이 풀렸으면 화면을 비우고 로그인 화면으로 보낸다. 탭에 남은 초안은 다시 로그인하면 이어 쓴다.
   function expire() {
+    looking.current++;
     onSignedOut();
   }
   // 결과를 더 기다리지 않는다.
@@ -601,6 +646,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 다른 창에서 이미 공개한 페이지라 어느 쪽을 골라도 새로 만든 페이지가 아니다.
   function pick(next: Draft, job: Built) {
+    sessionStorage.removeItem(TAB.fix);
     const shown = choice && [choice.mine, choice.job];
     choose(undefined);
     publication.shipped();
@@ -610,6 +656,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   async function canChoose(draft: Draft) {
     try {
       const j = await poll(site, draft.jobId);
+      if (j.restoredBase && j.restoredBase !== draft.baseRelease) return true;
       if (j.conflict && j.conflict.releaseId !== draft.baseRelease) return true;
       return !!j.spec && whose(draft, { ...j, spec: j.spec }) === "ask";
     } catch {
@@ -647,18 +694,28 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         if (j.status === "succeeded" && j.spec) {
           const job = { ...j, spec: j.spec },
             next = { spec: j.spec, jobId: id, revision: j.revision };
+          const kept = keptDraft();
+          if (j.restoredBase && kept?.baseRelease !== j.restoredBase) {
+            const spec = kept?.jobId === id ? kept.spec : job.spec;
+            wait(false);
+            return choose({
+              mine: { ...next, spec, baseRelease: j.restoredBase },
+              mineJob: job,
+              job,
+            });
+          }
           if (phase === "fixing" && fix) {
             wait(false);
             return fixed(fix, next, j.reason, j.form);
           }
           // 이 탭에서 직접 고친 내용이 있으면 이어 쓴다.
-          const kept = keptDraft(),
-            from = whose(kept, job);
+          const from = whose(kept, job);
           if (!kept || from === "server") {
             wait(false);
             return land(next, job);
           }
           const mine: Draft = { ...next, spec: kept.spec };
+          if (j.restoredBase) mine.baseRelease = j.restoredBase;
           if (j.conflict) {
             mine.baseRelease = j.conflict.releaseId;
             if (kept.baseRelease !== j.conflict.releaseId) {
@@ -752,7 +809,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     }
     const ids: string[] = [];
     for (const file of files) {
-      const cacheKey = [targetSite, file.name, file.size, file.lastModified].join("/");
+      const cacheKey = attachmentKey.current(targetSite, file);
       const cached = uploadedFiles.current.get(cacheKey);
       if (cached) {
         ids.push(cached);
@@ -789,11 +846,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   function dropUploadedCache(targetSite: string, files?: File[]) {
     for (const file of files ?? []) {
       uploadedFiles.current.delete(
-        [targetSite, file.name, file.size, file.lastModified].join("/"),
+        attachmentKey.current(targetSite, file),
       );
     }
   }
   async function generate(text: string, fresh = false, files: File[] = []) {
+    if (finding) return;
     if (fresh) setMessages([]);
     let target = site;
     const turn = ++run.current;
@@ -833,7 +891,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       target && files.length
         ? files.map((f) =>
             uploadedFiles.current.get(
-              [target, f.name, f.size, f.lastModified].join("/"),
+              attachmentKey.current(target, f),
             ),
           )
         : [];
@@ -1046,6 +1104,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         dropUploadedCache(site, attachedFiles);
       if (turn !== run.current) return;
       if (status === 401) return expire();
+      const image = siteImageIssue(e);
+      if (image) return unfixed(next, image);
       const other = status === 409 && (await canChoose(from));
       if (turn !== run.current) return;
       unfixed(
@@ -1087,6 +1147,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     chat.current?.focus();
   }
   function ask(text: string, files: File[]) {
+    if (restoring.current) return false;
     if (answering ? questions.over(text) : text.length > LIMIT) {
       setDraft(text);
       add({ who: "ai", text: TOO_LONG });
@@ -1291,7 +1352,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         busy={busy}
         founder={founder}
         session={session}
-        onRetry={verify}
+        finding={finding}
+        onRetry={retry}
         onLogin={() => {
           location.hash = "login";
         }}
@@ -1304,7 +1366,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         onAccount={() => {
           go("me");
           // 좁은 화면에서는 계정 페이지가 화면 쪽에 열린다.
-          location.hash = narrow ? "view" : "make";
+          location.hash = "view";
         }}
         onStart={(text, files) => {
           setView("a");
@@ -1314,12 +1376,18 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         }}
       />
     );
-  // 로그인한 계정을 알기 전에는 제작 화면을 보여주지 않는다.
-  if (!founder)
-    return <SessionCheck failed={session === "failed"} onRetry={verify} />;
+  // 로그인한 계정과 만들던 초안이 있는지를 알기 전에는 제작 화면을 보여주지 않는다.
+  if (!founder || finding)
+    return (
+      <SessionCheck
+        draft={!!founder}
+        failed={(founder ? finding : session) === "failed"}
+        onRetry={retry}
+      />
+    );
   const tab = shipping
     ? undefined
-    : view === "a" || view === "form"
+    : view === "a" || view === "form" || view === "booking"
       ? "site"
       : view === "me"
         ? "me"
@@ -1384,7 +1452,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     openView();
   }
   return (
-    <>
+    <StudioPhotos site={site}>
       <StudioNav
         pane={pane}
         onView={showView}
@@ -1470,6 +1538,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           }}
           onProposal={openProposal}
           onForm={() => openForm()}
+          onBooking={openBooking}
         />
         <section ref={viewBox} className="g-view" aria-label="미리보기">
           {!shipping && (
@@ -1482,8 +1551,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               onRename={(siteName) => {
                 if (!made || locked || busy || !site) return;
                 const next = { ...made, spec: renameSite(made.spec, siteName) };
+                // 직접 고친 것이라 다른 편집처럼 자동 저장한다.
                 editing.replace(next);
-                saving.sync(next);
                 if (extras.pages.length) {
                   extras.save(extras.pages.map((item) => ({
                     ...item, spec: renameSite(item.spec, siteName),
@@ -1494,7 +1563,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               page={page}
               formLocked={busy || locked}
               onForm={() => openForm()}
-              pageNames={extras.enabled ? ["메인 페이지", ...extras.pages.map((item) => item.title)] : PAGES}
+              onBooking={openBooking}
+              pageNames={[...PAGES, ...extras.pages.map((item) => item.title)]}
               addPage={extras.enabled && spec && <>
                 {extras.active && (
                   <button type="button" disabled={busy || locked || !extras.ready}
@@ -1519,6 +1589,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             />
           )}
           <main>
+            {view === "b" && site && !offline && (
+              <div className="g-history-link">
+                <button className="g-btn" disabled={busy || locked} onClick={() => go("history")}>
+                  공개 이력 보기
+                </button>
+              </div>
+            )}
             {view === "a" && release === "closed" && (
               <ClosedNotice until={closed} />
             )}
@@ -1545,11 +1622,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   <Landing key={extras.active.path} spec={extras.active.spec}
                     editor={locked || busy ? undefined : extras.editor.editor}
                     label={extras.active.title}/>
-                ) : spec && page > 0 && !extras.enabled ? (
-                  <div className="g-page-empty">
-                    <h1>{PAGES[page]}</h1>
-                    <p>이 페이지의 내용은 아직 없어요.</p>
-                  </div>
                 ) : spec ? (
                   <Landing
                     spec={spec}
@@ -1582,8 +1654,59 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   onExpired={expire}
                 />
               )
+            ) : view === "booking" ? (
+              <BookingSetup site={site} onBack={() => go("a")} onExpired={expire} />
+            ) : view === "history" ? (
+              <ReleaseHistory
+                key={site}
+                site={site}
+                onBack={() => onTab("data")}
+                onExpired={expire}
+                onBusy={(active) => {
+                  restoring.current = active;
+                  lock(active);
+                }}
+                locked={locked || waiting}
+                prepareDraft={async () => {
+                  if (locked || waiting) return false;
+                  if (!made) {
+                    if (site === "b") return;
+                    try {
+                      const { jobId, revision, version } = await loadDraft(site);
+                      return { jobId, revision, version };
+                    } catch (e) {
+                      if (statusOf(e) === 404) return;
+                      throw e;
+                    }
+                  }
+                  if (choice || await saving.flush() || !saving.isSaved() || !(await extras.saved()))
+                    return false;
+                  return { jobId: made.jobId, revision: made.revision, version: saving.version };
+                }}
+                onRestored={(url, hash, requestId) => {
+                  if (made) editing.published(made.jobId);
+                  void extras.published();
+                  publication.restored(url, hash, requestId);
+                  setApplied(undefined);
+                  compare(undefined);
+                }}
+              />
             ) : view === "me" ? (
-              <Account founder={founder} onLogout={signOut}>
+              <Account
+                key={JSON.stringify([founder.userId, founder.siteId])}
+                founder={founder}
+                onLogout={signOut}
+                open={open}
+                siteName={spec ? nameOfSite(spec) : "내 사이트"}
+                onTab={(next) => {
+                  if (next === "site" && !founder.siteId) {
+                    go("a");
+                    openChat();
+                    return;
+                  }
+                  onTab(next);
+                }}
+              >
                 {domainPublishing && <SitePicker founder={founder}
                   flush={async () => !locked && !busy && !choice && !saving.trouble && !(await saving.flush()) && saving.isSaved() && await extras.saved()}/>}
               </Account>
@@ -1621,7 +1744,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 />
               )
             ) : view === "b" ? (
-              stage === "off" ? (
+              <>
+              {site && <SiteCard key={JSON.stringify([founder.userId, site, open])} founder={founder}
+                name={spec ? nameOfSite(spec) : "내 사이트"} />}
+              {stage === "off" ? (
                 <NotCollecting onStart={() => record(true)} />
               ) : r ? (
                 <Analysis
@@ -1646,7 +1772,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                     }
                   />
                 )
-              )
+              )}
+              </>
             ) : (
               p &&
               r && (
@@ -1682,6 +1809,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           </main>
           {view === "a" && spec && (
             <EditBar
+              site={site}
               on={extras.active ? extras.editor : editing}
               tools={(page === 0 || !!extras.active) && !locked && !busy}
               device={device}
@@ -1725,12 +1853,23 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       )}
       {choice && (
         <Choose
-          title="다른 창에서 공개한 내용이 있어요"
+          title={choice.mineJob.restoredBase ? "다른 창에서 이전 버전을 복원했어요" : "다른 창에서 공개한 내용이 있어요"}
           options={[
             [
-              "공개된 내용 쓰기",
-              () =>
-                pick({ jobId: choice.job.jobId, revision: choice.job.revision, spec: choice.job.spec }, choice.job),
+              choice.mineJob.restoredBase ? "저장된 초안 불러오기" : "공개된 내용 쓰기",
+              async () => {
+                if (choice.mineJob.restoredBase) {
+                  const saved = await saving.reload();
+                  if (!saved) return;
+                  sessionStorage.removeItem(TAB.fix);
+                  choose(undefined);
+                  openSaved(saved, choice.mineJob.restoredBase);
+                  setPhase("done");
+                  setMessages(finish);
+                  return;
+                }
+                pick({ jobId: choice.job.jobId, revision: choice.job.revision, spec: choice.job.spec }, choice.job);
+              },
             ],
             [
               "이 창에서 고친 내용 쓰기",
@@ -1758,6 +1897,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           }
         }}
       />
-    </>
+    </StudioPhotos>
   );
 }

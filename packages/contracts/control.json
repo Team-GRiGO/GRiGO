@@ -75,6 +75,17 @@
             ],
             "title": "Primary"
           },
+          "primaryUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primaryurl"
+          },
           "slugs": {
             "items": {
               "type": "string"
@@ -255,6 +266,25 @@
           "text"
         ],
         "title": "Block",
+        "type": "object"
+      },
+      "BlockedCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "ai": {
+            "title": "Ai",
+            "type": "integer"
+          },
+          "publish": {
+            "title": "Publish",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ai",
+          "publish"
+        ],
+        "title": "BlockedCounts",
         "type": "object"
       },
       "Blocks": {
@@ -868,6 +898,28 @@
             ],
             "title": "Reason"
           },
+          "restoredBase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restoredbase"
+          },
+          "restoredRevision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restoredrevision"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -908,6 +960,18 @@
       "Draft": {
         "additionalProperties": false,
         "properties": {
+          "baseRelease": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baserelease"
+          },
           "jobId": {
             "title": "Jobid",
             "type": "string"
@@ -983,6 +1047,33 @@
           "changed"
         ],
         "title": "DraftPages",
+        "type": "object"
+      },
+      "DraftReference": {
+        "additionalProperties": false,
+        "properties": {
+          "jobId": {
+            "minLength": 1,
+            "title": "Jobid",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "jobId",
+          "revision",
+          "version"
+        ],
+        "title": "DraftReference",
         "type": "object"
       },
       "DraftSave": {
@@ -1209,6 +1300,56 @@
           "spec"
         ],
         "title": "Edited",
+        "type": "object"
+      },
+      "EditorImage": {
+        "additionalProperties": false,
+        "properties": {
+          "hero": {
+            "title": "Hero",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "stock",
+              "upload"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "hero",
+          "source"
+        ],
+        "title": "EditorImage",
+        "type": "object"
+      },
+      "EditorImages": {
+        "additionalProperties": false,
+        "properties": {
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/EditorImage"
+            },
+            "title": "Images",
+            "type": "array"
+          }
+        },
+        "required": [
+          "images"
+        ],
+        "title": "EditorImages",
         "type": "object"
       },
       "ExistingPage": {
@@ -2165,6 +2306,16 @@
           "blocked": {
             "$ref": "#/components/schemas/Blocks"
           },
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewPage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "role": {
             "enum": [
               "admin",
@@ -2188,6 +2339,46 @@
           "sites"
         ],
         "title": "Overview",
+        "type": "object"
+      },
+      "OverviewPage": {
+        "additionalProperties": false,
+        "properties": {
+          "blockedCounts": {
+            "$ref": "#/components/schemas/BlockedCounts"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "nextOffset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextoffset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "offset",
+          "limit",
+          "total",
+          "nextOffset",
+          "blockedCounts"
+        ],
+        "title": "OverviewPage",
         "type": "object"
       },
       "PageSave": {
@@ -2304,14 +2495,30 @@
             "type": "string"
           },
           "candidate": {
-            "$ref": "#/components/schemas/ExistingPage"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExistingPage"
+              },
+              {
+                "$ref": "#/components/schemas/Sections"
+              }
+            ],
+            "title": "Candidate"
           },
           "candidateHash": {
             "title": "Candidatehash",
             "type": "string"
           },
           "current": {
-            "$ref": "#/components/schemas/ExistingPage"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExistingPage"
+              },
+              {
+                "$ref": "#/components/schemas/Sections"
+              }
+            ],
+            "title": "Current"
           },
           "prepared": {
             "title": "Prepared",
@@ -2385,6 +2592,49 @@
           "reopenUntil"
         ],
         "title": "Publication",
+        "type": "object"
+      },
+      "PublicationDetails": {
+        "additionalProperties": false,
+        "properties": {
+          "latestRequestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latestrequestid"
+          },
+          "reopenUntil": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reopenuntil"
+          },
+          "status": {
+            "enum": [
+              "never",
+              "live",
+              "unpublished"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reopenUntil"
+        ],
+        "title": "PublicationDetails",
         "type": "object"
       },
       "PublishedDraft": {
@@ -2562,6 +2812,50 @@
           "next"
         ],
         "title": "ReceivedList",
+        "type": "object"
+      },
+      "ReleasePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/AdditionalPage"
+            },
+            "maxItems": 12,
+            "title": "Pages",
+            "type": "array"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "1": "#/components/schemas/Landing",
+                    "2": "#/components/schemas/Sections"
+                  },
+                  "propertyName": "schemaVersion"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Landing"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Sections"
+                  }
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/ExistingPage"
+              }
+            ],
+            "title": "Spec"
+          }
+        },
+        "required": [
+          "pages",
+          "spec"
+        ],
+        "title": "ReleasePreview",
         "type": "object"
       },
       "ReleaseStat": {
@@ -2829,6 +3123,16 @@
       "Restore": {
         "additionalProperties": false,
         "properties": {
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expectedGeneration": {
             "minimum": 1.0,
             "title": "Expectedgeneration",
@@ -2877,6 +3181,18 @@
         "additionalProperties": false,
         "description": "One section of a component page. The component catalog defines its props.",
         "properties": {
+          "background": {
+            "anyOf": [
+              {
+                "pattern": "^(?:white|gray|tint|#[0-9A-F]{6})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background"
+          },
           "id": {
             "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
             "title": "Id",
@@ -2910,12 +3226,29 @@
       "Sections": {
         "additionalProperties": false,
         "description": "A page made of component sections. workers/ai/sections checks the props.",
+        "else": {
+          "properties": {
+            "blocks": {
+              "maxItems": 9
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "set": {
+              "const": "photo"
+            }
+          },
+          "required": [
+            "set"
+          ]
+        },
         "properties": {
           "blocks": {
             "items": {
               "$ref": "#/components/schemas/Section"
             },
-            "maxItems": 9,
+            "maxItems": 12,
             "minItems": 1,
             "title": "Blocks",
             "type": "array"
@@ -2984,6 +3317,18 @@
             "const": 2,
             "title": "Schemaversion",
             "type": "integer"
+          },
+          "set": {
+            "anyOf": [
+              {
+                "const": "photo",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set"
           },
           "siteName": {
             "maxLength": 20,
@@ -4313,7 +4658,56 @@
     },
     "/v1/admin/overview": {
       "get": {
+        "description": "Omit limit for the legacy list. siteId selects the page containing that site.",
         "operationId": "overview_v1_admin_overview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "siteId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^founder-([ab]|[0-9a-f]{32})$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Siteid"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4324,6 +4718,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Overview"
@@ -5718,6 +6122,104 @@
         "summary": "Update Draft"
       }
     },
+    "/v1/sites/{siteId}/editor-images": {
+      "get": {
+        "operationId": "editor_images_v1_sites__siteId__editor_images_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorImages"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Editor Images"
+      }
+    },
+    "/v1/sites/{siteId}/editor-images/{assetId}": {
+      "get": {
+        "operationId": "preview_v1_sites__siteId__editor_images__assetId__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "title": "Assetid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview"
+      }
+    },
     "/v1/sites/{siteId}/files": {
       "post": {
         "description": "Store one file. The body is the file itself; its name tells image from text.",
@@ -5740,6 +6242,20 @@
               "maxLength": 200,
               "minLength": 1,
               "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "default": "attachment",
+              "enum": [
+                "attachment",
+                "editor"
+              ],
+              "title": "Purpose",
               "type": "string"
             }
           },
@@ -5777,7 +6293,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "Same Idempotency-Key used for a different file"
+            "description": "Idempotency conflict, SITE_IMAGE_LIMIT or SITE_IMAGE_STORAGE_LIMIT"
           },
           "410": {
             "description": "Previously uploaded file expired; re-upload with a new Idempotency-Key"
@@ -6388,6 +6904,16 @@
               "title": "Siteid",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "includeRequest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Includerequest",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -6395,7 +6921,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Publication"
+                  "$ref": "#/components/schemas/PublicationDetails"
                 }
               }
             },
@@ -6594,6 +7120,69 @@
           }
         ],
         "summary": "Publish"
+      }
+    },
+    "/v1/sites/{siteId}/releases/{generation}/preview": {
+      "get": {
+        "description": "Read the approved snapshot without starting a release or changing the draft.",
+        "operationId": "preview_v1_sites__siteId__releases__generation__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "generation",
+            "required": true,
+            "schema": {
+              "title": "Generation",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "targetHash",
+            "required": true,
+            "schema": {
+              "title": "Targethash",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleasePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview"
       }
     },
     "/v1/sites/{siteId}/releases/{requestId}": {

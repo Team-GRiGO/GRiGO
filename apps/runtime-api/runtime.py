@@ -1,11 +1,11 @@
-from typing import Annotated, Literal
-from datetime import datetime
 import os
+from datetime import datetime
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from packages import booking, customers
+from packages import booking, customers, section_images
 from packages.forms import (
     Submission,
     accepting,
@@ -16,7 +16,7 @@ from packages.forms import (
     static_origin_allowed,
     submission_site_id,
 )
-from packages.local import app_for, db, get
+from packages.local import app_for, db, get, trial_available
 from packages.login import login_router, member_session
 from packages.modules import sender_of
 from packages.sitespec import B, ExistingPage, Page, Strict
@@ -108,6 +108,7 @@ def published_page(slug: str, response: Response, path: str = ""):
         form = spec.get("form") if not path else None
         return PublishedPage(
             formVersion=form_version(form) if form and accepting(conn, site) else None,
+            login=customers.accepting(conn, site) or None,
             siteId=site,
             releaseId=active["releaseId"],
             spec=spec,
@@ -117,6 +118,40 @@ def published_page(slug: str, response: Response, path: str = ""):
 
 
 app.include_router(host_router)
+
+if trial_available("GRIGO_TRIAL_CONNECTIONS", "packages.trial_integration_api"):
+    from packages.trial_integration_api import visitor as connections
+
+    app.include_router(connections)
+
+
+IMAGE_HEADERS = {"ETag": {"schema": {"type": "string"}, "description": "Quoted WebP digest"}}
+
+
+@app.get(
+    "/sites/{siteId}/images/{assetId}",
+    response_class=Response,
+    responses={
+        200: {**section_images.WEBP, "headers": IMAGE_HEADERS},
+        304: {"description": "Public image unchanged", "headers": IMAGE_HEADERS},
+        404: {"description": "Image not in the current public release or unavailable"},
+    },
+)
+def published_image(siteId: str, assetId: str, if_none_match: str = Header(default="")):
+    """Only photos referenced by the current public generation are visible."""
+    from packages.domains import published_pages
+
+    if split():
+        raise HTTPException(501, "Image delivery requires shared storage")
+    with db("runtime", read_only=True) as conn:
+        active = live_page(conn, siteId)
+        if not active:
+            raise HTTPException(404)
+        pages = published_pages(conn, siteId)
+        if assetId not in section_images.selected(active["spec"], *(p["spec"] for p in pages)):
+            raise HTTPException(404)
+        digest = section_images.image_digest(conn, siteId, assetId)
+    return section_images.serve(siteId, assetId, digest, if_none_match=if_none_match)
 
 
 @app.get(
@@ -319,3 +354,8 @@ def cancel(siteId: str, bookingId: str, member: MemberId):
 
 
 app.include_router(booking_router)
+
+if trial_available("GRIGO_TRIAL_PAYMENTS", "packages.trial_checkout"):
+    from packages.trial_checkout import checkout
+
+    app.include_router(checkout)

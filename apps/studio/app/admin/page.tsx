@@ -5,11 +5,12 @@ import { control } from "../api";
 import { Logo } from "../logo";
 import { checkerPill, Incidents, incidentStatuses, isOpen, returnTabKey, type Feed } from "./incidents";
 import {
-  adminRequest, controlLabel, isAccessError, localTime, shortTime, Support, WorkControls,
+  adminRequest, controlLabel, isAccessError, kstDay, localTime, overviewPath, shortTime, SiteStops, Support, WorkControls,
   type Blocks, type ControlChange, type Overview, type SupportRow,
 } from "./operations";
 import styles from "./page.module.css";
-import { Card, Grid, Icon, Kpi, More, NoData, Note, Pair, Pill, Shielded, Table, Top, type IconName, type PillKind } from "./ui";
+import { Card, Grid, Icon, Kpi, LookupFailed, More, NoData, Note, Pair, Pill, Shielded, Table, Top, type IconName, type PillKind } from "./ui";
+import { CostView, TaskCalls, TodayCalls, type Period, type Usage } from "./usage";
 
 const menu = [
   { title: "운영 현황", items: [["home", "현황"], ["list", "작업 기록"], ["alert", "장애 관리"]] },
@@ -41,14 +42,6 @@ const urgency: [keyof typeof incidentStatuses, PillKind][] = [
 const urgencyKinds = new Map<string, PillKind>(urgency);
 const taskLimit = 200;
 
-function kstDay(value: string) {
-  return new Date(value).toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" });
-}
-
-function LookupFailed() {
-  return <Pill kind="bad">조회 실패</Pill>;
-}
-
 function Outcome({ value }: { value: string }) {
   if (value === "succeeded" || value === "live") return <Pill kind="ok">완료</Pill>;
   if (["running", "pending", "queued"].includes(value)) return <Pill kind="run">진행 중</Pill>;
@@ -60,14 +53,16 @@ function ReadOnly({ canEdit }: { canEdit: boolean }) {
 }
 
 function StatusView({
-  overview, tasks, support, changes, feed, onOpen, canEdit, onRefresh,
+  overview, tasks, usage, support, changes, feed, onOpen, canEdit, onRefresh, onAccessError,
 }: ScreenProps & {
   overview: Overview;
   tasks: Task[] | null;
+  usage: Usage | null;
   support: SupportRow[] | null;
   changes: ControlChange[] | null;
   feed: Feed | null;
   onOpen: (tab: Tab) => void;
+  onAccessError: () => void;
 }) {
   const incidents = feed?.incidents.filter(isOpen);
   const checker = feed && checkerPill(feed);
@@ -86,7 +81,7 @@ function StatusView({
           sub={!incidents ? <LookupFailed /> : urgent ? <><Pill kind={urgent[1]}>{incidentStatuses[urgent[0]]}</Pill>{checker}</>
             : checker ?? <Pill kind="ok">없음</Pill>} />
         <Kpi icon="bolt" label="오늘 AI 작업" value={jobs === undefined ? null : jobs + (today?.length === taskLimit ? "+" : "")} unit="건"
-          onClick={() => onOpen("작업 기록")} sub={tasks ? "호출 수 수집 전" : <LookupFailed />} />
+          onClick={() => onOpen("작업 기록")} sub={<>{!tasks && <LookupFailed />}<TodayCalls usage={usage} /></>} />
         <Kpi icon="coin" label="AI 추정 비용" value={null} sub={<NoData />} onClick={() => onOpen("사용량과 비용")} />
         <Kpi icon="users" label="지원 요청" value={support ? support.filter((row) => row.status !== "resolved").length : null} unit="건"
           onClick={() => onOpen("고객지원")} sub={support ? "처리 대기 · 진행 중" : <LookupFailed />} />
@@ -103,13 +98,7 @@ function StatusView({
           <Pair name="주 DB"><Pill kind="ok">정상</Pill></Pair>
           <Pair name="AI 작업자"><NoData /></Pair>
           <Pair name="공개 사이트 점검">{!feed ? <LookupFailed /> : checker ?? <Pill kind="ok">정상</Pill>}</Pair>
-          {(["ai", "publish"] as const).map((target) => {
-            const name = target === "ai" ? "AI 생성" : "게시";
-            if (overview.blocked[target]) return <Pair key={target} name={name}><Pill kind="off">중지</Pill></Pair>;
-            return overview.sites.filter((site) => site.blocked[target]).map(({ siteId }) => (
-              <Pair key={target + siteId} name={name + " · " + siteId}><Pill kind="off">중지</Pill></Pair>
-            ));
-          })}
+          <SiteStops initial={overview} onAccessError={onAccessError} />
           {incidents?.map((incident) => (
             <Pair key={incident.id} name={incident.siteId}>
               <Pill kind={urgencyKinds.get(incident.status) ?? "bad"}>{incidentStatuses[incident.status]}</Pill>
@@ -135,8 +124,8 @@ function StatusView({
 }
 
 function TaskView({
-  tasks, onControl, canEdit, onRefresh,
-}: ScreenProps & { tasks: Task[]; onControl: (task: Task) => void }) {
+  tasks, onControl, canEdit, onRefresh, onAccessError,
+}: ScreenProps & { tasks: Task[]; onControl: (task: Task) => void; onAccessError: () => void }) {
   const [selected, setSelected] = useState<Task | null>(null);
   const detail = useRef<HTMLElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -150,7 +139,7 @@ function TaskView({
       <Grid>
         <Card title="작업" note="최근 50건 · KST 기준">
           {tasks.length ? (
-            <Table label="작업 목록" columns={["사이트", "작업", "종류", "시작", "결과·오류 코드", "호출", "입력 / 출력"]}>
+            <Table label="작업 목록" columns={["사이트", "작업", "종류", "시작", "결과·오류 코드"]}>
               {tasks.map((task) => (
                 <tr key={task.kind + ":" + task.id} aria-selected={task === selected}>
                   <td><span className={styles.id} title={task.siteId}>{task.siteId}</span></td>
@@ -166,8 +155,6 @@ function TaskView({
                   <td>{taskTypes[task.type ?? task.kind] ?? task.type ?? task.kind}</td>
                   <td>{task.createdAt ? shortTime(task.createdAt) : "시각 미기록"}</td>
                   <td><Outcome value={task.outcome} /></td>
-                  <td>–</td>
-                  <td>–</td>
                 </tr>
               ))}
             </Table>
@@ -183,8 +170,12 @@ function TaskView({
                 {selected.jobId && <div><dt>연결된 작업 ID</dt><dd>{selected.jobId}</dd></div>}
                 <div><dt>시작</dt><dd>{selected.createdAt ? localTime(selected.createdAt) + " KST" : "시각 미기록"}</dd></div>
               </dl>
+              {selected.kind === "job" && (
+                <TaskCalls key={selected.id} taskId={selected.id} createdAt={selected.createdAt} onAccessError={onAccessError} />
+              )}
               <div className={styles.row}>
-                <button type="button" className={styles.btn} onClick={() => onControl(selected)}>이 사이트 작업 제어</button>
+                <button type="button" className={styles.btn} disabled={!selected.siteId?.trim()}
+                  onClick={() => onControl(selected)}>이 사이트 작업 제어</button>
                 <button type="button" className={styles.btn} onClick={() => {
                   setSelected(null);
                   opener.current?.focus();
@@ -192,7 +183,7 @@ function TaskView({
               </div>
             </section>
           )}
-          <Note>호출 수와 토큰은 아직 모으지 않아요.</Note>
+          <Note>AI 작업을 누르면 호출과 토큰을 차례대로 보여 드려요.</Note>
           <Shielded>계정 정보와 요청·응답 원문은 표시하지 않아요.</Shielded>
         </Card>
       </Grid>
@@ -236,32 +227,6 @@ function VisitView({ canEdit, onRefresh }: ScreenProps) {
   );
 }
 
-function CostView({ canEdit, onRefresh }: ScreenProps) {
-  return (
-    <>
-      <Top title="사용량과 비용" note="호출 기록과 비용을 아직 모으지 않아요." state={<Pill kind="off">원천 연결 전</Pill>} onRefresh={onRefresh} />
-      <ReadOnly canEdit={canEdit} />
-      <Grid columns="11">
-        <Card title="AI 추정 비용" note="확인된 토큰 기준">
-          <Pair name="확인분"><NoData /></Pair>
-          <Pair name="미산정"><NoData /></Pair>
-          <Pair name="확인된 토큰"><NoData /></Pair>
-        </Card>
-        <Card title="AWS 귀속 비용" note="GRiGO 태그 기준">
-          <Pair name="직접 귀속"><NoData /></Pair>
-          <Pair name="공유 전체"><NoData /></Pair>
-          <Pair name="태그 누락"><NoData /></Pair>
-        </Card>
-      </Grid>
-      <Grid>
-        <Card title="작업별 사용량" note="캐시 읽기는 입력에 포함돼요.">
-          <div className={styles.empty}><NoData /><p>작업별 호출 수와 토큰을 아직 모으지 않아요.</p></div>
-        </Card>
-      </Grid>
-    </>
-  );
-}
-
 function LoginCard({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className={styles.login}>
@@ -280,6 +245,8 @@ export default function AdminPage() {
   const [operator, setOperator] = useState<Operator | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [period, setPeriod] = useState<Period>({ name: "today", start: "", end: "" });
   const [support, setSupport] = useState<SupportRow[] | null>(null);
   const [changes, setChanges] = useState<ControlChange[] | null>(null);
   const [feed, setFeed] = useState<Feed | null>(null);
@@ -356,6 +323,7 @@ export default function AdminPage() {
       setStatus("loading");
       setOverview(null);
       setTasks(null);
+      setUsage(null);
       setSupport(null);
       setChanges(null);
       setFeed(null);
@@ -365,10 +333,12 @@ export default function AdminPage() {
         signedIn.current = true;
         setOperator(current);
         const home = tab === "현황";
-        const [summary, rows, requests, recent, incidents] = await Promise.all([
-          home || tab === "작업 제어" ? adminRequest<Overview>("overview", options) : null,
+        const [summary, rows, today, requests, recent, incidents] = await Promise.all([
+          home || tab === "작업 제어"
+            ? adminRequest<Overview>(overviewPath(0, home ? undefined : selection?.siteId), options) : null,
           home ? optional<Task[]>("tasks?limit=" + taskLimit)
             : tab === "작업 기록" ? adminRequest<Task[]>("tasks", options) : null,
+          home ? optional<Usage>("usage?period=today") : null,
           home ? optional<SupportRow[]>("support/requests")
             : tab === "고객지원" ? adminRequest<SupportRow[]>("support/requests", options) : null,
           home ? optional<ControlChange[]>("controls?limit=3") : null,
@@ -377,6 +347,7 @@ export default function AdminPage() {
         if (request.signal.aborted) return;
         setOverview(summary);
         setTasks(rows);
+        setUsage(today);
         setSupport(requests);
         setChanges(recent);
         setFeed(incidents);
@@ -393,7 +364,7 @@ export default function AdminPage() {
     }
     void load();
     return () => request.abort();
-  }, [tab, retry, updateOpenCount]);
+  }, [tab, retry, updateOpenCount, selection]);
 
   async function logout() {
     setSigningOut(true);
@@ -407,6 +378,7 @@ export default function AdminPage() {
       setOperator(null);
       setOverview(null);
       setTasks(null);
+      setUsage(null);
       setSupport(null);
       setChanges(null);
       setFeed(null);
@@ -518,10 +490,10 @@ export default function AdminPage() {
         {status === "ready" && (
           <>
             {tab === "현황" && overview && (
-              <StatusView {...screen} overview={overview} tasks={tasks} support={support} changes={changes} feed={feed} onOpen={navigate} />
+              <StatusView {...screen} overview={overview} tasks={tasks} usage={usage} support={support} changes={changes} feed={feed} onOpen={navigate} onAccessError={recheckAccess} />
             )}
             {tab === "작업 기록" && tasks && (
-              <TaskView {...screen} tasks={tasks} onControl={(task) => {
+              <TaskView {...screen} tasks={tasks} onAccessError={recheckAccess} onControl={(task) => {
                 setSelection({
                   siteId: task.siteId,
                   target: task.kind === "release" || task.type === "publish" ? "publish" : "ai",
@@ -531,7 +503,9 @@ export default function AdminPage() {
             )}
             {tab === "장애 관리" && <Incidents canEdit={canEdit} onAccessError={recheckAccess} onOpenCount={updateOpenCount} />}
             {tab === "방문 및 전환율" && <VisitView {...screen} />}
-            {tab === "사용량과 비용" && <CostView {...screen} />}
+            {tab === "사용량과 비용" && (
+              <CostView {...screen} period={period} onPeriod={setPeriod} onAccessError={recheckAccess} />
+            )}
             {tab === "작업 제어" && overview && (
               <WorkControls initial={overview} selection={selection} canEdit={canEdit} onAccessError={recheckAccess} />
             )}

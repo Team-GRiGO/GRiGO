@@ -4,7 +4,9 @@ import {
   createSite,
   domainPublishing,
   ownedSites,
+  publication,
   sitePages,
+  siteImageIssue,
   detailOf,
   statusOf,
   validSlug,
@@ -33,6 +35,20 @@ export async function selectedFounder(founder: Founder) {
     return { ...founder, siteId: previous };
   sessionStorage.removeItem(selection);
   return founder;
+}
+
+function SiteStatus({ siteId }: { siteId: string }) {
+  const [label, setLabel] = useState("확인 중");
+  useEffect(() => {
+    let current = true;
+    publication(siteId.replace(/^founder-/, ""))
+      .then(({ status }) => {
+        if (current) setLabel({ live: "공개 중", never: "공개 전", unpublished: "공개 중지" }[status]);
+      })
+      .catch(() => { if (current) setLabel("상태 확인 실패"); });
+    return () => { current = false; };
+  }, [siteId]);
+  return <small>{label}</small>;
 }
 
 export function SitePicker({
@@ -91,6 +107,7 @@ export function SitePicker({
           onClick={() => select(siteId)}
         >
           <span>{name}</span>
+          {siteId !== founder.siteId && <SiteStatus siteId={siteId} />}
           <small>{siteId === founder.siteId ? "편집 중" : "열기 ↗"}</small>
         </button>
       ))}
@@ -183,6 +200,11 @@ export function usePages(
       } catch (error) {
         const status = statusOf(error);
         if (status && status >= 400 && status < 500 && status !== 408) unconfirmed.current = undefined;
+        const image = siteImageIssue(error);
+        if (image) {
+          fail("추가 페이지를 저장하지 못했어요. " + image);
+          return false;
+        }
         if (detailOf(error) === "PAGES_CHANGED") {
           fail("다른 창에서 페이지를 변경했어요. 현재 편집 내용을 따로 보관하고 새로고침해 주세요.");
           return false;

@@ -79,8 +79,8 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실제 AI 모드에서 요청에 빠진 정보가 있으면 succeeded에 questions(최대 3개) 포함. 만들기 전에 물어봐서 asked: true를 보냈으면 넣지 않는다. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(기본 모델 호출 상한 300초 초과 또는 실행 임대 만료. 임대는 15초마다 갱신하며 마지막 갱신 후 45초가 지나면 조회 시 실패 처리한다. 임대가 없는 이전 작업은 접수 후 기본 130초 기준을 유지한다). 취소해도 모델 응답을 기다리는 작업은 실행 종료까지 계정별 동시 한도에 포함한다. |
 | POST generations/{jobId}/edits → GET generations/{새 jobId} | A의 완성된 jobId와 edit 예제 → 202 running과 새 jobId → succeeded의 spec과 revision 1. 처리하지 못한 내용이 있으면 reason 포함. spec은 화면의 현재 페이지 전체, selected는 고른 블록 id(선택). 오래된 revision이나 완성되지 않은 작업은 409, 원본에 없는 블록은 422. 실패해도 원본 작업은 그대로이며 errorCode와 mock:fail은 생성과 같다 |
 | POST generations/{jobId}/cancel | 실행 중인 생성이나 수정을 멈춘다. 본문과 Idempotency-Key는 없다. 200으로 작업의 최종 상태를 반환하며 취소되면 failed와 CANCELLED, 이미 끝난 작업은 그 결과 그대로다. 다시 보내도 같다. 없는 작업은 404. 취소한 뒤 도착한 결과는 버린다. 이미 시작한 모델 호출은 끊지 않고, 취소와 거의 동시에 시작되는 호출은 막지 못할 수 있어 그 비용은 든다. 다시 만들 때는 새 Idempotency-Key를 쓴다 |
-| GET draft | A 사이트의 현재 초안 하나. jobId·spec·version·savedAt과, 지금 공개할 때 보낼 revision을 반환한다. 생성이나 수정이 성공하면 서버가 결과를 초안으로 저장하고, 실패·취소되거나 작업 중에 다른 공개가 끝났으면 기존 초안을 유지한다. 초안이 없으면 404 |
-| POST draft | saveDraft 예제 → 200과 새 version. version은 화면이 마지막으로 받은 번호이고 초안이 없으면 0. 같은 내용은 다시 보내도 번호가 오르지 않아 Idempotency-Key가 없다. 다른 탭이 먼저 저장했거나, 오래된 revision, 완성되지 않은 작업, 다른 공개가 끝난 작업이면 409. 없는 작업은 404, 원본에 없는 블록은 422 |
+| GET draft | 편집할 수 있는 사이트의 현재 초안 하나. jobId·spec·version·savedAt과 현재 revision을 반환한다. 다른 탭의 공개본을 확인하고 내 초안을 선택해 저장했다면 baseRelease도 반환한다. 자동 저장·채팅 수정·재공개에 같은 값을 쓴다. 생성·수정 실패, 취소, 처리 중 다른 탭의 공개 시 기존 초안을 유지한다. 초안이 없으면 404 |
+| POST draft | saveDraft 예제 → 200과 새 version. 초안이 없으면 0, 그 뒤에는 마지막으로 받은 version을 보낸다. 본문이 같아도 선택한 baseRelease가 달라지면 version이 오른다. 같은 선택의 재전송은 번호가 오르지 않는다. 다른 탭의 저장, 오래된 revision이나 baseRelease, 미완성 작업은 409다. 없는 작업은 404, 원본에 없는 블록은 422 |
 | GET report → GET reports/report-b-01/proposal | B의 고정 집계와 개선 시안. 실제 AI 모드에서 시안을 처음 조회하면 AI가 한 번 만들어 저장하고(최대 25초, 일일 작업 한도에 포함) prepared false와 title·reason·about을 함께 반환한다. 이미 적용한 시안은 모의 모드로 바꿔도 공개본과 일치하는 저장본을 우선한다. 저장된 시안이 없으면 모의 모드, AI 실패, 한도 초과에 사전 제작한 시안(prepared true)을 반환한다. 수치에서 이탈 원인을 단정하지 않는다 |
 | GET report (A) | 실제로 모은 방문 기록의 집계(synthetic=false). 공개 중이 아니면 404. 모두 하루의 사람 수이고 날짜는 한국 시간이다. cta와 reach는 지금 공개본의 기록만 세고, 어제 같은 공개본의 기록이 있을 때만 before를 준다. 시안(proposal)은 아직 B에만 있다 |
 | GET collect, POST collect | 방문 기록을 모을지. 처음에는 true. collect 예제를 보내면 다시 공개하지 않아도 바로 적용되고 이미 모은 기록은 남는다. 같은 값을 다시 보내도 같아 Idempotency-Key가 없다 |
@@ -99,7 +99,32 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET /sites/{siteId}/bookings, POST /sites/{siteId}/bookings/{bookingId}/cancel | 8001에서 본인 예약 목록과 취소. 예약이나 공개를 끈 뒤에도 취소할 수 있다. 여러 번 취소해도 결과가 같다. 취소 기한이 지나면 409(CANCEL_CLOSED) |
 | GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료. 세 주소 모두 ?site={siteId}로 사이트를 고르고 없으면 founder-b다. 로그인은 사이트마다 따로다. 공개본이 없는 사이트는 404, 로그인을 끈 사이트는 403, 형식이 틀린 siteId는 422. 브라우저로 연 404와 403은 그 사이트의 ?loginError=1로 돌아간다 |
 
-생성과 수정은 합쳐서 한 사이트가 동시에 2건, 서비스 전체가 동시에 20건까지 한다. 넘으면 접수하지 않고 429이며 하루 횟수도 쓰지 않는다. 취소한 작업은 AI 응답이 올 때까지 전체 20건에 든다. 앞 작업이 끝나거나 취소되면 다시 보낼 수 있다.
+화면에서는 Studio 편집 화면의 `예약 받기`(좁은 화면은 채팅의 같은 이름 칩)에서 방문자 로그인과 예약 접수를 켜고, 회차와 예약한 사람을 관리한다. 예약을 켠 사이트의 공개 페이지에는 맨 위 줄에 `예약하기`가 나온다. 신청 폼이 없으면 페이지의 신청 버튼도 예약 창을 연다. 날짜와 시간은 보는 기기와 상관없이 한국 시간이다. 방문자가 본인 예약을 보고 취소하는 화면은 #205에서 만든다.
+
+생성과 수정은 소유자 한 명의 모든 사이트를 합쳐 동시에 2건, 서비스 전체에서 20건까지 받는다. 한도를 넘어 429로 거절된 요청은 하루 횟수를 쓰지 않는다. 취소된 작업도 처리 중인 AI 호출이 끝나거나 작업 임대가 만료될 때까지 자리를 차지한다. 이 때문에 소유자 한도에 걸리면 `CANCELLED_JOBS_DRAINING`이 온다. 잠시 후 같은 요청을 다시 보낼 수 있다.
+
+일일 한도는 한국 시간 자정에 초기화한다. 승인한 팀원 전용 EC2에는 임의의 기본값을 넣지 않는다.
+실제 AI와 창업자 OAuth를 모든 계정에 열려면 아래 두 값을 모두 0 이상의 정수로 정해야 한다.
+누락되거나 잘못된 값이 있으면 복구 작업이 시작되기 전 관리 API의 기동이 중단된다.
+0은 새 요청 거절을 뜻한다. 값을 넣어도 팀원 제한은 풀리지 않는다.
+
+| 설정 | 세는 범위 |
+|---|---|
+| `GRIGO_DAILY_JOB_LIMIT` | 한 소유자에게 속한 사이트를 합산한다. 생성·수정·시안이 한 묶음이고 사전 질문과 폼 제안에는 같은 한도를 각각 따로 적용한다. |
+| `GRIGO_DAILY_TOTAL_JOB_LIMIT` | 같은 DB를 쓰는 모든 소유자의 세 묶음을 합산한다. 여러 프로세스가 있는 경우 모든 프로세스에 같은 값을 설정한다. |
+
+이미 접수한 생성·수정의 동일 키 재전송과 작업 복구는 새 횟수를 쓰지 않는다.
+실제 모델은 작업 하나에 여러 번 호출될 수 있다. `/v1/admin/usage`의 호출 수와 공급자 과금은 따로 확인한다.
+처음 한도를 켜기 전에 횟수가 기록되지 않은 요청은 복원할 수 없다. 팀원 제한 해제는
+별도 승인 후 모든 서버에 한도를 적용한 다음 한국 시간으로 새 날짜가 시작된 뒤 검토한다.
+
+아래 두 시험은 임시 DB와 응답을 지연시킨 모의 AI를 사용한다. 실행 중 공개 페이지도 조회한다.
+
+```powershell
+python -m pytest -q -s tests/test_job_limit.py::test_cancel_during_model_call_holds_one_of_two_slots_until_return tests/test_workspaces.py::test_generation_capacity_and_replays_across_owners
+```
+
+첫 시험에서는 취소한 첫 호출이 끝나기 전까지 세 번째 요청을 거절하고, 끝나면 접수한다. 나머지 두 시험에서는 5명과 10명이 한 번씩 요청한다. 다른 탭에서 같은 키로 다시 보내면 같은 작업 번호가 나오고, 시험용 하루 한도를 1회로 설정해 다른 키는 429로 거절된다. `accounts`, `calls`, `replays`, `daily_429`가 각각 5 또는 10이면 정상이다. 시간은 로컬에서 요청을 보낸 후 모의 AI에 도달할 때까지의 최댓값과 공개 페이지가 200을 반환할 때까지의 밀리초다. 실제 모델 비용과 배포 환경 응답 시간은 따로 측정한다.
 
 BE2 단독 실행 후 다른 PowerShell에서 아래 예제로 B를 전환할 수 있다.
 
@@ -140,6 +165,29 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 
 ### 운영팀 API
 
+현황을 나눠 볼 때는 `GET /v1/admin/overview?limit=50&offset=0`으로 시작한다.
+`limit`은 1~200이고 `offset`은 0부터 센다. `page`에 `offset`, `limit`, 전체 사이트 수
+`total`, 다음 위치 `nextOffset`(마지막은 null), 전체 사이트 중 개별 중지 건수
+`blockedCounts.ai`와 `blockedCounts.publish`를 담는다. 전체 중지 여부는 기존 `blocked`로 본다.
+`limit`과 `siteId`를 같이 보내면 해당 사이트가 있는 페이지로 이동한다. 없는 사이트는 404다.
+기존 쿼리 없는 호출은 `page` 없이 전체 목록을 돌려준다. 각 요청은 한 시점의 상태를 조회한다.
+사이트가 추가되면 페이지 경계가 달라질 수 있어 제어 대상은 항상 사이트 ID로 확인한다.
+
+실제 Studio에서 보려면 의존성을 설치하고 첫 터미널에서 `python -I scripts/review_admin.py`를 실행한다.
+이 명령은 임시 DB와 모의 운영자 인증을 127.0.0.1:18210에서만 연다. 운영 계정은 쓰지 않는다.
+두 번째 PowerShell에서 다음과 같이 실행한다.
+
+```powershell
+$env:NEXT_PUBLIC_CONTROL_API = 'http://127.0.0.1:18210'
+$env:NEXT_PUBLIC_FOUNDER_AUTH_MODE = 'mock'
+npm.cmd run dev -w @grigo/studio -- --hostname 127.0.0.1 --port 18211
+```
+
+[운영자 화면](http://127.0.0.1:18211/admin)에서 로그인하기를 누른다. 55개 사이트 중
+끝자리가 52인 사이트는 AI가, 53인 사이트는 게시가 중지돼 있다. 작업 제어에서
+53번 게시를 재개한 뒤 같은 사이트를 다시 선택해 상태를 확인한다. 다른 사이트와
+전체 제어 설정은 유지된다. 두 터미널에서 Ctrl+C로 종료하면 임시 DB가 삭제된다.
+
 배포 환경에서는 `/admin`에서 지정 운영자가 Cognito와 인증 앱 TOTP로 로그인한다. 기존 ID/PW 로그인과 `viewer`는 창업자 인증도 모의 모드인 로컬 테스트에서만 사용할 수 있다.
 
 1. `.venv` Python으로 `python -m packages.admin_login <ID> admin`을 실행하고 비밀번호(12자 이상)를 입력한다. 조회만 할 계정은 `admin` 대신 `viewer`를 쓴다.
@@ -154,7 +202,7 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 | `POST /v1/admin/login` | 로컬 모의 환경 | `{id, password}`. 성공하면 쿠키와 `{userId, role}`, 틀리면 401, 잠기면 429 |
 | `POST /v1/admin/logout` | 누구나 | 로그아웃 |
 | `GET /v1/admin/me` | 둘 다 | `{userId, role}` |
-| `GET /v1/admin/overview` | 둘 다 | 내 역할, 전체 차단 상태, 사이트별 공개 상태·버전·차단 상태·작업 결과별 누적 건수 |
+| `GET /v1/admin/overview` | 둘 다 | 내 역할, 전체 차단 상태, 사이트별 공개 상태·버전·차단 상태·작업 결과별 누적 건수. `limit` 생략 시 전체 목록, `?offset=0&limit=50`으로 페이지 조회 |
 | `GET /v1/admin/tasks` | 둘 다 | AI 작업과 공개 작업 목록, 최신순. `siteId`, `kind`(`job`, `release`), `outcome`, `limit`(기본 50, 최대 200) |
 | `POST /v1/admin/controls` | 관리자 | `{target: "ai" 또는 "publish", blocked, siteId, reason}`. `siteId`를 빼면 전체 사이트. `Idempotency-Key` 필요 |
 | `GET /v1/admin/controls` | 둘 다 | 차단·재개 이력, 최신순 |
@@ -170,7 +218,7 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 
 로그인하지 않으면 401, 권한이 없으면 403이다. 전체와 사이트 중 하나라도 차단이면 창업자의 새 생성·AI 수정 또는 새 공개(복원 포함)를 503으로 거절한다. 이미 접수된 작업은 모델 호출 전이나 공개 전환 전에 `CANCELLED`, `PUBLISH_CANCELLED`로 끝나며 재개해도 다시 실행하지 않는다. 직접 편집, 공개 중인 페이지, 공개 내리기·다시 열기는 그대로 동작한다.
 
-AI 사용량은 한국 시간 기준으로 오늘, 이번 달, 직접 지정한 기간을 조회한다. 직접 지정할 때는 시작일을 포함하고 종료일을 제외하며 최대 31일이다. `input`에는 캐시 토큰(`cacheRead`, `cacheWrite`)이 이미 들어 있고 `total`은 `input`과 `output`의 합이다. `unconfirmed`는 토큰 수를 일부만 확인했거나 확인하지 못한 호출 수이며, 10분이 지나도 결과가 없는 호출도 포함한다. 확인된 토큰 수는 합계에 더한다. `running`은 아직 결과가 없고 10분이 지나지 않은 호출 수다. `since`는 집계를 시작한 시각이다. `since` 이후인데 `days`에 없는 날은 호출이 없던 날이다. 작업 번호가 없는 호출은 토큰 로그의 `task_id`로 조회한다. 모의 모드는 집계하지 않으며 기록은 자동으로 삭제하지 않는다.
+AI 사용량은 한국 시간 기준으로 오늘, 이번 달, 직접 지정한 기간을 조회한다. 직접 지정할 때는 시작일을 포함하고 종료일을 제외하며 최대 31일이다. `input`에는 캐시 토큰(`cacheRead`, `cacheWrite`)이 이미 들어 있고 `total`은 `input`과 `output`의 합이다. 입력 토큰 수를 확인하지 못한 호출은 확인된 캐시 토큰을 합계의 `input`에 더한다. 호출별 조회의 `input`은 `null`로 남는다. `unconfirmed`는 토큰 수를 일부만 확인했거나 확인하지 못한 호출 수이며, 10분이 지나도 결과가 없는 호출도 포함한다. 확인된 토큰 수는 합계에 더한다. `running`은 아직 결과가 없고 10분이 지나지 않은 호출 수다. `since`는 집계를 시작한 시각이다. DB가 잠겨 저장하지 못한 기록은 서버 메모리에 두었다가 다음 저장이나 조회, 서버 정상 종료 때 저장한다. 그 전에 서버가 강제로 종료되거나 정상 종료할 때도 DB가 잠겨 있으면 사라진다. 이렇게 사라진 기록이 없다면 `since` 이후인데 `days`에 없는 날은 집계할 호출이 없던 날이다. 작업 번호가 없는 호출은 토큰 로그의 `task_id`로 조회한다. 모의 모드와 취소되어 보내지 않은 호출은 집계하지 않는다. 취소된 호출의 기록은 지우지 않고 조회에서만 제외하며, 저장한 기록은 자동으로 삭제하지 않는다.
 
 현황의 `siteBlocked`는 해당 사이트에 직접 설정한 차단 값이고 `blocked`는 전체 차단까지 적용한 실효 값이다. 제어 요청이 같은 키와 내용으로 다시 오면 최초 결과를 반환하며 같은 키로 내용을 바꾸면 409다. 차단 값이 그대로인 요청은 성공해도 변경 이력을 추가하지 않으며 응답의 `before`와 `blocked`가 같다.
 
@@ -199,6 +247,42 @@ For account removal or MFA recovery, revoke the approved subject or increment GR
 Control API에 `GRIGO_ENABLE_NAVER=1`, Studio에 `NEXT_PUBLIC_ENABLE_NAVER=1`을 설정하고 재시작한다. Mock은 `/v1/auth/naver/start`로 A, `?mock_site=founder-b`로 B를 시험한다. 제공자 설정은 실행 프로세스에 적용되므로 방문 고객 로그인을 켜지 않으려면 Runtime과 공유하는 루트 환경에 플래그를 넣지 않는다.
 
 실제 연동은 관리 API의 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`과 네이버 앱의 콜백 `https://<관리 API 호스트>/v1/auth/naver/callback`이 필요하다. 로그인 후 /me의 내부 userId를 해당 사이트 허용 목록에 추가한다.
+
+## A·B 계정 전환과 공개 전후 확인 (#112)
+
+```powershell
+uv run --frozen pytest -q -s tests/test_rehearsal.py
+```
+
+임시 SQLite에서 관리 API와 공개 API를 함께 호출한다. 로그인과 AI 응답은 모의로 처리한다. A가 만드는 동안 B로 전환하고, B가 A의 작업을 읽거나 A가 B의 보고서를 읽으면 403이어야 한다. B의 공개 API는 같은 경로에서 V1과 V2를 각각 10번 조회한다. A로 돌아온 뒤에는 채팅 수정과 직접 편집을 구분한다. 정상 출력은 다음과 같다.
+
+```text
+M01-05 cross_access=403 visitors=120,144 fixture_clicks=18/52 v1_ok=10 v2_ok=10 session=kept
+M06 generated=1 ai_edits=1 manual_edits=2 publication=pending->live
+```
+
+직접 눌러 볼 때는 3000·3001·8000·8001 포트가 비어 있는 개발 PC에서 새 PowerShell 창을 연다.
+
+```powershell
+$env:GRIGO_DATA = ".local-data/rehearsal-$([guid]::NewGuid())"
+$env:GRIGO_STORAGE = 'sqlite'
+$env:GRIGO_SPLIT_DB_TEST = '0'
+$env:GRIGO_AI_MODE = $env:GRIGO_FOUNDER_AUTH_MODE = $env:GRIGO_AUTH_MODE = 'mock'
+$env:GRIGO_SECTIONS = '0'
+$env:GRIGO_PUBLIC_ORIGIN = 'http://127.0.0.1:3001'
+$env:NEXT_PUBLIC_FOUNDER_AUTH_MODE = 'mock'
+$env:NEXT_PUBLIC_CONTROL_API = 'http://127.0.0.1:8000'
+$env:NEXT_PUBLIC_RUNTIME_API = 'http://127.0.0.1:8001'
+$env:NEXT_PUBLIC_GRIGO_PUBLIC_ORIGIN = 'http://127.0.0.1:3001'
+npm.cmd run dev
+```
+
+1. [Studio](http://127.0.0.1:3000/)에서 Google로 로그인해 A로 한 장짜리 소개 페이지를 요청한다. 별도 브라우저 프로필의 [Studio](http://127.0.0.1:3000/#make)에서 카카오로 로그인하고 B의 **분석**을 연다.
+2. B의 방문자 수는 전날 120명, 당일 144명이다. 버튼을 본 52명 중 18명이 누른 값(반올림 35%)은 Studio가 B의 예시 자료에서 가져온다.
+3. [B 공개 페이지](http://127.0.0.1:3001/?site=founder-b)에서 방문자로 로그인한다. Studio에서 **개선 시안 보기**만 눌렀을 때는 새로고침해도 기존 제목이다. **V2 적용** 후 같은 주소를 다시 열면 제목만 바뀌고 로그인은 유지돼야 한다.
+4. A에서 채팅으로 한 번 고치고 카드를 이동한 뒤 제목을 직접 바꾼다. **공개하기**에서 확인한 후 [A 공개 페이지](http://127.0.0.1:3001/?site=founder-a)에서 제목과 카드 위치를 확인한다. 공개 요청 접수(`202 pending`)와 완료(`live`)는 별도 상태다.
+
+실제 OAuth·모델, 배포 주소의 HTML·CSS·사진과 기존 신청 내역 보존은 별도 배포 시험에서 확인한다.
 
 ## 공개 화면 주소
 
@@ -238,13 +322,37 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
 
 OpenAI 서버 배포에서는 `GRIGO_OPENAI_SECRET_ARN`을 지정하면 같은 리전의 Secrets Manager JSON에서 `OPENAI_API_KEY`를 읽는다. EC2 역할에는 해당 비밀의 `secretsmanager:GetSecretValue`만 허용한다. 값은 프로세스에 캐시되므로 교체 후 재시작한다. 조회 실패 시 환경변수로 대체하지 않는다. 비밀 ARN 없이 로컬 `OPENAI_API_KEY`를 사용할 수 있다.
 
+### 개인 사이트 목록과 방문 기록 분리 (#105)
+
+```powershell
+python -m pytest -q -s tests/test_workspaces.py::test_dashboard_isolation_and_collection_after_restart tests/test_trial_listing.py
+```
+
+임시 SQLite에서 시험 계정 2개의 관리 API와 공개 API를 호출하고 새 Python 프로세스에서도 같은 DB를 읽는다. 성공하면 `owners=2 visitors=1,2 collect=off,on cross_access=403 private=404 restart=ok`가 나온다. 내 목록에는 소유한 사이트의 번호와 이름만 나온다.
+
+| 대상 | 확인할 결과 |
+| --- | --- |
+| 소유자 | 관리 API의 `GET /v1/sites`에서 본인 사이트의 `siteId`와 `name`만 받는다. 이 이름은 초안에서 올 수 있어 방문자 목록에 재사용하지 않는다. |
+| 방문자 | 모의 로그인 후 공개 주소에서 한 사이트는 읽지만 공개 API의 `/sites`와 `/hosts` 목록은 404다. 방문자 세션으로 관리 API의 소유자 목록을 요청하면 401이다. |
+| 합성 목록 예시 | `trial_only=true entries=1 fields=title,url preview=https://atelier.example.test/`가 나온다. 시험 주소는 실제로 연결되지 않는다. |
+
+`infra/smoke/trial_listing.py`는 서버에 연결하지 않은 검토용 함수다. 예시에서는 별도 목록 동의가 유효하고 소유 계정과 사이트가 존속하며 현재 주소·게시 세대와 승인 내용이 모두 일치할 때만 검토한 제목과 시험 주소를 남긴다. 수집 동의는 목록 동의와 따로 다룬다. 동의 철회·기한 만료, 탈퇴·삭제, 비공개·미게시, 다른 소유자·세대·제목과 초안은 제외한다. 원문 블록, 계정·회원 정보와 방문 지표를 복사하지 않는다.
+
+Snoopykid와 #68·#58·#70 담당자가 동의·철회 기준, 표시 필드와 제목·주소의 개인정보 검토 방법을 합의한 뒤 실제 목록의 필요성을 결정한다. 현재는 타인 목록 화면이나 API를 열지 않는다. 탈퇴와 동의 변경은 시험 데이터로만 재현했다.
+
+별도 시험 환경에서 직접 볼 때는 브라우저 프로필 두 개에 서로 다른 개인 계정으로 로그인한다. 예시 지표를 쓰는 B는 제외한다.
+
+1. 각각 한 사이트를 공개하고, 첫 계정에 공개하지 않은 사이트도 하나 만든다. 두 번째 계정의 목록에는 자기 사이트만 보여야 한다. 공개 뒤 고친 초안 제목은 다시 공개하기 전까지 방문자에게 보이지 않아야 한다.
+2. 두 공개 주소를 같은 방문자 브라우저로 연다. 제작자의 사이트 보기 링크는 방문에 포함되지 않으므로 일반 공개 주소를 쓴다. 첫 계정의 분석에서 **방문 기록 그만 모으기**를 누른다.
+3. 새 방문자 프로필에서 두 주소를 다시 연다. 첫 사이트는 수집 중지 안내가 나오고, 두 번째 사이트는 방문자가 한 명 늘어야 한다. 첫 사이트의 기존 기록은 남는다. 앞의 자동 시험은 첫 사이트의 방문자 수가 그대로인지도 확인한다.
+
 ### A 사이트 공개 내리기와 다시 열기
 
 소유자 인증 후 `/v1/sites/{siteId}` 아래에서 다음 경로를 사용한다. 두 POST는 본문 없이 `Idempotency-Key` 헤더를 보낸다. 같은 동작의 재전송에만 같은 키를 쓰고 새 동작에는 새 키를 쓴다.
 
 | 요청 | 동작 |
 |---|---|
-| GET /publication | 현재 상태 조회. 최초 게시 전은 `never`, 공개 중은 `live`, 내렸으면 `unpublished` |
+| GET /publication | 현재 상태 조회. 최초 게시 전은 `never`, 공개 중은 `live`, 내렸으면 `unpublished`. `?includeRequest=true`로 조회하면 마지막으로 접수한 게시 요청 번호 `latestRequestId`도 반환한다. 요청이 없으면 `null`이며, 번호가 있으면 `GET /releases/{requestId}`로 결과를 재확인한다. |
 | POST /unpublish | 진행 중 게시를 `failed` / `PUBLISH_CANCELLED`로 종료하고 마지막 공개본을 숨긴다. 첫 게시 취소 시 `never` 유지 |
 | POST /reopen | 내린 시각부터 7일 미만에 마지막 성공본을 그대로 노출한다. 기한 만료·공개본 없음은 409 |
 

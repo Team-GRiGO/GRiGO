@@ -6,10 +6,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import Field, model_validator
 
-from packages import domains, workspaces, oauth
+from packages import domains, workspaces, oauth, section_images
 from packages.local import db, get, once, owner, put
 from packages.login import Founder, founder_session
-from packages.sitespec import Page, SiteName, Strict, within_edits
+from packages.sitespec import Page, SiteName, Strict
 
 router = APIRouter(prefix="/v1/sites")
 owned = APIRouter(prefix="/{siteId}", dependencies=[Depends(owner)])
@@ -24,6 +24,7 @@ class Site(NewSite):
 
 
 class Addresses(Strict):
+    primaryUrl: str | None = None
     primary: str | None
     slugs: list[str]
 
@@ -111,7 +112,8 @@ def create_site(
 def domains_for_site(siteId: str):
     with db() as conn:
         slugs = domains.addresses(conn, siteId)
-        return Addresses(slugs=slugs, primary=slugs[0] if slugs else None)
+        primary = slugs[0] if slugs else None
+        return Addresses(slugs=slugs, primary=primary, primaryUrl=domains.url(primary) if primary else None)
 
 
 @owned.get(
@@ -154,20 +156,22 @@ def store_pages(conn, site, pages):
     put(conn, site, "page-originals", "current", originals)
     put(conn, site, "page-drafts", "current", pages)
     put(conn, site, "page-version", "current", page_version(conn, site) + 1)
+    section_images.free_unused_pins(conn, site)
 
 
-def checked_pages(conn, site, pages):
+def checked_pages(conn, site, pages, *, keep=()):
     # Section properties may include destinations and image sources. Only
-    # permit text edits of sections generated for this specific workspace.
+    # permit supported edits of sections generated for this specific workspace.
     draft = get(conn, site, "draft", "current") or {}
     originals = {item["path"]: item["spec"] for item in current_pages(conn, site)}
     originals.update(get(conn, site, "page-originals", "current") or {})
     result = []
-    for page in pages:
-        item = page.model_dump(exclude_none=True)
+    items = [page.model_dump(exclude_none=True) for page in pages]
+    protected = section_images.selected(*(item["spec"] for item in items)).union(keep)
+    for page, item in zip(pages, items, strict=True):
         spec = item["spec"]
         original = originals.get(page.path) or draft.get("spec")
-        if spec["schemaVersion"] == 2 and (not original or not within_edits(original, spec)):
+        if spec["schemaVersion"] == 2 and (not original or not section_images.editable(conn, site, original, spec, keep=protected)):
             raise HTTPException(422, "unexpected section edit")
         result.append(item)
     return result

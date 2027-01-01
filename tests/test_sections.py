@@ -156,7 +156,7 @@ def test_hand_edits(page):
     assert within_edits(page, edited)
     for obj, key, value in (
         (edited, "siteName", "<학교>"),
-        (edited, "brandColor", "#112233"),
+        (edited, "brandColor", "#11223Z"),
         (section, "type", "OtherCards"),
         (section, "variant", "wide"),
         (section, "id", "unknown"),
@@ -245,6 +245,448 @@ def test_edit_job(draft):
 
 def test_default_tokens():
     assert signature(provider.ask).parameters["tokens"].default == 4096
+
+
+@pytest.mark.parametrize("color", ["white", "gray", "tint", "#0F191C", "#FCFFFA"])
+def test_edit_colors_and_reset(page, color):
+    changed = deepcopy(page)
+    changed["brandColor"] = "#BADA55"
+    changed["blocks"][2]["background"] = color
+    assert within_edits(page, changed)
+    assert PAGE.validate_python(changed).model_dump(exclude_none=True) == changed
+    reset = deepcopy(page)
+    reset.pop("brandColor")
+    assert within_edits(changed, reset)
+
+
+@pytest.mark.parametrize("color", ["#FFF", "#abcd12", "url(x)", "#00000000", "red", 12])
+def test_invalid_colors(page, color):
+    for key, block in [("brandColor", False), ("background", True)]:
+        changed = deepcopy(page)
+        (changed["blocks"][1] if block else changed)[key] = color
+        assert not within_edits(page, changed)
+        with pytest.raises(ValidationError):
+            PAGE.validate_python(changed)
+
+
+def test_old_edit_and_publish_digests(page):
+    from jobs import Edit
+    from releases import Edited
+    from packages.sitespec import release_hash, spec_hash
+
+    legacy = dict(page, font=None, tone=None, fill=None, space=None, form=None)
+    assert Edit(revision=1, request="수정", spec=page).model_dump()["spec"] == legacy
+    child = {"path": "more", "title": "더 보기", "spec": page}
+    published = Edited(revision=1, jobId="j", spec=page, pages=[child])
+    assert published.model_dump()["pages"][0]["spec"] == legacy
+    assert release_hash(published.spec.model_dump(exclude_none=True), []) == spec_hash(page)
+    changed = deepcopy(page)
+    changed["blocks"][1]["background"] = "#FEEEDD"
+    assert release_hash(changed, []) != spec_hash(page)
+
+
+@pytest.fixture
+def manual_draft(page, monkeypatch):
+    monkeypatch.delenv("GRIGO_SECTIONS", raising=False)
+    monkeypatch.setattr(provider, "generate", lambda *a, **kw: deepcopy(page))
+    job = read(post("generations", {"prompt": A["prompt"]}))
+    return {k: job[k] for k in ("jobId", "revision", "spec")}
+
+
+def upload_image(owner="a", key="photo", text=False, *, purpose="editor"):
+    import io
+    from PIL import Image
+
+    output = io.BytesIO()
+    Image.new("RGB", (24, 12), "green").save(output, "PNG")
+    reply = control.post(
+        f"/v1/sites/founder-{owner}/files",
+        headers={"Authorization": f"Bearer dev-{owner}", "Idempotency-Key": key},
+        params={"name": "memo.txt"} if text else {"name": "photo.png", "purpose": purpose},
+        content=b"secret" if text else output.getvalue(),
+    )
+    assert reply.status_code == 201
+    return "asset_upload_" + reply.json()["fileId"]
+
+
+def select_photo(draft, asset):
+    draft["spec"]["blocks"][2]["props"]["cards"][0]["image"] = asset
+
+
+def test_upload_requires_owner_and_image_slot(manual_draft):
+    draft = manual_draft
+    own, other, text = upload_image(), upload_image("b"), upload_image(key="text", text=True)
+    menu = SITE + "editor-images"
+    listed = control.get(menu, headers=AUTH).json()["images"]
+    assert [item["id"] for item in listed if item["source"] == "upload"] == [own]
+    assert control.get(menu + "/" + own, headers={"Authorization": "Bearer dev-b"}).status_code == 403
+    assert control.get(menu + "/" + other, headers=AUTH).status_code == 404
+    for asset in (other, text, "asset_stock_unknown", "asset_upload_../", "https://outside.test/x"):
+        select_photo(draft, asset)
+        assert save(draft).status_code == 422
+        assert post("releases", draft).status_code == 422
+        edit = dict(spec=draft["spec"], request="수정", revision=draft["revision"])
+        assert post(f"generations/{draft['jobId']}/edits", edit).status_code == 422
+        pages = [dict(path="more", title="추가", spec=draft["spec"])]
+        assert post("pages", dict(version=0, pages=pages)).status_code == 422
+    select_photo(draft, own)
+    draft["spec"]["blocks"][2]["props"]["cards"][0]["button"]["url"] = own
+    assert save(draft).status_code == 422
+
+
+def test_published_image_revalidates_after_read_transaction(manual_draft, monkeypatch, tmp_path):
+    import hashlib
+    import sqlite3
+    import files
+
+    from packages import section_images
+
+    photo = upload_image()
+    select_photo(manual_draft, photo)
+    assert save(manual_draft).status_code == 200
+    assert post("releases", manual_draft).status_code == 202
+    url = "/sites/founder-a/images/" + photo
+    public = TestClient(runtime)
+    calls = []
+    lookup, read = section_images.image_digest, section_images._read
+
+    def snapshot(conn, *args, **kwargs):
+        assert conn.execute("PRAGMA query_only").fetchone()[0] == 1
+        calls.append(conn)
+        return lookup(conn, *args, **kwargs)
+
+    def outside_transaction(*args):
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            calls[-1].execute("SELECT 1")
+        return read(*args)
+
+    monkeypatch.setattr(section_images, "image_digest", snapshot)
+    monkeypatch.setattr(files, "image_digest", snapshot)
+    monkeypatch.setattr(section_images, "_read", outside_transaction)
+    first = public.get(url)
+    assert first.status_code == 200 and first.headers["cache-control"] == "private, no-cache"
+    etag = '"' + hashlib.sha256(first.content).hexdigest() + '"'
+    assert first.headers["etag"] == etag
+    assert public.get(url, headers={"If-None-Match": '"old"'}).content == first.content
+    conditional = {"If-None-Match": etag}
+    preview = control.get(SITE + "editor-images/" + photo, headers={**AUTH, **conditional})
+    assert preview.content == first.content and "etag" not in preview.headers
+    assert preview.headers["cache-control"] == "private, no-store"
+
+    monkeypatch.setattr(section_images, "_read", lambda *_: pytest.fail("read on a cache hit"))
+    for value in (etag, '"other", W/' + etag, "*"):
+        cached = public.get(url, headers={"If-None-Match": value})
+        assert cached.status_code == 304 and cached.content == b""
+        assert cached.headers["etag"] == etag and cached.headers["cache-control"] == "private, no-cache"
+    path = tmp_path / "files" / "founder-a" / photo.removeprefix("asset_upload_")
+    path.rename(path.with_suffix(".away"))
+    assert public.get(url, headers=conditional).status_code == 404
+    path.with_suffix(".away").rename(path)
+    monkeypatch.setattr(section_images, "_read", read)
+    assert post("unpublish", {}).status_code == 200
+    assert public.get(url, headers=conditional).status_code == 404
+
+
+def test_batch_reclaims_unreferenced_before_limit_and_keeps_other_pages(manual_draft, monkeypatch):
+    from packages import section_images
+    from packages.local import db, put
+
+    monkeypatch.setattr(section_images, "MAX_PINNED", 3)
+    spare, preserved, first, second = [upload_image(key=f"img-{i}") for i in range(4)]
+    with db() as conn:
+        for asset in (spare, preserved):
+            select_photo(manual_draft, asset)
+            section_images.require_uploads(conn, "founder-a", manual_draft["spec"], pin=True)
+        put(conn, "founder-a", "draft", "current", {"jobId": manual_draft["jobId"], "spec": manual_draft["spec"]})
+    pages = []
+    for index, asset in enumerate((first, second, preserved)):
+        select_photo(manual_draft, asset)
+        pages.append(dict(path=f"p{index}", title="A page", spec=deepcopy(manual_draft["spec"])))
+    result = post("pages", dict(version=0, pages=pages))
+    assert result.status_code == 200, result.text
+    with db() as conn:
+        assert set(section_images.pinned(conn, "founder-a")) == {first, second, preserved}
+
+
+def test_expired_unused_pin_can_be_replaced_and_discarded_after_commit(manual_draft, monkeypatch):
+    import files
+    from packages import section_images
+    from packages.local import db
+
+    monkeypatch.setattr(files, "KEEP", 1)
+    monkeypatch.setattr(section_images, "MAX_PINNED", 1)
+    first = upload_image()
+    select_photo(manual_draft, first)
+    with db() as conn:
+        section_images.require_uploads(conn, "founder-a", manual_draft["spec"], pin=True)
+    monkeypatch.setattr(section_images, "MAX_PINNED", 2)
+    second = upload_image(key="second")
+    original = section_images.photo_path("founder-a", first)
+    monkeypatch.setattr(section_images, "MAX_PINNED", 1)
+    select_photo(manual_draft, second)
+    assert save(manual_draft).status_code == 200
+    with db() as conn:
+        assert set(section_images.pinned(conn, "founder-a")) == {second}
+    assert original.exists()
+    upload_image(key="note", text=True)
+    assert not original.exists()
+
+
+def test_draft_return_to_original_recovers_capacity(manual_draft, monkeypatch):
+    from packages import section_images
+    from packages.local import db
+
+    monkeypatch.setattr(section_images, "MAX_PINNED", 1)
+    original = deepcopy(manual_draft)
+    photo = upload_image()
+    select_photo(manual_draft, photo)
+    assert save(manual_draft).status_code == 200
+    assert save(original).status_code == 200
+    with db() as conn:
+        assert not section_images.pinned(conn, "founder-a")
+    new = upload_image(key="next")
+    select_photo(manual_draft, new)
+    assert save(manual_draft).status_code == 200
+    # A temporary attachment is not lost when a draft releases its pin.
+    assert control.get(SITE + "editor-images/" + photo, headers=AUTH).status_code == 200
+
+
+@pytest.mark.parametrize("kind", [
+    "release-history", "release-input", "published-pages", "job", "job-input", "draft", "page-drafts", "active",
+])
+def test_cleanup_keeps_history_and_unlinks_only_expired_files(kind, manual_draft, monkeypatch, tmp_path):
+    import files
+    from packages import section_images
+    from packages.local import db, put
+
+    monkeypatch.setattr(section_images, "MAX_PINNED", 1)
+    monkeypatch.setattr(files, "KEEP", 1)
+    asset = upload_image()
+    select_photo(manual_draft, asset)
+    assert save(manual_draft).status_code == 200
+    folder = tmp_path / "files" / "founder-a"
+    path = folder / asset.removeprefix("asset_upload_")
+    upload_image(key="note", text=True)
+    with db() as conn:
+        put(conn, "founder-a", "draft", "current", None)
+        put(conn, "founder-a", kind, "prior", {"spec": manual_draft["spec"]})
+        assert asset in section_images.free_unused_pins(conn, "founder-a", expired=[])
+        put(conn, "founder-a", kind, "prior", None)
+        put(conn, "founder-b", kind, "prior", {"spec": manual_draft["spec"]})
+    assert path.exists()
+    upload_image(key="fresh")
+    assert not path.exists()
+    with db() as conn:
+        assert asset not in section_images.pinned(conn, "founder-a")
+
+
+def test_editor_photo_limit_preserves_pins_and_inflight_files(manual_draft, monkeypatch, tmp_path):
+    from packages import section_images
+    from packages.local import db
+
+    assert section_images.MAX_PINNED == 50
+    monkeypatch.setattr(section_images, "MAX_PINNED", 1)
+    photo = upload_image()
+    pending = upload_image(key="pending")
+    select_photo(manual_draft, photo)
+    assert save(manual_draft).status_code == 200
+    folder = tmp_path / "files" / "founder-a"
+    initial = {item.name: item.read_bytes() for item in folder.iterdir()}
+    assert len(initial) == 2
+    select_photo(manual_draft, pending)
+    rejected = save(manual_draft)
+    assert rejected.status_code == 409 and rejected.json()["detail"] == "SITE_IMAGE_LIMIT"
+    assert post("pages", dict(version=0, pages=[dict(path="more", title="More", spec=manual_draft["spec"])])).status_code == 409
+    # The stored idempotency result still works, but no additional image is written.
+    assert upload_image() == photo
+    rejected = control.post(
+        SITE + "files", headers={**AUTH, "Idempotency-Key": "overflow"},
+        params={"name": "new.webp", "purpose": "editor"}, content=next(iter(initial.values())),
+    )
+    assert rejected.status_code == 409 and rejected.json()["detail"] == "SITE_IMAGE_LIMIT"
+    assert {item.name: item.read_bytes() for item in folder.iterdir()} == initial
+    with db() as conn:
+        assert set(section_images.pinned(conn, "founder-a")) == {photo}
+    # Ordinary attachments can still be sent, but cannot bypass the selection cap.
+    select_photo(manual_draft, upload_image(key="attached", purpose="attachment"))
+    assert save(manual_draft).json()["detail"] == "SITE_IMAGE_LIMIT"
+    select_photo(manual_draft, photo)
+    assert post("releases", manual_draft).status_code == 202
+    assert TestClient(runtime).get("/sites/founder-a/images/" + photo).status_code == 200
+    assert upload_image(owner="b")
+    assert upload_image(key="notes", text=True)
+
+
+def test_fifty_recoverable_photos_do_not_exhaust_draft_slots(manual_draft):
+    from packages import section_images
+    from packages.local import db, put
+
+    previous = [upload_image(key=f"old-{i}") for i in range(50)]
+    with db() as conn:
+        for index, photo in enumerate(previous):
+            select_photo(manual_draft, photo)
+            section_images.require_uploads(conn, "founder-a", manual_draft["spec"], pin=True)
+            kind = ("job", "release-history", "release-input")[index % 3]
+            put(conn, "founder-a", kind, f"old-{index}", {"spec": manual_draft["spec"]})
+    newest = upload_image(key="next")
+    select_photo(manual_draft, newest)
+    assert save(manual_draft).status_code == 200
+    assert control.get(SITE + "editor-images/" + previous[0], headers=AUTH).status_code == 200
+    with db() as conn:
+        assert set(section_images.pinned(conn, "founder-a")) == {*previous, newest}
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_retained_bytes_include_old_jobs_and_keep_ordinary_attachments(manual_draft, monkeypatch, legacy):
+    from packages import section_images
+    from packages.local import db, put
+
+    assert section_images.MAX_PINNED_BYTES == 250_000_000
+    original = deepcopy(manual_draft)
+    first = upload_image()
+    data = section_images.photo_path("founder-a", first).read_bytes()
+    monkeypatch.setattr(section_images, "MAX_PINNED_BYTES", len(data))
+    select_photo(manual_draft, first)
+    assert save(manual_draft).status_code == 200
+    with db() as conn:
+        put(conn, "founder-a", "job", "old", {"spec": manual_draft["spec"]})
+        if legacy:
+            pins = section_images.pinned(conn, "founder-a")
+            del pins[first]["size"]
+            put(conn, "founder-a", "files", "editor", pins)
+    assert save(original).status_code == 200
+    rejected = control.post(
+        SITE + "files", headers={**AUTH, "Idempotency-Key": "editor-overflow"},
+        params={"name": "new.webp", "purpose": "editor"}, content=data,
+    )
+    assert rejected.status_code == 409 and rejected.json()["detail"] == "SITE_IMAGE_STORAGE_LIMIT"
+    attached = control.post(
+        SITE + "files", headers={**AUTH, "Idempotency-Key": "ordinary"},
+        params={"name": "new.webp"}, content=data,
+    )
+    assert attached.status_code == 201
+    select_photo(manual_draft, "asset_upload_" + attached.json()["fileId"])
+    rejected = save(manual_draft)
+    assert rejected.status_code == 409 and rejected.json()["detail"] == "SITE_IMAGE_STORAGE_LIMIT"
+    assert save(original).status_code == 200
+    select_photo(manual_draft, first)
+    assert save(manual_draft).status_code == 200
+    assert control.get(SITE + "editor-images/" + first, headers=AUTH).content == data
+    with db() as conn:
+        assert set(section_images.pinned(conn, "founder-a")) == {first}
+
+
+def test_photo_visibility_and_restore(manual_draft, monkeypatch, tmp_path):
+    from packages import section_images
+    from packages.sitespec import spec_hash
+    import files
+
+    public = TestClient(runtime)
+    draft = manual_draft
+    original = deepcopy(draft)
+    photo = upload_image()
+    image_url = "/sites/founder-a/images/" + photo
+    preview = control.get(SITE + "editor-images/" + photo, headers=AUTH)
+    assert preview.headers["content-type"] == "image/webp"
+    assert public.get(image_url).status_code == 404
+    draft["spec"]["brandColor"] = "#2B1A66"
+    draft["spec"]["blocks"][2]["background"] = "tint"
+    select_photo(draft, photo)
+    assert save(draft).json()["spec"] == draft["spec"]
+    assert public.get(image_url).status_code == 404
+    assert post("releases", draft).status_code == 202
+    current = public.get("/sites/founder-a").json()
+    assert current["spec"] == draft["spec"]
+    assert public.get(image_url).content == preview.content
+    assert public.get(image_url.replace("founder-a", "founder-b")).status_code == 404
+    assert post("unpublish", {}).status_code == 200
+    assert public.get(image_url).status_code == 404
+    assert post("reopen", {}).status_code == 200
+    assert public.get(image_url).content == preview.content
+
+    # One editing slot. Release history retains the first photo without occupying
+    # that slot once the owner removes it from the saved draft.
+    monkeypatch.setattr(section_images, "MAX_PINNED", 1)
+    monkeypatch.setattr(files, "KEEP", 1)
+    original.update(revision=draft["revision"] + 1, baseRelease=current["releaseId"])
+    assert save(original).status_code == 200
+    next_photo = upload_image(key="next")
+    assert public.get(image_url).content == preview.content
+    second = dict(deepcopy(draft), baseRelease=current["releaseId"], revision=draft["revision"] + 1)
+    second["spec"].pop("brandColor")
+    second["spec"]["blocks"][2].pop("background")
+    select_photo(second, next_photo)
+    releases = SITE + "releases"
+    second_key = {**AUTH, "Idempotency-Key": "second"}
+    assert control.post(releases, headers=second_key, json=second).status_code == 202
+    assert public.get("/sites/founder-a").json()["spec"] == second["spec"]
+    assert public.get(image_url).status_code == 404
+
+    restore = dict(targetGeneration=1, expectedGeneration=2, targetHash=spec_hash(draft["spec"]))
+    key = {**AUTH, "Idempotency-Key": "restore"}
+    path = tmp_path / "files" / "founder-a" / photo.removeprefix("asset_upload_")
+    path.write_bytes(b"wrong")
+    assert control.post(releases, headers=key, json=restore).status_code == 409
+    assert public.get("/sites/founder-a").json()["spec"] == second["spec"]
+    path.write_bytes(preview.content)
+    assert control.post(releases, headers=key, json=restore).status_code == 202
+    assert public.get("/sites/founder-a").json()["spec"] == draft["spec"]
+    assert public.get(image_url).content == preview.content
+    assert public.get(image_url.replace(photo, next_photo)).status_code == 404
+
+
+def test_stock_choices_require_approval_and_respect_personal_slots(page, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import packages
+    from packages import section_images
+
+    asset = "asset_stock_sample"
+    checked = []
+    receipt = SimpleNamespace(require_available=checked.append)
+    monkeypatch.setitem(sys.modules, "packages.stock_photos", receipt)
+    monkeypatch.setattr(packages, "stock_photos", receipt, raising=False)
+    monkeypatch.setattr(section_images, "_stock", lambda: {asset: ("Sample", False)})
+    new = deepcopy(page)
+    select_photo({"spec": new}, asset)
+    assert section_images.editable(None, "founder-a", page, new)
+    assert checked == [asset]
+    for target in (page, new):
+        target["blocks"][2]["type"] = "CaseCards"
+    assert not section_images.editable(None, "founder-a", page, new)
+    for target in (page, new):
+        target["blocks"][2]["type"] = "CategoryCards"
+        target["blocks"][1]["props"]["backgroundImage"] = "asset_original"
+    new["blocks"][1]["props"]["backgroundImage"] = asset
+    assert not section_images.editable(None, "founder-a", page, new)
+
+
+def test_static_build_only_stages_selected_images(manual_draft, monkeypatch, tmp_path):
+    from packages import publish_assets as assets
+
+    root = tmp_path / "public"
+    for name in ("_next/static/page.js", "sections/site.css", "sections/page.js", "sections/start.js",
+                 "sections/lengths.js", "sections/review/render.js", "sections/photos/upload_leaked.webp"):
+        file = root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b'fetch("/__published.json")')
+    (root / "index.html").write_text('<html><body><script src="/_next/static/page.js"></script></body></html>')
+    upload_image(key="private")
+    asset = upload_image()
+    select_photo(manual_draft, asset)
+    assert save(manual_draft).status_code == 200
+    monkeypatch.setenv("GRIGO_PUBLISH_STACK", "isolated")
+    monkeypatch.setattr(assets, "_aws", lambda: ({"Bucket": "fake", "PhotoLayout": "site-set-v1"}, None, None))
+    stored = {}
+    monkeypatch.setattr(assets, "_verify_or_upload", lambda s3, bucket, key, data: stored.update({key: data}))
+    build, photos = assets._stage(root, [manual_draft["spec"]], "founder-a")
+    images = {k: v for k, v in stored.items() if k.endswith(".webp")}
+    assert f"build/{build}/index.html" in stored
+    assert list(images) == [f"public/{assets._owner('founder-a')}/photos/{photos}/{asset[6:]}.webp"]
+    assert next(iter(images.values())) == control.get(SITE + "editor-images/" + asset, headers=AUTH).content
+    select_photo(manual_draft, "asset_stock_missing")
+    with pytest.raises(assets.PublishError, match="stock_missing.webp"):
+        assets._files(root, [manual_draft["spec"]])
 
 
 @pytest.fixture
@@ -341,6 +783,97 @@ def test_generate(reply, monkeypatch, notices):
     assert reply["files"] == files
 
 
+def _saved_sections(name):
+    from workers.ai.sections.generate import to_spec
+
+    return to_spec(json.loads((COMPONENTS / "examples" / f"site-{name}.json").read_text("utf8")))
+
+
+@components
+@pytest.mark.parametrize(("name", "kind", "destination"), [
+    ("screen-hero", "ToolCards", "ClassCards"),
+    ("center-hero", "ServiceTiles", "ServiceRows"),
+])
+def test_edit_saved_sections_cleans_removed_target(reply, name, kind, destination):
+    from workers.ai.sections.edit import edit
+
+    page = _saved_sections(name)
+    by_type = {block["type"]: block for block in page["blocks"]}
+    source = by_type[kind]
+    if kind == "ToolCards":
+        cards = source["props"]["cards"]
+        cards[0]["button"] = {"label": "보기", "target": destination}
+        cards[0]["visual"] = {"kind": "color"}
+        for card in cards[1:]:
+            card["button"] = {"label": "신청", "target": "open-apply"}
+    else:
+        tiles = source["props"]["tiles"]
+        tiles[0].update(target=destination, mark={"kind": "none"})
+        tiles[1]["mark"] = {"kind": "icon", "icon": "check_circle"}
+    original = deepcopy(page)
+    reply["answer"] = {"changes": [{"op": "remove", "id": by_type[destination]["id"]}]}
+    changed = edit(page, "연결된 목록을 삭제해줘")["spec"]
+    assert page == original
+    assert destination not in {block["type"] for block in changed["blocks"]}
+    kept = next(block for block in changed["blocks"] if block["id"] == source["id"])
+    assert kept["type"] == kind
+    if kind == "ToolCards":
+        cards = kept["props"]["cards"]
+        assert "button" not in cards[0] and cards[0]["visual"] == {"kind": "graphic", "graphic": "practice"}
+        assert cards[1]["button"]["target"] == "open-apply" and "button" not in cards[2]
+    else:
+        tiles = kept["props"]["tiles"]
+        assert tiles[0]["target"] == "none" and all(tile["mark"] == {"kind": "none"} for tile in tiles)
+
+
+@components
+@pytest.mark.parametrize("invented", ["최고", "3개월"])
+def test_edit_saved_overview_requires_original_fact(reply, invented):
+    from workers.ai.sections.edit import edit
+
+    page = _saved_sections("steps")
+    overview = next(block for block in page["blocks"] if block["type"] == "OverviewBand")
+    overview["props"]["stats"][0]["value"] = "3회"
+    revised = deepcopy(overview)
+    ident = revised.pop("id")
+    revised["props"]["stats"][0]["value"] = invented
+    reply["answer"] = {"changes": [{"op": "replace", "id": ident, "section": revised}]}
+    with pytest.raises(ValueError, match="OverviewBand: 운영자가 준 글"):
+        edit(page, "요약 수정해줘")
+    revised["props"]["stats"][0]["value"] = "공식"
+    changed = edit(page, "요약 수정해줘", prompt="공식")["spec"]
+    saved = next(block for block in changed["blocks"] if block["id"] == ident)
+    assert saved["props"]["stats"][0]["value"] == "공식"
+
+
+@components
+@pytest.mark.parametrize(("name", "kind"), [
+    ("screen-hero", "ToolCards"), ("center-hero", "ServiceTiles"), ("steps", "OverviewBand"),
+])
+def test_retired_section_is_existing_only(name, kind):
+    from workers.ai.sections import parts
+    from workers.ai.sections.edit import apply, change_schema, usable
+    from workers.ai.sections.generate import to_page
+
+    page = to_page(_saved_sections(name))
+    legacy = deepcopy(next(block for block in page["sections"] if block["type"] == kind))
+    ident = legacy.pop("id")
+    other = page["sections"][0]["id"]
+    assert kind in parts.MENU and kind not in parts.RULES
+    choices = usable(page, "섹션 하나 추가")
+    assert kind in choices
+    schema = change_schema(choices, {}, set(choices), [s["id"] for s in page["sections"]])
+    changes = schema["properties"]["changes"]["items"]["anyOf"]
+    add = next(item["properties"]["section"] for item in changes if item["properties"]["op"]["const"] == "add")
+    assert all(item["$ref"].rsplit("/", 1)[-1] not in parts.LEGACY_SECTIONS for item in add["anyOf"])
+    assert not parts.LEGACY_SECTIONS.intersection(usable(to_page(_saved_sections("weekend-data")), "섹션 추가"))
+    for change in ({"op": "add", "after": other}, {"op": "replace", "id": other}):
+        with pytest.raises(ValueError, match="기존 자리"):
+            apply(page, [dict(change, section=legacy)])
+    result = apply(page, [{"op": "replace", "id": ident, "section": legacy}])
+    assert any(s["id"] == ident and s["type"] == kind for s in result["sections"])
+
+
 @components
 def test_edit(reply):
     from workers.ai.sections.edit import edit
@@ -403,6 +936,149 @@ def test_edit(reply):
     with pytest.raises(ValueError):
         run()
     assert run(reason="불가능") == {"spec": page, "reason": "불가능"}
+
+
+@components
+def test_copy_edit_preserves_direct_choices(reply):
+    from workers.ai.sections.edit import edit
+
+    page = {"schemaVersion": 2, "pageType": "landing", "siteName": "주말데이터",
+            "theme": "clean-blue", "brandColor": "#2468AC", "blocks": reply["blocks"]}
+    banner = page["blocks"][4]
+    replacement = deepcopy(banner)
+    ident = replacement.pop("id")
+    replacement["props"]["title"] = "새 소식"
+    banner["background"] = "#ECE7FF"
+    banner["props"]["image"] = "asset_upload_" + "a" * 32
+    reply["answer"] = {"changes": [
+        {"op": "setBrand", "brandColor": "#DEAD00"},
+        {"op": "replace", "id": ident, "section": replacement},
+    ]}
+    edited = edit(page, "제목을 새 소식으로 바꿔줘")
+    assert "대표 색은 유지" in edited["reason"]
+    result = edited["spec"]
+    assert result["brandColor"] == "#2468AC"
+    assert result["blocks"][4] == {**banner, "props": {**banner["props"], "title": "새 소식"}}
+
+
+@components
+@pytest.mark.parametrize("prefix", [None, "일부 요청은 처리할 수 없어요."])
+def test_copy_only_color_reply_explains_unchanged_page(reply, page, prefix):
+    from workers.ai.sections.edit import edit
+
+    page["blocks"] = reply["blocks"]
+    page["brandColor"] = "#101820"
+    reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": "#9B3A18"}], "reason": prefix}
+    edited = edit(page, "제목을 ‘오렌지’로 바꿔줘")
+    assert edited["spec"] == page
+    assert "대표 색은 유지" in edited["reason"] and "대표 색을 오렌지로" in edited["reason"]
+    if prefix:
+        assert prefix in edited["reason"]
+
+
+@pytest.mark.parametrize("prefix", ["asset_upload_", "asset_stock_"])
+@pytest.mark.parametrize("order", ["AC", "CAB", "AXBC"])
+def test_photo_matches_card_after_delete_reorder_or_insert(prefix, order):
+    from workers.ai.sections.appearance import retain_photos
+
+    old = [{"title": key, "image": prefix + key.lower() * 32} for key in "ABC"]
+    new = [{"title": key, "image": "asset_new"} for key in order]
+    retain_photos(old, new, {item["image"] for item in old})
+    assert [(card["title"], card["image"]) for card in new] == [
+        (key, "asset_new" if key == "X" else prefix + key.lower() * 32) for key in order
+    ]
+
+
+def test_photo_protection_does_not_guess_people_or_restore_withheld_photos():
+    from workers.ai.sections.appearance import retain_photos
+
+    before = [
+        {"id": "a", "name": "A", "avatar": "asset_stock_a"},
+        {"id": "b", "name": "B", "avatar": "asset_stock_b"},
+        {"name": "C", "avatar": "asset_stock_c"},
+        {"name": "C", "avatar": "asset_stock_d"},
+        {"name": "D", "avatar": "asset_stock_e"},
+    ]
+    after = [
+        {"id": "a", "name": "X", "avatar": "asset_new"},
+        {"id": "b", "name": "B", "avatar": "asset_new"},
+        {"name": "C", "avatar": "asset_new"},
+        {"name": "D", "avatar": "asset_new"},
+        {"name": "D", "avatar": "asset_new"},
+    ]
+    approved = {card["avatar"] for card in before} - {"asset_stock_b"}
+    assert retain_photos(before, deepcopy(after), approved) == after
+    strip = ["asset_stock_c", "asset_stock_a"]
+    assert retain_photos(strip[::-1], strip.copy(), approved, "images") == strip
+
+
+@pytest.mark.parametrize("prompt", [
+    "초록으로 바꿔줘", "전체 톤을 파랗게 해줘", "더 따뜻한 느낌으로", "한 단계 밝게 해줘",
+    "첫 화면 배경을 바꿔줘", "그림 바꿔줘", "제목과 배경을 함께 바꿔줘", "제목을 고치고 사진도 바꿔줘",
+    "두 번째 카드를 삭제해줘", "두 카드 순서를 바꿔줘", "문구와 색상을 바꿔줘",
+    "문구는 그대로 두고 보라로 바꿔줘", "텍스트는 유지하고 바꿔줘", "제목 건드리지 말고 고쳐줘",
+    "Keep the copy and use violet", "Make the title blue", "Make the title gold", "문구를 orange로",
+    "제목을 오렌지로", "제목 골드로", "문구 연두로", "제목 카키로", "제목을 라벤더로",
+    "제목과 테마를 바꿔줘", "제목을 더 진하게 해줘", "제목은 연하게", "제목과 배경을 화사하게",
+])
+def test_visual_request_can_change_appearance(prompt):
+    from workers.ai.sections.appearance import copy_only
+
+    assert not copy_only(prompt)
+
+
+@pytest.mark.parametrize("prompt", ["제목을 새 소식으로 바꿔줘", "문구를 ‘그림 전시’로 변경",
+                                    "제목을 ‘보라’로 바꿔줘", "제목을 ‘오렌지’로 바꿔줘", "오타 수정", "Fix the title"])
+def test_copy_request_preserves_appearance(prompt):
+    from workers.ai.sections.appearance import copy_only
+
+    assert copy_only(prompt)
+
+
+@components
+@pytest.mark.parametrize(("prompt", "color"), [
+    ("초록으로 바꿔줘", "#13623C"),
+    ("전체 톤을 파랗게 해줘", "#204E9C"),
+    ("더 따뜻한 느낌으로", "#9B3A18"),
+    ("더 밝게 해줘", "#407154"),
+    ("문구는 그대로 두고 보라로 바꿔줘", "#591180"),
+    ("제목을 유지하고 분홍으로 바꿔줘", "#A01356"),
+    ("문구를 핑크로 해줘", "#961549"),
+    ("텍스트 주황으로 바꿔줘", "#9B3A18"),
+    ("제목 검정으로 해줘", "#101010"),
+    ("설명을 파랑으로 바꿔줘", "#204E9C"),
+    ("제목 빨강으로 바꿔줘", "#9F1212"),
+    ("문구를 노랑으로 바꿔줘", "#705800"),
+    ("제목을 오렌지로 바꿔줘", "#9B3A18"),
+    ("제목 골드로 바꿔줘", "#886300"),
+    ("문구를 연두로 바꿔줘", "#497600"),
+    ("제목을 카키로 바꿔줘", "#576236"),
+    ("Make the title gold", "#886300"),
+])
+def test_brand_change_without_color_keyword(reply, page, prompt, color):
+    from workers.ai.sections.edit import edit
+
+    page["blocks"] = reply["blocks"]
+    page["brandColor"] = "#101820"
+    reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": color}]}
+    answer = edit(page, prompt)
+    assert not answer["reason"]
+    edited = answer["spec"]
+    assert edited["brandColor"] == color and edited["blocks"] == page["blocks"]
+
+
+@components
+@pytest.mark.parametrize("prompt", ["첫 화면 배경을 바꿔줘", "그림 바꿔줘"])
+def test_photo_change_without_photo_keyword(reply, page, prompt):
+    from workers.ai.sections.edit import edit
+
+    page["blocks"] = reply["blocks"]
+    hero = page["blocks"][1]
+    replacement = deepcopy(hero)
+    ident = replacement.pop("id")
+    hero["props"]["backgroundImage"] = "asset_upload_" + "b" * 32
+    reply["answer"] = {"changes": [{"op": "replace", "id": ident, "section": replacement}]}
+    assert edit(page, prompt)["spec"]["blocks"][1]["props"] == replacement["props"]
 
 
 @components

@@ -23,6 +23,17 @@ CANDIDATE_HASH = hashlib.sha256(
 tokens = HTTPBearer(auto_error=False)
 
 
+def trial_available(flag: str, module: str) -> bool:
+    """The backend-only bundle deliberately omits the local rehearsals."""
+    from importlib.util import find_spec
+
+    if os.getenv(flag) != "1" or find_spec("packages.trial_environment") is None:
+        return False
+    from packages.trial_environment import enabled
+
+    return enabled(flag) and find_spec(module) is not None
+
+
 def owner(
     siteId: str,
     request: Request,
@@ -74,12 +85,12 @@ def app_for(name):
 
 
 @contextmanager
-def db(scope="control", wait=None):
+def db(scope="control", wait=None, *, read_only=False):
     storage = os.getenv("GRIGO_STORAGE", "sqlite")
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and storage != "postgres-test":
         raise RuntimeError("Split test mode requires local PostgreSQL")
     if storage == "postgres-test":
-        with postgres_test_db(scope, wait) as conn:
+        with postgres_test_db(scope, wait, read_only=read_only) as conn:
             yield conn
         return
     if storage != "sqlite":
@@ -96,7 +107,15 @@ def db(scope="control", wait=None):
                 "CREATE TABLE IF NOT EXISTS records (site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))"
             )
             conn.execute("CREATE INDEX IF NOT EXISTS records_kind ON records(kind)")
-            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS records_daily ON records(id) WHERE kind='daily-job-count'"
+            )
+            if read_only:
+                # A consistent overview needs no reserved SQLite writer lock.
+                conn.execute("PRAGMA query_only = ON")
+                conn.execute("BEGIN")
+            else:
+                conn.execute("BEGIN IMMEDIATE")
             yield conn
     finally:
         conn.close()
@@ -113,7 +132,7 @@ class TestPostgresConnection:
 
 
 @contextmanager
-def postgres_test_db(scope="control", wait=None):
+def postgres_test_db(scope="control", wait=None, *, read_only=False):
     """Serialize mock transactions in a disposable loopback PostgreSQL instance.
 
     This preserves the SQLite mock's global write lock. It does not implement
@@ -169,6 +188,11 @@ def postgres_test_db(scope="control", wait=None):
             "(site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))"
         )
         raw.execute("CREATE INDEX IF NOT EXISTS records_kind ON records(kind)")
+        if read_only:
+            # The local PostgreSQL adapter also initializes the schema on
+            # first use. Start a separate read snapshot after initialization.
+            raw.commit()
+            raw.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         yield TestPostgresConnection(raw)
 
 
