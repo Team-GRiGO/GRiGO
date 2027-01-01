@@ -7,6 +7,7 @@ import re
 
 from workers.ai import provider
 from workers.ai.edit import FORM_WORDS
+from packages.sitespec import IMAGE_KEYS
 
 from . import compose, parts, photos
 from .components.build import FOOTERS, HEADERS
@@ -235,11 +236,38 @@ def check_scope(page, new, request, selected, hero_request, changes):
             raise ValueError("setBrand로 디자인 속성만 바꾸세요. 문구와 구성은 그대로 두세요.")
 
 
+def retain_photos(old, new, allowed, key=""):
+    """Preserve owner choices on copy edits, except for photos since withheld."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        for name, value in old.items():
+            if name in new or name in IMAGE_KEYS:
+                kept = retain_photos(value, new.get(name), allowed, name)
+                if kept is not None:
+                    new[name] = kept
+    elif isinstance(old, list) and isinstance(new, list):
+        for index, (a, b) in enumerate(zip(old, new)):
+            new[index] = retain_photos(a, b, allowed, key)
+    elif (key in IMAGE_KEYS and isinstance(old, str) and old in allowed
+          and old.startswith(("asset_stock_", "asset_upload_"))):
+        return old
+    return new
+
+
 def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=()):
     """{"spec", "reason"}. spec은 고친 페이지, reason은 하지 못한 것이다."""
     if not request.strip():
         raise ValueError("empty request")
     page = to_page(spec)
+    # Background is a renderer setting, outside the component catalog and the model's schema.
+    backgrounds = {s["id"]: s.pop("background") for s in page["sections"] if s.get("background")}
+
+    def result_spec(updated):
+        result = to_spec(updated)
+        for block in result["blocks"]:
+            if block["id"] in backgrounds:
+                block["background"] = backgrounds[block["id"]]
+        return {**result, **form_part}
+
     # The model never sees the form, so it cannot change or lose it.
     form_part = {"form": spec["form"]} if spec.get("form") else {}
     if selected is not None and selected not in {s["id"] for s in page["sections"]}:
@@ -253,7 +281,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
         if not isinstance(section["props"].get("title"), str):
             return {"spec": spec, "reason": "모의 모드에서는 이 부분을 고치지 않아요."}
         section["props"]["title"] = request.strip()[:20]
-        return {"spec": {**to_spec(page), **form_part}, "reason": None}
+        return {"spec": result_spec(page), "reason": None}
     before = [s["type"] for s in page["sections"]]
     used = re.findall(r"asset_[\w-]+", " ".join(texts(page["sections"])))
     images = {**dict.fromkeys(used, "페이지에 있는 이미지"), **photos.find(f"{prompt}\n{request}")}
@@ -286,6 +314,17 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
     def check(raw):
         data = answer(raw)
         new = apply(page, data["changes"])
+        if not re.search(r"색|컬러|분위기|디자인|스타일|#[0-9a-f]{6}|colou?r|theme", request, re.IGNORECASE):
+            if "brandColor" in page:
+                new["brandColor"] = page["brandColor"]
+            elif any(change["op"] != "setBrand" for change in data["changes"]):
+                new.pop("brandColor", None)
+        if not re.search(r"사진|이미지|포토|image|photo", request, re.IGNORECASE):
+            previous = {s["id"]: s for s in page["sections"]}
+            for block in new["sections"]:
+                old = previous.get(block["id"])
+                if old and old["type"] == block["type"]:
+                    retain_photos(old["props"], block["props"], images)
         check_scope(page, new, request.strip(), selected, hero_request, data["changes"])
         for section in new["sections"]:
             name = section["type"]
@@ -301,7 +340,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
             errors.append("바뀐 내용이 없다. 요청대로 고치거나 못 하는 이유를 reason에 쓴다")
         if errors:
             raise ValueError("\n".join(errors))
-        made = {"spec": {**to_spec(new), **form_part}, "reason": data.get("reason")}
+        made = {"spec": result_spec(new), "reason": data.get("reason")}
         return {**made, "form": True} if data.get("form") is True else made
 
     rules = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8") + RULES + FORM + json.dumps(form, ensure_ascii=False)

@@ -15,6 +15,8 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 
+from packages import section_images
+
 
 reservation = ContextVar("publication_reservation", default=None)
 
@@ -90,7 +92,9 @@ def _files(directory, specs):
                     r"[\w.@/+-]+", name, re.ASCII
                 ):
                     raise PublishError("Unsupported static path")
-                files[name] = path
+                # Per-site images never belong to the shared web bundle.
+                if not name.startswith("sections/photos/upload_"):
+                    files[name] = path
     required = {urlsplit(src).path.lstrip("/") for src in shell.sources}
     if not any(
         src.startswith("_next/static/") and src.endswith(".js") for src in required
@@ -113,6 +117,9 @@ def _files(directory, specs):
                     if asset.startswith("stock_")
                     else f"sections/assets/{asset}.svg"
                 )
+    for asset in section_images.photo_slots(*specs):
+        if section_images.STOCK.fullmatch(asset):
+            required.add("sections/photos/" + asset.removeprefix("asset_") + ".webp")
     missing = required - files.keys()
     if missing:
         raise PublishError("Missing required runtime asset: " + sorted(missing)[0])
@@ -356,9 +363,22 @@ def switch(site_id, slugs, payload):
             etag = latest
 
 
-def _stage(directory, specs):
+def _stage(directory, specs, site):
     files = _files(directory, specs)
     digests = {name: _digest(path.read_bytes()) for name, path in files.items()}
+    selected = section_images.selected(*specs)
+    if selected:
+        from packages.local import db
+
+        with db() as conn:
+            saved = section_images.pinned(conn, site)
+        for asset in selected:
+            path = section_images.photo_path(site, asset)
+            name = "sections/photos/" + asset.removeprefix("asset_") + ".webp"
+            if asset not in saved or _digest(path.read_bytes()) != saved[asset]["digest"]:
+                raise PublishError("Missing or changed site image")
+            files[name] = path
+            digests[name] = saved[asset]["digest"]
     build = _digest(_json(digests))
     if not os.getenv("GRIGO_PUBLISH_STACK"):
         if any(path.stat().st_size == 0 for path in files.values()):
@@ -415,7 +435,7 @@ def stage(site_id, release_id, spec, pages, slugs, *, form_version=None, forms_a
         ).startswith("https://"):
             raise PublishError("Static runtime directory required")
         return
-    build = _stage(directory, [spec, *(p["spec"] for p in pages)])
+    build = _stage(directory, [spec, *(p["spec"] for p in pages)], site_id)
     if not os.getenv("GRIGO_PUBLISH_STACK"):
         if os.getenv("GRIGO_PUBLISH_LOCAL") != "1":
             raise PublishError("CloudFront target not configured")

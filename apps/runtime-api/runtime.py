@@ -16,6 +16,7 @@ from packages.forms import (
     static_origin_allowed,
     submission_site_id,
 )
+from packages import section_images
 from packages.local import app_for, db, get
 from packages.login import login_router, member_session
 from packages.modules import sender_of
@@ -118,6 +119,23 @@ def published_page(slug: str, response: Response, path: str = ""):
 
 
 app.include_router(host_router)
+
+
+@app.get("/sites/{siteId}/images/{assetId}", response_class=Response, responses={200: section_images.WEBP})
+def published_image(siteId: str, assetId: str):
+    """Only photos referenced by the current public generation are visible."""
+    from packages.domains import published_pages
+
+    if split():
+        raise HTTPException(501, "Image delivery requires shared storage")
+    with db("runtime") as conn:
+        active = live_page(conn, siteId)
+        if not active:
+            raise HTTPException(404)
+        pages = published_pages(conn, siteId)
+        if assetId not in section_images.selected(active["spec"], *(p["spec"] for p in pages)):
+            raise HTTPException(404)
+        return section_images.serve(conn, siteId, assetId)
 
 
 @app.get(

@@ -1,4 +1,4 @@
-"""Files a founder attaches with the + button. The AI reads them; nothing runs or serves them."""
+"""An attachment stays private until the owner selects its cleaned WebP in a public release."""
 
 import asyncio
 import hashlib
@@ -8,11 +8,12 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from PIL import Image, ImageOps
 
 from packages.local import db, get, once, owner, put
-from packages.sitespec import ROOT, Strict
+from packages.section_images import WEBP, choices, folder, pinned, serve
+from packages.sitespec import Strict
 
 IMAGES = (".jpg", ".jpeg", ".png", ".webp")
 TEXTS = (".html", ".htm", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".txt", ".py")
@@ -38,10 +39,28 @@ class Uploaded(Strict):
     size: int
 
 
-def folder(site):
-    # shortcut: files sit on the server's disk next to SQLite. Move them to S3 before a
-    # second server runs. site is safe in a path: owner() matched it to the founder's.
-    return ROOT / os.getenv("GRIGO_DATA", ".local-data") / "files" / site
+class EditorImage(Strict):
+    id: str
+    label: str
+    hero: bool
+    source: Literal["stock", "upload"]
+
+
+class EditorImages(Strict):
+    images: list[EditorImage]
+
+
+@router.get("/editor-images", response_model=EditorImages)
+def editor_images(siteId: str, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    with db() as c:
+        return {"images": choices(c, siteId)}
+
+
+@router.get("/editor-images/{assetId}", response_class=Response, responses={200: WEBP})
+def preview(siteId: str, assetId: str):
+    with db() as c:
+        return serve(c, siteId, assetId, preview=True)
 
 
 def as_webp(data):
@@ -87,7 +106,8 @@ def store(site, key, name, kind, data):
         (path / file).write_bytes(clean)
         saved = dict(fileId=file, name=name, kind=kind, size=len(clean))
         files = [*(get(c, site, "files", "current") or []), saved]
-        old.extend(f["fileId"] for f in files[:-KEEP])
+        retained = pinned(c, site)
+        old.extend(f["fileId"] for f in files[:-KEEP] if "asset_upload_" + f["fileId"] not in retained)
         put(c, site, "files", "current", files[-KEEP:])
         return saved
 

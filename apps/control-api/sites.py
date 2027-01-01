@@ -6,10 +6,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import Field, model_validator
 
-from packages import domains, workspaces, oauth
+from packages import domains, workspaces, oauth, section_images
 from packages.local import db, get, once, owner, put
 from packages.login import Founder, founder_session
-from packages.sitespec import Page, SiteName, Strict, within_edits
+from packages.sitespec import Page, SiteName, Strict
 
 router = APIRouter(prefix="/v1/sites")
 owned = APIRouter(prefix="/{siteId}", dependencies=[Depends(owner)])
@@ -160,7 +160,7 @@ def store_pages(conn, site, pages):
 
 def checked_pages(conn, site, pages):
     # Section properties may include destinations and image sources. Only
-    # permit text edits of sections generated for this specific workspace.
+    # permit supported edits of sections generated for this specific workspace.
     draft = get(conn, site, "draft", "current") or {}
     originals = {item["path"]: item["spec"] for item in current_pages(conn, site)}
     originals.update(get(conn, site, "page-originals", "current") or {})
@@ -169,7 +169,7 @@ def checked_pages(conn, site, pages):
         item = page.model_dump(exclude_none=True)
         spec = item["spec"]
         original = originals.get(page.path) or draft.get("spec")
-        if spec["schemaVersion"] == 2 and (not original or not within_edits(original, spec)):
+        if spec["schemaVersion"] == 2 and (not original or not section_images.editable(conn, site, original, spec)):
             raise HTTPException(422, "unexpected section edit")
         result.append(item)
     return result

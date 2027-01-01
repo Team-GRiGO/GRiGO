@@ -156,7 +156,7 @@ def test_hand_edits(page):
     assert within_edits(page, edited)
     for obj, key, value in (
         (edited, "siteName", "<학교>"),
-        (edited, "brandColor", "#112233"),
+        (edited, "brandColor", "#11223Z"),
         (section, "type", "OtherCards"),
         (section, "variant", "wide"),
         (section, "id", "unknown"),
@@ -245,6 +245,198 @@ def test_edit_job(draft):
 
 def test_default_tokens():
     assert signature(provider.ask).parameters["tokens"].default == 4096
+
+
+@pytest.mark.parametrize("color", ["white", "gray", "tint", "#0F191C", "#FCFFFA"])
+def test_edit_colors_and_reset(page, color):
+    changed = deepcopy(page)
+    changed["brandColor"] = "#BADA55"
+    changed["blocks"][2]["background"] = color
+    assert within_edits(page, changed)
+    assert PAGE.validate_python(changed).model_dump(exclude_none=True) == changed
+    reset = deepcopy(page)
+    reset.pop("brandColor")
+    assert within_edits(changed, reset)
+
+
+@pytest.mark.parametrize("color", ["#FFF", "#abcd12", "url(x)", "#00000000", "red", 12])
+def test_invalid_colors(page, color):
+    for key, block in [("brandColor", False), ("background", True)]:
+        changed = deepcopy(page)
+        (changed["blocks"][1] if block else changed)[key] = color
+        assert not within_edits(page, changed)
+        with pytest.raises(ValidationError):
+            PAGE.validate_python(changed)
+
+
+def test_old_edit_and_publish_digests(page):
+    from jobs import Edit
+    from releases import Edited
+    from packages.sitespec import release_hash, spec_hash
+
+    legacy = dict(page, font=None, tone=None, fill=None, space=None, form=None)
+    assert Edit(revision=1, request="수정", spec=page).model_dump()["spec"] == legacy
+    child = {"path": "more", "title": "더 보기", "spec": page}
+    published = Edited(revision=1, jobId="j", spec=page, pages=[child])
+    assert published.model_dump()["pages"][0]["spec"] == legacy
+    assert release_hash(published.spec.model_dump(exclude_none=True), []) == spec_hash(page)
+    changed = deepcopy(page)
+    changed["blocks"][1]["background"] = "#FEEEDD"
+    assert release_hash(changed, []) != spec_hash(page)
+
+
+@pytest.fixture
+def manual_draft(page, monkeypatch):
+    monkeypatch.delenv("GRIGO_SECTIONS", raising=False)
+    monkeypatch.setattr(provider, "generate", lambda *a, **kw: deepcopy(page))
+    job = read(post("generations", {"prompt": A["prompt"]}))
+    return {k: job[k] for k in ("jobId", "revision", "spec")}
+
+
+def upload_image(owner="a", key="photo", text=False):
+    import io
+    from PIL import Image
+
+    output = io.BytesIO()
+    Image.new("RGB", (24, 12), "green").save(output, "PNG")
+    reply = control.post(
+        f"/v1/sites/founder-{owner}/files",
+        headers={"Authorization": f"Bearer dev-{owner}", "Idempotency-Key": key},
+        params={"name": "memo.txt" if text else "photo.png"},
+        content=b"secret" if text else output.getvalue(),
+    )
+    assert reply.status_code == 201
+    return "asset_upload_" + reply.json()["fileId"]
+
+
+def select_photo(draft, asset):
+    draft["spec"]["blocks"][2]["props"]["cards"][0]["image"] = asset
+
+
+def test_upload_requires_owner_and_image_slot(manual_draft):
+    draft = manual_draft
+    own, other, text = upload_image(), upload_image("b"), upload_image(key="text", text=True)
+    menu = SITE + "editor-images"
+    listed = control.get(menu, headers=AUTH).json()["images"]
+    assert [item["id"] for item in listed if item["source"] == "upload"] == [own]
+    assert control.get(menu + "/" + own, headers={"Authorization": "Bearer dev-b"}).status_code == 403
+    assert control.get(menu + "/" + other, headers=AUTH).status_code == 404
+    for asset in (other, text, "asset_stock_unknown", "asset_upload_../", "https://outside.test/x"):
+        select_photo(draft, asset)
+        assert save(draft).status_code == 422
+        assert post("releases", draft).status_code == 422
+        edit = dict(spec=draft["spec"], request="수정", revision=draft["revision"])
+        assert post(f"generations/{draft['jobId']}/edits", edit).status_code == 422
+        pages = [dict(path="more", title="추가", spec=draft["spec"])]
+        assert post("pages", dict(version=0, pages=pages)).status_code == 422
+    select_photo(draft, own)
+    draft["spec"]["blocks"][2]["props"]["cards"][0]["button"]["url"] = own
+    assert save(draft).status_code == 422
+
+
+def test_photo_visibility_and_restore(manual_draft, monkeypatch, tmp_path):
+    from packages.sitespec import spec_hash
+    import files
+
+    public = TestClient(runtime)
+    draft = manual_draft
+    photo = upload_image()
+    image_url = "/sites/founder-a/images/" + photo
+    preview = control.get(SITE + "editor-images/" + photo, headers=AUTH)
+    assert preview.headers["content-type"] == "image/webp"
+    assert public.get(image_url).status_code == 404
+    draft["spec"]["brandColor"] = "#2B1A66"
+    draft["spec"]["blocks"][2]["background"] = "tint"
+    select_photo(draft, photo)
+    assert save(draft).json()["spec"] == draft["spec"]
+    assert public.get(image_url).status_code == 404
+    assert post("releases", draft).status_code == 202
+    current = public.get("/sites/founder-a").json()
+    assert current["spec"] == draft["spec"]
+    assert public.get(image_url).content == preview.content
+    assert public.get(image_url.replace("founder-a", "founder-b")).status_code == 404
+    assert post("unpublish", {}).status_code == 200
+    assert public.get(image_url).status_code == 404
+    assert post("reopen", {}).status_code == 200
+    assert public.get(image_url).content == preview.content
+
+    # Older than the temporary attachment window. A published photo stays restorable.
+    monkeypatch.setattr(files, "KEEP", 1)
+    next_photo = upload_image(key="next")
+    second = dict(deepcopy(draft), baseRelease=current["releaseId"], revision=draft["revision"] + 1)
+    second["spec"].pop("brandColor")
+    second["spec"]["blocks"][2].pop("background")
+    select_photo(second, next_photo)
+    releases = SITE + "releases"
+    second_key = {**AUTH, "Idempotency-Key": "second"}
+    assert control.post(releases, headers=second_key, json=second).status_code == 202
+    assert public.get("/sites/founder-a").json()["spec"] == second["spec"]
+    assert public.get(image_url).status_code == 404
+
+    restore = dict(targetGeneration=1, expectedGeneration=2, targetHash=spec_hash(draft["spec"]))
+    key = {**AUTH, "Idempotency-Key": "restore"}
+    path = tmp_path / "files" / "founder-a" / photo.removeprefix("asset_upload_")
+    path.write_bytes(b"wrong")
+    assert control.post(releases, headers=key, json=restore).status_code == 409
+    assert public.get("/sites/founder-a").json()["spec"] == second["spec"]
+    path.write_bytes(preview.content)
+    assert control.post(releases, headers=key, json=restore).status_code == 202
+    assert public.get("/sites/founder-a").json()["spec"] == draft["spec"]
+    assert public.get(image_url).content == preview.content
+    assert public.get(image_url.replace(photo, next_photo)).status_code == 404
+
+
+def test_stock_choices_require_approval_and_respect_personal_slots(page, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import packages
+    from packages import section_images
+
+    asset = "asset_stock_sample"
+    checked = []
+    receipt = SimpleNamespace(require_available=checked.append)
+    monkeypatch.setitem(sys.modules, "packages.stock_photos", receipt)
+    monkeypatch.setattr(packages, "stock_photos", receipt, raising=False)
+    monkeypatch.setattr(section_images, "_stock", lambda: {asset: ("Sample", False)})
+    new = deepcopy(page)
+    select_photo({"spec": new}, asset)
+    assert section_images.editable(None, "founder-a", page, new)
+    assert checked == [asset]
+    for target in (page, new):
+        target["blocks"][2]["type"] = "CaseCards"
+    assert not section_images.editable(None, "founder-a", page, new)
+    for target in (page, new):
+        target["blocks"][2]["type"] = "CategoryCards"
+        target["blocks"][1]["props"]["backgroundImage"] = "asset_original"
+    new["blocks"][1]["props"]["backgroundImage"] = asset
+    assert not section_images.editable(None, "founder-a", page, new)
+
+
+def test_static_build_only_stages_selected_images(manual_draft, monkeypatch, tmp_path):
+    from packages import publish_assets as assets
+
+    root = tmp_path / "public"
+    for name in ("_next/static/page.js", "sections/site.css", "sections/page.js", "sections/start.js",
+                 "sections/lengths.js", "sections/review/render.js", "sections/photos/upload_leaked.webp"):
+        file = root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b'fetch("/__published.json")')
+    (root / "index.html").write_text('<html><body><script src="/_next/static/page.js"></script></body></html>')
+    upload_image(key="private")
+    asset = upload_image()
+    select_photo(manual_draft, asset)
+    assert save(manual_draft).status_code == 200
+    monkeypatch.setenv("GRIGO_PUBLISH_STACK", "isolated")
+    monkeypatch.setattr(assets, "_aws", lambda: ({"Bucket": "fake"}, None, None))
+    stored = {}
+    monkeypatch.setattr(assets, "_verify_or_upload", lambda s3, bucket, key, data: stored.update({key: data}))
+    build = assets._stage(root, [manual_draft["spec"]], "founder-a")
+    images = {k: v for k, v in stored.items() if k.endswith(".webp")}
+    assert list(images) == [f"build/{build}/sections/photos/{asset[6:]}.webp"]
+    assert next(iter(images.values())) == control.get(SITE + "editor-images/" + asset, headers=AUTH).content
+    select_photo(manual_draft, "asset_stock_missing")
+    with pytest.raises(assets.PublishError, match="stock_missing.webp"):
+        assets._files(root, [manual_draft["spec"]])
 
 
 @pytest.fixture
@@ -403,6 +595,27 @@ def test_edit(reply):
     with pytest.raises(ValueError):
         run()
     assert run(reason="불가능") == {"spec": page, "reason": "불가능"}
+
+
+@components
+def test_copy_edit_preserves_direct_choices(reply):
+    from workers.ai.sections.edit import edit
+
+    page = {"schemaVersion": 2, "pageType": "landing", "siteName": "주말데이터",
+            "theme": "clean-blue", "brandColor": "#2468AC", "blocks": reply["blocks"]}
+    banner = page["blocks"][4]
+    replacement = deepcopy(banner)
+    ident = replacement.pop("id")
+    replacement["props"]["title"] = "새 소식"
+    banner["background"] = "#ECE7FF"
+    banner["props"]["image"] = "asset_upload_" + "a" * 32
+    reply["answer"] = {"changes": [
+        {"op": "setBrand", "brandColor": "#DEAD00"},
+        {"op": "replace", "id": ident, "section": replacement},
+    ]}
+    result = edit(page, "제목을 새 소식으로 바꿔줘")["spec"]
+    assert result["brandColor"] == "#2468AC"
+    assert result["blocks"][4] == {**banner, "props": {**banner["props"], "title": "새 소식"}}
 
 
 @components

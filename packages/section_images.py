@@ -1,0 +1,161 @@
+"""Site-scoped photo selections. Attaching a file alone never publishes it."""
+
+import hashlib
+import os
+import re
+
+from fastapi import HTTPException, Response
+
+from packages.local import get, put
+from packages.sitespec import IMAGE_KEYS, ROOT, within_edits
+
+UPLOAD = re.compile(r"asset_upload_([a-f0-9]{32})")
+STOCK = re.compile(r"asset_stock_[A-Za-z0-9_-]+")
+WEBP = {"content": {"image/webp": {"schema": {"type": "string", "format": "binary"}}}}
+
+
+def folder(site):
+    return ROOT / os.getenv("GRIGO_DATA", ".local-data") / "files" / site
+
+
+def photo_path(site, asset):
+    match = UPLOAD.fullmatch(asset)
+    if not match or not re.fullmatch(r"[A-Za-z0-9_-]+", site):
+        raise HTTPException(404)
+    directory = folder(site)
+    path = directory / match[1]
+    if directory.is_symlink() or path.is_symlink() or not path.is_file():
+        raise HTTPException(404)
+    return path
+
+
+def _slots(value, key=""):
+    if isinstance(value, dict):
+        for name, child in value.items():
+            yield from _slots(child, name)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _slots(child, key)
+    elif isinstance(value, str) and key in IMAGE_KEYS:
+        yield value
+
+
+def photo_slots(*specs):
+    return {
+        image for spec in specs if spec.get("schemaVersion") == 2
+        for block in spec.get("blocks", []) for image in _slots(block["props"])
+    }
+
+
+def selected(*specs):
+    return {image for image in photo_slots(*specs) if image.startswith("asset_upload_")}
+
+
+def _uploads(c, site):
+    return {
+        "asset_upload_" + item["fileId"]: item["name"]
+        for item in get(c, site, "files", "current") or [] if item["kind"] == "image"
+    }
+
+
+def pinned(c, site):
+    return get(c, site, "files", "editor") or {}
+
+
+def _read(site, asset, saved):
+    try:
+        data = photo_path(site, asset).read_bytes()
+    except OSError:
+        raise HTTPException(404) from None
+    if (data[:4] != b"RIFF" or data[8:12] != b"WEBP"
+            or (saved and hashlib.sha256(data).hexdigest() != saved["digest"])):
+        raise HTTPException(404)
+    return data
+
+
+def serve(c, site, asset, *, preview=False):
+    saved = pinned(c, site).get(asset)
+    if not saved and not (preview and asset in _uploads(c, site)):
+        raise HTTPException(404)
+    return Response(
+        _read(site, asset, saved), media_type="image/webp",
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+def require_uploads(c, site, spec, pages=(), *, pin=False):
+    """Only explicit, authenticated edits can pin a sanitized image for future restores."""
+    assets = selected(spec, *(page["spec"] for page in pages))
+    if not assets:
+        return
+    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+        raise HTTPException(501, "Image delivery requires shared storage")
+    saved = pinned(c, site)
+    current = _uploads(c, site) if pin else {}
+    changed = False
+    for asset in assets:
+        if asset not in saved and asset not in current:
+            raise HTTPException(422, "UNKNOWN_SITE_IMAGE")
+        try:
+            data = _read(site, asset, saved.get(asset))
+        except HTTPException:
+            raise HTTPException(409, "SITE_IMAGE_UNAVAILABLE") from None
+        if asset not in saved:
+            saved[asset] = {"label": current[asset], "digest": hashlib.sha256(data).hexdigest()}
+            changed = True
+    if changed:
+        put(c, site, "files", "editor", saved)
+
+
+def _stock():
+    # #281 owns the release receipt. Without that dependency don't admit new stock IDs.
+    try:
+        from packages import stock_photos
+        from workers.ai.sections import compose, photos
+
+        approved = stock_photos.approved(stock_photos.ROOT)
+        return {
+            asset: (label, compose.can_be_hero_background(asset))
+            for _, options in photos.topics().values() for asset, label in options.items()
+            if STOCK.fullmatch(asset) and asset.removeprefix("asset_") + ".webp" in approved
+        }
+    except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError):
+        return {}
+
+
+def choices(c, site):
+    uploads = {asset: item["label"] for asset, item in pinned(c, site).items()}
+    uploads.update(_uploads(c, site))
+    images = []
+    for asset, name in uploads.items():
+        try:
+            photo_path(site, asset)
+        except HTTPException:
+            continue
+        images.append({"id": asset, "label": name, "hero": True, "source": "upload"})
+    for asset, (name, hero) in _stock().items():
+        images.append({"id": asset, "label": name, "hero": hero, "source": "stock"})
+    return images
+
+
+def editable(c, site, original, spec):
+    stock = None
+
+    def allowed(asset, *, hero, personal):
+        nonlocal stock
+        if UPLOAD.fullmatch(asset):
+            return True  # verified below against the site's own file records
+        if personal or not STOCK.fullmatch(asset):
+            return False
+        if stock is None:
+            stock = _stock()
+        if asset not in stock or (hero and not stock[asset][1]):
+            return False
+        from packages.stock_photos import require_available
+        require_available(asset)
+        return True
+
+    if not within_edits(original, spec, allow_image=allowed):
+        return False
+    require_uploads(c, site, spec, pin=True)
+    return True
