@@ -5,6 +5,7 @@ import json
 import os
 import re
 
+from packages.stock_photos import edit_choices
 from workers.ai import provider
 from workers.ai.edit import FORM_WORDS
 
@@ -256,7 +257,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
         return {"spec": {**to_spec(page), **form_part}, "reason": None}
     before = [s["type"] for s in page["sections"]]
     used = re.findall(r"asset_[\w-]+", " ".join(texts(page["sections"])))
-    images = {**dict.fromkeys(used, "페이지에 있는 이미지"), **photos.find(f"{prompt}\n{request}")}
+    images = edit_choices({**dict.fromkeys(used, "페이지에 있는 이미지"), **photos.find(f"{prompt}\n{request}")})
     kind = next((s["type"] for s in page["sections"] if s["id"] == selected), None)
     choices = usable(page, request, images, kind)
     hero_request = targets_hero(request, kind)
@@ -267,8 +268,10 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
                 header_change(page["sections"], asked[0])
             except ValueError as error:
                 return {"spec": spec, "reason": str(error)}
-    # 승인되지 않은 배경이라도 지금 쓰는 것이면 글만 고칠 때 그대로 둘 수 있게 한다.
+    # 예전 페이지의 배경도 이번에 승인된 후보로만 제시한다.
     current = next((s["props"].get("backgroundImage") for s in page["sections"] if s["type"] == "HeroFull"), None)
+    if current and current not in images:
+        current = None
     form = change_schema(choices, images, set(choices), [s["id"] for s in page["sections"]], current)
     now = {k: v for k, v in page.items() if k not in ("siteId", "courseId", "baseVersion")}
     message = "\n\n".join([

@@ -11,8 +11,11 @@ from packages.stock_photos import approved, matches, references
 
 ROOT = Path(__file__).resolve().parents[1]
 # Page state and restorable inputs only. Never inspect logins, form answers or visits.
-PAGE_KINDS = ("active", "published-pages", "draft", "page-drafts")
-HISTORICAL = ("release-history", "release-input", "page-originals", "job", "job-input", "proposal")
+PAGE_KINDS = ("active", "published-pages")
+HISTORICAL = (
+    "draft", "page-drafts", "release-history", "release-input", "page-originals",
+    "job", "job-input", "proposal",
+)
 
 
 def check_saved(root, database, publish_dir=None):
@@ -43,7 +46,7 @@ def check_saved(root, database, publish_dir=None):
                 required.update(names)
     if warnings:
         counts = ", ".join(f"{key}={warnings[key]}" for key in sorted(warnings))
-        print("Warning: historical photos cannot be reused until reviewed. Affected rows by kind: " + counts)
+        print("Warning: draft or historical photos cannot be reused until reviewed. Affected rows by kind: " + counts)
     if blocked:
         counts = ", ".join(f"{key}={blocked[key]}" for key in sorted(blocked))
         raise SystemExit("Saved content references unapproved photos. Affected rows by kind: " + counts)

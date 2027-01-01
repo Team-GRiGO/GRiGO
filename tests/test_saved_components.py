@@ -62,7 +62,7 @@ def test_ec2_module_command_uses_release_packages(release, tmp_path):
 
 
 @pytest.mark.parametrize("kind", saved.PAGE_KINDS)
-def test_current_pages_and_drafts_still_stop_deployment(release, kind):
+def test_published_pages_stop_deployment(release, kind):
     insert(release, "active", {"spec": {"image": "assets/stock_class__01.svg"}})
     insert(release, kind, {"pages": [{"spec": {"props": {"src": "assets/stock_held.svg"}}}]})
     original = release.read_bytes()
@@ -98,8 +98,8 @@ def test_only_real_text_pages_skip_checks(release):
     saved.main()
     page = section("stock_held")
     page["blocks"][0]["props"].update({"schemaVersion": 1, "pageType": "landing", "blocks": []})
-    insert(release, "draft", page)
-    with pytest.raises(SystemExit, match="draft=1"):
+    insert(release, "active", page)
+    with pytest.raises(SystemExit, match="active=1"):
         saved.main()
 
 
@@ -142,6 +142,45 @@ def test_restore_checks_old_versions_without_rewriting_history(release, tmp_path
         assert get(conn, site, "release-history", "2") == safe
 
 
+def test_withheld_photos_are_not_edit_candidates(release):
+    allowed = {"asset_stock_class__01": "current", "asset_local": "owner"}
+    candidates = {**allowed, "asset_stock_held": "old draft", "stock_held": "old catalog"}
+    assert stock_photos.edit_choices(candidates) == allowed
+
+
+@pytest.mark.parametrize("replacement,expected", [("stock_class__01", "succeeded"), ("stock_held", "failed")])
+def test_edit_can_replace_withheld_photo_but_cannot_resave_it(release, tmp_path, monkeypatch, replacement, expected):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "owner-edit"))
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    job = {"jobId": "prior", "status": "succeeded", "revision": 1, "spec": section("stock_held")}
+    with db() as conn:
+        put(conn, "founder-a", "job", "prior", job)
+
+    def edit(**kwargs):
+        assert kwargs["spec"] == job["spec"]
+        return {"spec": section(replacement), "reason": None}
+
+    monkeypatch.setitem(sys.modules, "workers.ai.sections.edit", SimpleNamespace(edit=edit))
+    headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "edit-old"}
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/sites/founder-a/generations/prior/edits",
+            json={"spec": job["spec"], "revision": 1, "request": "Replace this photo"}, headers=headers,
+        )
+        assert response.status_code == 202
+    with db() as conn:
+        result = get(conn, "founder-a", "job", response.json()["jobId"])
+        assert result["status"] == expected
+        assert get(conn, "founder-a", "job", "prior") == job
+        if expected == "succeeded":
+            assert result["spec"] == section(replacement)
+        else:
+            assert get(conn, "founder-a", "draft", "current") is None
+
+
 def test_completed_job_cannot_reintroduce_withheld_image(release, tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "app"))
     job = {"jobId": "prior", "revision": 1, "spec": section("stock_held")}
@@ -150,9 +189,8 @@ def test_completed_job_cannot_reintroduce_withheld_image(release, tmp_path, monk
     saved.main()
     headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "reuse"}
     with TestClient(app) as client:
-        edit = {"spec": job["spec"], "revision": 1, "request": "Change the title"}
         for route, body in (
-            ("draft", {**job, "version": 0}), ("releases", job), ("generations/prior/edits", edit),
+            ("draft", {**job, "version": 0}), ("releases", job),
         ):
             result = client.post("/v1/sites/founder-a/" + route, json=body, headers=headers)
             assert result.status_code == 409 and result.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"

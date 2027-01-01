@@ -45,6 +45,23 @@ def matches(file, expected):
             and hashlib.sha256(file.read_bytes()).hexdigest() == expected)
 
 
+def edit_choices(images):
+    """A previous draft is not evidence that a stock photo can still be used."""
+    from fastapi import HTTPException
+
+    allowed = {}
+    for key, description in images.items():
+        if STOCK.fullmatch(key):
+            try:
+                require_available(key)
+            except HTTPException as exc:
+                if exc.detail not in {"STOCK_PHOTO_CHECK_FAILED", "STOCK_PHOTO_UNAVAILABLE"}:
+                    raise
+                continue
+        allowed[key] = description
+    return allowed
+
+
 def require_available(*pages):
     """Historical data stays immutable. Reject re-use before changing any live state."""
     from fastapi import HTTPException

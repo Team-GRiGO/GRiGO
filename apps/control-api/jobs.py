@@ -773,7 +773,8 @@ def edit(
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
-        require_available(page)
+        # A draft may predate the stock-photo review. Let the owner replace
+        # a withheld image. finish() still checks the result before saving it.
         files = attached(c, siteId, body.fileIds or [])
         sites = quota_sites(c, siteId, caller)
         claim(c, siteId, new, sites)
