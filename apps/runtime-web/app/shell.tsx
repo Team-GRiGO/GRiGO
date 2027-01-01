@@ -1,4 +1,5 @@
 import "../../../packages/renderer/style.css";
+import { StagingMark } from "../../../packages/renderer/staging-mark";
 import "./closed.css";
 import "../../../packages/renderer/apply.css";
 import "./login.css";
@@ -16,7 +17,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           />
         )}
       </head>
-      <body>{children}</body>
+      <body>{children}<StagingMark /></body>
     </html>
   );
 }

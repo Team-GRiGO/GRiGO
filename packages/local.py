@@ -23,6 +23,17 @@ CANDIDATE_HASH = hashlib.sha256(
 tokens = HTTPBearer(auto_error=False)
 
 
+def trial_available(flag: str, module: str) -> bool:
+    """The backend-only bundle deliberately omits the local rehearsals."""
+    from importlib.util import find_spec
+
+    if os.getenv(flag) != "1" or find_spec("packages.trial_environment") is None:
+        return False
+    from packages.trial_environment import enabled
+
+    return enabled(flag) and find_spec(module) is not None
+
+
 def owner(
     siteId: str,
     request: Request,

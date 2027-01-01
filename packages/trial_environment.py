@@ -10,6 +10,7 @@ LOCAL_ORIGINS = {"http://127.0.0.1:3000", "http://127.0.0.1:3001"}
 def enabled(flag: str) -> bool:
     return (
         os.getenv(flag) == "1"
+        and os.getenv("GRIGO_AI_MODE", "mock") == "mock"
         and os.getenv("GRIGO_AUTH_MODE", "mock") == "mock"
         and os.getenv("GRIGO_FOUNDER_AUTH_MODE", "mock") == "mock"
         and os.getenv("GRIGO_STORAGE", "sqlite") == "sqlite"

@@ -59,6 +59,7 @@ function Entries({ founder }: { founder: Founder }) {
       current = false;
       controller.abort();
       setPages([]);
+      setError("");
       setBusy(false);
     };
     window.addEventListener("pagehide", clear);
