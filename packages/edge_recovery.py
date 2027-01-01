@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import subprocess
 import time
 
 from packages import domains, publish_assets as assets
@@ -38,16 +39,33 @@ def restore(site, marker):
         raise RuntimeError("Rollback not confirmed")
 
 
-def recover(site):
+def recover(site, *, automatic=False):
+    # Recheck on the next status read or visibility change. Never compensate a
+    # successful batch automatically: that needs a stopped publisher.
     with db() as conn:
         marker = get(conn, site, "edge-switch", "current")
         if not marker:
             return
-        if time.time() < marker.get("started", 0) + 300:
+        if "started" not in marker or time.time() < marker["started"] + 300:
+            if automatic:
+                return
             raise RuntimeError("Wait five minutes after reservation")
-    restore(site, marker)
+    if automatic:
+        if marker.get("stack") != os.getenv("GRIGO_PUBLISH_STACK"):
+            return
+        if "originals" in marker:
+            try:
+                current = {key: assets._pointer(key) for key in marker["slugs"]}
+            except (assets.PublishError, OSError, TimeoutError, subprocess.TimeoutExpired):
+                return
+            if current != marker["originals"]:
+                return
+    else:
+        restore(site, marker)
     with db() as conn:
         if get(conn, site, "edge-switch", "current") != marker:
+            if automatic:
+                return
             raise RuntimeError("Reservation changed")
         for slug in marker["slugs"]:
             if get(conn, "studio", "edge-reservation", slug) != site:

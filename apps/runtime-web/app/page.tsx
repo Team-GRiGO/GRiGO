@@ -64,18 +64,17 @@ export default function Runtime() {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const host = /^([a-z0-9-]+)[.]grigo[.]site$/.exec(location.hostname)?.[1];
-    if (
-      staticPublish ||
-      (host && !["api", "www", "origin", "studio"].includes(host))
-    ) {
+    if (!staticPublish && host && !["api", "www", "origin", "studio"].includes(host)) {
+      show("missing");
+      return;
+    }
+    if (staticPublish) {
       const path = location.pathname.replace(/^[/]|[/]$/g, "");
       if (path && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(path)) {
         show("missing");
         return;
       }
-      const endpoint = staticPublish
-        ? "/__published.json"
-        : api + "/hosts/" + host + (path ? "/" + path : "");
+      const endpoint = "/__published.json";
       fetch(endpoint, { cache: "no-store" })
         .then(async (response) => {
           if (response.status === 404) return show("missing");
@@ -85,7 +84,7 @@ export default function Runtime() {
             return show("closed");
           if (!response.ok) throw Error();
           const spec =
-            staticPublish && path
+            path
               ? data.pages?.find((item) => item.path === path)?.spec
               : data.spec;
           if (!spec) return show("missing");
@@ -94,7 +93,7 @@ export default function Runtime() {
             ...data,
             spec,
             current: path,
-            collect: staticPublish ? false : data.collect,
+            collect: false,
           });
         })
         .catch(() => show("broken"));

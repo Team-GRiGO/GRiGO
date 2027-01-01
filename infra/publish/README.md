@@ -46,12 +46,16 @@ $env:GRIGO_PUBLISH_DIR = (Resolve-Path apps/runtime-web/out).Path
 ```
 
 The service uses STS identity, stack outputs, hosted zone inspection, record
-listing and CREATE, S3 PutObject/GetObject and CloudFront KeyValueStore
+listing and CREATE, S3 PutObject/GetObject on artifacts and s3:ListBucket on the publish bucket (HEAD needs 404 for missing keys), and CloudFront KeyValueStore
 DescribeKeyValueStore/GetKey/UpdateKeys. It checks account, zone and stack
 before cloud writes. For local asset checks with no stack, set
 GRIGO_PUBLISH_LOCAL=1 and GRIGO_PUBLISH_DIR to the test build.
 
 ## Interrupted switch and alias maintenance
+
+After five minutes, status polling and visibility requests release abandoned
+reservations when the batch was never journalled or every original key still
+matches. Changed or unreadable pointers retain the recovery journal.
 
 Stop all publishers and drain queued writes. Use the original control database,
 stack, AWS account and region. After five minutes from reservation, run

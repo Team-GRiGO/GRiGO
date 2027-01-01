@@ -538,9 +538,20 @@ def test_rejected_switch_releases_site_but_timeout_retains_reservation(monkeypat
 
     monkeypatch.setattr(publish_assets, "_store", store)
     for problem in [publish_assets.PublishError("rejected"), subprocess.TimeoutExpired("aws", 25)]:
-        with pytest.raises(Exception):
+        from fastapi import HTTPException
+
+        with pytest.raises((publish_assets.PublishError, HTTPException)):
             with db() as conn:
                 edge_switch(conn, site, ["slug"], "job", lambda: publish_assets.switch(site, ["slug"], plan))
         with db() as conn:
             reserved = get(conn, "studio", "edge-reservation", "slug")
             assert reserved == (site if isinstance(problem, subprocess.TimeoutExpired) else None)
+
+    from packages.edge_recovery import recover
+    with db() as conn:
+        journal = get(conn, site, "edge-switch", "current")
+    monkeypatch.setattr("time.time", lambda: journal["started"] + 301)
+    recover(site, automatic=True)
+    with db() as conn:
+        assert get(conn, site, "edge-switch", "current") is None
+        assert get(conn, "studio", "edge-reservation", "slug") is None

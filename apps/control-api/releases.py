@@ -232,6 +232,12 @@ def fail(conn, site, request_id, code):
     )
 
 
+def reconcile(site):
+    from packages.edge_recovery import recover
+
+    recover(site, automatic=True)
+
+
 def ensure_idle(conn, site):
     if get(conn, site, "edge-switch", "current"):
         raise HTTPException(409, "Edge switch in progress")
@@ -241,7 +247,12 @@ def edge_switch(conn, site, slugs, operation, send):
     # Reserve the site and aliases durably, then release the global writer lock.
     # A crash after CDN acknowledgement leaves a fence for reconciliation.
     ensure_idle(conn, site)
+    from uuid import uuid4
+    from packages.publish_assets import reservation
+
+    nonce = uuid4().hex
     put(conn, site, "edge-switch", "current", {
+        "nonce": nonce,
         "operation": operation,
         "slugs": slugs,
         "started": time.time(),
@@ -252,18 +263,24 @@ def edge_switch(conn, site, slugs, operation, send):
     raw = getattr(conn, "conn", conn)
     raw.commit()
     succeeded = False
+    token = reservation.set(nonce)
     try:
         send()
         succeeded = True
     finally:
+        reservation.reset(token)
         if raw is conn:
             conn.execute("BEGIN IMMEDIATE")
         else:
             raw.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
-        if not succeeded and "originals" in get(conn, site, "edge-switch", "current"):
+        journal = get(conn, site, "edge-switch", "current")
+        if not succeeded and journal and "originals" in journal:
             # A timed-out conditional write may have reached CloudFront.
             # Keep its journal until an operator verifies the live pointer.
             raise HTTPException(503, "EDGE_RECOVERY_REQUIRED")
+        marker = get(conn, site, "edge-switch", "current")
+        if not marker or marker.get("nonce") != nonce:
+            raise HTTPException(409, "Reservation changed")
         put(conn, site, "edge-switch", "current", None)
         for slug in slugs:
             put(conn, "studio", "edge-reservation", slug, None)
@@ -322,6 +339,7 @@ def change_visibility(site, key, action, slug=None):
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
         raise HTTPException(501, "Visibility changes are unavailable in split DB test mode")
 
+    reconcile(site)
     payload = {"action": action}
     if slug is not None:
         payload["slug"] = slug
@@ -567,6 +585,8 @@ def publish(
     background: BackgroundTasks,
     idempotency_key: str = Header(min_length=1),
 ):
+    reconcile(siteId)
+
     def create(request_id):
         ensure_idle(c, siteId)
         public_url(siteId)
@@ -687,6 +707,7 @@ def publish(
 
 @site_releases.get("/releases/{requestId}", response_model=Pending | Live | Failed)
 def status(siteId: str, requestId: str):
+    reconcile(siteId)
     with db() as c:
         pending_request(c, siteId)
         result = get(c, siteId, "release", requestId)

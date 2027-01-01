@@ -25,6 +25,7 @@ FILES = (
     "packages/login.py",
     "packages/workspaces.py",
     "packages/domains.py",
+    "packages/edge_recovery.py",
     "packages/publish_assets.py",
     "apps/control-api/sites.py",
     "packages/oauth.py",

@@ -2,6 +2,7 @@
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from functools import lru_cache, wraps
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -12,6 +13,9 @@ from pathlib import Path
 import re
 import subprocess
 from urllib.parse import urlsplit
+
+
+reservation = ContextVar("publication_reservation", default=None)
 
 
 class PublishError(RuntimeError):
@@ -316,6 +320,8 @@ def switch(site_id, slugs, payload):
 
     with db() as conn:
         marker = get(conn, site_id, "edge-switch", "current")
+        if reservation.get() and (not marker or marker.get("nonce") != reservation.get()):
+            raise PublishError("No active publication reservation")
         if marker:
             if marker["slugs"] != list(slugs) or marker["stack"] != os.getenv("GRIGO_PUBLISH_STACK"):
                 raise PublishError("Reservation changed")
