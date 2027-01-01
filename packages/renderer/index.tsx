@@ -9,6 +9,7 @@ export type Block = {
   // 섹션 페이지(schemaVersion 2)에만 있다. 이때는 text가 없다.
   variant?: string;
   props?: Record<string, unknown>;
+  background?: "white" | "gray" | "tint" | `#${string}`;
 };
 export type Spec = {
   blocks: Block[];
@@ -48,6 +49,8 @@ export type FormConfig = {
   }[];
 };
 export { Apply } from "./apply";
+export { actionColors, isHex, inkFor, backgroundOf } from "./appearance";
+export { SectionPhotos } from "./sections";
 export { when } from "./when";
 export { Sections };
 export const isSections = (spec: Spec) => spec.schemaVersion === 2;
@@ -55,7 +58,8 @@ export const isSections = (spec: Spec) => spec.schemaVersion === 2;
 export const contentOf = (s: Spec) =>
   JSON.stringify([
     [s.siteName, s.theme, s.tone, s.font, s.brandColor, s.fill, s.space, ...(s.set ? [s.set] : [])],
-    s.blocks.map((b) => [b.id, b.type, b.text, b.targetId, b.variant, b.props]),
+    s.blocks.map((b) => [b.id, b.type, b.text, b.targetId, b.variant, b.props,
+      ...(b.background ? [b.background] : [])]),
     s.form && [
       [s.form.title, s.form.purpose, s.form.submitLabel, s.form.doneMessage],
       s.form.fields.map((f) => [f.id, f.type, f.label, f.required, f.options]),

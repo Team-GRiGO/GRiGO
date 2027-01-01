@@ -1370,6 +1370,56 @@
         "title": "Edited",
         "type": "object"
       },
+      "EditorImage": {
+        "additionalProperties": false,
+        "properties": {
+          "hero": {
+            "title": "Hero",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "stock",
+              "upload"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "hero",
+          "source"
+        ],
+        "title": "EditorImage",
+        "type": "object"
+      },
+      "EditorImages": {
+        "additionalProperties": false,
+        "properties": {
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/EditorImage"
+            },
+            "title": "Images",
+            "type": "array"
+          }
+        },
+        "required": [
+          "images"
+        ],
+        "title": "EditorImages",
+        "type": "object"
+      },
       "ExistingPage": {
         "additionalProperties": false,
         "description": "Founder B's existing site supports an application button.",
@@ -3259,6 +3309,18 @@
         "additionalProperties": false,
         "description": "One section of a component page. The component catalog defines its props.",
         "properties": {
+          "background": {
+            "anyOf": [
+              {
+                "pattern": "^(?:white|gray|tint|#[0-9A-F]{6})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background"
+          },
           "id": {
             "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
             "title": "Id",
@@ -6274,6 +6336,104 @@
         "summary": "Update Draft"
       }
     },
+    "/v1/sites/{siteId}/editor-images": {
+      "get": {
+        "operationId": "editor_images_v1_sites__siteId__editor_images_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorImages"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Editor Images"
+      }
+    },
+    "/v1/sites/{siteId}/editor-images/{assetId}": {
+      "get": {
+        "operationId": "preview_v1_sites__siteId__editor_images__assetId__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "title": "Assetid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview"
+      }
+    },
     "/v1/sites/{siteId}/files": {
       "post": {
         "description": "Store one file. The body is the file itself; its name tells image from text.",
@@ -6296,6 +6456,20 @@
               "maxLength": 200,
               "minLength": 1,
               "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "default": "attachment",
+              "enum": [
+                "attachment",
+                "editor"
+              ],
+              "title": "Purpose",
               "type": "string"
             }
           },
@@ -6331,6 +6505,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "description": "Idempotency conflict, SITE_IMAGE_LIMIT or SITE_IMAGE_STORAGE_LIMIT"
           },
           "422": {
             "content": {

@@ -57,6 +57,39 @@ def fake_origin(tmp_path, monkeypatch):
     return gateway, started
 
 
+def test_gateway_revalidates_only_published_images(fake_origin):
+    from hashlib import sha256
+
+    from PIL import Image
+    from packages.local import db, put
+    from packages.section_images import folder
+
+    gateway, _ = fake_origin
+    site = "founder-a"
+    name = "a" * 32
+    asset = "asset_upload_" + name
+    folder(site).mkdir(parents=True)
+    path = folder(site) / name
+    Image.new("RGB", (12, 12), "green").save(path, "WEBP")
+    digest = sha256(path.read_bytes()).hexdigest()
+    spec = {"schemaVersion": 2, "blocks": [{"props": {"image": asset}}]}
+    with db() as conn:
+        put(conn, site, "files", "editor", {asset: {"label": "demo", "digest": digest}})
+        put(conn, site, "active", "current", {"spec": spec})
+    url = f"/sites/{site}/images/{asset}"
+    with TestClient(gateway.create_app(), base_url=gateway.ORIGIN) as client:
+        first = client.get(url)
+        assert first.status_code == 200 and first.headers["cache-control"] == "private, no-cache"
+        matching = {"If-None-Match": first.headers["etag"]}
+        cached = client.get(url, headers=matching)
+        assert cached.status_code == 304 and cached.headers["cache-control"] == "private, no-cache"
+        with db() as conn:
+            put(conn, site, "publication", "reopenUntil", "pending")
+        hidden = client.get(url, headers=matching)
+        assert hidden.status_code == 404 and hidden.headers["cache-control"] == "private, no-store"
+        assert "etag" not in hidden.headers
+
+
 def test_https_launch(fake_origin, monkeypatch):
     gateway, started = fake_origin
     origin = gateway.ORIGIN
@@ -78,6 +111,13 @@ def test_https_launch(fake_origin, monkeypatch):
             assert c.head(f"/{page}").status_code == 200
         assert c.get("/?site=founder-b").text == "runtime-web"
         assert c.get("/docs").status_code == 404
+        # Reject an unreferenced image in the API, never fall through to the Studio mount.
+        image = c.get("/sites/founder-b/images/asset_upload_" + "0" * 32)
+        assert image.status_code == 404 and image.headers["content-type"].startswith("application/json")
+        assert image.request.url.path in {
+            route.path.replace("{siteId}", "founder-b").replace("{assetId}", "asset_upload_" + "0" * 32)
+            for route in c.app.routes if getattr(route, "name", "") == "published_image"
+        }
         for prefix in ("/v1/auth", "/auth"):
             for provider in ("google", "kakao"):
                 path = f"{prefix}/{provider}"

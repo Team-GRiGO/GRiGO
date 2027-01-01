@@ -8,6 +8,7 @@ import {
   loadDraft,
   saveDraft,
   SavedDraft,
+  siteImageIssue,
   statusOf,
 } from "./api";
 import type { Draft } from "./editor";
@@ -116,7 +117,7 @@ export function useDraftSave({
     version = useRef(0),
     // 서버에 있다고 아는 내용. 모르면 비운다.
     saved = useRef<Mark>(undefined),
-    // 서버가 형식 오류(422)로 거절한 내용. 다시 고치기 전에는 보내지 않는다.
+    // 서버가 형식 또는 사진 문제로 거절한 내용. 다시 고치기 전에는 보내지 않는다.
     rejected = useRef(""),
     sending = useRef<Promise<void>>(undefined),
     syncing = useRef<Promise<void>>(undefined),
@@ -134,6 +135,7 @@ export function useDraftSave({
     if (on) version.current = keptVersion();
   }, [on]);
   function keep(server: SavedDraft, accepted: Draft = server) {
+    rejected.current = "";
     version.current = server.version;
     sessionStorage.setItem(TAB.version, String(server.version));
     saved.current = markOf(accepted);
@@ -234,6 +236,14 @@ export function useDraftSave({
         setConflict({ server });
         return;
       }
+      // 사진 한도나 사라진 사진은 다른 창과의 충돌이 아니다. 다음 교체부터 저장을 이어 간다.
+      const image = siteImageIssue(e);
+      if (image) {
+        if (latest.current && same(saved.current, latest.current)) return;
+        rejected.current = keyOf(d);
+        setTrouble("초안을 저장하지 못했어요. " + image);
+        return;
+      }
       // 다른 공개나 복원으로 막힌 것은 덮어써도 다시 막힌다. 저장을 멈추고 새로고침을 안내한다.
       if (status === 409) {
         halt("stopped");
@@ -288,8 +298,14 @@ export function useDraftSave({
   useEffect(() => {
     if (!on || !draft || paused) return;
     const key = keyOf(draft);
-    // 저장한 내용으로 되돌렸으면 저장을 멈춘 때에도 남은 편집이 없다. 보내는 중이거나 충돌로 멈춘 때는 saved가 비어 있다.
-    if (same(saved.current, draft)) return sessionStorage.removeItem(TAB.unsaved);
+    // 저장한 내용으로 되돌리면 이전 사진 오류와 닫기 경고를 함께 지운다.
+    if (same(saved.current, draft)) {
+      if (rejected.current && !halted.current) {
+        rejected.current = "";
+        setTrouble("");
+      }
+      return sessionStorage.removeItem(TAB.unsaved);
+    }
     if (halted.current || key === rejected.current) return;
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);

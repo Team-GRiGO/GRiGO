@@ -14,6 +14,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse, urlsplit
 
+from packages import section_images
+
 reservation = ContextVar("publication_reservation", default=None)
 
 
@@ -88,7 +90,9 @@ def _files(directory, specs):
                     r"[\w.@/+-]+", name, re.ASCII
                 ):
                     raise PublishError("Unsupported static path")
-                files[name] = path
+                # Per-site images never belong to the shared web bundle.
+                if not name.lower().startswith("sections/photos/upload_"):
+                    files[name] = path
     required = {urlsplit(src).path.lstrip("/") for src in shell.sources}
     if not any(
         src.startswith("_next/static/") and src.endswith(".js") for src in required
@@ -111,9 +115,12 @@ def _files(directory, specs):
                     if asset.startswith("stock_")
                     else f"sections/assets/{asset}.svg"
                 )
+    for asset in section_images.photo_slots(*specs):
+        if section_images.STOCK.fullmatch(asset):
+            required.add("sections/photos/" + asset.removeprefix("asset_") + ".webp")
     missing = required - files.keys()
     if missing:
-        raise PublishError("Missing required runtime asset: " + sorted(missing)[0])
+        raise PublishError("Missing required runtime asset: " + min(missing))
     return files
 
 
@@ -219,6 +226,7 @@ def _store(action, **params):
             json.dumps(payload),
         ],
         capture_output=True,
+        check=False,
         timeout=25,
     )
     if result.returncode:
@@ -354,14 +362,38 @@ def switch(site_id, slugs, payload):
             etag = latest
 
 
-def _stage(directory, specs):
+def _stage(directory, specs, site):
     files = _files(directory, specs)
     digests = {name: _digest(path.read_bytes()) for name, path in files.items()}
     build = _digest(_json(digests))
+    # A single immutable set identifies exactly the selected photos across
+    # every page. A stale filename must never resolve through an older set.
+    photos = {}
+    selected = section_images.selected(*specs)
+    if selected:
+        from packages.local import db
+
+        with db() as conn:
+            saved = section_images.pinned(conn, site)
+        for asset in selected:
+            if asset not in saved:
+                raise PublishError("Missing or changed site image")
+            path = section_images.photo_path(site, asset)
+            data = path.read_bytes()
+            digest = saved[asset]["digest"]
+            if (
+                data[:4] != b"RIFF"
+                or data[8:12] != b"WEBP"
+                or _digest(data) != digest
+            ):
+                raise PublishError("Missing or changed site image")
+            photos[asset.removeprefix("asset_") + ".webp"] = (path, digest)
+    manifest = {name: digest for name, (_, digest) in photos.items()}
+    photo_set = _digest(_json(manifest)) if photos else ""
     if not os.getenv("GRIGO_PUBLISH_STACK"):
         if any(path.stat().st_size == 0 for path in files.values()):
             raise PublishError("Empty local runtime asset")
-        return build
+        return build, photo_set
     if not any(
         b"/__published.json" in path.read_bytes()
         for name, path in files.items()
@@ -369,16 +401,25 @@ def _stage(directory, specs):
     ):
         raise PublishError("Build the runtime with NEXT_PUBLIC_STATIC_PUBLISH=1")
     config, _, s3 = _aws()
+    if photos and config.get("PhotoLayout") != "site-set-v1":
+        raise PublishError("Update the publication router before publishing photos")
+    objects = {
+        f"build/{build}/{name}": (path, digests[name]) for name, path in files.items()
+    }
+    if photos:
+        prefix = f"public/{_owner(site)}/photos/{photo_set}/"
+        objects.update({prefix + name: source for name, source in photos.items()})
 
-    def store(name):
-        data = files[name].read_bytes()
-        if _digest(data) != digests[name]:
+    def store(key):
+        path, digest = objects[key]
+        data = path.read_bytes()
+        if _digest(data) != digest:
             raise PublishError("Build changed while publishing")
-        _verify_or_upload(s3, config["Bucket"], "build/" + build + "/" + name, data)
+        _verify_or_upload(s3, config["Bucket"], key, data)
 
     with ThreadPoolExecutor(max_workers=10) as pool:
-        list(pool.map(store, files))
-    return build
+        list(pool.map(store, objects))
+    return build, photo_set
 
 
 def _forms_api(explicit=None):
@@ -417,7 +458,7 @@ def stage(site_id, release_id, spec, pages, slugs, *, form_version=None, forms_a
 
     items = visible_items(pages)
     pages = visible_pages(spec, pages)
-    build = _stage(directory, [spec, *(p["spec"] for p in pages)])
+    build, photos = _stage(directory, [spec, *(p["spec"] for p in pages)], site_id)
     if not os.getenv("GRIGO_PUBLISH_STACK"):
         if os.getenv("GRIGO_PUBLISH_LOCAL") != "1":
             raise PublishError("CloudFront target not configured")
@@ -439,7 +480,7 @@ def stage(site_id, release_id, spec, pages, slugs, *, form_version=None, forms_a
     _verify_or_upload(
         s3, config["Bucket"], f"public/{_owner(site_id)}/{digest}.json", data
     )
-    return _plan(site_id, slugs, {"build": build, "data": digest})
+    return _plan(site_id, slugs, {"build": build, "data": digest, "photos": photos})
 
 
 def prepare(site_id, release_id, spec, pages, slugs, *, form_version=None, forms_api=None):

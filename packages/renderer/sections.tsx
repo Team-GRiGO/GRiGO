@@ -1,6 +1,10 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { Editor, Spec } from "./index";
+import { paintSections } from "./appearance";
+
+type PhotoLoader = (id: string) => Promise<string> | string;
+export const SectionPhotos = createContext<PhotoLoader | null>(null);
 
 // 받은 화면 코드는 비공개라 빌드에 넣지 않고 실행할 때 /sections에서 불러온다. CSS가 서로 섞이지 않게 iframe에 그린다.
 const FRAME = `<!doctype html><html lang="ko"><meta charset="utf-8"><link rel="stylesheet" href="/sections/site.css"><script type="module" src="/sections/page.js"></script><body></body></html>`;
@@ -34,6 +38,8 @@ export function Sections({
   full,
   onApply,
   onReady,
+  focusBlock,
+  photoSource,
 }: {
   spec: Spec;
   editor?: Editor;
@@ -43,8 +49,12 @@ export function Sections({
   onApply?: () => void;
   // null은 섹션 파일을 받지 못한 경우다. 준비 중에는 호출하지 않는다.
   onReady?: (page: Document | null) => void;
+  focusBlock?: string;
+  photoSource?: PhotoLoader;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const ownerPhotos = useContext(SectionPhotos);
+  const photos = photoSource ?? ownerPhotos;
   const [state, set] = useState<"loading" | "ready" | "missing">("loading");
   const [height, setHeight] = useState(720);
   const now = useRef({ editor, onApply });
@@ -65,7 +75,7 @@ export function Sections({
       spec,
       {
         edit: !!editor,
-        still: !!fixing || (!full && !editor),
+        still: !!focusBlock || !!fixing || (!full && !editor),
         tool: editor?.tool,
         selected: editor?.selected,
         fixing: fixing && (fixing.id ?? ""),
@@ -86,7 +96,48 @@ export function Sections({
       const blocks = frame.current!.contentDocument!.querySelectorAll<HTMLElement>("[data-block]");
       for (const block of blocks) if (shared.has(block.dataset.block!)) block.inert = true;
     }
-  }, [state, spec, editor?.selected, editor?.tool, editor?.sharedFrame, !!editor, fixing, full]);
+  }, [state, spec, editor?.selected, editor?.tool, editor?.sharedFrame, !!editor, fixing, full, focusBlock]);
+  useEffect(() => {
+    if (state !== "ready") return;
+    const doc = frame.current!.contentDocument!;
+    return () => {
+      for (const img of doc.querySelectorAll("img[data-upload]")) img.removeAttribute("src");
+    };
+  }, [state, photos]);
+  useEffect(() => {
+    if (state !== "ready") return;
+    const doc = frame.current!.contentDocument!;
+    paintSections(doc, spec);
+    if (!photos) return;
+    let active = true;
+    const groups = new Map<string, HTMLImageElement[]>();
+    for (const img of doc.querySelectorAll<HTMLImageElement>("img[data-upload]")) {
+      const id = img.dataset.upload!;
+      if (!/^asset_upload_[a-f0-9]{32}$/.test(id)) continue;
+      groups.set(id, [...(groups.get(id) || []), img]);
+    }
+    groups.forEach(async (images, id) => {
+      try {
+        const photo = photos(id);
+        const src = typeof photo === "string" ? photo : await photo;
+        if (!active) return;
+        for (const img of images) img.src = src;
+      } catch {
+        if (active)
+          for (const img of images) img.alt ||= "사진을 불러오지 못했어요.";
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [state, spec, photos]);
+  useEffect(() => {
+    if (state !== "ready" || !focusBlock) return;
+    const doc = frame.current!.contentDocument!;
+    const at = [...doc.querySelectorAll<HTMLElement>("[data-block]")]
+      .find((node) => node.dataset.block === focusBlock);
+    if (at) doc.defaultView?.scrollBy(0, at.getBoundingClientRect().top);
+  }, [state, spec, focusBlock]);
   useEffect(() => {
     if (state === "missing") return onReady?.(null);
     if (state !== "ready") return;

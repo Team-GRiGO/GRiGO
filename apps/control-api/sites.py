@@ -6,10 +6,10 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import Field, model_validator
 
-from packages import domains, oauth, page_links, workspaces
+from packages import domains, oauth, page_links, section_images, workspaces
 from packages.local import db, get, once, owner, put
 from packages.login import Founder, founder_session
-from packages.sitespec import Page, SiteName, Strict, within_edits
+from packages.sitespec import Page, SiteName, Strict
 
 router = APIRouter(prefix="/v1/sites")
 owned = APIRouter(prefix="/{siteId}", dependencies=[Depends(owner)])
@@ -185,22 +185,24 @@ def store_pages(conn, site, pages, *, published_home=None):
     put(conn, site, "page-originals", "current", originals)
     put(conn, site, "page-drafts", "current", pages)
     put(conn, site, "page-version", "current", page_version(conn, site) + 1)
+    section_images.free_unused_pins(conn, site)
 
 
-def checked_pages(conn, site, pages):
+def checked_pages(conn, site, pages, *, keep=()):
     # Section properties may include destinations and image sources. Only
-    # permit text edits of sections generated for this specific workspace.
+    # permit supported edits of sections generated for this specific workspace.
     draft = get(conn, site, "draft", "current") or {}
     current = current_pages(conn, site)
     # A legacy client must not clear or downgrade managed drafts during rollback.
     page_links.guard_write({}, current)
     originals = page_links.originals(get(conn, site, "page-originals", "current") or {}, current)
     result = []
-    for page in pages:
-        item = page.model_dump(exclude_none=True)
+    items = [page.model_dump(exclude_none=True) for page in pages]
+    protected = section_images.selected(*(item["spec"] for item in items)).union(keep)
+    for page, item in zip(pages, items, strict=True):
         spec = item["spec"]
         original = page_links.original_for(item, originals, draft.get("spec"))
-        if spec["schemaVersion"] == 2 and (not original or not within_edits(original, spec)):
+        if spec["schemaVersion"] == 2 and (not original or not section_images.editable(conn, site, original, spec, keep=protected)):
             raise HTTPException(422, "unexpected section edit")
         result.append(item)
     page_links.guard_write({}, result)

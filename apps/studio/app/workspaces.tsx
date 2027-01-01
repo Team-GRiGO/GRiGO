@@ -8,6 +8,7 @@ import {
   PAGE_LINKS_PAUSED,
   publication,
   sitePages,
+  siteImageIssue,
   detailOf,
   statusOf,
   type ExtraPage,
@@ -249,6 +250,11 @@ export function usePages(
         if (detailOf(error) === "PAGE_LINKS_NOT_ENABLED") {
           enableLinks(false);
           fail(PAGE_LINKS_PAUSED);
+          return false;
+        }
+        const image = siteImageIssue(error);
+        if (image) {
+          fail("추가 페이지를 저장하지 못했어요. " + image);
           return false;
         }
         if (detailOf(error) === "PAGES_CHANGED") {
