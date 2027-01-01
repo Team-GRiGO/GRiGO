@@ -551,12 +551,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         setPhase("asking");
         return questions.ask(ask.text, ask.list, ask);
       }
-      if (who.siteId && ask.key) {
-        // 접수됐는지 모르는 요청은 같은 키로 다시 보내 하나만 만든다.
-        add(...opening(""));
-        const target = who.siteId.replace(/^founder-/, "");
-        return build(target, ask.text, !!ask.asked, ask.key);
-      }
+      // 보냈던 요청은 키만 이어 둔다. 스스로 다시 보내지 않는다.
+      // 그대로 다시 보내면 같은 키로 가서 작업이 하나다.
+      if (who.siteId && ask.key)
+        writes.current.set(
+          hashOf(who.siteId.replace(/^founder-/, ""), ask.text, !!ask.asked),
+          ask.key,
+        );
       // 물을 것을 다시 찾으면 하루 횟수를 또 쓴다. 멈춘 것처럼 요청을 입력창에 돌려놓는다.
       failed(ask.text, MAKE_STOPPED);
       // 이전 초안이 없으면 다시 보낼 때까지 남겨, 또 새로고침해도 돌려놓는다.
@@ -889,13 +890,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     add(...opening(""));
     return build(target, text, !!found);
   }
-  // 만들기를 접수한다. sent는 새로고침하기 전에 보낸 요청의 키다. 같은 키로 보내면 같은 작업을 이어 받는다.
-  async function build(
-    target: string,
-    text: string,
-    answered: boolean,
-    sent?: string,
-  ) {
+  // 만들기를 접수한다.
+  async function build(target: string, text: string, answered: boolean) {
     const turn = run.current;
     renewed.current++;
     lock(true);
@@ -903,14 +899,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const body = bodyOf(text, answered);
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = hashOf(target, text, answered);
-    if (sent) writes.current.set(hash, sent);
-    // 접수됐는지 모르는 요청은 보내기를 기다리는 중에 새로고침해도 같은 키로 잇는다.
-    keepAsk({ text, asked: answered, key: sent ?? writes.current.get(hash) });
+    // 접수됐는지 모르는 요청은 보내기를 기다리는 중에 새로고침해도 같은 키를 남긴다.
+    keepAsk({ text, asked: answered, key: writes.current.get(hash) });
     let key = "";
     try {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
-      // 이미 보낸 요청이면 남은 저장은 그 전에 끝났다.
-      const elsewhere = !sent && !choice && (await saving.flush());
+      const elsewhere = !choice && (await saving.flush());
       // 저장은 실패를 안에서 처리해 끊겼는지 알 수 없다. 늘 거쳐 간다.
       await stillHere();
       if (turn !== run.current) return;
@@ -939,8 +933,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status && status < 500) dropKey(hash, key);
       if (!status) await stillHere();
       if (turn !== run.current) return;
-      if (status === 401) expire();
-      else failed(text, status === 429 ? (detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : BUSY) : MAKE_REASONS[status ?? ""]);
+      if (status === 401) {
+        // 거절된 요청의 키는 남기지 않는다. 요청 글은 다시 로그인하면 입력창에 돌려놓는다.
+        keepAsk({ text, asked: answered });
+        expire();
+      } else failed(text, status === 429 ? (detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : BUSY) : MAKE_REASONS[status ?? ""]);
     } finally {
       if (turn === run.current) lock(false);
     }

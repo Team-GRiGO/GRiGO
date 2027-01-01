@@ -49,7 +49,7 @@ export type Asked = {
   input?: string;
   // 답을 마친 뒤. 생성 요청의 asked:true
   asked?: boolean;
-  // 접수를 보낼 때 쓴 idempotency 키
+  // 접수됐는지 모르는 요청의 idempotency 키. 되살린 뒤 같은 글을 다시 보내면 이 키로 간다.
   key?: string;
 };
 export const keepAsk = (ask: Asked) =>
