@@ -293,6 +293,17 @@ def test_reach_offer_requires_owner_approval_and_fresh_release(monkeypatch):
         send(f"s{i}", kind="seen", block="title", visitId=f"s{i}", sequence=1)
     headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "first"}
     root = "/v1/sites/founder-a/"
+    send("orphan", kind="seen", block="title", visitId="lost", sequence=1)
+    journey = report().json()["journey"]
+    assert journey["visits"] == 30 and journey["move"]
+    for days in (7, 30):
+        period = control.get(
+            f"/v1/sites/founder-a/journey?base=r1&days={days}",
+            headers={"Authorization": "Bearer dev-a"},
+        ).json()
+        assert period["visits"] == 30
+        assert period["steps"] == journey["steps"]
+        assert "빠져" not in period["steps"][2]["advice"]
     offer = control.get(
         root + "reports/visits-founder-a/proposal?base=r1", headers=headers
     )

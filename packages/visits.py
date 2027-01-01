@@ -224,11 +224,7 @@ def comparison(conn, site, day, page, paths, groups):
             continue
         old = [before[k] for k in prior if prior[k] == group]
         new = [paths[k] for k in groups if groups[k] == group]
-        if (
-            min(len(old), len(new)) >= 30
-            and len(before) == len(prior)
-            and len(paths) == len(groups)
-        ):
+        if min(len(old), len(new)) >= 30:
             matched.append(
                 dict(
                     device=group[0],
@@ -264,12 +260,12 @@ def journey(conn, site, day, page, days=1):
     impressions, clicks, active_counts, missing_counts = Counter(), Counter(), Counter(), Counter()
     start = (datetime.fromisoformat(day).date() - timedelta(days=days - 1)).isoformat()
     total = engaged = exposed = clicked_visits = 0
-    incomplete = limited = False
+    limited = False
     blocks = page["spec"]["blocks"]
     actionable = {b["id"] for b in blocks if has_button(b) or external(b)}
     for paths, groups, capped in daily_paths(conn, site, day, page, days, audience):
         limited |= capped
-        incomplete |= len(paths) != len(groups)
+        # Only visit events create groups. Ignore orphan events without silencing other visits.
         total += len(groups)
         for key, (device, source) in groups.items():
             devices[device] += 1
@@ -295,7 +291,7 @@ def journey(conn, site, day, page, days=1):
             engaged += did_stay
             exposed += did_see
             clicked_visits += did_click
-    if not total and not incomplete and not page["spec"].get("form"):
+    if not total and not page["spec"].get("form"):
         return None
     steps = []
     for block in blocks:
@@ -314,7 +310,7 @@ def journey(conn, site, day, page, days=1):
                 advice = "일부 방문 기록이 빠졌을 수 있어 개선 제안을 쉬어 갈게요."
             elif action == "read":
                 advice = "열람 구간은 클릭 수로 평가하지 않아요."
-            elif missing or incomplete:
+            elif missing:
                 advice = "일부 기록이 빠져 아직 개선 방향을 정하기 어려워요."
             elif total < 30:
                 advice = "아직 방문이 적어요. 30회 이상 모이면 다시 살펴보세요."
@@ -343,7 +339,6 @@ def journey(conn, site, day, page, days=1):
         not limited and days == 1 and page["spec"].get("pageType") == "landing"
         # A section impression does not establish visibility of a nested button.
         and page["spec"]["schemaVersion"] == 1
-        and not incomplete
         and total >= 30
     ):
         blocks=page["spec"]["blocks"]
