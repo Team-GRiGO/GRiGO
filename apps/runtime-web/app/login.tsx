@@ -19,6 +19,7 @@ export function Login({
   say,
   pop,
   onBook,
+  onStart,
 }: {
   api: string;
   site: string;
@@ -30,6 +31,8 @@ export function Login({
   pop: RefObject<HTMLDialogElement | null>;
   // 예약을 받는 동안만 있다.
   onBook?: () => void;
+  // 로그인하러 떠나기 직전
+  onStart: () => void;
 }) {
   const id = useId();
   // 로그인한 제공자. 확인하기 전에는 undefined, 로그아웃 상태면 빈 글자
@@ -67,7 +70,10 @@ export function Login({
   }
 
   function login(provider: string) {
-    if (!offline) return location.assign(at(provider + "/start"));
+    if (!offline) {
+      onStart();
+      return location.assign(at(provider + "/start"));
+    }
     set(provider);
     pop.current?.close();
   }

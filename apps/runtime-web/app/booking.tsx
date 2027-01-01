@@ -12,6 +12,13 @@ type Session = {
 type Mine = { sessionId: string; status: string; name: string; phone: string };
 // 로그인하러 다녀온 뒤 예약 창을 다시 연다. 값은 사이트 번호다.
 const BACK = "grigo-booking";
+export function comeBack(site: string) {
+  try {
+    sessionStorage.setItem(BACK, site);
+  } catch {
+    // 저장할 수 없는 브라우저에서는 방문자가 다시 누른다.
+  }
+}
 // 서버의 packages/booking.py CONTACT와 같은 항목이다.
 const FIELDS = [
   { id: "name", type: "text" as const, label: "이름", required: true },
@@ -30,18 +37,19 @@ export function Booking({
   site,
   color = "#17181c",
   asked,
-  loginPop,
+  pop,
+  onLogin,
 }: {
   api: string;
   site: string;
   color?: string;
   // 예약하기를 누른 횟수. 누를 때마다 새로 읽고 연다.
   asked: number;
-  loginPop: RefObject<HTMLDialogElement | null>;
+  pop: RefObject<HTMLDialogElement | null>;
+  onLogin: () => void;
 }) {
   const id = useId();
-  const pop = useRef<HTMLDialogElement>(null),
-    form = useRef<HTMLDialogElement>(null);
+  const form = useRef<HTMLDialogElement>(null);
   const [state, set] = useState<"loading" | "failed" | "closed" | "ready">("loading"),
     [sessions, setSessions] = useState<Session[]>([]),
     // 로그인하지 않았으면 undefined
@@ -75,7 +83,7 @@ export function Booking({
       back = sessionStorage.getItem(BACK);
       sessionStorage.removeItem(BACK);
     } catch {
-      // 저장할 수 없는 브라우저에서는 방문자가 다시 누른다.
+      // 위와 같다.
     }
     // 로그인하지 못하고 돌아왔으면 그 안내를 가리지 않는다.
     const params = new URLSearchParams(location.search);
@@ -87,17 +95,6 @@ export function Booking({
   useEffect(() => {
     if (chosen) form.current?.showModal();
   }, [chosen]);
-
-  function login() {
-    try {
-      sessionStorage.setItem(BACK, site);
-      // 로그인하러 가지 않고 닫았으면 다음에 저절로 열지 않는다.
-      loginPop.current?.addEventListener("close", () => sessionStorage.removeItem(BACK), { once: true });
-    } catch {
-      // 위와 같다.
-    }
-    loginPop.current?.showModal();
-  }
 
   const booked = (s: Session) =>
     mine?.some((b) => b.sessionId === s.sessionId && b.status === "confirmed");
@@ -120,7 +117,7 @@ export function Booking({
             {!mine && (
               <div className="booking-login">
                 <p className="apply-note">예약하려면 먼저 로그인해 주세요.</p>
-                <button type="button" className="apply-send" onClick={login}>
+                <button type="button" className="apply-send" onClick={onLogin}>
                   로그인하고 예약하기
                 </button>
               </div>

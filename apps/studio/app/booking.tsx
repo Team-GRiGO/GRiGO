@@ -166,10 +166,12 @@ export function BookingSetup({
     } catch (e) {
       failed(
         e,
-        statusOf(e) === 422 ? WRONG_TIMES : "회차를 저장하지 못했어요. 잠시 후 다시 눌러 주세요.",
+        statusOf(e) === 422
+          ? WRONG_TIMES
+          : "저장됐는지 확인하지 못했어요. 목록에 없으면 그대로 다시 저장해 주세요.",
       );
-      // 예약이 들어와 거절됐으면 잠글 칸이 달라진다.
-      if (statusOf(e) === 409) await load();
+      // 저장된 뒤 응답만 끊겼을 수 있고, 예약이 들어와 거절됐으면 잠글 칸이 달라진다.
+      if (statusOf(e) !== 422 && statusOf(e) !== 401) await load();
     } finally {
       lock(false);
     }

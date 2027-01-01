@@ -4727,6 +4727,8 @@ const dayAfter = (days: number, time: string) =>
 
 test("예약 받기 · 회차를 만들어 켜면 방문자가 로그인해 예약하고, 창업자가 예약자를 본다", async ({ page, browser, request }) => {
   const headers = { Authorization: "Bearer dev-a" };
+  // 회차는 지울 수 없어 다시 실행해도 겹치지 않는 이름을 쓴다.
+  const run = Date.now().toString(36), name = "도자기 원데이 " + run;
   const API = "http://127.0.0.1:8000/v1/sites/founder-a/";
   await signIn(page);
   await make(page);
@@ -4747,7 +4749,7 @@ test("예약 받기 · 회차를 만들어 켜면 방문자가 로그인해 예�
 
   // 끝이 시작보다 빠르면 저장하지 않고 알린다. 고치던 내용은 남는다.
   await sheet.getByRole("button", { name: "시간 더하기" }).click();
-  await sheet.getByLabel("제목").fill("도자기 <원데이>");
+  await sheet.getByLabel("제목").fill("도자기 <원데이> " + run);
   await sheet.getByLabel("시작", { exact: true }).fill(dayAfter(3, "10:00"));
   await sheet.getByLabel("끝", { exact: true }).fill(dayAfter(3, "12:00"));
   await sheet.getByLabel("정원").fill("1");
@@ -4758,13 +4760,26 @@ test("예약 받기 · 회차를 만들어 켜면 방문자가 로그인해 예�
   await save.click();
   await expect(sheet.getByText("시간을 확인해 주세요.")).toBeVisible();
   await page.unroute("**/booking/sessions");
+  // 저장된 뒤 응답만 끊기면 목록에 보여주고, 그대로 다시 저장해도 하나만 생긴다.
+  let lost = true;
+  await page.route("**/booking/sessions", async (route) => {
+    if (!lost || route.request().method() !== "POST") return route.fallback();
+    lost = false;
+    await route.fetch();
+    return route.abort();
+  });
   await save.click();
-  const row = sheet.getByRole("listitem").filter({ hasText: "도자기 원데이" });
+  await expect(sheet.getByText("저장됐는지 확인하지 못했어요.")).toBeVisible();
+  await expect(sheet.getByRole("listitem").filter({ hasText: name })).toHaveCount(1);
+  await save.click();
+  await expect(sheet.getByText("시간을 더했어요.")).toBeVisible();
+  await expect(sheet.getByRole("listitem").filter({ hasText: name })).toHaveCount(1);
+  const row = sheet.getByRole("listitem").filter({ hasText: name });
   await expect(row).toContainText("10:00~12:00");
   await expect(row).toContainText("예약 0명 / 정원 1명");
 
   // 제목을 고치는 사이에 첫 예약이 들어온다.
-  await sheet.getByRole("button", { name: /도자기 원데이 .* 고치기/ }).click();
+  await sheet.getByRole("button", { name: new RegExp(name + " .* 고치기") }).click();
   await sheet.getByLabel("제목").fill("바꾼 제목");
 
   // 방문자: 신청 폼이 없는 사이트라 예약하기로 연다. 로그인하고 돌아오면 예약 창이 다시 열린다.
@@ -4773,7 +4788,7 @@ test("예약 받기 · 회차를 만들어 켜면 방문자가 로그인해 예�
   await shop.goto("http://127.0.0.1:3001/?site=founder-a");
   await shop.getByRole("button", { name: "예약하기", exact: true }).click();
   const list = shop.getByRole("dialog", { name: "예약하기" });
-  const seat = list.getByRole("button", { name: /도자기 원데이/ });
+  const seat = list.getByRole("button", { name: new RegExp(name) });
   await expect(seat).toContainText("1자리 남음");
   await expect(seat).toBeDisabled();
   // 로그인하지 않고 닫거나 실패하고 돌아오면 예약 창이 저절로 열리지 않는다.
@@ -4793,7 +4808,7 @@ test("예약 받기 · 회차를 만들어 켜면 방문자가 로그인해 예�
   await shop.getByRole("button", { name: "카카오 로그인" }).click();
   await expect(seat).toBeEnabled();
   await seat.click();
-  const ask = shop.getByRole("dialog", { name: "도자기 원데이" });
+  const ask = shop.getByRole("dialog", { name });
   await ask.getByLabel("이름").fill("김방문");
   await ask.getByLabel("연락처").fill("12");
   await ask.getByLabel("개인정보 수집·이용에 동의해요").check();
@@ -4820,14 +4835,14 @@ test("예약 받기 · 회차를 만들어 켜면 방문자가 로그인해 예�
   // 창업자: 예약자가 보이고, 예약이 있는 회차는 정원과 마감만 바꿀 수 있다.
   await save.click();
   await expect(sheet.getByText("그사이 예약이 들어와")).toBeVisible();
-  await expect(sheet.getByLabel("제목")).toHaveValue("도자기 원데이");
+  await expect(sheet.getByLabel("제목")).toHaveValue(name);
   await expect(sheet.getByLabel("제목")).toBeDisabled();
   await sheet.getByLabel("정원").fill("3");
   await save.click();
   await expect(row.first()).toContainText("예약 1명 / 정원 3명");
-  await expect(sheet.getByText("김방문")).toBeVisible();
-  await expect(sheet.getByText("010-1234-5678")).toBeVisible();
-  await sheet.getByRole("button", { name: /도자기 원데이 .* 고치기/ }).click();
+  await expect(sheet.getByText("김방문").first()).toBeVisible();
+  await expect(sheet.getByText("010-1234-5678").first()).toBeVisible();
+  await sheet.getByRole("button", { name: new RegExp(name + " .* 고치기") }).click();
   await expect(sheet.getByLabel("제목")).toBeDisabled();
   await sheet.getByLabel("정원").fill("2");
   await save.click();

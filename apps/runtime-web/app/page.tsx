@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Apply, Landing, Brand, isSections, offline, Sections, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
-import { Booking } from "./booking";
+import { Booking, comeBack } from "./booking";
 import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
 import { Login } from "./login";
@@ -71,7 +71,8 @@ function PageMenu({ site }: { site?: PublicSite }) {
 export default function Runtime() {
   const [site, set] = useState<PublicSite>();
   const form = useRef<HTMLDialogElement>(null),
-    loginPop = useRef<HTMLDialogElement>(null);
+    loginPop = useRef<HTMLDialogElement>(null),
+    bookPop = useRef<HTMLDialogElement>(null);
   // 예약을 받고 있는지와, 예약하기를 누른 횟수
   const [booking, setBooking] = useState(false),
     [asked, book] = useState(0);
@@ -256,6 +257,8 @@ export default function Runtime() {
         real={realLogin}
         say={say}
         pop={loginPop}
+        // 예약 창에서 연 로그인이면 돌아와서 예약을 잇는다.
+        onStart={() => bookPop.current?.open && comeBack(site.siteId)}
         onBook={booking ? () => book((n) => n + 1) : undefined}
       />
       {booking && (
@@ -264,7 +267,8 @@ export default function Runtime() {
           site={site.siteId}
           color={site.spec.brandColor}
           asked={asked}
-          loginPop={loginPop}
+          pop={bookPop}
+          onLogin={() => loginPop.current?.showModal()}
         />
       )}
     </>
