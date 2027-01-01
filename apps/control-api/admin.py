@@ -6,6 +6,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
+from conversions import router as conversions
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from incidents import router as incidents
 from jobs import expired
@@ -221,3 +222,4 @@ router.include_router(api)
 router.include_router(incidents)
 router.include_router(support_requests)
 router.include_router(usage)
+router.include_router(conversions)

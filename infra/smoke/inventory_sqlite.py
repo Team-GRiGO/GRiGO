@@ -7,8 +7,10 @@ from pathlib import Path
 
 KNOWN = (
     "ai-call", "ai-call-since", "ai-task-call",
-    "active", "collect", "control", "control-key", "control-log", "customers", "daily-job-count", "draft",
-    "file-key", "files", "forms", "job", "job-key", "job-lease", "job-meta", "job-prompt", "member",
+    "active", "collect", "control", "control-key", "control-log",
+    "conversion-account", "conversion-since", "customers", "daily-job-count", "draft",
+    "file-key", "files", "first-generation", "first-login", "forms", "job", "job-key", "job-lease", "job-meta", "job-prompt",
+    "login-attempt", "login-start", "login-success", "member",
     "personal-site", "proposal", "publication", "publication-key",
     "release", "release-generation", "release-history", "release-input",
     "release-key", "release-pending", "running-jobs",

@@ -135,7 +135,7 @@ export function login(provider: Provider) {
     location.replace("#");
     return;
   }
-  location.href = control() + "/v1/auth/" + provider + "/start";
+  location.href = control() + "/v1/auth/" + provider + "/start?entry=landing";
 }
 // 이 계정의 비공개 작업공간을 연다. 없으면 만들고, 다시 불러도 같은 것을 돌려준다.
 export async function openSite(): Promise<Founder> {

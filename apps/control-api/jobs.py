@@ -10,6 +10,7 @@ from threading import Event, Lock, Thread
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
+from packages.conversions import generation_accepted
 from packages.generation import Notes, checked as checked_notes
 from packages.login import Founder
 from packages.workspaces import owned_ids
@@ -563,6 +564,7 @@ def generate(
         # Edits need the first request. Kept apart: job rows are API responses.
         put(c, siteId, "job-prompt", job, body.prompt)
         put(c, siteId, "job-meta", job, dict(type="generate", createdAt=time.time()))
+        generation_accepted(c, caller)
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
         draft_base = draft_version(c, siteId)
