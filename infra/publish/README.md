@@ -60,6 +60,9 @@ matches. Changed or unreadable pointers retain the recovery journal.
 
 Route EDGE_RECOVERY_REQUIRED error logs to the on-call operator. The target
 state indicates an acknowledged edge change without a committed DB release.
+An unexpected pointer or changed ownership on the same operation also alerts.
+Automatic checks ignore a stale read when another worker already cleared or
+replaced that operation.
 
 Stop all publishers and drain queued writes. Use the original control database,
 stack, AWS account and region. Preserve the DB and journal until verified.
@@ -73,6 +76,11 @@ without changing application records or edge pointers.
 | `state=unwritten` or `state=original` | No batch was journalled or every key matches its original value. Clear the interrupted request as below. |
 | `state=target` | The new pointers are visible, but the activation transaction did not commit. Roll back as below. |
 | Nonzero exit | Keep publishers stopped. Check the configured DB and stack, alias ownership, the recorded generation and every original and live key. Resolve unexpected values manually. |
+
+The CLI reports fixed local reasons only. “Wait five minutes after reservation”
+means the grace period is still active. “Rollback not confirmed” means an edge
+write was attempted. Keep the journal and inspect all keys with `--check` before
+retrying. Provider and database exception messages are withheld.
 
 With publishers still stopped, run `python -m packages.edge_recovery SITE_ID`.
 It rechecks the reservation and all aliases before a conditional rollback.

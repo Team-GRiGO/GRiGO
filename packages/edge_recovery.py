@@ -17,19 +17,27 @@ from packages.sitespec import ROOT
 GRACE = 300
 
 
+class RecoveryBlocked(RuntimeError):
+    """Fixed operator guidance only. Never include upstream or journal data."""
+
+
+class _MarkerChanged(RecoveryBlocked):
+    """A different worker advanced or cleared the operation during our read."""
+
+
 def _check_reservation(conn, site, marker, *, automatic=False):
     """Never touch the edge after the DB changed hands or moved on."""
     if get(conn, site, "edge-switch", "current") != marker:
-        raise RuntimeError("Reservation changed")
+        raise _MarkerChanged("Reservation changed")
     slugs = marker["slugs"]
     existing = set(domains.addresses(conn, site))
     if not slugs or len(set(slugs)) != len(slugs) or not existing.issubset(slugs):
-        raise RuntimeError("Alias list changed")
+        raise RecoveryBlocked("Alias list changed")
     for slug in slugs:
         if (get(conn, "studio", "edge-reservation", slug) != site
                 or domains.unavailable(conn, site, slug)
                 or (slug in existing and domains.resolve(conn, slug) != site)):
-            raise RuntimeError("Alias reservation changed")
+            raise RecoveryBlocked("Alias reservation changed")
     request = marker["operation"]
     # Automatic cleanup only unlocks a batch that never changed the edge.
     # Only a release rollback has an approval and a publication generation.
@@ -45,7 +53,7 @@ def _check_reservation(conn, site, marker, *, automatic=False):
     if (not snapshot or pending != request or result.get("status") != "pending"
             or generation != snapshot.get("baseGeneration")
             or (active and active["releaseId"] != snapshot.get("baseRelease"))):
-        raise RuntimeError("Release changed")
+        raise RecoveryBlocked("Release changed")
 
 
 def _inspect_db():
@@ -60,19 +68,19 @@ def _inspect_db():
 
 def restore(site, marker, *, check_only=False):
     if marker.get("stack") != os.getenv("GRIGO_PUBLISH_STACK"):
-        raise RuntimeError("Use the same publication stack")
+        raise RecoveryBlocked("Use the same publication stack")
     if "originals" not in marker:
         # New markers are journalled before the first KVS write.
         if "started" not in marker:
-            raise RuntimeError("Legacy marker lacks rollback data")
+            raise RecoveryBlocked("Legacy marker lacks rollback data")
         return "unwritten"
     originals = marker["originals"]
     if not marker.get("stack") or set(originals) != set(marker["slugs"]):
-        raise RuntimeError("Incomplete rollback journal")
+        raise RecoveryBlocked("Incomplete rollback journal")
     if not marker.get("target") or not all(
         assets._can_claim(site, value) for value in [marker["target"], *originals.values()]
     ):
-        raise RuntimeError("Unexpected pointer owner")
+        raise RecoveryBlocked("Unexpected pointer owner")
     etag = assets._store("describe-key-value-store")["ETag"]
     current = {slug: assets._pointer(slug) for slug in marker["slugs"]}
     # The operator must stop publishers, but do not trust a stale journal
@@ -82,7 +90,7 @@ def restore(site, marker, *, check_only=False):
     if current == originals:
         return "original"
     if any(value != marker["target"] for value in current.values()):
-        raise RuntimeError("Unexpected live pointers, reservation retained")
+        raise RecoveryBlocked("Unexpected live pointers, reservation retained")
     if check_only:
         return "target"
     changes = {}
@@ -94,7 +102,7 @@ def restore(site, marker, *, check_only=False):
         changes["Deletes"] = deletes
     assets._store("update-keys", IfMatch=etag, **changes)
     if any(assets._pointer(key) != value for key, value in originals.items()):
-        raise RuntimeError("Rollback not confirmed")
+        raise RecoveryBlocked("Rollback not confirmed")
 
 
 def recover(site, *, automatic=False, check_only=False):
@@ -109,15 +117,16 @@ def recover(site, *, automatic=False, check_only=False):
         if "started" not in marker:
             if automatic:
                 return
-            raise RuntimeError("Legacy marker lacks rollback data")
+            raise RecoveryBlocked("Legacy marker lacks rollback data")
         if time.time() < marker["started"] + GRACE:
             if automatic:
                 return
             if check_only:
                 return "waiting"
-            raise RuntimeError("Wait five minutes after reservation")
+            raise RecoveryBlocked("Wait five minutes after reservation")
         if not automatic:
             _check_reservation(conn, site, marker)
+    reason = None
     if automatic:
         if marker.get("stack") != os.getenv("GRIGO_PUBLISH_STACK"):
             return
@@ -131,10 +140,6 @@ def recover(site, *, automatic=False, check_only=False):
                 reason = "target" if all(
                     value == marker["target"] for value in current.values()
                 ) else "unexpected"
-                logging.getLogger(__name__).error(
-                    "EDGE_RECOVERY_REQUIRED site=%s state=%s", site, reason
-                )
-                return
     else:
         state = restore(site, marker, check_only=check_only)
         if check_only:
@@ -142,10 +147,16 @@ def recover(site, *, automatic=False, check_only=False):
     with db() as conn:
         try:
             _check_reservation(conn, site, marker, automatic=automatic)
-        except RuntimeError:
+        except _MarkerChanged:
             if not automatic:
                 raise
-            logging.getLogger(__name__).error("EDGE_RECOVERY_REQUIRED site=%s state=changed", site)
+            return
+        except RecoveryBlocked:
+            if not automatic:
+                raise
+            reason = "changed"
+        if reason:
+            logging.getLogger(__name__).error("EDGE_RECOVERY_REQUIRED site=%s state=%s", site, reason)
             return
         for slug in marker["slugs"]:
             put(conn, "studio", "edge-reservation", slug, None)
@@ -162,19 +173,19 @@ def release_alias(site, slug):
         if (get(conn, site, "edge-switch", "current")
                 or get(conn, site, "publication", "reopenUntil") is None
                 or get(conn, "studio", "edge-reservation", slug)):
-            raise RuntimeError("Withdraw the site before releasing an alias")
+            raise RecoveryBlocked("Withdraw the site before releasing an alias")
         pending = get(conn, site, "release-pending", "current")
         if pending and get(conn, site, "release", pending)["status"] == "pending":
-            raise RuntimeError("Publication pending")
+            raise RecoveryBlocked("Publication pending")
         names = domains.addresses(conn, site)
         if slug not in names[1:] or domains.resolve(conn, slug) != site:
-            raise RuntimeError("Only an owned secondary alias can be released")
+            raise RecoveryBlocked("Only an owned secondary alias can be released")
         if os.getenv("GRIGO_PUBLISH_STACK"):
             etag = assets._store("describe-key-value-store")["ETag"]
             value = assets._pointer(slug)
             if value is not None:
                 if value != assets._json({"owner": assets._owner(site)}).decode():
-                    raise RuntimeError("Expected withdrawn pointer")
+                    raise RecoveryBlocked("Expected withdrawn pointer")
                 assets._store("update-keys", IfMatch=etag, Deletes=[{"Key": slug}])
         put(conn, "studio", "domain", slug, None)
         put(conn, site, "domains", "current", [name for name in names if name != slug])
@@ -194,6 +205,8 @@ def main():
             print("state=" + recover(args.site, check_only=True))
         else:
             recover(args.site)
+    except RecoveryBlocked as exc:
+        parser.exit(1, f"Recovery blocked: {exc}.\n")
     except Exception as exc:  # noqa: BLE001 - CLI boundary, never expose upstream details
         # Provider responses, raw pointers and database URLs are private.
         parser.exit(1, f"Recovery blocked ({type(exc).__name__}). Check the journal before retrying.\n")

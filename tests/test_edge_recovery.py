@@ -208,3 +208,81 @@ def test_check_does_not_create_an_empty_database(tmp_path, monkeypatch, capsys):
     assert exc.value.code == 1
     assert not (tmp_path / "missing").exists()
     assert str(tmp_path) not in capsys.readouterr().err
+
+
+@pytest.fixture
+def reservation(monkeypatch):
+    monkeypatch.setenv("GRIGO_PUBLISH_STACK", "test")
+    marker = {
+        "nonce": "first", "stack": "test", "started": 0, "operation": "reopen",
+        "slugs": ["one"], "originals": {"one": None},
+        "target": json.dumps({"owner": assets._owner(SITE), "data": "private"}),
+    }
+    with db() as conn:
+        put(conn, SITE, "edge-switch", "current", marker)
+        put(conn, "studio", "edge-reservation", "one", SITE)
+    return marker
+
+
+@pytest.mark.parametrize("replaced", [True, False])
+@pytest.mark.parametrize("switched", [True, False])
+def test_stale_automatic_read_is_quiet(monkeypatch, reservation, caplog, replaced, switched):
+    successor = {**reservation, "nonce": "next"} if replaced else None
+
+    def pointer(_slug):
+        # A second worker cleared the reservation, possibly followed by a new one.
+        with db() as conn:
+            put(conn, SITE, "edge-switch", "current", successor)
+            put(conn, "studio", "edge-reservation", "one", SITE if replaced else None)
+        return reservation["target"] if switched else None
+
+    monkeypatch.setattr(assets, "_pointer", pointer)
+    edge_recovery.recover(SITE, automatic=True)
+    assert "EDGE_RECOVERY_REQUIRED" not in caplog.text
+    with db() as conn:
+        assert get(conn, SITE, "edge-switch", "current") == successor
+        assert get(conn, "studio", "edge-reservation", "one") == (SITE if replaced else None)
+
+
+@pytest.mark.parametrize("reason", ["changed", "target", "unexpected"])
+def test_live_operation_still_alerts(monkeypatch, reservation, caplog, reason):
+    if reason == "changed":
+        with db() as conn:
+            put(conn, "studio", "edge-reservation", "one", "different-owner")
+    value = {"changed": None, "target": reservation["target"], "unexpected": "private"}[reason]
+    monkeypatch.setattr(assets, "_pointer", lambda slug: value)
+    edge_recovery.recover(SITE, automatic=True)
+    assert f"EDGE_RECOVERY_REQUIRED site={SITE} state={reason}" in caplog.text
+    assert "private" not in caplog.text
+    with db() as conn:
+        assert get(conn, SITE, "edge-switch", "current") == reservation
+
+
+@pytest.mark.parametrize("case, message", [
+    ("wait", "Wait five minutes after reservation"),
+    ("alias", "Withdraw the site before releasing an alias"),
+    ("uncertain", "Rollback not confirmed"),
+    ("provider", "Recovery blocked (RuntimeError)"),
+])
+def test_cli_only_exposes_fixed_diagnostics(monkeypatch, reservation, capsys, case, message):
+    def store(action, **kwargs):
+        if case == "provider":
+            raise RuntimeError("private upstream response")
+        if action == "describe-key-value-store":
+            return {"ETag": "private"}
+        if action == "get-key":
+            return {"Value": reservation["target"]}
+        assert action == "update-keys" and case == "uncertain"
+
+    if case == "wait":
+        monkeypatch.setattr(edge_recovery.time, "time", lambda: 1)
+    flags = ["--release-alias", "one"] if case == "alias" else []
+    monkeypatch.setattr(sys, "argv", ["edge_recovery", SITE, *flags])
+    monkeypatch.setattr(assets, "_store", store)
+    with pytest.raises(SystemExit) as exc:
+        edge_recovery.main()
+    error = capsys.readouterr().err
+    assert exc.value.code == 1
+    assert message in error and "private" not in error
+    with db() as conn:
+        assert get(conn, SITE, "edge-switch", "current") == reservation
