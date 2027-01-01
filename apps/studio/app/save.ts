@@ -75,10 +75,10 @@ export function useDraftSave({
   useEffect(() => {
     if (on) version.current = keptVersion();
   }, [on]);
-  function keep(d: SavedDraft) {
-    version.current = d.version;
-    sessionStorage.setItem(TAB.version, String(d.version));
-    saved.current = keyOf(d);
+  function keep(server: SavedDraft, accepted: Draft = server) {
+    version.current = server.version;
+    sessionStorage.setItem(TAB.version, String(server.version));
+    saved.current = keyOf(accepted);
   }
   function halt(why: "conflict" | "stopped") {
     halted.current = why;
@@ -92,15 +92,15 @@ export function useDraftSave({
   }
   async function send(d: Draft) {
     try {
-      keep(
-        await saveDraft(site, {
-          jobId: d.jobId,
-          revision: d.revision,
-          spec: d.spec,
-          baseRelease: d.baseRelease,
-          version: version.current,
-        }),
-      );
+      const response = await saveDraft(site, {
+        jobId: d.jobId,
+        revision: d.revision,
+        spec: d.spec,
+        baseRelease: d.baseRelease,
+        version: version.current,
+      });
+      // 이전 API는 기준 공개본을 응답에서 생략한다. 성공한 요청의 초안을 저장한 것으로 본다.
+      keep(response, d);
       fails.current = 0;
       setTrouble("");
     } catch (e) {
