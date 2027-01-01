@@ -108,9 +108,14 @@ def run_once():
     with db() as conn:
         incidents.settle(conn)
         found = incidents.due(conn)
+        if not found:
+            # With pages to check, only a finished check shows that the checker runs.
+            incidents.beat(conn)
     for site, check, views in found:
         try:
             check_page(site, check, views)
+            with db() as conn:
+                incidents.beat(conn)
         except Exception as exc:  # noqa: BLE001 - one site must not stop the others
             LOG.error("CHECK_FAILED site=%s error_type=%s", site, type(exc).__name__)
 
