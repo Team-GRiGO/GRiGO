@@ -4,7 +4,7 @@ from datetime import datetime
 from threading import Lock
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from jobs import Caller, asking
 from pydantic import Field
 
@@ -13,7 +13,7 @@ from packages.forms import accepting, checked, enabled, form_store, form_version
 from packages.local import db, get, owner, put
 from packages.sitespec import B, FormConfig, Page, Strict
 from packages.visits import live_page, split
-from releases import edge_switch, pending_request, reconcile
+from releases import _reconcile_static_forms, edge_switch, pending_request, reconcile
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
@@ -76,9 +76,13 @@ class ReceivedList(Strict):
 
 
 @router.get("/forms", response_model=FormSwitch)
-def forms(siteId: str):
+def forms(siteId: str, background: BackgroundTasks):
     with db() as conn:
-        return {"open": accepting(conn, siteId)}
+        is_open = accepting(conn, siteId)
+        needs_sync = bool(get(conn, siteId, "forms-static-sync", "pending"))
+    if needs_sync:
+        background.add_task(_reconcile_static_forms, siteId)
+    return {"open": is_open}
 
 
 @router.post(
@@ -98,18 +102,19 @@ def update_forms(siteId: str, body: FormSwitch):
         raise HTTPException(503, "Forms are not ready on this server")
     with _site_lock(siteId):
         if not body.open:
-            # Stop accepting submissions immediately in DB so CDN outages never block closing.
+            # Stop accepting submissions immediately in DB and durably mark static sync
+            # pending until the edge snapshot is confirmed updated.
             with db() as conn:
                 set_open(conn, siteId, False)
-            reconcile(siteId)
-            with db() as conn:
                 active = live_page(conn, siteId)
                 slugs = domains.addresses(conn, siteId) if active else []
                 pages = domains.published_pages(conn, siteId) if slugs else []
                 form = active["spec"].get("form") if active else None
-                busy = bool(pending_request(conn, siteId) or get(conn, siteId, "edge-switch", "current"))
-                if active and slugs and form and busy:
+                if active and slugs and form:
                     put(conn, siteId, "forms-static-sync", "pending", True)
+            reconcile(siteId)
+            with db() as conn:
+                busy = bool(pending_request(conn, siteId) or get(conn, siteId, "edge-switch", "current"))
             if active and slugs and form and not busy:
                 try:
                     staged = publish_assets.stage(
@@ -141,12 +146,8 @@ def update_forms(siteId: str, body: FormSwitch):
                     if exc.detail == "EDGE_RECOVERY_REQUIRED":
                         log.error("EDGE_RECOVERY_REQUIRED while closing forms for %s", siteId)
                         raise
-                    with db() as conn:
-                        put(conn, siteId, "forms-static-sync", "pending", True)
                     log.warning("Static snapshot refresh skipped after closing forms for %s: %s", siteId, exc.detail)
                 except publish_assets.PublishError as exc:
-                    with db() as conn:
-                        put(conn, siteId, "forms-static-sync", "pending", True)
                     log.warning("Static snapshot refresh failed after closing forms for %s: %s", siteId, exc)
             return body
 

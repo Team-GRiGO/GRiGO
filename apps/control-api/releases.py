@@ -278,6 +278,7 @@ def _reconcile_static_forms(site, staged_release=None, staged_fv=None):
                 and active["releaseId"] == release_id
                 and domains.addresses(conn, site) == slugs
                 and _static_form_version(conn, site, spec) == latest_fv
+                and not pending_request(conn, site)
                 and not get(conn, site, "edge-switch", "current")
             ):
                 edge_switch(

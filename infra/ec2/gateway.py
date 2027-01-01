@@ -22,6 +22,7 @@ def configure():
         os.environ[name] = "oauth"
     for role in ("CONTROL", "RUNTIME", "STUDIO", "PUBLIC"):
         os.environ[f"GRIGO_{role}_ORIGIN"] = ORIGIN
+    os.environ.setdefault("GRIGO_FORMS_API_ORIGIN", ORIGIN)
     os.environ["GRIGO_ROLE"] = "all"
     os.environ["GRIGO_ENABLE_NAVER"] = "0"
     os.environ["GRIGO_AI_MODE"] = "openai"
