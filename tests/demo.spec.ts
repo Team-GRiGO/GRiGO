@@ -4392,6 +4392,28 @@ test("신청 받기 · 지운 신청 버튼을 다시 넣고, 버튼만 남은 �
   await sheet.getByRole("button", { name: "편집 화면으로 가기" }).click();
   await expect(sheet.getByRole("button", { name: /상담 신청하기/ })).toBeVisible();
 
+  // 폼의 버튼 글을 바꾸면 페이지의 버튼도 따라간다.
+  await sheet.getByRole("button", { name: "신청 받기", exact: true }).click();
+  await sheet.getByLabel("버튼 글").fill("견적 요청하기");
+  await insert.click();
+  await sheet.getByRole("button", { name: "편집 화면으로 가기" }).click();
+  await expect(sheet.getByRole("button", { name: /견적 요청하기/ })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: /상담 신청하기/ })).toHaveCount(0);
+
+  // 창업자가 따로 고친 버튼 글은 그대로 둔다.
+  blocks = [
+    { id: "intro", type: "text", text: "소개" },
+    { id: "mine", type: "button", text: "직접 쓴 글", targetId: "open-apply" },
+  ];
+  await page.evaluate(() => (location.hash = ""));
+  await make(page);
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  await chat.getByRole("button", { name: "신청 받기" }).click();
+  await sheet.getByLabel("버튼 글").fill("견적 요청하기");
+  await insert.click();
+  await sheet.getByRole("button", { name: "편집 화면으로 가기" }).click();
+  await expect(sheet.getByRole("button", { name: /직접 쓴 글/ })).toBeVisible();
+
   blocks = [{ id: "apply", type: "button", text: "상담 신청하기", targetId: "open-apply" }];
   await page.evaluate(() => (location.hash = ""));
   await make(page);

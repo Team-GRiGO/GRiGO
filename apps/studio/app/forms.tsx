@@ -74,11 +74,21 @@ export function withForm(spec: Spec, form?: FormConfig): Spec {
   if (isSections(spec)) return form ? { ...rest, form } : rest;
   if (!form)
     return { ...rest, blocks: spec.blocks.filter((b) => b.targetId !== APPLY) };
-  if (opens(spec)) return { ...rest, form };
+  if (opens(spec))
+    return {
+      ...rest,
+      form,
+      // 따로 고치지 않은 버튼 글은 폼의 버튼 글을 따라간다.
+      blocks: spec.blocks.map((b) =>
+        b.targetId === APPLY && b.text === spec.form?.submitLabel
+          ? { ...b, text: form.submitLabel }
+          : b,
+      ),
+    };
   const blocks = [...spec.blocks];
   const at = blocks.findIndex((b) => b.type === "button");
-  let id = "apply";
-  while (blocks.some((b) => b.id === id)) id += "1";
+  // 서버는 처음 만든 페이지와 비교하므로 지운 블록의 id와도 겹치지 않아야 한다.
+  const id = "apply-" + crypto.randomUUID().slice(0, 8);
   const button = { id, type: "button", text: form.submitLabel, targetId: APPLY };
   blocks.splice(at < 0 ? blocks.length : at + 1, 0, button);
   return { ...rest, blocks, form };
