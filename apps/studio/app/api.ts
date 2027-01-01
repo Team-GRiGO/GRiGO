@@ -674,4 +674,4 @@ export const domains = (site: string): Promise<{ primary: string | null; primary
 export const checkDomain = (site: string, slug: string): Promise<{available: boolean; reason?: string}> =>
   call(site, "domains/" + encodeURIComponent(slug), undefined, undefined, AbortSignal.timeout(60_000));
 export const sitePages = (site: string, pages?: ExtraPage[], version?: number): Promise<PageList> =>
-  call(site, "pages", pages ? { pages, version } : undefined, undefined, patience());
+  call(site, "pages", pages ? { pages, version } : undefined, undefined, patience(), !!pages);

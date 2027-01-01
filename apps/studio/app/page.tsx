@@ -257,6 +257,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     site,
     checking: session !== "ready",
     draft: made,
+    hasUnsavedPages: extras.hasUnsavedPages,
     paused: working || waiting,
     onExpired: expire,
     canChoose,

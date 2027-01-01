@@ -152,6 +152,8 @@ export function usePages(
   const [writing, setWriting] = useState(false);
   const version = useRef(0);
   const queue = useRef(Promise.resolve(true));
+  // 닫기 직전 blur로 시작한 저장도 즉시 확인한다. changed는 공개본과의 차이다.
+  const unsavedSite = useRef("");
   const unconfirmed = useRef<ExtraPage[] | undefined>(undefined);
   const enabled = domainPublishing && !!site && site !== "b";
   useEffect(() => {
@@ -175,6 +177,7 @@ export function usePages(
   }, [enabled, site]);
   function save(next: ExtraPage[]) {
     if (!enabled || !loaded) return;
+    unsavedSite.current = site;
     setPages(next);
     mark(true);
     setWriting(true);
@@ -192,6 +195,7 @@ export function usePages(
         unconfirmed.current = undefined;
         version.current = result.version;
         if (pending === queue.current) {
+          unsavedSite.current = "";
           fail("");
           mark(result.changed);
         }
@@ -243,6 +247,7 @@ export function usePages(
     error,
     writing,
     get version() { return version.current; },
+    hasUnsavedPages: () => enabled && unsavedSite.current === site,
     saved: () => queue.current,
     async published() {
       if (!enabled || !(await queue.current)) return;
