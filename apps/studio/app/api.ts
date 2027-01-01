@@ -253,6 +253,30 @@ export type SavedDraft = {
 };
 export const loadDraft = (site: string): Promise<SavedDraft> =>
   call(site, "draft", undefined, undefined, patience());
+export type EditorImage = {
+  id: string;
+  label: string;
+  hero: boolean;
+  source: "stock" | "upload";
+};
+export async function editorImages(site: string, signal: AbortSignal): Promise<EditorImage[]> {
+  if (!site || offline) return [];
+  const { images } = await call(site, "editor-images", undefined, undefined,
+    AbortSignal.any([signal, patience()]));
+  return images.filter((image: EditorImage) =>
+    typeof image.label === "string" && typeof image.hero === "boolean" &&
+    ((image.source === "stock" && /^asset_stock_[A-Za-z0-9_-]+$/.test(image.id)) ||
+      (image.source === "upload" && /^asset_upload_[a-f0-9]{32}$/.test(image.id))));
+}
+export async function editorPhoto(site: string, id: string, signal: AbortSignal) {
+  if (!site || offline || !/^asset_upload_[a-f0-9]{32}$/.test(id))
+    throw new Error("사진을 찾을 수 없어요.");
+  const response = await request(site, "editor-images/" + id, undefined, undefined,
+    AbortSignal.any([signal, patience()]));
+  if (!response.ok || response.headers.get("Content-Type") !== "image/webp")
+    throw new Error("사진을 불러오지 못했어요.");
+  return response.blob();
+}
 // 같은 내용을 다시 보내도 안전해 Idempotency-Key가 필요 없다.
 export const saveDraft = (
   site: string,

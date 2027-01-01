@@ -116,6 +116,13 @@ export function useDraftSave({
         setConflict({ server });
         return;
       }
+      // 목록을 연 뒤 사이트 사진이 사라졌을 수 있다. 다음 교체부터 자동 저장을 이어 간다.
+      if ((status === 409 && detailOf(e) === "SITE_IMAGE_UNAVAILABLE") ||
+          (status === 422 && detailOf(e) === "UNKNOWN_SITE_IMAGE")) {
+        rejected.current = keyOf(d);
+        setTrouble("초안을 저장하지 못했어요. 색과 사진 바꾸기에서 다른 사진을 골라 주세요.");
+        return;
+      }
       // 다른 공개나 복원으로 막힌 것은 덮어써도 다시 막힌다. 저장을 멈추고 새로고침을 안내한다.
       if (status === 409) {
         halt("stopped");
