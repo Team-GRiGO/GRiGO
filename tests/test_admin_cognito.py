@@ -134,7 +134,14 @@ def test_managed_operator_login(monkeypatch, tmp_path):
             sign_in(other)
             assert other.get(API + "me").status_code == 200
             saved = other.cookies[admin_login.COOKIE]
+            with login.login_store() as conn:
+                row = conn.execute(
+                    "SELECT value, expires FROM logins WHERE kind='cognito-mfa' AND id=?",
+                    (login.digest(saved),),
+                ).fetchone()
+            assert row == (str(int(clock[0])), int(clock[0]) + 300)
             assert other.post(API + "logout").status_code == 200
+            assert admin_cognito.mfa_expiry(saved) is None
             assert_operator_required(other, "logged-out operator")
             other.headers["Cookie"] = f"{admin_login.COOKIE}={saved}"
             assert_operator_required(other, "replayed logged-out operator cookie")

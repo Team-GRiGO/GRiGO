@@ -1,5 +1,7 @@
 import os
 
+from fastapi import APIRouter
+
 from packages.local import app_for
 from support_chat import router as support_chat
 
@@ -16,6 +18,16 @@ if role in ("all", "be1"):
     from submissions import router as submissions
 
     app.include_router(submissions)
+    from customers import router as customers
+
+    app.include_router(customers)
+    from booking import router as booking
+
+    app.include_router(booking)
+if role == "be1":  # the other roles get this with the admin router
+    from usage import lifespan
+
+    app.include_router(APIRouter(lifespan=lifespan))
 if role in ("all", "be2"):
     from admin import router as admin
     from releases import router as releases

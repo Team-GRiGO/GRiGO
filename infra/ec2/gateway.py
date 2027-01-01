@@ -22,6 +22,7 @@ def configure():
         os.environ[name] = "oauth"
     for role in ("CONTROL", "RUNTIME", "STUDIO", "PUBLIC"):
         os.environ[f"GRIGO_{role}_ORIGIN"] = ORIGIN
+    os.environ.setdefault("GRIGO_FORMS_API_ORIGIN", ORIGIN)
     os.environ["GRIGO_ROLE"] = "all"
     os.environ["GRIGO_ENABLE_NAVER"] = "0"
     os.environ["GRIGO_AI_MODE"] = "openai"
@@ -52,6 +53,8 @@ def create_app():
 
     from fastapi import FastAPI
     from admin import router as admin
+    from booking import router as booking
+    from customers import router as customers
     from files import router as files
     from jobs import router as jobs
     from releases import router as releases
@@ -66,10 +69,13 @@ def create_app():
     app.include_router(files)
     app.include_router(releases)
     app.include_router(submissions)
+    app.include_router(customers)
+    app.include_router(booking)
     app.include_router(admin)
     app.include_router(support_chat)
     app.include_router(login_router(founder=False))
     app.include_router(runtime.host_router)
+    app.include_router(runtime.booking_router)
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
     app.post("/sites/{siteId}/events", status_code=204)(runtime.events)
     app.post("/sites/{siteId}/submissions", status_code=201)(runtime.submit)
@@ -82,18 +88,41 @@ def create_app():
 
     @app.middleware("http")
     async def protect(request, call_next):
+        from starlette.concurrency import run_in_threadpool
+        from packages.forms import static_cors_headers, static_origin_allowed, submission_site_id
+
+        path = request.url.path.rstrip("/")
+        origin = request.headers.get("origin")
+        sub_site = submission_site_id(path)
+        static_sub_origin = (
+            origin
+            if sub_site
+            and origin
+            and origin != ORIGIN
+            and await run_in_threadpool(static_origin_allowed, sub_site, origin)
+            else None
+        )
+        if request.method == "OPTIONS" and static_sub_origin:
+            response = Response(status_code=204, headers=static_cors_headers(static_sub_origin, preflight=True))
+            response.headers["Cache-Control"] = "private, no-store"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Frame-Options"] = "DENY"
+            return response
         if request.method not in ("GET", "HEAD", "OPTIONS"):
-            if request.headers.get("origin") != ORIGIN:
+            if origin != ORIGIN and not (request.method == "POST" and static_sub_origin):
                 return Response(status_code=403)
         # CloudFront replaces Host. Canonicalize before creating the state
         # cookie even when the EC2 origin cannot see the viewer hostname.
-        path = request.url.path.rstrip("/")
         if (ORIGIN == "https://grigo.site" and request.method == "GET" and path in starts
                 and (request.query_params.get("_root") != "1" or request.url.hostname == "api.grigo.site")):
             query = request.url.include_query_params(_root="1").query
             response = RedirectResponse(f"{ORIGIN}{path}?{query}", status_code=307)
         else:
             response = await call_next(request)
+        if static_sub_origin:
+            for k, v in static_cors_headers(static_sub_origin).items():
+                response.headers[k] = v
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"

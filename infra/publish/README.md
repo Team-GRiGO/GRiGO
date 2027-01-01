@@ -53,7 +53,8 @@ GRIGO_PUBLISH_LOCAL=1 and GRIGO_PUBLISH_DIR to the test build.
 
 ## Interrupted switch and alias maintenance
 
-After five minutes, status polling and visibility requests release abandoned
+After five minutes, status polling, visibility requests and, for an approved
+incident restore, the page checker (`workers.checks.main`) release abandoned
 reservations when the batch was never journalled or every original key still
 matches. Changed or unreadable pointers retain the recovery journal.
 
@@ -71,7 +72,14 @@ For a withdrawn site, use `python -m packages.edge_recovery SITE_ID --release-al
 to relinquish a secondary address. DNS continues to point to the shared edge.
 Verify the hostname returns no content before resuming writes.
 Accounts can own ten sites, each with five addresses including its primary.
-Static hostnames cannot accept form submissions. Keep intake on the runtime URL.
+When forms are open on a site's home page, `GRIGO_FORMS_API_ORIGIN` is required so
+`/__published.json` includes both `formVersion` and a validated `formsApi` origin
+(staging fails with `PublishError` if `GRIGO_FORMS_API_ORIGIN` is unset). The runtime API
+and EC2 gateway accept credential-free cross-origin `OPTIONS`/`POST /sites/{siteId}/submissions`
+only from registered `https://<slug>.grigo.site` aliases bound to that `siteId`. Closing forms
+stops intake in the DB immediately even if CDN snapshot refresh fails. Existing static sites
+that already had forms open before this release must be republished or have their form switch
+toggled off and back on once to write `formVersion` and `formsApi` into `/__published.json`.
 
 ## Cutover and recovery
 

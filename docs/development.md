@@ -85,12 +85,21 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET report (A) | 실제로 모은 방문 기록의 집계(synthetic=false). 공개 중이 아니면 404. 모두 하루의 사람 수이고 날짜는 한국 시간이다. cta와 reach는 지금 공개본의 기록만 세고, 어제 같은 공개본의 기록이 있을 때만 before를 준다. 시안(proposal)은 아직 B에만 있다 |
 | GET collect, POST collect | 방문 기록을 모을지. 처음에는 true. collect 예제를 보내면 다시 공개하지 않아도 바로 적용되고 이미 모은 기록은 남는다. 같은 값을 다시 보내도 같아 Idempotency-Key가 없다 |
 | GET forms, POST forms | 신청을 받을지. 처음에는 false. 본문은 {"open": true}이고 다시 공개하지 않아도 바로 적용된다. 실제 로그인을 쓰는 서버는 GRIGO_FORMS=1과 GRIGO_FORWARDED_HOPS가 모두 없으면 켤 때 503이다. Idempotency-Key가 없다 |
+| GET customers, POST customers | 방문자 로그인을 받을지. 본문은 {"open": true}이고 바로 적용된다. 처음에는 false다. B는 배포 점검에 쓰여 항상 true이고 바꾸면 403이다. 끄면 새 로그인은 403이고 이미 로그인한 방문자도 로그아웃 상태로 본다. 회원 번호는 남는다. 실제 로그인을 쓰는 서버는 GRIGO_CUSTOMERS=1과 GRIGO_FORWARDED_HOPS가 모두 없을 때 켜기가 503이다. Idempotency-Key가 없다 |
+| GET booking, POST booking | 예약을 받을지. 처음에는 false다. 방문자 로그인이 꺼져 있으면 켤 때 409(LOGIN_CLOSED)다. 예약이 켜져 있거나 앞으로의 회차에 예약이 있으면 거꾸로 POST customers로 로그인을 끌 수 없다(409 BOOKING_NEEDS_LOGIN). 실제 로그인을 쓰는 서버는 GRIGO_BOOKING=1과 GRIGO_FORWARDED_HOPS가 모두 없으면 켤 때 503이다 |
+| GET booking/sessions, POST booking/sessions, POST booking/sessions/{sessionId} | 시작 전인 회차 목록, 만들기, 고치기. 본문은 {title, startsAt, endsAt, capacity}이고 closesAt(예약 마감), cancelUntil(취소 기한), open은 선택이다. 시각에는 시간대가 있어야 한다. 만들 때만 Idempotency-Key를 보낸다. 고칠 때는 모든 값을 보낸다. 예약자가 있으면 정원을 예약 수보다 줄이거나 제목·시각·취소 기한을 바꿀 수 없다(409) |
+| GET bookings | 받은 예약을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 회차 내용은 예약할 때 그대로다 |
 | GET submissions | 받은 신청을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 항목 이름은 신청할 때의 폼 그대로다. 폼을 바꾸거나 페이지를 되돌려도 남는다 |
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 이력이 없는 구버전 B도 기존 공개본이 fixtures/legacy-b.json의 v2와 일치하면 해당 예시의 신청 코드 안내 시안을 사용한다. V1 내용을 V3로 복원하면 시안을 다시 조회해 새 baseRelease(v3)와 새 Idempotency-Key로 V4를 적용한다. 이전 V1 기준 요청은 새 키로 보내면 409다. 202 pending 후 live 또는 failed까지 조회 |
-| GET /sites/{siteId} | 8001 공개 API에서 B의 최신 releaseId와 내용을 확인한다. 복원도 새 번호를 발급한다. A는 첫 게시 전 404. collect가 true일 때만 공개 페이지가 방문 기록을 보낸다 |
+| GET /sites/{siteId} | 8001 공개 API에서 B의 최신 releaseId와 내용을 확인한다. 복원도 새 번호를 발급한다. A는 첫 게시 전 404. collect가 true일 때만 공개 페이지가 방문 기록을 보낸다. login은 방문자 로그인을 받을 때만 true로 오고, 그때만 공개 페이지 위에 로그인 버튼이 나온다 |
 | POST /sites/{siteId}/events | 8001에서 event 예제 → 204. 로그인과 Idempotency-Key는 없고 같은 eventId는 한 번만 저장한다. 방문 기록을 끔 403, 공개본 없음 404, 예전 releaseId 409, 없는 blockId나 형식 오류 422, 사이트별 하루 5만 건 초과 429 |
 | POST /sites/{siteId}/submissions | 8001에서 {formVersion, answers: {항목 id: 값}, consent: true}와 Idempotency-Key → 201 submissionId. formVersion은 GET /sites/{siteId}가 신청을 받을 때만 준다. 같은 키와 내용은 처음 결과를 돌려준다. 끔 403, 폼 없음 404, 폼이 바뀌었거나 같은 키로 다른 내용 409, 틀린 답 422(detail.fields에 항목별 안내), 한 사람이 10분에 5건이나 사이트가 하루 300건을 넘으면 429 |
-| GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |
+| GET /sites/{siteId}/booking | 8001에서 지금 예약할 수 있는 회차와 남은 자리. 예약을 받지 않으면 open이 false다 |
+| POST /sites/{siteId}/bookings | 8001에서 로그인한 뒤 {sessionId, sessionVersion, answers: {name, phone}, consent: true}와 Idempotency-Key → 201. 한 사람이 회차마다 한 자리다. 로그인 안 함 401, 끔 403, 회차 없음 404, 409는 SESSION_FULL·SESSION_CLOSED·SESSION_CHANGED·ALREADY_BOOKED, 틀린 답 422, 10분에 5건 초과 429 |
+| GET /sites/{siteId}/bookings, POST /sites/{siteId}/bookings/{bookingId}/cancel | 8001에서 본인 예약 목록과 취소. 예약이나 공개를 끈 뒤에도 취소할 수 있다. 여러 번 취소해도 결과가 같다. 취소 기한이 지나면 409(CANCEL_CLOSED) |
+| GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료. 세 주소 모두 ?site={siteId}로 사이트를 고르고 없으면 founder-b다. 로그인은 사이트마다 따로다. 공개본이 없는 사이트는 404, 로그인을 끈 사이트는 403, 형식이 틀린 siteId는 422. 브라우저로 연 404와 403은 그 사이트의 ?loginError=1로 돌아간다 |
+
+화면에서는 Studio 편집 화면의 `예약 받기`(좁은 화면은 채팅의 같은 이름 칩)에서 방문자 로그인과 예약 접수를 켜고, 회차와 예약한 사람을 관리한다. 예약을 켠 사이트의 공개 페이지에는 맨 위 줄에 `예약하기`가 나온다. 신청 폼이 없으면 페이지의 신청 버튼도 예약 창을 연다. 날짜와 시간은 보는 기기와 상관없이 한국 시간이다. 방문자가 본인 예약을 보고 취소하는 화면은 #205에서 만든다.
 
 생성과 수정은 합쳐서 한 사이트가 동시에 2건, 서비스 전체가 동시에 20건까지 한다. 넘으면 접수하지 않고 429이며 하루 횟수도 쓰지 않는다. 취소한 작업은 AI 응답이 올 때까지 전체 20건에 든다. 앞 작업이 끝나거나 취소되면 다시 보낼 수 있다.
 
@@ -151,6 +160,10 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 | `GET /v1/admin/tasks` | 둘 다 | AI 작업과 공개 작업 목록, 최신순. `siteId`, `kind`(`job`, `release`), `outcome`, `limit`(기본 50, 최대 200) |
 | `POST /v1/admin/controls` | 관리자 | `{target: "ai" 또는 "publish", blocked, siteId, reason}`. `siteId`를 빼면 전체 사이트. `Idempotency-Key` 필요 |
 | `GET /v1/admin/controls` | 둘 다 | 차단·재개 이력, 최신순 |
+| `GET /v1/admin/usage` | 둘 다 | 기간별 AI 토큰 사용량과 작업·호출 건수. `period`(`today`, `month`, `custom`, 기본 `today`), `custom`일 때만 `start`와 `end`(`YYYY-MM-DD`) |
+| `GET /v1/admin/usage/calls` | 둘 다 | 작업 하나의 AI 호출 내역, 호출 순서대로. `taskId`(작업 번호) 필수 |
+| `GET /v1/admin/incidents` | 둘 다 | `{asOf, mfaUntil, checkedAt, uncheckedSites, incidents}`. 공개 화면 장애의 상태·사유·복원 대상·처리 이력, 미해결 우선, 그다음 최신 발생순 최대 100건 |
+| `POST /v1/admin/incidents/{id}/restore` | 관리자 | `{version}`으로 마지막 정상본 복원을 승인. `Idempotency-Key`와 5분 이내 MFA 필요. MFA가 없거나 지났으면 428, 상태나 공개본이 달라졌으면 409 |
 | `POST /v1/support/requests` | 로그인한 창업자 | `{message, requestId}`로 직접 접수하고 요청 1건을 반환 |
 | `GET /v1/support/requests` | 로그인한 창업자 | 본인 요청의 `id`, `message`, `replies`, `status`, `createdAt`을 최신순으로 반환 |
 | `GET /v1/admin/support/requests` | 둘 다 | `id`, `status`, `assigned`, `version`, `createdAt`, `updatedAt`만 최신 접수순으로 반환 |
@@ -159,11 +172,19 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 
 로그인하지 않으면 401, 권한이 없으면 403이다. 전체와 사이트 중 하나라도 차단이면 창업자의 새 생성·AI 수정 또는 새 공개(복원 포함)를 503으로 거절한다. 이미 접수된 작업은 모델 호출 전이나 공개 전환 전에 `CANCELLED`, `PUBLISH_CANCELLED`로 끝나며 재개해도 다시 실행하지 않는다. 직접 편집, 공개 중인 페이지, 공개 내리기·다시 열기는 그대로 동작한다.
 
-현황의 `siteBlocked`는 해당 사이트에 직접 설정한 차단 값이고 `blocked`는 전체 차단까지 적용한 실효 값이다. 제어 요청이 같은 키와 내용으로 다시 오면 최초 결과를 반환하며 같은 키로 내용을 바꾸면 409다. 차단 값이 그대로인 요청은 성공해도 변경 이력을 추가하지 않는다.
+AI 사용량은 한국 시간 기준으로 오늘, 이번 달, 직접 지정한 기간을 조회한다. 직접 지정할 때는 시작일을 포함하고 종료일을 제외하며 최대 31일이다. `input`에는 캐시 토큰(`cacheRead`, `cacheWrite`)이 이미 들어 있고 `total`은 `input`과 `output`의 합이다. `unconfirmed`는 토큰 수를 일부만 확인했거나 확인하지 못한 호출 수이며, 10분이 지나도 결과가 없는 호출도 포함한다. 확인된 토큰 수는 합계에 더한다. `running`은 아직 결과가 없고 10분이 지나지 않은 호출 수다. `since`는 집계를 시작한 시각이다. `since` 이후인데 `days`에 없는 날은 호출이 없던 날이다. 작업 번호가 없는 호출은 토큰 로그의 `task_id`로 조회한다. 모의 모드는 집계하지 않으며 기록은 자동으로 삭제하지 않는다.
 
-지원 요청은 창업자별 UUID `requestId`로 중복 접수를 막는다. 같은 식별자와 내용으로 재시도하면 기존 요청을 반환하며 같은 식별자로 내용을 바꾸면 409다. 관리자 변경에는 조회한 `version`이 필요하며 다른 변경이 먼저 적용되면 409다. 상태는 `open`, `in_progress`, `resolved`다. 미배정 요청을 자신에게 배정하고 자신에게 배정된 요청을 해제할 수 있다.
+현황의 `siteBlocked`는 해당 사이트에 직접 설정한 차단 값이고 `blocked`는 전체 차단까지 적용한 실효 값이다. 제어 요청이 같은 키와 내용으로 다시 오면 최초 결과를 반환하며 같은 키로 내용을 바꾸면 409다. 차단 값이 그대로인 요청은 성공해도 변경 이력을 추가하지 않으며 응답의 `before`와 `blocked`가 같다.
+
+지원 요청은 창업자별 UUID `requestId`로 중복 접수를 막는다. 같은 식별자와 내용으로 재시도하면 기존 요청을 반환하며 같은 식별자로 내용을 바꾸면 409다. 관리자 변경에는 조회한 `version`이 필요하며 다른 변경이 먼저 적용되면 409다. 상태는 `open`, `in_progress`, `resolved`다. 관리자는 누구나 요청을 자신에게 배정하거나 다른 관리자에게서 넘겨받고, 배정을 해제할 수 있다. 누가 바꿨는지는 `history`에 남는다. 새 접수는 창업자마다 한국 시간 기준 하루 10건까지이고 넘으면 429다. 같은 요청의 재시도는 세지 않는다.
 
 관리자 상세와 창업자 본인의 요청 목록에서 원문과 답변을 확인할 수 있다. 처리 이력에는 조치, 시각, 내부 운영자 ID, 변경 후 상태만 기록한다. 현황과 작업 목록은 페이지 내용, 생성 요청 문장, 회원 정보를 제외한다.
+
+초안을 공개할 때 서버는 메인 페이지와 추가 페이지의 버튼이 여는 기능을 검사한다. 등록되지 않은 기능이 있으면 422 `UNKNOWN_FEATURE`로 거절하고 기존 공개본은 그대로 둔다. 이전 버전 복원과 다시 열기는 검사하지 않는다. 신청 버튼이 있는데 신청 폼이 없는 것은 막지 않고 Studio의 공개 확인 화면에서 알린다.
+
+새로 공개하거나 다시 연 페이지는 점검 프로그램이 실제 공개 주소를 브라우저로 열어 버전, 각 부분의 표시, 신청 버튼을 확인한다. 자체 주소가 있는 사이트는 추가 페이지도 모두 확인하고 복원할 때 함께 되돌린다. 로컬에서는 서버와 공개 화면을 켠 뒤 `.venv` Python으로 `python -m workers.checks.main --loop`를 실행한다. `--loop`를 빼면 지금 점검할 것만 한 번 확인한다. 설치된 Chrome을 쓰려면 `BROWSER_CHANNEL=chrome`을 설정한다. 점검은 읽기 요청만 보내므로 방문이나 신청으로 기록되지 않는다. 점검 프로그램은 실행 중 약 30초마다 작동 시각(`checkedAt`)을 남기며, 운영자 화면은 이 시각이 없거나 5분 넘게 지나면 정상 대신 `점검 기록 없음`이나 `점검 중단`을 표시한다. 페이지를 열지 못했거나 점검이 5분 넘게 밀린 사이트는 `uncheckedSites`로 세고, 있으면 정상 대신 `N곳 점검 못 함`을 표시한다.
+
+점검에 실패하면 15초 뒤 다시 확인한다. 자체 주소가 있는 사이트는 DNS와 CDN 변경이 퍼질 시간을 두고 공개 60초 뒤 처음 점검하며, 공개 후 5분 동안은 페이지가 열리지 않거나 이전 버전이 보여도 실패로 세지 않고 1분마다 다시 확인한다. 내용이나 신청 버튼이 깨진 경우는 바로 실패로 센다. 두 번 실패하고 비교용 사이트는 정상이면 승인 대기 장애가 된다. 자동으로 복원하지 않으며, 관리자가 승인하면 점검을 통과한 이전 공개본을 새 세대로 공개하고 다시 확인해야 복구로 끝난다. 점검을 통과한 이전 공개본이 없으면 수동 조치가 필요하다. 복원 중 주소 전환이 5분 넘게 멈추면 점검 프로그램이 사이트마다 1분에 한 번까지 정리를 시도하고, 공개 주소가 바뀌지 않았으면 다시 승인을 기다린다. 이미 바뀌었거나 확인할 수 없으면 되돌리지 않고 수동 조치로 표시하며, `infra/publish/README.md`의 절차로 복구한다. 이 기능 전에 공개한 세대는 점검 기록이 없어 복원 대상이 아니다. 종료된 장애는 90일 뒤 삭제한다. 로컬 ID/PW 로그인에는 MFA가 없어 복원 승인이 항상 428이다.
 
 ### Operator Cognito login
 
@@ -232,3 +253,20 @@ OpenAI 서버 배포에서는 `GRIGO_OPENAI_SECRET_ARN`을 지정하면 같은 �
 응답 예시 `{"status":"unpublished","reopenUntil":"2027-01-04T00:00:00Z"}`. 나머지 상태에서는 기한이 null이다. 재전송은 이전 응답을 돌려주므로 화면을 복구할 때는 GET으로 다시 조회한다. B의 공개 상태 변경은 403이다.
 
 Runtime의 GET /sites/{siteId}는 내린 동안 503과 `{"errorCode":"SITE_UNPUBLISHED"}`만 반환한다. 이 조합에서만 점검 화면을 표시한다. 최초 공개 전은 404다. 기한이 지나도 계속 숨기며 초안과 이력을 보관한다. 최신 revision과 새 키로 POST /releases가 성공하면 다시 공개된다. 내리기와 다시 열기는 revision과 세대를 바꾸지 않는다.
+
+### 생성 후 확인할 점과 질문 (#52)
+
+실제 모드의 생성은 기존 모델 호출에서 확인할 점도 함께 받는다. 성공 작업의 `notes`는 선택 항목이며 없거나 빈 목록이어도 기존 동작을 유지한다. 수정 작업에는 새 확인할 점과 생성 후 질문을 붙이지 않는다.
+
+기본 API 생성의 출력 여유는 안내를 포함해 8192토큰으로 늘리고, 안내는 중요한 한두 개를 짧게 쓰도록 지시한다. `{"pageType":"none","notes":[]}`처럼 안내 항목이 붙은 비페이지 응답도 `NOT_PAGE_REQUEST`로 처리한다.
+
+```json
+{
+  "notes": [{"id": "example", "title": "예시 내용을 확인해 주세요", "detail": "실제 안내와 맞는지 확인해 주세요.", "required": true}],
+  "questions": [{"id": "place", "label": "장소", "text": "어디에서 이용할 수 있나요?", "type": "text"}]
+}
+```
+
+확인할 점은 최대 5개다. id는 영문자로 시작하는 서로 다른 식별자이고 title은 120자, detail은 500자 이하의 일반 글자다. HTML·제어 문자는 거절한다. `required: true`는 펼쳐 보이고 나머지는 접어 보여주는 표시 기준이며, 공개를 자동 차단하는 기능은 아니다. 템플릿 이름·처리 시간·모델·결과 파일 이름은 안내에 넣지 않는다.
+
+안내는 기존 `job-meta`에 저장하고 성공 응답을 만들 때만 합친다. 이전 서버가 공유 DB를 읽거나 원복하더라도 작업 본문에는 새 필드가 없어 기존 응답 검증을 유지한다. 공개 페이지의 `spec`이나 초안 내용에는 넣지 않는다. 잘못된 모델 안내는 안내 목록만 버리며, 정상 페이지를 다시 생성하거나 실패시키지 않는다. 페이지 자체의 오류는 기존 출력 재요청과 `INVALID_OUTPUT` 처리를 유지한다. 질문은 기존 규칙대로 최대 3개이며 `asked: true`이면 다시 묻지 않는다. 답변은 기존 수정 API로 합쳐 보내고 2,000자 제한도 유지한다. 사진 질문 활성화와 대화 저장은 추가하지 않는다.

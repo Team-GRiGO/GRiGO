@@ -92,6 +92,18 @@ Studio, control API and runtime together to bring them back. Existing landing
 pages without `siteName` still load. To rename a site, use the pencil next
 to its name in Studio, save and publish again. The site ID stays fixed.
 
+## Visitor login (customers)
+
+founder-b keeps its visitor login. Other sites stay closed with real login until both
+`GRIGO_CUSTOMERS=1` and `GRIGO_FORWARDED_HOPS` are set. Decide how long member records are
+kept and how they are deleted (#195) first. All sites use the same registered callback.
+
+## Bookings
+
+Booking stays closed with real login until both `GRIGO_BOOKING=1` and `GRIGO_FORWARDED_HOPS`
+are set and visitor login is open on the site. It stores names and phone numbers, so decide
+the privacy notice, the retention period and deletion (#195) first.
+
 ## Visitor applications (forms)
 
 Forms stay closed with real login until both `GRIGO_FORMS=1` and `GRIGO_FORWARDED_HOPS`

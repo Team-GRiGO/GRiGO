@@ -1,6 +1,21 @@
-import { type CSSProperties, type ReactNode, useId, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import type { Spec } from "@grigo/renderer";
-import type { Reaction, Report } from "./api";
+import type {
+  ButtonStat,
+  HourStat,
+  Reaction,
+  ReleaseStat,
+  Report,
+  ReportDetail,
+} from "./api";
+import { statusOf } from "./api";
 import { reactionOf, siteNameOf } from "./example";
 import { Star } from "./logo";
 import { nameOfSite } from "./proposal";
@@ -387,28 +402,37 @@ function Chapter({
   );
 }
 
-// 오늘과 전날 중 고르기. 서버가 주는 날만 고를 수 있고 기간은 준비 중이다.
+type Period = 0 | 1 | 7 | 30;
+
+// 오늘, 어제, 최근 7일, 최근 30일 중 고르기. 기간 상세는 실제 수집 보고에서만 연다.
 function Pick({
   asOf,
-  day,
-  can,
+  period,
+  canYesterday,
+  canRange,
   onPick,
 }: {
   asOf: string;
-  day: number;
-  can: boolean;
-  onPick: (ago: number) => void;
+  period: Period;
+  canYesterday: boolean;
+  canRange: boolean;
+  onPick: (next: Period) => void;
 }) {
   return (
     <div className="g-pick" role="group" aria-label="구간 및 버튼 분석 날짜">
-      {["오늘", "어제"].map((label, ago) => {
+      {(
+        [
+          ["오늘", 0],
+          ["어제", 1],
+        ] as const
+      ).map(([label, ago]) => {
         const { month, date } = dayOf(asOf, ago);
-        const off = ago > 0 && !can;
+        const off = ago > 0 && !canYesterday;
         return (
           <button
             key={label}
             type="button"
-            aria-pressed={day === ago}
+            aria-pressed={period === ago}
             disabled={off}
             title={off ? "전날 기록이 없어요" : `${month}월 ${date}일`}
             onClick={() => onPick(ago)}
@@ -417,17 +441,185 @@ function Pick({
           </button>
         );
       })}
-      {["최근 7일", "최근 30일"].map((label) => (
+      {(
+        [
+          ["최근 7일", 7],
+          ["최근 30일", 30],
+        ] as const
+      ).map(([label, days]) => (
         <button
           key={label}
           type="button"
-          disabled
-          title="기간별 상세 집계 준비 중"
+          aria-pressed={period === days}
+          disabled={!canRange}
+          title={
+            canRange
+              ? `최근 ${days}일 날짜별 방문자 합계`
+              : "기간별 상세 집계 준비 중"
+          }
+          onClick={() => onPick(days)}
         >
           {label}
         </button>
       ))}
     </div>
+  );
+}
+
+// 시간대별 방문자 막대 (한국 시간 0~23시). 시간이 기록된 날짜별 방문자의 합이다.
+function HourlyCard({
+  days,
+  total,
+  hourlyTotal,
+  hourly,
+}: {
+  days: 7 | 30;
+  total: number;
+  hourlyTotal: number;
+  hourly: HourStat[];
+}) {
+  const max = Math.max(...hourly.map((h) => h.visitors), 0);
+  const peak = max > 0 ? hourly.find((h) => h.visitors === max) : undefined;
+  const omitted = Math.max(0, total - hourlyTotal);
+  const hourText = (h: number) =>
+    h === 0 ? "오전 12시" : h < 12 ? `오전 ${h}시` : h === 12 ? "오후 12시" : `오후 ${h - 12}시`;
+  return (
+    <section className="g-stat g-detail-card">
+      <h2>
+        {!peak
+          ? `최근 ${days}일 시간대별 기록이 아직 없어요`
+          : hourlyTotal < ENOUGH
+            ? `최근 ${days}일 시간대별 기록을 모으고 있어요`
+            : `최근 ${days}일에는 ${hourText(peak.hour)}에 가장 많이 왔어요`}
+      </h2>
+      <p className="g-detail-meta">
+        한국 시간(KST) 기준 · 시간이 기록된 날짜별 방문자 {num(hourlyTotal)}명 기준이에요.
+        {omitted > 0 && <> 시간 정보가 없는 이전 기록 {num(omitted)}명은 제외됐어요.</>}
+        {hourlyTotal > 0 && hourlyTotal < ENOUGH && (
+          <> 시간이 기록된 방문자가 적어 경향을 단정하기 어려워요.</>
+        )}
+      </p>
+      {max > 0 && (
+        <ol className="g-hours" aria-label={`최근 ${days}일 시간대별 방문자`}>
+          {hourly.map(({ hour, visitors }) => (
+            <li
+              key={hour}
+              className={visitors === max ? "on" : undefined}
+              aria-label={`${hour}시 ${num(visitors)}명`}
+              title={`${hour}시 · ${num(visitors)}명`}
+            >
+              <i style={{ height: `${Math.max(visitors ? 8 : 2, (100 * visitors) / max)}%` }} />
+              {hour % 4 === 0 && <span>{hour}시</span>}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+// 버튼별 클릭 상세. 분모(seen)가 0이면 0% 대신 계산할 수 없다고 표시한다.
+function ButtonsCard({
+  days,
+  buttons,
+}: {
+  days: 7 | 30;
+  buttons: ButtonStat[];
+}) {
+  if (!buttons.length) return null;
+  return (
+    <section className="g-stat g-detail-card">
+      <h2>버튼별 클릭</h2>
+      <p className="g-detail-meta">
+        최근 {days}일 현재 공개본 기준 · 날짜별 본 사람과 누른 사람의 합이에요.
+      </p>
+      <ul className="g-detail-list" aria-label="버튼별 클릭">
+        {buttons.map((b) => {
+          const rate = b.seen > 0 ? `${Math.round((b.clicked / b.seen) * 100)}%` : "계산할 수 없어요";
+          return (
+            <li key={b.blockId}>
+              <div>
+                <strong>{b.name}</strong>
+                <small>
+                  본 {num(b.seen)}명 중 {num(b.clicked)}명 클릭
+                </small>
+              </div>
+              <b>{rate}</b>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+// 공개 버전별 반응 비교. 분모(visitors)가 0이면 계산할 수 없다고 표시한다.
+function ReleasesCard({
+  days,
+  releases,
+}: {
+  days: 7 | 30;
+  releases: ReleaseStat[];
+}) {
+  if (!releases.length) return null;
+  return (
+    <section className="g-stat g-detail-card">
+      <h2>공개 버전별 반응</h2>
+      <p className="g-detail-meta">
+        최근 {days}일 동안 공개된 버전별 방문자와 버튼 클릭 수(날짜별 합계)예요.
+      </p>
+      <ul className="g-detail-list" aria-label="공개 버전별 반응">
+        {releases.map((rel) => {
+          const rate =
+            rel.visitors > 0
+              ? `${Math.round((rel.clicked / rel.visitors) * 100)}%`
+              : "계산할 수 없어요";
+          const span =
+            rel.firstDay && rel.lastDay
+              ? rel.firstDay === rel.lastDay
+                ? rel.firstDay
+                : `${rel.firstDay} ~ ${rel.lastDay}`
+              : "기록 없음";
+          return (
+            <li key={rel.releaseId}>
+              <div>
+                <strong>
+                  {rel.releaseId}
+                  {rel.current && <span className="g-badge-cur">현재 공개본</span>}
+                </strong>
+                <small>
+                  {span} · 방문자 {num(rel.visitors)}명 중 {num(rel.clicked)}명 클릭
+                </small>
+              </div>
+              <b>{rate}</b>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function DetailNotice({
+  days,
+  error,
+  onRetry,
+}: {
+  days: 7 | 30;
+  error?: string;
+  onRetry?: () => void;
+}) {
+  return (
+    <section className="g-stat g-detail-card" role="status">
+      <h2>
+        {error ?? `최근 ${days}일 상세 기록을 불러오는 중이에요…`}
+      </h2>
+      {error && onRetry && (
+        <button className="g-detail-retry" type="button" onClick={onRetry}>
+          다시 시도
+        </button>
+      )}
+    </section>
   );
 }
 
@@ -489,9 +681,18 @@ const PART = 170;
 
 // 페이지 구간을 세로 막대로 보여준다. 가장 많이 줄어든 구간만 라임이고,
 // 그 위에 다음 구간과의 차이를 빨간 말풍선으로 단다.
-function Parts({ reach, facts }: { reach: Reach; facts: Fact[] }) {
+function Parts({
+  reach,
+  facts,
+  days,
+}: {
+  reach: Reach;
+  facts: Fact[];
+  days?: 7 | 30;
+}) {
   const stop = stopOf(reach),
     top = Math.max(...reach.map((p) => p.seen), 1);
+  const when = days ? `최근 ${days}일에는` : "이날은";
   return (
     <section className="g-stat g-funnel" aria-live="polite">
       {stop ? (
@@ -506,8 +707,8 @@ function Parts({ reach, facts }: { reach: Reach; facts: Fact[] }) {
       ) : (
         <h2>
           {reach.some((p) => p.seen)
-            ? "이날은 줄어든 구간이 없어요"
-            : "이날은 이 페이지를 본 기록이 없어요"}
+            ? `${when} 줄어든 구간이 없어요`
+            : `${when} 이 페이지를 본 기록이 없어요`}
         </h2>
       )}
       <ol className="g-cols g-cols--parts" aria-label="구간별로 본 사람">
@@ -529,16 +730,18 @@ function Parts({ reach, facts }: { reach: Reach; facts: Fact[] }) {
 function Press({
   cta,
   before,
+  days,
 }: {
   cta: NonNullable<Reaction["cta"]>;
   before?: Reaction["cta"];
+  days?: 7 | 30;
 }) {
   const exact = rateOf(cta),
     was = rateOf(before);
   if (exact === undefined)
     return (
       <section className="g-stat">
-        <h2>이날은 버튼을 본 사람이 없었어요</h2>
+        <h2>{days ? `최근 ${days}일에는` : "이날은"} 버튼을 본 사람이 없었어요</h2>
       </section>
     );
   const rate = Math.round(exact),
@@ -728,6 +931,7 @@ export function Analysis({
   url,
   proposing,
   onProposal,
+  onDetail,
   onStop,
 }: {
   report: Report;
@@ -736,6 +940,8 @@ export function Analysis({
   // 개선 시안을 불러오는 중. 처음에는 AI가 만드느라 몇 초 걸린다.
   proposing: boolean;
   onProposal: () => void;
+  // 최근 7일·30일 상세 집계를 불러오는 함수. 실제 수집 보고에서만 넘긴다.
+  onDetail?: (days: 7 | 30) => Promise<ReportDetail>;
   // 공개한 사이트에서만 넘긴다.
   onStop?: () => void;
 }) {
@@ -745,25 +951,107 @@ export function Analysis({
     reaction = reactionOf(report),
     { cta, reach } = reaction.today,
     name = siteNameOf(report);
-  // 고른 날. 어제를 고른 뒤 전날 반응이 없는 보고로 바뀌면 오늘로 돌아간다.
-  const [ago, setAgo] = useState(0);
-  const day = ago && reaction.before ? 1 : 0;
-  const now = day ? reaction.before! : reaction.today;
+  const canRange = !!onDetail && report.synthetic === false;
+  // 고른 기간. 어제를 고른 뒤 전날 반응이 없는 보고로 바뀌면 오늘로 돌아간다.
+  const [picked, setPicked] = useState<Period>(0);
+  const pickedRef = useRef<Period>(0);
+  pickedRef.current = picked;
+  const [details, setDetails] = useState<Partial<Record<7 | 30, ReportDetail>>>(
+    {},
+  );
+  const [detailError, setDetailError] = useState<string>();
+  const reqId = useRef(0);
+  const onDetailRef = useRef(onDetail);
+  onDetailRef.current = onDetail;
+  const prevReportKey = useRef(`${report.reportId}:${report.asOf}`);
+
+  function loadRange(days: 7 | 30) {
+    const fetchDetail = onDetailRef.current;
+    if (!fetchDetail) return;
+    const id = ++reqId.current;
+    setDetailError(undefined);
+    fetchDetail(days)
+      .then((res) => {
+        if (reqId.current !== id) return;
+        setDetails((prevMap) => ({ ...prevMap, [days]: res }));
+      })
+      .catch((e) => {
+        if (reqId.current !== id) return;
+        const code = statusOf(e);
+        setDetailError(
+          code
+            ? `최근 ${days}일 상세 기록을 불러오지 못했어요.`
+            : "서버와 연결되지 않아 상세 기록을 확인하지 못했어요.",
+        );
+      });
+  }
+
+  // 새 report 객체를 받을 때마다 상세 캐시를 비우고, 같은 날 새로고침이면 선택된 기간을 다시 조회한다.
+  useEffect(() => {
+    const key = `${report.reportId}:${report.asOf}`;
+    const changedTarget = prevReportKey.current !== key;
+    prevReportKey.current = key;
+    reqId.current += 1;
+    setDetails({});
+    setDetailError(undefined);
+    const current = pickedRef.current;
+    if (changedTarget || !canRange) {
+      if (current === 7 || current === 30) setPicked(0);
+      return;
+    }
+    if (current === 7 || current === 30) {
+      loadRange(current);
+    }
+  }, [report, canRange]);
+
+  const period: Period =
+    picked === 1 && !reaction.before
+      ? 0
+      : (picked === 7 || picked === 30) && !canRange
+        ? 0
+        : picked;
+  const rangeDays = period === 7 || period === 30 ? period : undefined;
+  const detail = rangeDays ? details[rangeDays] : undefined;
+
+  function handlePick(next: Period) {
+    setPicked(next);
+    setDetailError(undefined);
+    if ((next === 7 || next === 30) && !details[next]) {
+      loadRange(next);
+    }
+  }
+
+  const day = period === 1 ? 1 : 0;
+  const now = rangeDays
+    ? detail
+      ? { reach: detail.reach, cta: detail.cta }
+      : {}
+    : day
+      ? reaction.before!
+      : reaction.today;
   // 전날과 비교하는 것은 오늘을 볼 때만이다.
-  const was = !day && stage === "ready" ? reaction.before : undefined;
+  const was =
+    !rangeDays && !day && stage === "ready" ? reaction.before : undefined;
   const waiting = stage === "waiting",
     // 줄어든 구간이 있는 날이 하루도 없으면(짧은 페이지, 방문자 0명) 구간을 보여주지 않는다.
     seenChapter =
-      waiting || !!(stopOf(reach) || stopOf(reaction.before?.reach)),
-    buttonChapter = !!cta;
-  const pick = !waiting && (seenChapter || buttonChapter) && (
-    <Pick
-      asOf={report.asOf}
-      day={day}
-      can={!!reaction.before}
-      onPick={setAgo}
-    />
-  );
+      waiting ||
+      !!(
+        stopOf(reach) ||
+        stopOf(reaction.before?.reach) ||
+        (rangeDays && detail?.reach && detail.reach.length > 1)
+      ),
+    buttonChapter = !!cta || !!(rangeDays && detail?.cta);
+  const pick =
+    ((!waiting && (seenChapter || buttonChapter)) || canRange) && (
+      <Pick
+        asOf={report.asOf}
+        period={period}
+        canYesterday={!!reaction.before}
+        canRange={canRange}
+        onPick={handlePick}
+      />
+    );
   const advice = (waiting || report.synthetic !== false) && (
     <Advice
       report={report}
@@ -794,7 +1082,10 @@ export function Analysis({
       </p>
       {/* 방문자가 없을 때 할 일은 링크를 알리는 것 하나라 맨 위에 둔다. */}
       {waiting && advice}
-      <Chapter title="몇 명이 왔나요?">
+      <Chapter
+        title="몇 명이 왔나요?"
+        right={!seenChapter && !buttonChapter ? pick : undefined}
+      >
         <section className="g-stat g-visits">
           <h2>
             {waiting
@@ -816,14 +1107,35 @@ export function Analysis({
             <Visits report={report} stage={stage} />
           )}
         </section>
+        {rangeDays &&
+          (detail ? (
+            <HourlyCard
+              days={rangeDays}
+              total={detail.totalVisitorDays}
+              hourlyTotal={detail.hourlyVisitorDays}
+              hourly={detail.hourly}
+            />
+          ) : (
+            <DetailNotice
+              days={rangeDays}
+              error={detailError}
+              onRetry={() => loadRange(rangeDays)}
+            />
+          ))}
         {!seenChapter && !buttonChapter && advice}
       </Chapter>
       {seenChapter && (
         <Chapter title="어디까지 봤나요?" right={pick}>
-          {waiting ? (
+          {waiting && !rangeDays ? (
             <Waiting
               labels={["끝까지 본 사람", "구간 감소 인원"]}
               list="페이지 반응"
+            />
+          ) : rangeDays && !detail ? (
+            <DetailNotice
+              days={rangeDays}
+              error={detailError}
+              onRetry={() => loadRange(rangeDays)}
             />
           ) : day && !(now.reach && now.reach.length > 1) ? (
             <NoRecord />
@@ -834,6 +1146,7 @@ export function Analysis({
                 reach={now.reach}
                 // 숫자 줄은 전날과 비교할 수 있을 때만 둔다.
                 facts={factsOf(now.reach, was?.reach)}
+                days={rangeDays}
               />
             )
           )}
@@ -842,15 +1155,27 @@ export function Analysis({
       )}
       {buttonChapter && (
         <Chapter title="버튼은 몇 명이 눌렀나요?" right={!seenChapter && pick}>
-          {waiting ? (
+          {waiting && !rangeDays ? (
             <Waiting labels={["버튼을 누른 사람"]} list="버튼 반응" />
+          ) : rangeDays && !detail ? (
+            <DetailNotice
+              days={rangeDays}
+              error={detailError}
+              onRetry={() => loadRange(rangeDays)}
+            />
           ) : day && !now.cta ? (
             <NoRecord />
           ) : (
-            now.cta && <Press cta={now.cta} before={was?.cta} />
+            now.cta && <Press cta={now.cta} before={was?.cta} days={rangeDays} />
+          )}
+          {rangeDays && detail && (
+            <ButtonsCard days={rangeDays} buttons={detail.buttons} />
           )}
           {!seenChapter && advice}
         </Chapter>
+      )}
+      {rangeDays && detail && (
+        <ReleasesCard days={rangeDays} releases={detail.releases} />
       )}
       {/* 모은 기록이 없는 수집 중에는 그만 모으기를 권하지 않는다. */}
       {onStop && !waiting && (
