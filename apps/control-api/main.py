@@ -2,7 +2,7 @@ import os
 
 from fastapi import APIRouter
 
-from packages.local import app_for
+from packages.local import app_for, trial_available
 from support_chat import router as support_chat
 
 app = app_for("control")
@@ -36,7 +36,7 @@ if role in ("all", "be2"):
 
     app.include_router(login_router(founder=True))
 
-    if os.getenv("GRIGO_TRIAL_DOMAINS") == "1":
+    if trial_available("GRIGO_TRIAL_DOMAINS", "trial_domains"):
         from trial_domains import router as trial_domains
 
         app.include_router(trial_domains)
