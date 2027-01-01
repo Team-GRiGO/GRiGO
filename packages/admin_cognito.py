@@ -30,6 +30,9 @@ POLICY_FAILURE_TTL = 5
 POLICY_LOCK_TIMEOUT = 0.25
 TOTP_LEVEL = "urn:cognito:loa:4"
 SESSION_KIND = "cognito-session"
+# Kept apart from the session, whose value older code must still read.
+MFA_KIND = "cognito-mfa"
+MFA_TTL = 300
 LOG = logging.getLogger(__name__)
 _policy_lock = Lock()
 _policy_cache = None
@@ -213,11 +216,25 @@ def finish(request: Request, cookie, cookie_path):
             (SESSION_KIND, digest(sid), session_generation(pool, client),
              json.dumps([subject, now]), now + SESSION_TTL),
         )
+        conn.execute(
+            "INSERT INTO logins VALUES ('admin', ?, ?, '', ?, ?)",
+            (MFA_KIND, digest(sid), str(authenticated), authenticated + MFA_TTL),
+        )
     LOG.warning("ADMIN_COGNITO result=ok request_id=%s subject=%s", request_id, subject)
     response.headers["Location"] = studio + "/admin"
     response.set_cookie(cookie, sid, max_age=SESSION_TTL, path=cookie_path,
                         secure=True, httponly=True, samesite="strict")
     return response
+
+
+def mfa_expiry(sid):
+    """When the MFA of this session stops being recent, or None if it already has."""
+    with login_store() as conn:
+        row = conn.execute(
+            "SELECT expires FROM logins WHERE site='admin' AND kind=? AND id=?",
+            (MFA_KIND, digest(sid)),
+        ).fetchone()
+    return row[0] if row else None
 
 
 def session_generation(pool, client):

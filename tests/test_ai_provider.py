@@ -484,6 +484,29 @@ def test_default_timeout():
     assert getattr(provider, "TIMEOUT", None) == 300
 
 
+def test_generation_notes_are_validated_with_the_existing_model_call(real):
+    note = {"id": "example", "title": "예시 확인", "detail": "실제 내용인지 확인해 주세요.", "required": True}
+    calls, replies = real
+    replies.append(json.dumps({**PAGE, "notes": [note]}, ensure_ascii=False))
+    assert provider.generate(PROMPT) == {**PAGE, "notes": [note]}
+    assert len(calls) == 1
+    assert json.loads(calls[0][0].data)["inferenceConfig"]["maxTokens"] == 8192
+
+
+def test_invalid_generation_notes_do_not_retry_a_valid_page(real):
+    calls, replies = real
+    replies.append(json.dumps({**PAGE, "notes": [{"id": "broken"}]}))
+    assert provider.generate(PROMPT) == PAGE
+    assert len(calls) == 1
+
+
+def test_invalid_notes_do_not_hide_page_errors(real):
+    calls, replies = real
+    replies.extend([json.dumps({**json.loads(BAD_FIELD), "notes": [{"id": "broken"}]}), VALID])
+    assert provider.generate(PROMPT) == PAGE
+    assert len(calls) == 2
+
+
 def test_valid_response_after_old_timeout(monkeypatch, real):
     calls, replies = real
 
@@ -507,6 +530,7 @@ def blocked():
 def test_total_timeout(monkeypatch, real, blocked, repair):
     # C9 C10 느린 첫 응답과 재요청을 합쳐 한 번의 제한 시간 적용
     monkeypatch.setattr(provider, "TIMEOUT", 0.6)
+    monkeypatch.setattr(provider, "save_usage", lambda used: None)  # its time is added on top
     calls, replies = real
 
     def slow_invalid():
@@ -898,7 +922,7 @@ def test_token_api_caller_context(real, caplog, monkeypatch, tmp_path, sections)
 NOT_PAGE = json.dumps({"pageType": "none"})
 
 
-@pytest.mark.parametrize("text", [NOT_PAGE, f"```json\n{NOT_PAGE}\n```"])
+@pytest.mark.parametrize("text", [NOT_PAGE, f"```json\n{NOT_PAGE}\n```", json.dumps({"pageType": "none", "notes": []})])
 def test_not_page(real, caplog, text):
     # 페이지 요청이 아니면 다시 부르지 않고, 토큰 로그에 error가 아닌 not_page로 남긴다.
     caplog.set_level(logging.INFO)

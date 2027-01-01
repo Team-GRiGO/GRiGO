@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { contentOf, offline, Spec } from "@grigo/renderer";
+import { contentOf, offline } from "@grigo/renderer";
 import {
   DRAFT_CHANGED,
   detailOf,
@@ -32,7 +32,21 @@ export const SAVE_STALE =
   "다른 창에서 이미 공개했어요.\n새로고침해도 안 되면 새로 만들어주세요.";
 
 // revision은 공개할 때 바뀌어 비교하지 않는다.
-const keyOf = (jobId: string, spec: Spec) => jobId + contentOf(spec);
+const keyOf = ({ jobId, spec, baseRelease }: Draft) =>
+  JSON.stringify([jobId, baseRelease, contentOf(spec)]);
+// 저장한 초안의 표시. bare는 기준 공개본을 뺀 값이다.
+type Mark = { key: string; bare: string; revision: number };
+const markOf = (d: Draft): Mark => ({
+  key: keyOf(d),
+  bare: keyOf({ ...d, baseRelease: undefined }),
+  revision: d.revision,
+});
+// 공개하면 서버가 revision을 올리고 고른 기준 공개본을 지운다. 그렇게 지워진 것만 같은 초안으로 본다.
+// revision이 그대로거나 다른 기준 공개본이 있으면 다른 창이 바꾼 것일 수 있어 다르게 본다.
+const same = (mark: Mark | undefined, d: Draft, key = keyOf(d)) =>
+  !!mark &&
+  (mark.key === key ||
+    (!d.baseRelease && d.revision > mark.revision && mark.bare === key));
 const keptVersion = () => Number(sessionStorage.getItem(TAB.version) || 0);
 // 새로고침 전에 저장하지 못한 편집이 있는 초안인지
 const leftUnsaved = (jobId: string) =>
@@ -40,7 +54,7 @@ const leftUnsaved = (jobId: string) =>
 const markUnsaved = (jobId: string) =>
   sessionStorage.setItem(TAB.unsaved, jobId);
 // 보냈지만 결과를 확정하지 못한 저장
-type Sent = { version: number; key: string };
+type Sent = Mark & { version: number };
 const sentSaves = (): Sent[] =>
   JSON.parse(sessionStorage.getItem(TAB.saving) || "[]");
 const keepSaves = (list: Sent[]) =>
@@ -99,8 +113,8 @@ export function useDraftSave({
   const on = !offline && !!site;
   const latest = useRef(draft),
     version = useRef(0),
-    // 서버에 있다고 아는 내용
-    saved = useRef(""),
+    // 서버에 있다고 아는 내용. 모르면 비운다.
+    saved = useRef<Mark>(undefined),
     // 서버가 형식 오류(422)로 거절한 내용. 다시 고치기 전에는 보내지 않는다.
     rejected = useRef(""),
     sending = useRef<Promise<void>>(undefined),
@@ -118,16 +132,16 @@ export function useDraftSave({
   useEffect(() => {
     if (on) version.current = keptVersion();
   }, [on]);
-  function keep(d: SavedDraft) {
-    version.current = d.version;
-    sessionStorage.setItem(TAB.version, String(d.version));
-    saved.current = keyOf(d.jobId, d.spec);
+  function keep(server: SavedDraft, accepted: Draft = server) {
+    version.current = server.version;
+    sessionStorage.setItem(TAB.version, String(server.version));
+    saved.current = markOf(accepted);
     opened.current = "";
     sessionStorage.removeItem(TAB.unsaved);
     // 이보다 낮은 번호로 보낸 것은 이제 서버가 받지 않는다. 같은 번호로 보낸 다른 내용은 아직 닿을 수 있다.
-    const key = shortOf(saved.current);
+    const key = shortOf(saved.current.key);
     keepSaves(
-      sentSaves().filter((s) => s.version >= d.version && s.key !== key),
+      sentSaves().filter((s) => s.version >= server.version && s.key !== key),
     );
   }
   function halt(why: "conflict" | "stopped") {
@@ -144,27 +158,32 @@ export function useDraftSave({
     // 저장을 시도한 내용은 서버에 없는 것이다. 실패하면 닫을 때 묻는다.
     opened.current = "";
     markUnsaved(d.jobId);
-    const key = keyOf(d.jobId, d.spec),
+    const mark = markOf(d),
       known = saved.current,
       // 이번 것보다 먼저 보내고 결과를 확정하지 못한 것. 새로고침하기 전에 보낸 것도 있다.
       before = sentSaves(),
-      mine = { version: version.current, key: shortOf(key) };
+      mine = {
+        version: version.current,
+        key: shortOf(mark.key),
+        bare: shortOf(mark.bare),
+        revision: mark.revision,
+      };
     // 답을 받을 때까지는 서버의 내용을 모른다. 그사이 되돌려도 저장할 것이 있는 것으로 본다.
-    saved.current = "";
+    saved.current = undefined;
     keepSaves([
       ...before.filter((s) => s.version !== mine.version || s.key !== mine.key),
       mine,
     ]);
     try {
-      keep(
-        await saveDraft(site, {
-          jobId: d.jobId,
-          revision: d.revision,
-          spec: d.spec,
-          baseRelease: d.baseRelease,
-          version: version.current,
-        }),
-      );
+      const response = await saveDraft(site, {
+        jobId: d.jobId,
+        revision: d.revision,
+        spec: d.spec,
+        baseRelease: d.baseRelease,
+        version: version.current,
+      });
+      // 이전 API는 기준 공개본을 응답에서 생략한다. 성공한 요청의 초안을 저장한 것으로 본다.
+      keep(response, d);
       // 서버가 지금 내용을 확인해 줬다. 더 늦게 닿는 내 저장과 다른 탭의 같은 편집은 가릴 수 없으므로,
       // 확실하지 않으면 덮어쓰지 않고 묻는다.
       keepSaves([]);
@@ -181,7 +200,7 @@ export function useDraftSave({
           saved.current = known;
           // 보내는 중에 저장한 내용으로 되돌렸으면 남은 편집이 없다.
           const now = latest.current;
-          if (now && keyOf(now.jobId, now.spec) === known)
+          if (now && same(known, now))
             sessionStorage.removeItem(TAB.unsaved);
         }
       }
@@ -193,12 +212,14 @@ export function useDraftSave({
       if (changed) {
         halt("conflict");
         const server = await loadDraft(site).catch(() => undefined);
-        const at = server && shortOf(keyOf(server.jobId, server.spec));
+        const at = server && shortOf(keyOf(server));
         // 서버의 초안이 이 탭이 먼저 보낸 것이 그대로 저장된 것이면 남의 저장이 아니다. 그 번호를 받고 flush가 다시 보낸다.
         // 저장마다 번호가 1 오르므로, 그 뒤에 누가 저장했으면 내용이 같아도 번호가 다르다.
         if (
           server &&
-          before.some((s) => s.version + 1 === server.version && s.key === at)
+          before.some(
+            (s) => s.version + 1 === server.version && same(s, server, at),
+          )
         ) {
           keep(server);
           halted.current = "";
@@ -221,7 +242,7 @@ export function useDraftSave({
       }
       // 원본에 없는 블록이나 형식 오류. 편집 내용은 그대로 두고, 다시 고치면 그 내용으로 저장한다.
       if (status === 422) {
-        rejected.current = keyOf(d.jobId, d.spec);
+        rejected.current = keyOf(d);
         return;
       }
       // 일시적인 문제. 같은 내용을 다시 보내도 안전하다. 한 번 더 실패하면 알린다.
@@ -242,11 +263,11 @@ export function useDraftSave({
         continue;
       }
       const d = latest.current;
-      const key = d && keyOf(d.jobId, d.spec);
+      const key = d && keyOf(d);
       if (
         !d ||
         halted.current ||
-        key === saved.current ||
+        same(saved.current, d) ||
         key === rejected.current
       )
         return halted.current === "conflict";
@@ -260,9 +281,9 @@ export function useDraftSave({
   // 편집을 마치고 1초 뒤에 저장한다. 그사이 또 고치면 다시 1초를 기다린다.
   useEffect(() => {
     if (!on || !draft || paused) return;
-    const key = keyOf(draft.jobId, draft.spec);
+    const key = keyOf(draft);
     // 저장한 내용으로 되돌렸으면 저장을 멈춘 때에도 남은 편집이 없다. 보내는 중이거나 충돌로 멈춘 때는 saved가 비어 있다.
-    if (key === saved.current) return sessionStorage.removeItem(TAB.unsaved);
+    if (same(saved.current, draft)) return sessionStorage.removeItem(TAB.unsaved);
     if (halted.current || key === rejected.current) return;
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
@@ -273,7 +294,7 @@ export function useDraftSave({
     if (draft)
       opened.current ??= leftUnsaved(draft.jobId)
         ? ""
-        : keyOf(draft.jobId, draft.spec);
+        : keyOf(draft);
   }, [draft]);
   // 서버에 없는 편집이 이 창에 있는지. 저장을 멈췄거나 거절된 내용도 탭을 닫으면 사라진다.
   function unsaved() {
@@ -283,8 +304,7 @@ export function useDraftSave({
       const kept = keptDraft();
       return !!kept && leftUnsaved(kept.jobId);
     }
-    const key = keyOf(d.jobId, d.spec);
-    return key !== saved.current && key !== opened.current;
+    return !same(saved.current, d) && keyOf(d) !== opened.current;
   }
   // 탭을 닫거나 새로고침하면 브라우저가 묻게 하고, 기다리던 저장은 바로 보낸다.
   // 휴대폰은 닫을 때 묻지 못하는 브라우저가 있어 화면이 가려질 때도 바로 저장한다.
@@ -318,7 +338,7 @@ export function useDraftSave({
     flush,
     isSaved() {
       const draft = latest.current;
-      return !draft || !on || saved.current === keyOf(draft.jobId, draft.spec);
+      return !draft || !on || same(saved.current, draft);
     },
     // 생성이나 AI 수정이 끝나 새 초안을 열었다. 서버의 초안이 같은 내용이면 version을 맞춘다.
     // 작업 번호가 다르면 그 결과는 초안으로 저장되지 않은 것이라 다음 저장에서 알게 된다.
@@ -330,15 +350,16 @@ export function useDraftSave({
       // 새로 연 작업이면 앞 초안의 표시는 지운다. 새로고침해 되살린 것이면 처음부터 저장 안 된 것으로 본다.
       const left = leftUnsaved(next.jobId);
       if (!left) sessionStorage.removeItem(TAB.unsaved);
-      opened.current = left ? "" : keyOf(next.jobId, next.spec);
+      opened.current = left ? "" : keyOf(next);
       syncing.current = loadDraft(site)
         .then((d) => {
-          const key = keyOf(d.jobId, d.spec);
-          if ([next, ...shown].some((s) => keyOf(s.jobId, s.spec) === key)) {
+          // 선택한 순간에는 본문 그대로 기준 공개본만 달라질 수 있다.
+          const content = contentOf(d.spec);
+          if ([next, ...shown].some((s) => s.jobId === d.jobId && contentOf(s.spec) === content)) {
             keep(d);
             // 새로고침 전에 보낸 다른 내용이 아직 닿는 중일 수 있다. 지금 내용을 한 번 더 보내 확인한다.
             if (left && sentSaves().length) {
-              saved.current = "";
+              saved.current = undefined;
               markUnsaved(next.jobId);
               clearTimeout(timer.current);
               timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
@@ -376,7 +397,7 @@ export function useDraftSave({
       if (!server) return;
       version.current = server.version;
       sessionStorage.setItem(TAB.version, String(server.version));
-      saved.current = keyOf(server.jobId, server.spec);
+      saved.current = markOf(server);
       resume();
       void flush();
     },
