@@ -1,8 +1,9 @@
 import asyncio
 import json
 import time
-from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier, Event, Lock
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from threading import Barrier, Event
+from types import SimpleNamespace
 
 import anyio
 import httpx
@@ -31,7 +32,10 @@ def isolated(tmp_path, monkeypatch):
 
 @pytest.fixture
 def paused(monkeypatch):
+    """Accepted jobs never run."""
     monkeypatch.setattr(BackgroundTasks, "add_task", lambda *args, **kwargs: None)
+    monkeypatch.setattr(jobs, "POOL", SimpleNamespace(submit=lambda *args: Future()))
+    monkeypatch.setattr(jobs, "WORKING", set())
 
 
 def post(key, prompt=A["prompt"], source=None):
@@ -80,6 +84,8 @@ def test_requests_at_the_same_time(paused, keys, codes):
 def test_edits_share_generation_limit(paused):
     source = start("draft")
     jobs.finish("founder-a", source, A["prompt"], None, 0)
+    with db() as c:
+        jobs.release_lease(c, "founder-a", source)
     start("one", source=source)
     start("two", source=source)
     assert post("three", source=source).status_code == 429
@@ -103,17 +109,25 @@ def test_slot_reopens(paused, outcome):
     else:
         jobs.finish("founder-a", first, prompt, None, 0)
         assert control.get(f"{path}/{first}").json()["status"] == outcome
+    assert post("three").status_code == 429
+    with db() as c:
+        jobs.release_lease(c, "founder-a", first)
     start("three")
 
 
-def test_expired_jobs_free_slots(paused):
+def test_legacy_expired_jobs_free_slots(paused):
     ids = start("one"), start("two")
     assert post("three").status_code == 429
     with db() as c:
         for job in ids:
+            # Jobs from before durable inputs keep their former timeout behavior.
+            jobs.discard_input(c, "founder-a", job)
             record = get(c, "founder-a", "job", job)
             record["startedAt"] = time.time() - 131
             put(c, "founder-a", "job", job, record)
+    with db() as c:
+        for job in ids:
+            put(c, "founder-a", "job-lease", job, time.time() - 1)
     start("three")
     start("four")
 
@@ -123,6 +137,8 @@ def test_rejection_preserves_daily_quota(paused, monkeypatch):
     first, second = start("one"), start("two")
     assert post("blocked").status_code == 429
     cancel(first)
+    with db() as c:
+        jobs.release_lease(c, "founder-a", first)
     start("three")
     cancel(second)
     assert post("four").status_code == 429
@@ -181,36 +197,104 @@ def test_generation_does_not_block_status(monkeypatch):
     asyncio.run(check())
 
 
-def test_run_limits_concurrency_to_twenty(monkeypatch):
-    lock, full, overflow, release = Lock(), Event(), Event(), Event()
-    active = peak = completed = 0
+def test_every_accepted_job_starts_at_once(monkeypatch):
+    full, release = Barrier(jobs.JOBS + 1), Event()
 
-    def finish(job):
-        nonlocal active, peak, completed
-        with lock:
-            active += 1
-            peak = max(peak, active)
-            if active == 20:
-                full.set()
-            if active > 20:
-                overflow.set()
-        assert release.wait(2)
-        with lock:
-            active -= 1
-            completed += 1
+    def finish(site, job):
+        full.wait(5)
+        assert release.wait(5)
 
     monkeypatch.setattr(jobs, "finish", finish)
+    try:
+        for i in range(jobs.JOBS):
+            with jobs.accepting(BackgroundTasks()) as (c, start_job):
+                jobs.claim(c, f"founder-{i}", str(i))
+                start_job(f"founder-{i}", str(i))
+        full.wait(5)
+        with pytest.raises(HTTPException) as error, db() as c:
+            jobs.claim(c, "founder-late", "late")
+        assert error.value.status_code == 429
+    finally:
+        running = set(jobs.WORKING)
+        release.set()
+    assert all(job.exception() is None for job in wait(running, 5).done)
+    assert len(running) == jobs.JOBS and not jobs.WORKING
 
-    async def unblock():
-        try:
-            assert await asyncio.to_thread(full.wait, 1.5)
-            assert not await asyncio.to_thread(overflow.wait, 0.25)
-        finally:
-            release.set()
+
+def test_full_service_rejects_before_accepting(monkeypatch):
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "2")
+    source = start("one")
+    # Finished jobs, failed ones included, give their thread back. A replay takes none.
+    assert start("one") == source and not jobs.WORKING
+    monkeypatch.setattr(jobs, "WORKING", {Future() for _ in range(jobs.JOBS)})
+    assert post("two").status_code == 429
+    assert post("edit", source=source).status_code == 429
+    assert start("one") == source
+    with db() as c:
+        assert c.execute("SELECT COUNT(*) FROM records WHERE kind='job'").fetchone() == (1,)
+    jobs.WORKING.pop()
+    # The rejected requests used none of the daily limit.
+    start("two")
+    assert len(jobs.WORKING) == jobs.JOBS - 1
+
+
+def test_failures_give_the_thread_back(monkeypatch):
+    def broken(*args):
+        raise RuntimeError("test")
+
+    monkeypatch.setattr(jobs, "finish", broken)
+    with pytest.raises(RuntimeError):
+        post("crash")
+    monkeypatch.setattr(jobs, "once", broken)
+    with pytest.raises(RuntimeError):
+        post("not stored")
+    assert not jobs.WORKING
+
+
+@pytest.mark.parametrize("ending", ["cancel API", "request dropped", "answer not sent"])
+def test_job_holds_its_thread_until_done(monkeypatch, ending):
+    started, release = Event(), Event()
+
+    def slow(*args):
+        started.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(jobs, "finish", slow)
+
+    async def broken(scope, receive, send):
+        async def lost(message):
+            raise OSError("test")
+
+        await app(scope, receive, lost if ending == "answer not sent" else send)
 
     async def check():
-        tasks = asyncio.gather(*(jobs.run(i) for i in range(25)), unblock())
-        await asyncio.wait_for(tasks, 3)
-        assert (peak, completed) == (20, 25)
+        transport = httpx.ASGITransport(app=broken)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", headers=auth
+        ) as client:
+            request = client.post(
+                path, json=dict(prompt=A["prompt"]), headers={"Idempotency-Key": "one"}
+            )
+            task = asyncio.create_task(request)
+            assert await asyncio.to_thread(started.wait, 5)
+            if ending == "cancel API":
+                with db() as c:
+                    (row,) = c.execute("SELECT data FROM records WHERE kind='job'").fetchone()
+                await asyncio.to_thread(cancel, json.loads(row)["jobId"])
+            elif ending == "request dropped":
+                task.cancel()
+                await asyncio.wait([task], timeout=5)
+            else:
+                with pytest.raises(OSError):
+                    await task
+            assert len(jobs.WORKING) == 1
+            running = set(jobs.WORKING)
+            release.set()
+            assert await asyncio.to_thread(lambda: not wait(running, 5).not_done)
+            await asyncio.wait([task], timeout=5)
+        assert not jobs.WORKING
 
-    asyncio.run(check())
+    try:
+        asyncio.run(check())
+    finally:
+        release.set()

@@ -1,0 +1,155 @@
+/* 고객 사이트 위에 열리므로 GRiGO 색을 쓰지 않는다. --apply는 그 사이트의 대표 색이다. */
+.apply {
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  margin: auto;
+  padding: 24px;
+  overflow: auto;
+  border: 0;
+  border-radius: 16px;
+  color: #17181c;
+  background: #fff;
+}
+.apply::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+.apply header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 20px;
+  padding: 0;
+  border: 0;
+}
+.apply h2 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+.apply header button {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: -8px -10px -8px 0;
+  padding: 0;
+  border: 0;
+  font-size: 18px;
+  color: #555a64;
+  background: none;
+}
+.apply-note {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.5;
+  background: #f3f4f6;
+}
+.apply fieldset,
+.apply-field {
+  display: grid;
+  gap: 18px;
+}
+.apply fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.apply-field {
+  gap: 6px;
+}
+.apply-field label {
+  font-size: 15px;
+  font-weight: 600;
+}
+.apply small {
+  font-family: inherit;
+  letter-spacing: normal;
+  font-size: 13px;
+  font-weight: 400;
+  color: #555a64;
+}
+.apply-field input,
+.apply-field select,
+.apply-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 11px 14px;
+  border: 1px solid #8b909b;
+  border-radius: 10px;
+  /* 16px보다 작으면 아이폰이 입력할 때 화면을 확대한다. */
+  font: inherit;
+  font-size: 16px;
+  color: inherit;
+  background: #fff;
+}
+.apply-field textarea {
+  resize: vertical;
+}
+.apply [aria-invalid="true"] {
+  border-color: #c62828;
+}
+.apply :focus-visible {
+  outline: 2px solid var(--apply);
+  outline-offset: 2px;
+}
+.apply-wrong {
+  margin: 0;
+  font-size: 14px;
+  color: #c62828;
+}
+.apply-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.apply-consent input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+  accent-color: var(--apply);
+}
+.apply-consent small {
+  display: block;
+  margin-top: 2px;
+}
+.apply .apply-send {
+  width: 100%;
+  min-height: 52px;
+  border: 0;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--apply);
+}
+.apply .apply-send:disabled {
+  opacity: 0.6;
+}
+.apply-done {
+  display: grid;
+  gap: 8px;
+}
+.apply-done b {
+  font-size: 18px;
+}
+.apply-done p {
+  margin: 0 0 12px;
+  line-height: 1.6;
+}
+@media (max-width: 600px) {
+  .apply {
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+  }
+}
