@@ -69,6 +69,7 @@ def create_app():
     app.include_router(admin)
     app.include_router(support_chat)
     app.include_router(login_router(founder=False))
+    app.include_router(runtime.host_router)
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
     app.post("/sites/{siteId}/events", status_code=204)(runtime.events)
     app.post("/sites/{siteId}/submissions", status_code=201)(runtime.submit)
@@ -109,6 +110,10 @@ def create_app():
             return RedirectResponse(ORIGIN + "/" + ("?" + request.url.query if request.url.query else ""),
                                     status_code=307)
         return FileResponse((runtime_web if site is not None else studio) / "index.html")
+
+    @app.api_route("/admin", methods=["GET", "HEAD"], include_in_schema=False)
+    def admin_page():
+        return FileResponse(studio / "admin.html")
 
     app.mount("/class", StaticFiles(directory=runtime_web, html=True))
     app.mount("/", StaticFiles(directory=studio, html=True))

@@ -314,6 +314,10 @@ export function useDraftSave({
     trouble,
     conflict,
     flush,
+    isSaved() {
+      const draft = latest.current;
+      return !draft || !on || saved.current === keyOf(draft.jobId, draft.spec);
+    },
     // 생성이나 AI 수정이 끝나 새 초안을 열었다. 서버의 초안이 같은 내용이면 version을 맞춘다.
     // 작업 번호가 다르면 그 결과는 초안으로 저장되지 않은 것이라 다음 저장에서 알게 된다.
     // shown은 사용자가 고를 때 본 내용들이다. 서버의 초안이 그중 하나면 덮어쓰도록 그 번호를 받는다.
