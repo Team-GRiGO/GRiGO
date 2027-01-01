@@ -30,6 +30,7 @@ from packages.sitespec import (
     NotPageRequest,
     PAGE,
     Page,
+    Sections,
     Strict,
     within_edits,
 )
@@ -459,8 +460,8 @@ class Proposal(Strict):
     candidateHash: str
     proposalId: str
     baseRelease: str
-    current: ExistingPage
-    candidate: ExistingPage
+    current: ExistingPage | Sections
+    candidate: ExistingPage | Sections
     # Only when the AI wrote it: what to do, the counted fact and a guess at the cause.
     title: str | None = None
     reason: str | None = None

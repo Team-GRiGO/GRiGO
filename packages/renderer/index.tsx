@@ -22,6 +22,7 @@ export type Spec = {
   fill?: string;
   space?: string;
   brandColor?: string;
+  set?: "photo";
   form?: FormConfig;
 };
 // 방문자가 채우는 신청 폼. 형식은 packages/sitespec의 FormConfig다.
@@ -45,7 +46,7 @@ export const isSections = (spec: Spec) => spec.schemaVersion === 2;
 // 서버는 필드 순서가 다를 수 있어 값만 비교한다.
 export const contentOf = (s: Spec) =>
   JSON.stringify([
-    [s.siteName, s.theme, s.tone, s.font, s.brandColor, s.fill, s.space],
+    [s.siteName, s.theme, s.tone, s.font, s.brandColor, s.fill, s.space, ...(s.set ? [s.set] : [])],
     s.blocks.map((b) => [b.id, b.type, b.text, b.targetId, b.variant, b.props]),
     s.form && [
       [s.form.title, s.form.purpose, s.form.submitLabel, s.form.doneMessage],

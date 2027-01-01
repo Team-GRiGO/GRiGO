@@ -45,16 +45,18 @@ SERVER = {"siteId": "site_draft", "courseId": "course_draft", "baseVersion": 1} 
 TOKENS = 12000  # 섹션 9개의 JSON이 4096을 넘을 수 있다. 추론에 쓰는 양도 여기에 든다
 STYLE = {"fill": ["gradient", "solid"], "space": ["narrow", "normal", "wide"]}  # 카탈로그에 없고 화면 코드가 직접 입히는 값
 LOOK = ("siteName", "theme", "tone", "font", "brandColor", *STYLE)
+# The server keeps the original set. A model editing style cannot change it.
+PAGE_KEYS = (*LOOK, "set")
 
 
 # ---------------------------------------------------------------- 저장하는 모양
 def to_spec(page):
     blocks = [{k: s[k] for k in ("id", "type", "variant", "props")} for s in page["sections"]]
-    return {"schemaVersion": 2, "pageType": "landing", **{k: page[k] for k in LOOK if page.get(k)}, "blocks": blocks}
+    return {"schemaVersion": 2, "pageType": "landing", **{k: page[k] for k in PAGE_KEYS if page.get(k)}, "blocks": blocks}
 
 
 def to_page(spec):
-    return {**SERVER, **{k: spec[k] for k in LOOK if k in spec}, "sections": copy.deepcopy(spec["blocks"])}
+    return {**SERVER, **{k: spec[k] for k in PAGE_KEYS if k in spec}, "sections": copy.deepcopy(spec["blocks"])}
 
 
 # ---------------------------------------------------------------- AI에게 줄 형식

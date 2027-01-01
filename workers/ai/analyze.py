@@ -8,7 +8,7 @@ from typing import Annotated
 
 from pydantic import Field, StringConstraints, ValidationError
 
-from packages.sitespec import ExistingPage, Landing, Strict
+from packages.sitespec import ExistingPage, Landing, Sections, Strict, within_edits
 from workers.ai.edit import Move, Text
 from workers.ai.provider import LIVE, ask, numbers, read
 
@@ -54,6 +54,16 @@ class Reply(Strict):
     )
 
 
+def section_titles(page):
+    # Give the proposer ordinary text blocks, never private section props,
+    # media, form definitions or links. Reapply words to the original page.
+    return [
+        {"id": block.id, "type": "heading", "text": block.props["title"]}
+        for block in page.blocks
+        if isinstance(block.props.get("title"), str) and block.props["title"].strip()
+    ]
+
+
 def analyze(
     report: dict,
     page: dict,
@@ -62,15 +72,20 @@ def analyze(
 ) -> dict:
     """Return {"title", "reason", "about", "spec"}. reason is a sentence written by code."""
     try:
-        before = (Landing if "pageType" in page else ExistingPage).model_validate(page)
+        model = Sections if page.get("schemaVersion") == 2 else Landing if "pageType" in page else ExistingPage
+        before = model.model_validate(page)
     except ValidationError:
         raise ValueError("invalid page") from None  # details can quote the page
     facts = {f"f{i}": text for i, text in enumerate(findings(report), 1)}
     if not facts:
         raise ValueError("no findings")
+    sections = isinstance(before, Sections)
+    blocks = section_titles(before) if sections else before.model_dump(exclude_none=True)["blocks"]
+    if not blocks:
+        raise ValueError("no editable headings")
     if os.getenv("GRIGO_AI_MODE") not in LIVE:
-        first = before.blocks[0]
-        change = Text(op="text", id=first.id, text=("(모의) " + first.text)[:400])
+        first = blocks[0]
+        change = Text(op="text", id=first["id"], text=("(모의) " + first["text"])[:400])
         return dict(
             title="모의 제안이에요",
             reason=facts["f1"],
@@ -78,12 +93,11 @@ def analyze(
             spec=apply(before, [change]).model_dump(exclude_none=True),
         )
 
-    blocks = before.model_dump(exclude_none=True)["blocks"]
     message = {
         "facts": [{"id": i, "text": text} for i, text in facts.items()],
         "page": blocks,
     }
-    old = numbers("\n".join(b.text for b in before.blocks))
+    old = numbers("\n".join(b["text"] for b in blocks))
 
     def check(raw):
         reply = Reply.model_validate(read(raw))
@@ -96,7 +110,8 @@ def analyze(
         if re.search(r"\d", words):
             raise ValueError("title과 about에는 숫자를 쓸 수 없음")
         after = apply(before, reply.changes)
-        now = numbers("\n".join(b.text for b in after.blocks))
+        updated = section_titles(after) if sections else after.model_dump(exclude_none=True)["blocks"]
+        now = numbers("\n".join(b["text"] for b in updated))
         if now != old:
             raise ValueError("새로 쓰거나 빠진 숫자: " + ", ".join(sorted(now ^ old)))
         if after == before:
@@ -109,7 +124,8 @@ def analyze(
         )
 
     text = json.dumps(message, ensure_ascii=False)
-    return ask(RULES, text, check, stopped, "analyze", seconds=seconds)
+    rules = RULES + ("\n이 페이지는 제목 글자만 고칠 수 있습니다. move는 쓰지 마세요." if sections else "")
+    return ask(rules, text, check, stopped, "analyze", seconds=seconds)
 
 
 def findings(report: dict) -> list[str]:
@@ -136,8 +152,20 @@ def findings(report: dict) -> list[str]:
     return found
 
 
-def apply(page: Landing | ExistingPage, changes: list) -> Landing | ExistingPage:
+def apply(page: Landing | ExistingPage | Sections, changes: list) -> Landing | ExistingPage | Sections:
     """Not edit.apply(): that one adds blocks and needs a Landing, B's page is not one."""
+    if isinstance(page, Sections):
+        original = page.model_dump(exclude_none=True)
+        updated = page.model_dump(exclude_none=True)
+        allowed = {item["id"] for item in section_titles(page)}
+        by_id = {item["id"]: item for item in updated["blocks"]}
+        for change in changes:
+            if change.op != "text" or change.id not in allowed:
+                raise ValueError("목록에 있는 제목 글자만 바꿀 수 있어요.")
+            by_id[change.id]["props"]["title"] = change.text
+        if not within_edits(original, updated):
+            raise ValueError("invalid section change")
+        return Sections.model_validate(updated)
     blocks = [b.model_dump() for b in page.blocks]
 
     def find(block_id):
