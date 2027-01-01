@@ -5,9 +5,10 @@ import os
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from packages.forms import Submission, accepting, form_store, form_version, receive, sender_of
+from packages.forms import Submission, accepting, form_store, form_version, receive
 from packages.local import app_for, db, get
 from packages.login import login_router
+from packages.modules import sender_of
 from packages.sitespec import B, ExistingPage, Page, Strict
 from packages.visits import Event, collecting, live_page, record, split, visit_store
 
