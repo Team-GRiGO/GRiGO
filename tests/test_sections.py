@@ -280,7 +280,8 @@ def reply(monkeypatch):
 
 
 @components
-def test_generate(reply, monkeypatch):
+@pytest.mark.parametrize("notices", [[], [{"id": "photo", "title": "사진 확인", "detail": "선택한 사진을 확인해 주세요.", "required": True}]])
+def test_generate(reply, monkeypatch, notices):
     from workers.ai.sections.generate import generate, to_page, to_spec
 
     sections = [
@@ -291,9 +292,12 @@ def test_generate(reply, monkeypatch):
         {"type": s["type"], "variant": s["variant"], "required": True} for s in sections
     ]
     monkeypatch.setattr("workers.ai.sections.compose.draw", lambda *_: plan)
-    reply["answer"] = {"theme": "clean-blue", "sections": sections}
+    reply["answer"] = {"theme": "clean-blue", "sections": sections, "notes": notices}
     prompt = json.dumps(sections, ensure_ascii=False)
-    spec = generate(prompt)["spec"]
+    result = generate(prompt)
+    assert result.get("notes", []) == notices
+    spec = result["spec"]
+    assert "notes" not in spec
     assert all(spec[key] for key in ("theme", "fill", "space"))
     PAGE.validate_python(spec)
     page = to_page(spec)

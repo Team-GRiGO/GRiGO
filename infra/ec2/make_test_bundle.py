@@ -22,6 +22,7 @@ FILES = (
     "apps/runtime-api/runtime.py",
     "packages/__init__.py",
     "packages/local.py",
+    "packages/generation.py",
     "packages/admin_cognito.py",
     "packages/admin_login.py",
     "packages/login.py",

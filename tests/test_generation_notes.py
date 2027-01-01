@@ -1,0 +1,64 @@
+from copy import deepcopy
+
+import pytest
+from fastapi.testclient import TestClient
+
+from main import app
+from packages.generation import NOTES
+from packages.local import db, get
+from packages.sitespec import A
+
+NOTE = {"id": "example", "title": "예시 내용을 확인해 주세요", "detail": "실제 안내와 맞는지 확인해 주세요.", "required": True}
+BASE = "/v1/sites/founder-a/generations"
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    monkeypatch.setenv("GRIGO_AI_MODE", "real")
+    return TestClient(app, headers={"Authorization": "Bearer dev-a", "Idempotency-Key": "notes"})
+
+
+@pytest.mark.parametrize("notices", [None, [], [NOTE]])
+@pytest.mark.parametrize("asked", [False, True])
+def test_generation_notes_are_saved_outside_the_spec(client, monkeypatch, notices, asked):
+    page = deepcopy(A["spec"])
+    output = {**page, **({"notes": notices} if notices is not None else {})}
+    monkeypatch.setattr("workers.ai.provider.generate", lambda *a, **k: output)
+    job = client.post(BASE, json={"prompt": "새 사이트", "asked": asked}).json()
+    result = client.get(BASE + "/" + job["jobId"]).json()
+    assert result["status"] == "succeeded"
+    assert result["spec"] == page
+    assert result.get("notes", []) == (notices or [])
+    assert ("questions" in result) == (not asked)
+    assert client.post(BASE, json={"prompt": "새 사이트", "asked": asked}).json()["jobId"] == job["jobId"]
+    with db() as c:
+        assert get(c, "founder-a", "job", job["jobId"]).get("notes", []) == (notices or [])
+        assert get(c, "founder-a", "draft", "current")["spec"] == page
+    assert "notes" not in client.get("/v1/sites/founder-a/draft").json()["spec"]
+
+    monkeypatch.setattr("workers.ai.edit.edit", lambda **k: {"spec": page, "reason": None})
+    changed = client.post(BASE + "/" + job["jobId"] + "/edits", json={
+        "spec": page, "revision": result["revision"], "request": "문구를 고쳐 주세요",
+    }, headers={"Idempotency-Key": "edit"}).json()
+    changed = client.get(BASE + "/" + changed["jobId"]).json()
+    assert changed["status"] == "succeeded"
+    assert "notes" not in changed and "questions" not in changed
+
+
+@pytest.mark.parametrize("bad", [
+    None, [NOTE] * 2, [NOTE] * 6, [{**NOTE, "title": "<script>"}],
+    [{**NOTE, "detail": "x" * 501}], [{**NOTE, "required": "true"}],
+    [{**NOTE, "id": "not valid"}], [{**NOTE, "extra": "hidden"}],
+])
+def test_invalid_notes_fail_before_draft_save(client, monkeypatch, bad):
+    monkeypatch.setattr("workers.ai.provider.generate", lambda *a, **k: {**A["spec"], "notes": bad})
+    job = client.post(BASE, json={"prompt": "새 사이트"}).json()
+    assert client.get(BASE + "/" + job["jobId"]).json()["errorCode"] == "INVALID_OUTPUT"
+    assert client.get("/v1/sites/founder-a/draft").status_code == 404
+
+
+def test_note_ids_are_unique():
+    assert NOTES.validate_python([NOTE])[0].id == NOTE["id"]

@@ -25,6 +25,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 from uuid import uuid4
 from pydantic import ValidationError
+from packages.generation import NOTES, RULES as NOTE_RULES
 from packages.sitespec import (
     APPLY,
     A,
@@ -130,6 +131,7 @@ def usage_task(job_id: str | None = None):
 def generate(
     prompt: str, stopped: Callable[[], bool] = lambda: False, files: Files = ()
 ) -> dict:
+    """Page fields plus optional notes; jobs separates notes before saving the page."""
     if not prompt.strip():
         raise ValueError("empty prompt")
     if prompt == "mock:fail":
@@ -145,7 +147,7 @@ def generate(
 
 def generate_real(prompt: str, stopped: Callable[[], bool], files: Files = ()) -> dict:
     facts = "\n".join([prompt, *written(files)])
-    return ask(RULES, prompt, lambda raw: parse(raw, facts), stopped, "generate", files=files)
+    return ask(RULES + NOTE_RULES, prompt, lambda raw: parse(raw, facts), stopped, "generate", files=files)
 
 
 def written(files: Files) -> list[str]:
@@ -578,9 +580,13 @@ def parse(raw: bytes, prompt: str) -> dict:
     # Landing allows a form for saved pages, but a new page must not bring its own.
     if isinstance(data, dict) and data.get("form") is not None:
         raise ValueError("form은 쓸 수 없는 필드")
+    notices = NOTES.validate_python(data.pop("notes", [])) if isinstance(data, dict) else []
     page = validate(data)
     check_numbers(page, prompt)
-    return page.model_dump(exclude_none=True)
+    result = page.model_dump(exclude_none=True)
+    if notices:
+        result["notes"] = [note.model_dump() for note in notices]
+    return result
 
 
 def read(raw: bytes) -> object:

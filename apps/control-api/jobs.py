@@ -10,6 +10,7 @@ from threading import Event, Lock, Thread
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
+from packages.generation import NOTES, Notes
 from packages.login import Founder
 from packages.workspaces import owned_ids
 from packages.local import blocked, db, get, put, once, owner
@@ -209,6 +210,7 @@ class Asked(Strict):
 
 
 class Done(Strict):
+    notes: Notes | None = None
     conflict: PublishedDraft | None = None
     jobId: str
     status: Literal["succeeded"]
@@ -361,7 +363,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 put(c, site, "job", job, result)
             return result["status"] != "running"
 
-    asks, wants_form = [], False
+    asks, notices, wants_form = [], [], False
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
         # Do not pay for a model call whose result would be discarded.
@@ -395,14 +397,17 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 with usage_task(job):
                     made = generate_sections(prompt, stopped=stopped, files=files)
                 raw, reason = made["spec"], made["reason"]
+                notices = NOTES.validate_python(made.get("notes", []))
             else:
                 with usage_task(job):
                     raw, reason = generate(prompt, stopped=stopped, files=files), None
+                raw = dict(raw)
+                notices = NOTES.validate_python(raw.pop("notes", []))
             # The mock page is a fixed example, so nothing is missing from it.
             if os.getenv("GRIGO_AI_MODE") in LIVE and not asked:
                 # Code is left out: its 1/2 would read as a date.
-                notes = [text for name, text in files if name.lower().endswith((".txt", ".md"))]
-                asks = questions("\n".join([prompt, *notes]))
+                texts = [text for name, text in files if name.lower().endswith((".txt", ".md"))]
+                asks = questions("\n".join([prompt, *texts]))
         spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         if reason:
@@ -411,6 +416,8 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
             result["form"] = True
         if asks:
             result["questions"] = asks
+        if notices:
+            result["notes"] = [note.model_dump() for note in notices]
     except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
     except NotPageRequest:

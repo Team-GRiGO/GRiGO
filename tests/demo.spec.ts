@@ -3122,7 +3122,7 @@ test("방문 기록 · 창업자 A의 방문과 클릭이 A의 분석에 사람 
   await expect(data).not.toContainText(/개선 시안|개선 제안/);
 });
 
-// 서버는 확인할 점을 아직 보내지 않고, 질문은 실제 AI 모드에서만 보낸다. 만든 결과에 끼워 넣어 화면만 확인한다.
+// 실제 응답과 같은 notes/questions를 넣어 안내 펼치기와 답변 반영 화면을 확인한다.
 async function asked(page: Page) {
   let made = "";
   await page.route(POLL, async (route) => {

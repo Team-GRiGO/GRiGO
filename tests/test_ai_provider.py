@@ -484,6 +484,21 @@ def test_default_timeout():
     assert getattr(provider, "TIMEOUT", None) == 300
 
 
+def test_generation_notes_are_validated_with_the_existing_model_call(real):
+    note = {"id": "example", "title": "예시 확인", "detail": "실제 내용인지 확인해 주세요.", "required": True}
+    calls, replies = real
+    replies.append(json.dumps({**PAGE, "notes": [note]}, ensure_ascii=False))
+    assert provider.generate(PROMPT) == {**PAGE, "notes": [note]}
+    assert len(calls) == 1
+
+
+def test_invalid_generation_notes_are_repaired(real):
+    calls, replies = real
+    replies.extend([json.dumps({**PAGE, "notes": [{"id": "broken"}]}), VALID])
+    assert provider.generate(PROMPT) == PAGE
+    assert len(calls) == 2
+
+
 def test_valid_response_after_old_timeout(monkeypatch, real):
     calls, replies = real
 
