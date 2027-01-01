@@ -20,7 +20,7 @@ from sites import (
 )
 from sites import router as sites
 
-from packages import domains
+from packages import domains, section_images
 from packages.incidents import queue_check, settle
 from packages.local import blocked, db, get, once, owner, put
 from packages.sitespec import (
@@ -33,7 +33,6 @@ from packages.sitespec import (
     has_unknown_feature,
     release_hash,
     spec_hash,
-    within_edits,
 )
 
 site_releases = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
@@ -479,6 +478,9 @@ def change_visibility(site, key, action, slug=None):
     def check_reopen(conn, state):
         if state.reopenUntil is None or time.time() >= state.reopenUntil.timestamp():
             raise HTTPException(409, "publish required")
+        active = get(conn, site, "active", "current")
+        if active:
+            section_images.require_uploads(conn, site, active["spec"], domains.published_pages(conn, site))
         if pending_request(conn, site):
             raise HTTPException(409, "release in progress")
         return domains.requested(conn, site, slug)
@@ -583,6 +585,7 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     if release_hash(spec, pages) != snapshot["specHash"]:
         fail(conn, site, request_id, "HASH_MISMATCH")
         return
+    section_images.require_uploads(conn, site, spec, pages)
     generation = current_generation(conn, site)
     if active_version(conn, site) != snapshot[
         "baseRelease"
@@ -699,6 +702,8 @@ def finish_publish(site, request_id):
                 return
             snapshot = get(conn, site, "release-input", request_id)
             slugs = domains.requested(conn, site, snapshot["source"].get("slug"))
+            if slugs:
+                section_images.require_uploads(conn, site, snapshot["spec"], snapshot.get("pages", []))
             if not slugs:
                 activate(conn, site, request_id, snapshot)
                 return
@@ -828,6 +833,7 @@ def accept(conn, site, request_id, background, *, spec, pages, source, **fields)
         pages or source.get("slug") or domains.addresses(conn, site)
     ):
         raise HTTPException(501, "Split DB test delivery only supports single pages")
+    section_images.require_uploads(conn, site, spec, pages)
     snapshot = {
         "spec": spec,
         "pages": pages,
@@ -893,7 +899,9 @@ def publish(
                 check_version(c, siteId, body.pagesVersion)
             extra_pages = (
                 current_pages(c, siteId) if body.pages is None
-                else checked_pages(c, siteId, body.pages)
+                else checked_pages(
+                    c, siteId, body.pages, keep=section_images.selected(body.spec.model_dump(exclude_none=True)),
+                )
             )
             job = get(c, siteId, "job", body.jobId)
             if (
@@ -917,7 +925,8 @@ def publish(
             ):
                 raise HTTPException(409, "invalid job or revision")
             spec = body.spec.model_dump(exclude_none=True)
-            if not within_edits(job["spec"], spec):
+            keep = section_images.selected(*(page["spec"] for page in extra_pages))
+            if not section_images.editable(c, siteId, job["spec"], spec, keep=keep):
                 raise HTTPException(422, "unexpected edit")
             if spec.get("siteName"):
                 for page in extra_pages:

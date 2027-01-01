@@ -81,6 +81,7 @@ def create_app():
     app.include_router(runtime.host_router)
     app.include_router(runtime.booking_router)
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
+    app.get("/sites/{siteId}/images/{assetId}", response_class=runtime.Response)(runtime.published_image)
     app.post("/sites/{siteId}/events", status_code=204)(runtime.events)
     app.post("/sites/{siteId}/submissions", status_code=201)(runtime.submit)
 
@@ -138,7 +139,10 @@ def create_app():
             response.headers["X-GRiGO-Environment"] = "staging"
             response.headers["X-GRiGO-Revision"] = revision
             response.headers["X-Robots-Tag"] = "noindex, nofollow"
-        response.headers["Cache-Control"] = "private, no-store"
+        # Revalidate only currently published media. Preview and error responses stay private.
+        if not (request.scope.get("endpoint") is runtime.published_image
+                and response.status_code in (200, 304) and response.headers.get("ETag")):
+            response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"

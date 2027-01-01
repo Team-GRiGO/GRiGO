@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
 import { contentOf, type FormConfig, Landing, offline, Spec, textOf } from "@grigo/renderer";
+import { StudioPhotos } from "./editor-images";
 import {
   askFirst,
   detailOf,
@@ -27,6 +28,7 @@ import {
   openSite,
   login,
   logout,
+  siteImageIssue,
   statusOf,
   GIVE_UP_MS,
   RETRY_MS,
@@ -919,6 +921,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) return expire();
+      const image = siteImageIssue(e);
+      if (image) return unfixed(next, image);
       const other = status === 409 && (await canChoose(from));
       if (turn !== run.current) return;
       unfixed(next, other ? FIX_CHOICE : detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : FIX_REASONS[status ?? ""]);
@@ -1241,7 +1245,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     openView();
   }
   return (
-    <>
+    <StudioPhotos site={site}>
       <StudioNav
         pane={pane}
         onView={showView}
@@ -1596,6 +1600,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           </main>
           {view === "a" && spec && (
             <EditBar
+              site={site}
               on={extras.active ? extras.editor : editing}
               tools={(page === 0 || !!extras.active) && !locked && !busy}
               device={device}
@@ -1681,6 +1686,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           }
         }}
       />
-    </>
+    </StudioPhotos>
   );
 }
