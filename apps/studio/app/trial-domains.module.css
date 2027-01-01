@@ -1,0 +1,128 @@
+.section {
+  display: grid;
+  gap: 12px;
+  margin: 26px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.section header, .actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.section h2, .section p {
+  margin: 0;
+}
+.section h2 {
+  color: var(--g-mute);
+  font-size: 13px;
+  font-weight: 600;
+}
+.section header span {
+  padding: 3px 9px;
+  border-radius: 20px;
+  background: #eff9cd;
+  color: #445419;
+  font-size: 12px;
+  font-weight: 600;
+}
+.section small, .monthly span {
+  color: var(--g-mute);
+  font-size: 13px;
+}
+.monthly, .review, .item {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+.monthly {
+  padding: 12px 16px;
+  border-radius: var(--g-r-panel);
+  background: #f6f7f9;
+}
+.form, .review {
+  padding: 16px;
+  border-radius: var(--g-r-panel);
+  border: 1px solid var(--g-line);
+  gap: 10px;
+}
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+.form label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+.form input, .form select, .section button {
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--g-line-strong);
+  border-radius: var(--g-r-field);
+  font: inherit;
+  background: white;
+  color: var(--g-ink);
+}
+.form input, .form select {
+  box-sizing: border-box;
+  width: 100%;
+  font-weight: 400;
+}
+.section button {
+  border-radius: 24px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.form button, .form small {
+  grid-column: 1 / -1;
+}
+.section button.primary {
+  background: var(--g-ink);
+  color: #fff;
+  border-color: var(--g-ink);
+}
+.section button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.section :is(button, input, select):focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+.review label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.review input {
+  margin: 3px 0 0;
+  accent-color: var(--g-ink);
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.actions {
+  width: 100%;
+}
+.item {
+  padding: 12px 0;
+  border-top: 1px solid var(--g-line);
+}
+.error {
+  color: #a33325;
+}
+@media (max-width: 400px) {
+  .form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .actions button {
+    flex: 1 0 auto;
+  }
+}

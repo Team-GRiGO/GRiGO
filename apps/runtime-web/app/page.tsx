@@ -1,13 +1,13 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Apply, Landing, Brand, isSections, offline, Sections, Spec } from "@grigo/renderer";
+import { Apply, Landing, isSections, offline, Sections, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
 import { Booking, comeBack } from "./booking";
 import { Closed } from "./closed";
 import { TrialCheckout } from "./trial-checkout";
 import { markOwner, useCollect } from "./collect";
 import { Login } from "./login";
-import { Broken, Missing } from "./status";
+import { Broken, Loading, Missing } from "./status";
 const api = (
   process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001"
 ).replace(/\/$/, "");
@@ -217,7 +217,7 @@ export default function Runtime() {
     if (site?.formVersion) form.current?.showModal();
     // 신청 폼이 없는 사이트는 신청 버튼으로 예약을 받는다.
     else if (booking && !site?.spec.form) book((n) => n + 1);
-    else say(site?.spec.form ? "지금은 신청을 받지 않아요." : isDemo ? "신청 기능은 후속 범위입니다." : "지금은 신청할 수 없어요.");
+    else say(site?.spec.form ? "지금은 신청을 받지 않아요." : "지금은 온라인 신청을 받지 않고 있어요.");
   }
   // 신청하는 사이에 폼이 바뀌었을 때 새 폼을 받는다. 더는 받지 않으면 보던 폼을 그대로 둔다.
   async function renew() {
@@ -286,7 +286,8 @@ export default function Runtime() {
   </>;
   if (instead === "missing") return <Missing />;
   if (instead === "broken") return <Broken />;
-  const isDemo = !staticPublish && site?.current === undefined && !realLogin;
+  // 모의 모드는 기다리지 않는다. 편집본을 읽지 못하면 아래에서 그 안내만 보여준다.
+  if (!site && !offline) return <Loading />;
   if (site && sections)
     return (
       <>
@@ -307,20 +308,12 @@ export default function Runtime() {
       <PageMenu site={site} />
       {checkout}
       {login}
-      {site?.current === undefined && !staticPublish && site && (
-        <nav>
-          <Brand />
-          <small>
-            {isDemo ? site.siteId + " / " + site.releaseId : site.spec.siteName}
-          </small>
-        </nav>
-      )}
       <main>
         <div className="center">
           {site && (
             <Landing
               spec={site.spec}
-              label={isDemo ? site.releaseId : site.spec.siteName || ""}
+              label=""
               onApply={apply}
             />
           )}
