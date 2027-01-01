@@ -97,7 +97,7 @@ if [ "$old_unit" = grigo-web-alpha ]; then
 fi
 systemctl daemon-reload
 systemctl enable --now "grigo-web@$new"
-for path in / "/?site=founder-b"; do
+for path in / "/?site=founder-b" /admin; do
   curl -fsS --max-time 10 --retry 15 --retry-delay 2 --retry-connrefused -o /dev/null "http://127.0.0.1:$new$path"
 done
 # Login must return to this site. This also proves that the OAuth secret and the database work.
@@ -108,6 +108,13 @@ for path in /v1/auth/google /v1/auth/kakao /auth/google /auth/kakao; do
   reply=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new$path/start?_root=1")
   [[ $reply == "307 https://"*"redirect_uri=$callback"* ]]
 done
+# Keep the existing release live if Cognito settings, policy or IAM access are missing.
+callback=$(sed 's|:|%3A|g; s|/|%2F|g' <<<"$origin/v1/admin/cognito/callback")
+if ! reply=$(curl -s --max-time 75 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new/v1/admin/cognito/start") ||
+   [[ $reply != "307 https://"*.auth.*.amazoncognito.com/oauth2/authorize\?*"&redirect_uri=$callback&"* ]]; then
+  echo "Operator Cognito preflight failed. Check alpha.env, the Cognito pool and the EC2 role."
+  false  # The ERR trap preserves the old release.
+fi
 point_nginx "$old" "$new"
 # Stop the old release only after the public address serves this release.
 live=

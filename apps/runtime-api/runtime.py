@@ -2,7 +2,7 @@ from typing import Literal
 from datetime import datetime
 import os
 
-from fastapi import Header, HTTPException, Request, Response
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from packages.forms import Submission, accepting, form_store, form_version, receive, sender_of
@@ -32,6 +32,60 @@ class Accepted(Strict):
 
 class Maintenance(Strict):
     errorCode: Literal["SITE_UNPUBLISHED"] = "SITE_UNPUBLISHED"
+
+
+class PageLink(Strict):
+    path: str
+    title: str
+
+
+class PublishedPage(Public):
+    pages: list[PageLink]
+
+
+host_router = APIRouter()
+
+
+@host_router.get("/hosts/{slug}", response_model=PublishedPage, response_model_exclude_none=True)
+@host_router.get("/hosts/{slug}/{path}", response_model=PublishedPage, response_model_exclude_none=True)
+def published_page(slug: str, response: Response, path: str = ""):
+    """Read the address, navigation and page from one published generation."""
+    from packages.domains import published_pages, resolve
+
+    response.headers["Cache-Control"] = "private, no-store"
+    if split():
+        raise HTTPException(503, "Host routing unavailable in split database test mode")
+    with db("runtime") as conn:
+        site = resolve(conn, slug)
+        if not site:
+            raise HTTPException(404)
+        if get(conn, site, "publication", "reopenUntil") is not None:
+            return JSONResponse(
+                Maintenance().model_dump(),
+                status_code=503,
+                headers={"Cache-Control": "no-store"},
+            )
+        active = get(conn, site, "active", "current")
+        if not active:
+            raise HTTPException(404)
+        pages = published_pages(conn, site)
+        spec = active["spec"]
+        if path:
+            spec = next((page["spec"] for page in pages if page["path"] == path), None)
+            if spec is None:
+                raise HTTPException(404)
+        form = spec.get("form") if not path else None
+        return PublishedPage(
+            formVersion=form_version(form) if form and accepting(conn, site) else None,
+            siteId=site,
+            releaseId=active["releaseId"],
+            spec=spec,
+            collect=collecting(conn, site),
+            pages=[PageLink(path=p["path"], title=p["title"]) for p in pages],
+        )
+
+
+app.include_router(host_router)
 
 
 @app.get(

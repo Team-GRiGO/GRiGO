@@ -1,0 +1,59 @@
+.section {
+  margin-top: 26px;
+  font-size: 14px;
+}
+
+.section h2 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--g-mute);
+}
+
+.section h3 {
+  margin: 16px 0 8px;
+  font-size: inherit;
+}
+
+.form {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--g-line-strong);
+  border-radius: var(--g-r-field);
+  font: inherit;
+  color: var(--g-ink);
+  resize: vertical;
+}
+
+.form textarea:focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+
+.requests {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.requests li {
+  padding: 12px 0;
+  border-top: 1px solid var(--g-line);
+}
+
+.requests small {
+  color: var(--g-mute);
+}
+
+.requests p {
+  margin: 4px 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
