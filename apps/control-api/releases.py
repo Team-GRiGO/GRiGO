@@ -424,6 +424,13 @@ class Publication(Strict):
 
 
 def publication_state(conn, site):
+    if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+        from packages.split_runtime import configured
+
+        if configured("visibility", owner=True):
+            from packages.split_visibility import publication as delivered_state
+
+            return Publication(**delivered_state(site))
     deadline = get(conn, site, "publication", "reopenUntil")
     if deadline is not None:
         return Publication(
@@ -466,10 +473,20 @@ def change_visibility(site, key, action, slug=None):
     if site == B["siteId"]:
         raise HTTPException(403, "visibility changes unavailable for founder-b")
 
-    # Split delivery only carries releases. A control-only change would leave
-    # the visitor copy and queued deliveries untouched. Reject before once().
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
-        raise HTTPException(501, "Visibility changes are unavailable in split DB test mode")
+        from packages.split_runtime import configured
+
+        if not configured("visibility", owner=True) or slug:
+            raise HTTPException(501, "Split visibility not configured or unsupported address")
+        from packages.split_visibility import change as delivered_switch
+
+        with db() as conn:
+            ensure_idle(conn, site)
+            pending = pending_request(conn, site)
+            return delivered_switch(
+                site, key, action, pending=pending, generation=current_generation(conn, site),
+                version=active_version(conn, site),
+            )
 
     reconcile(site)
     payload = {"action": action}
@@ -559,7 +576,10 @@ def change_visibility(site, key, action, slug=None):
     return result
 
 
-VISIBILITY_ERRORS = {501: {"description": "Visibility changes unavailable in split DB test mode"}}
+VISIBILITY_ERRORS = {
+    501: {"description": "Split visibility switch not configured or unsupported address"},
+    503: {"description": "Visibility storage unavailable"},
+}
 
 
 @site_releases.post("/unpublish", response_model=Publication, responses=VISIBILITY_ERRORS)

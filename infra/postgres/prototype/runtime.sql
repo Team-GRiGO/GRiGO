@@ -10,9 +10,16 @@ CREATE TABLE grigo_delivery.active (
     release_id text,
     spec jsonb,
     digest text,
+    reopen_until double precision,
     CHECK ((generation = 0 AND release_id IS NULL AND spec IS NULL AND digest IS NULL)
         OR (generation > 0 AND release_id IS NOT NULL AND spec IS NOT NULL AND digest IS NOT NULL))
 );
+-- Feature-specific roles may only see their current tenant. The worker and
+-- legacy read role have their own explicit policies in runtime-grants.sql.
+ALTER TABLE grigo_delivery.active ENABLE ROW LEVEL SECURITY;
+CREATE POLICY site_scope ON grigo_delivery.active
+    USING (site_id = NULLIF(current_setting('grigo.tenant_id', true), ''))
+    WITH CHECK (site_id = NULLIF(current_setting('grigo.tenant_id', true), ''));
 CREATE TABLE grigo_delivery.receipts (
     request_id text PRIMARY KEY,
     digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$')

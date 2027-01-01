@@ -1,0 +1,69 @@
+"""Immediate publish switch for a disposable target with a delivered generation."""
+
+import hashlib
+import time
+from datetime import UTC, datetime
+
+from fastapi import HTTPException
+from psycopg.types.json import Jsonb
+
+from packages.split_runtime import session
+
+
+def _state(raw, site):
+    row = raw.execute(
+        "SELECT generation,release_id,reopen_until FROM grigo_delivery.active "
+        "WHERE site_id=%s AND generation>0",
+        (site,),
+    ).fetchone()
+    if not row:
+        return {"status": "never", "reopenUntil": None}, None
+    deadline = row[2]
+    return {
+        "status": "live" if deadline is None else "unpublished",
+        "reopenUntil": datetime.fromtimestamp(deadline, UTC).isoformat() if deadline is not None else None,
+    }, row
+
+
+def publication(site):
+    with session(site, "visibility", owner=True) as raw:
+        return _state(raw, site)[0]
+
+
+def change(site, key, action, *, generation, version, pending):
+    # Receipt and switch live in the same transaction. No partial second write
+    # to the control DB. The worker uses the same per-site transaction lock.
+    request = hashlib.sha256(key.encode()).hexdigest()
+    with session(site, "visibility", owner=True) as raw:
+        receipt = raw.execute(
+            "SELECT action, result FROM grigo_delivery.visibility_receipts WHERE site=%s AND request_key=%s",
+            (site, request),
+        ).fetchone()
+        if receipt:
+            if receipt[0] != action:
+                raise HTTPException(409, "Idempotency key already used")
+            return receipt[1]
+        if pending:
+            raise HTTPException(409, "release in progress")
+        state, row = _state(raw, site)
+        if (not row and version) or (row and row[:2] != (generation, version)):
+            raise HTTPException(409, "Release delivery has changed")
+        deadline = row[2] if row else None
+        if row and action == "unpublish" and deadline is None:
+            deadline = time.time() + 7 * 86400
+        elif action == "reopen" and state["status"] != "live":
+            if deadline is None or time.time() >= deadline:
+                raise HTTPException(409, "publish required")
+            deadline = None
+        if row and row[2] != deadline:
+            if raw.execute(
+                "UPDATE grigo_delivery.active SET reopen_until=%s WHERE site_id=%s AND generation=%s AND release_id=%s",
+                (deadline, site, generation, version),
+            ).rowcount != 1:
+                raise HTTPException(409, "Release delivery has changed")
+            state, _ = _state(raw, site)
+        raw.execute(
+            "INSERT INTO grigo_delivery.visibility_receipts (site,request_key,action,result) VALUES (%s,%s,%s,%s)",
+            (site, request, action, Jsonb(state)),
+        )
+        return state

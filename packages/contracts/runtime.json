@@ -1730,7 +1730,10 @@
             "description": "Daily event limit reached"
           },
           "501": {
-            "description": "Events unavailable in split DB test mode"
+            "description": "Split visit storage is not configured"
+          },
+          "503": {
+            "description": "Visit storage unavailable"
           }
         },
         "summary": "Events"

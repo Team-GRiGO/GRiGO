@@ -5745,7 +5745,10 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Collection unavailable in split DB test mode"
+            "description": "Split visit storage is not configured"
+          },
+          "503": {
+            "description": "Visit storage unavailable"
           }
         },
         "security": [
@@ -5851,7 +5854,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Visitor login cannot be switched in split DB test mode"
+            "description": "Split customer settings are not configured"
           },
           "503": {
             "description": "This server may not take visitor logins yet"
@@ -7135,7 +7138,10 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Visibility changes unavailable in split DB test mode"
+            "description": "Split visibility switch not configured or unsupported address"
+          },
+          "503": {
+            "description": "Visibility storage unavailable"
           }
         },
         "security": [
@@ -7409,7 +7415,10 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Visibility changes unavailable in split DB test mode"
+            "description": "Split visibility switch not configured or unsupported address"
+          },
+          "503": {
+            "description": "Visibility storage unavailable"
           }
         },
         "security": [

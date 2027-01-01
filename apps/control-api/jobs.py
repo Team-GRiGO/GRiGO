@@ -936,20 +936,24 @@ def update_draft(siteId: str, body: DraftSave):
 
 @router.get("/collect", response_model=Collect)
 def collect(siteId: str):
-    with db() as c:
+    if split():
+        from packages.split_runtime import configured
+
+        if not configured("visits", owner=True):
+            return {"collect": False}
+    with visit_store(site=siteId) if split() else db() as c:
         return {"collect": collecting(c, siteId)}
 
 
 @router.post(
     "/collect",
     response_model=Collect,
-    responses={501: {"description": "Collection unavailable in split DB test mode"}},
+    responses={501: {"description": "Split visit storage is not configured"},
+               503: {"description": "Visit storage unavailable"}},
 )
 def update_collect(siteId: str, body: Collect):
     """Turn visit collection on or off at once. Events already stored are kept."""
-    if split():
-        raise HTTPException(501, "Collection is unavailable in split DB test mode")
-    with db() as c:
+    with visit_store(site=siteId) if split() else db() as c:
         set_collecting(c, siteId, body.collect)
         return body
 
@@ -957,7 +961,7 @@ def update_collect(siteId: str, body: Collect):
 @router.get("/report", response_model=Report, response_model_exclude_none=True)
 def report(siteId: str):
     if siteId != B["siteId"]:
-        with visit_store() as c:
+        with visit_store(site=siteId) as c:
             result = visit_report(c, siteId)
         if not result:
             raise HTTPException(404, "no public page")
@@ -985,7 +989,7 @@ def report(siteId: str):
 def report_detail(siteId: str, days: int = 7):
     if days not in (7, 30):
         raise HTTPException(422, "days must be 7 or 30")
-    with visit_store() as c:
+    with visit_store(site=siteId) as c:
         result = visit_detail(c, siteId, days)
     if not result:
         raise HTTPException(404, "no public page")

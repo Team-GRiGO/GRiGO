@@ -139,8 +139,20 @@ def public(siteId: str, response: Response):
             configured = c.execute("SELECT target FROM grigo_delivery.environment WHERE singleton=true").fetchone()
             if not configured or configured[0] != target:
                 raise HTTPException(503, "Runtime environment mismatch")
-            row = c.execute("SELECT release_id,spec FROM grigo_delivery.active WHERE site_id=? AND generation>0", (siteId,)).fetchone()
+            from packages.split_runtime import configured as has_feature
+
+            row = c.execute(
+                "SELECT release_id,spec,reopen_until FROM grigo_delivery.active WHERE site_id=? AND generation>0",
+                (siteId,),
+            ).fetchone()
+            if row and row[2] is not None:
+                return JSONResponse(
+                    Maintenance().model_dump(), status_code=503, headers={"Cache-Control": "no-store"}
+                )
             active = {"siteId": siteId, "releaseId": row[0], "spec": row[1]} if row else None
+            if active and has_feature("visits", owner=False):
+                with visit_store("runtime", site=siteId) as visits:
+                    active["collect"] = collecting(visits, siteId)
         else:
             if get(c, siteId, "publication", "reopenUntil") is not None:
                 return JSONResponse(
@@ -171,14 +183,13 @@ def public(siteId: str, response: Response):
         404: {"description": "No public release"},
         409: {"description": "The page changed after this visitor opened it"},
         429: {"description": "Daily event limit reached"},
-        501: {"description": "Events unavailable in split DB test mode"},
+        501: {"description": "Split visit storage is not configured"},
+        503: {"description": "Visit storage unavailable"},
     },
 )
 def events(siteId: str, event: Event):
     """Store one visit, seen block or button click. The server sets the time."""
-    if split():
-        raise HTTPException(501, "Events are unavailable in split DB test mode")
-    with visit_store("runtime") as c:
+    with visit_store("runtime", site=siteId) as c:
         record(c, siteId, event)
 
 

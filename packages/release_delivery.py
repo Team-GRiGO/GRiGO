@@ -59,6 +59,9 @@ def apply(conn: psycopg.Connection, event: ReleaseEvent, digest: str, *, target:
         configured = conn.execute("SELECT target FROM grigo_delivery.environment WHERE singleton=true").fetchone()
         if not configured or configured[0] != target:
             raise ValueError("runtime database environment mismatch")
+        # Form acceptance and visit collection use this lock too. Readers of
+        # the active generation do not need UPDATE permission on this table.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (event.site_id,))
         # The initial row lock also serializes the first release for this site.
         conn.execute("INSERT INTO grigo_delivery.active(site_id,generation) VALUES (%s,0) ON CONFLICT DO NOTHING", (event.site_id,))
         current = conn.execute("SELECT generation FROM grigo_delivery.active WHERE site_id=%s FOR UPDATE", (event.site_id,)).fetchone()[0]
@@ -69,7 +72,7 @@ def apply(conn: psycopg.Connection, event: ReleaseEvent, digest: str, *, target:
             return
         if current != event.expected_generation:
             raise ValueError("stale generation")
-        conn.execute("UPDATE grigo_delivery.active SET generation=%s,release_id=%s,spec=%s,digest=%s WHERE site_id=%s",
+        conn.execute("UPDATE grigo_delivery.active SET generation=%s,release_id=%s,spec=%s,digest=%s,reopen_until=NULL WHERE site_id=%s",
                      (event.generation, event.release_id, Jsonb(event.spec.model_dump(exclude_none=True)), digest, event.site_id))
         conn.execute("INSERT INTO grigo_delivery.receipts(request_id,digest) VALUES (%s,%s)", (event.request_id, digest))
 
