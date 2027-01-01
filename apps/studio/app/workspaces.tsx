@@ -6,6 +6,7 @@ import {
   ownedSites,
   sitePages,
   detailOf,
+  statusOf,
   validSlug,
   type ExtraPage,
   type Founder,
@@ -135,6 +136,7 @@ export function usePages(
   const [writing, setWriting] = useState(false);
   const version = useRef(0);
   const queue = useRef(Promise.resolve(true));
+  const unconfirmed = useRef<ExtraPage[] | undefined>(undefined);
   const enabled = domainPublishing && !!site && site !== "b";
   useEffect(() => {
     if (!enabled) return;
@@ -162,7 +164,16 @@ export function usePages(
     setWriting(true);
     const pending = queue.current.then(async () => {
       try {
+        // A lost response may hide a successful write. Replay exactly that
+        // batch before applying a later edit, preserving the cross-tab check.
+        if (unconfirmed.current && unconfirmed.current !== next) {
+          const prior = await sitePages(site, unconfirmed.current, version.current);
+          version.current = prior.version;
+          unconfirmed.current = undefined;
+        }
+        unconfirmed.current = next;
         const result = await sitePages(site, next, version.current);
+        unconfirmed.current = undefined;
         version.current = result.version;
         if (pending === queue.current) {
           fail("");
@@ -170,6 +181,8 @@ export function usePages(
         }
         return true;
       } catch (error) {
+        const status = statusOf(error);
+        if (status && status >= 400 && status < 500 && status !== 408) unconfirmed.current = undefined;
         if (detailOf(error) === "PAGES_CHANGED") {
           fail("다른 창에서 페이지를 변경했어요. 현재 편집 내용을 따로 보관하고 새로고침해 주세요.");
           return false;
@@ -257,6 +270,7 @@ export function AddPage({
     ["assets", "sections", "api", "static", "sites", "v1", "auth"].includes(
       path,
     );
+  if (pages.length >= 12) return <span>추가 페이지는 12개까지 만들 수 있어요.</span>;
   const taken = pages.some((page) => page.path === path);
   return (
     <>

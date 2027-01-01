@@ -163,7 +163,9 @@ def _verify_or_upload(s3, bucket, key, data):
             Key=key,
             Body=data,
             IfNoneMatch="*",
-            CacheControl="no-store",
+            CacheControl=(
+                "public,max-age=31536000,immutable" if "/_next/static/" in key else "no-store"
+            ),
             ContentType=content_type,
             ChecksumSHA256=checksum,
         )
@@ -416,5 +418,10 @@ def prepare(site_id, release_id, spec, pages, slugs):
 
 @_guard
 def withdraw(site_id, slugs):
+    if slugs and not os.getenv("GRIGO_PUBLISH_STACK") and (
+        os.getenv("GRIGO_CONTROL_ORIGIN", "").startswith("https://")
+        or (os.getenv("GRIGO_PUBLISH_DIR") and os.getenv("GRIGO_PUBLISH_LOCAL") != "1")
+    ):
+        raise PublishError("CloudFront target not configured")
     if slugs and os.getenv("GRIGO_PUBLISH_STACK"):
         switch(site_id, slugs, _plan(site_id, slugs, {}))

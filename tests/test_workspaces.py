@@ -304,6 +304,10 @@ def test_multiple_sites_atomic_domain_and_page_releases(monkeypatch):
     page = {"path": "about", "title": "소개", "spec": draft["spec"]}
     assert post("pages", "duplicate", {"version": 0, "pages": [page, page]}).status_code == 422
     assert post("pages", "save", {"version": 0, "pages": [page]}).json()["changed"]
+    retry = post("pages", "retry", {"version": 0, "pages": [page]})
+    assert retry.status_code == 200 and retry.json()["version"] == 1
+    excess = [dict(page, path=f"path-{index}") for index in range(13)]
+    assert post("pages", "limit", {"version": 1, "pages": excess}).status_code == 422
     assert post("pages", "stale", {"version": 0, "pages": []}).status_code == 409
     stale = dict(fields, slug="test-atelier", pages=[], pagesVersion=0)
     assert post("releases", "stale", stale).status_code == 409

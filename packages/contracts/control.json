@@ -582,6 +582,7 @@
             "items": {
               "$ref": "#/components/schemas/AdditionalPage"
             },
+            "maxItems": 12,
             "title": "Pages",
             "type": "array"
           },
@@ -1328,6 +1329,7 @@
             "items": {
               "$ref": "#/components/schemas/AdditionalPage"
             },
+            "maxItems": 12,
             "title": "Pages",
             "type": "array"
           },

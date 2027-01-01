@@ -153,3 +153,10 @@ def test_reuse_existing_asset_without_upload():
     with pytest.raises(assets.PublishError):
         assets._verify_or_upload(client, "bucket", "page.js", b"other")
     client.put_object.assert_not_called()
+
+
+def test_missing_publication_target_cannot_report_withdrawal(monkeypatch):
+    monkeypatch.delenv("GRIGO_PUBLISH_STACK", raising=False)
+    monkeypatch.setenv("GRIGO_CONTROL_ORIGIN", "https://example.test")
+    with pytest.raises(assets.PublishError):
+        assets.withdraw("site", ["slug"])

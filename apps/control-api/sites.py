@@ -40,7 +40,7 @@ class AdditionalPage(Strict):
 
 
 class Pages(Strict):
-    pages: list[AdditionalPage]
+    pages: list[AdditionalPage] = Field(max_length=12)
 
     @model_validator(mode="after")
     def unique_paths(self):
@@ -187,9 +187,10 @@ def load_pages(siteId: str):
 @owned.post("/pages", response_model=DraftPages, response_model_exclude_none=True)
 def save_pages(siteId: str, body: PageSave):
     with db() as conn:
-        check_version(conn, siteId, body.version)
-        pages = checked_pages(conn, siteId, body.pages)
+        pages = [page.model_dump(exclude_none=True) for page in body.pages]
         if pages != current_pages(conn, siteId):
+            check_version(conn, siteId, body.version)
+            pages = checked_pages(conn, siteId, body.pages)
             store_pages(conn, siteId, pages)
         return {
             "pages": pages,

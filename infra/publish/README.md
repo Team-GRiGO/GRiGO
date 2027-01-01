@@ -76,7 +76,8 @@ The service verifies the shell and required files, stores checksum-verified
 immutable artifacts and creates only the requested exact A and AAAA aliases.
 The final conditional KVS update selects all aliases of a site at once.
 The viewer-request function restricts the public path and resolves both
-the site snapshot and runtime build before S3. Caching is disabled. DNS and
+the site snapshot and runtime build before S3. Only content-addressed Next static assets use immutable caching on new uploads.
+HTML, section files and the site snapshot use no-store. DNS and
 edge changes propagate asynchronously. A newly created alias can answer 404
 before activation. It cannot read another site's files. A failed switch may
 leave an unused alias pointing at this distribution.
