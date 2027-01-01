@@ -46,6 +46,11 @@ def report(site="a", owner=None):
     return control.get(f"/v1/sites/founder-{site}/report", headers=headers)
 
 
+def detail(days=7, site="a", owner=None):
+    headers = {"Authorization": f"Bearer dev-{owner or site}"}
+    return control.get(f"/v1/sites/founder-{site}/report/detail?days={days}", headers=headers)
+
+
 def switch(on, site="a", owner=None):
     headers = {"Authorization": f"Bearer dev-{owner or site}"}
     return control.post(
@@ -262,3 +267,112 @@ def test_split_databases_do_not_collect(monkeypatch):
     monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "1")
     assert send("e1") == 501
     assert switch(False).status_code == 501
+
+
+def test_detail_aggregates_buttons_hours_and_releases(monkeypatch):
+    # Day 1 (10 days before end): old release r1 on a plain page (industry 1)
+    at(monkeypatch, "2026-12-19T09:15:00+09:00")
+    live("r1", spec=PAGE)
+    assert send("old1", "v1", "visit", release="r1") == 204
+    assert send("old2", "v1", "click", "details", release="r1") == 204
+
+    # Day 2 (2 days before end): r1 still live at 14:00 KST
+    at(monkeypatch, "2026-12-27T14:20:00+09:00")
+    assert send("r1v1", "v2", "visit", release="r1") == 204
+
+    # Day 3 (end day): new section page r2 (industry 2: 공방) with two button blocks
+    at(monkeypatch, "2026-12-29T14:05:00+09:00")
+    live("r2", spec=SECTIONS)
+    assert send("r2v1", "v3", "visit", release="r2") == 204
+    assert send("r2s1", "v3", "seen", "cards", release="r2") == 204
+    assert send("r2c1", "v3", "click", "cards", release="r2") == 204
+    # Same visitor at same hour should still count once in hourly[14]
+    assert send("r2c2", "v3", "click", "menu", release="r2") == 204
+
+    at(monkeypatch, "2026-12-29T20:30:00+09:00")
+    assert send("r2v2", "v4", "visit", release="r2") == 204
+    assert send("r2s2", "v4", "seen", "cards", release="r2") == 204
+
+    d7 = detail(7).json()
+    assert d7["days"] == 7
+    assert d7["asOf"] == "2026-12-29"
+    assert d7["timezone"] == "Asia/Seoul"
+    assert d7["baseRelease"] == "r2"
+    assert d7["totalVisitorDays"] == 3  # v2 on 12/27 + v3,v4 on 12/29 (12/19 excluded)
+    assert len(d7["dailyVisitors"]) == 7
+    assert d7["cta"] == {"seen": 2, "clicked": 1}
+    assert d7["buttons"] == [
+        {"blockId": "menu", "name": "내용", "seen": 1, "clicked": 1},
+        {"blockId": "cards", "name": "도구", "seen": 2, "clicked": 1},
+    ]
+    hours7 = {h["hour"]: h["visitors"] for h in d7["hourly"]}
+    assert hours7[14] == 2  # v2 (12/27) + v3 (12/29)
+    assert hours7[20] == 1  # v4 (12/29)
+    assert hours7[9] == 0  # 12/19 excluded from 7-day window
+    assert d7["releases"] == [
+        {
+            "releaseId": "r2",
+            "current": True,
+            "visitors": 2,
+            "clicked": 1,
+            "firstDay": "2026-12-29",
+            "lastDay": "2026-12-29",
+        },
+        {
+            "releaseId": "r1",
+            "current": False,
+            "visitors": 1,
+            "clicked": 0,
+            "firstDay": "2026-12-27",
+            "lastDay": "2026-12-27",
+        },
+    ]
+
+    # 30-day window includes the 12/19 event on r1 as well
+    d30 = detail(30).json()
+    assert d30["days"] == 30
+    assert len(d30["dailyVisitors"]) == 30
+    assert d30["totalVisitorDays"] == 4
+    hours30 = {h["hour"]: h["visitors"] for h in d30["hourly"]}
+    assert hours30[9] == 1
+    assert hours30[14] == 2
+    assert d30["releases"][1] == {
+        "releaseId": "r1",
+        "current": False,
+        "visitors": 2,
+        "clicked": 1,
+        "firstDay": "2026-12-19",
+        "lastDay": "2026-12-27",
+    }
+
+
+def test_detail_migrates_legacy_visits_table_without_hour(monkeypatch):
+    live()
+    with db() as c:
+        c.execute(
+            """CREATE TABLE visits (
+                site TEXT, event_id TEXT, day TEXT, release_id TEXT,
+                visitor_id TEXT, type TEXT, block_id TEXT,
+                PRIMARY KEY(site, event_id)
+            )"""
+        )
+        c.execute(
+            "INSERT INTO visits VALUES (?,?,?,?,?,?,?)",
+            ("founder-a", "legacy1", "2026-12-28", "r1", "v0", "visit", None),
+        )
+    # New event after migration records its KST hour
+    at(monkeypatch, "2026-12-29T11:45:00+09:00")
+    assert send("new1", "v1", "visit") == 204
+    body = detail(7).json()
+    assert body["totalVisitorDays"] == 2
+    hours = {h["hour"]: h["visitors"] for h in body["hourly"]}
+    assert hours[11] == 1
+    assert sum(hours.values()) == 1  # legacy NULL hour is not fabricated as 0
+
+
+def test_detail_guards_auth_days_and_unpublished():
+    assert detail(7).status_code == 404
+    live()
+    assert detail(14).status_code == 422
+    assert detail(7, owner="b").status_code == 403
+    assert control.get("/v1/sites/founder-a/report/detail").status_code == 401

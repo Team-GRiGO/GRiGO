@@ -18,6 +18,37 @@ export type Report = Pick<
   siteName?: string;
   before?: Reaction;
 } & Reaction;
+export type ButtonStat = {
+  blockId: string;
+  name: string;
+  seen: number;
+  clicked: number;
+};
+export type HourStat = {
+  hour: number;
+  visitors: number;
+};
+export type ReleaseStat = {
+  releaseId: string;
+  current: boolean;
+  visitors: number;
+  clicked: number;
+  firstDay?: string;
+  lastDay?: string;
+};
+export type ReportDetail = {
+  days: 7 | 30;
+  asOf: string;
+  timezone: string;
+  baseRelease: string;
+  totalVisitorDays: number;
+  dailyVisitors: number[];
+  reach?: { name: string; seen: number }[];
+  cta?: { seen: number; clicked: number };
+  buttons: ButtonStat[];
+  hourly: HourStat[];
+  releases: ReleaseStat[];
+};
 export type Proposal = {
   current: Spec;
   candidate: Spec;
@@ -320,6 +351,11 @@ export const report = (site: string): Promise<Report> =>
   offline
     ? Promise.resolve(b)
     : call(site, "report", undefined, undefined, patience());
+export const reportDetail = (
+  site: string,
+  days: 7 | 30,
+): Promise<ReportDetail> =>
+  call(site, "report/detail?days=" + days, undefined, undefined, patience());
 export const proposal = (site: string, id: string): Promise<Proposal> =>
   offline
     ? Promise.resolve({ ...b, candidateHash: "local" })

@@ -28,7 +28,14 @@ from packages.sitespec import (
     Strict,
     within_edits,
 )
-from packages.visits import collecting, set_collecting, split, visit_report, visit_store
+from packages.visits import (
+    collecting,
+    set_collecting,
+    split,
+    visit_detail,
+    visit_report,
+    visit_store,
+)
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 FileIds = Annotated[list[str], Field(min_length=1, max_length=5)]
@@ -266,6 +273,41 @@ class Report(Reaction):
     siteName: str | None = None
     # The day before, when it can be compared.
     before: Reaction | None = None
+
+
+class ButtonStat(Strict):
+    blockId: str
+    name: str
+    seen: int
+    clicked: int
+
+
+class HourStat(Strict):
+    hour: int
+    visitors: int
+
+
+class ReleaseStat(Strict):
+    releaseId: str
+    current: bool
+    visitors: int
+    clicked: int
+    firstDay: str | None = None
+    lastDay: str | None = None
+
+
+class ReportDetail(Strict):
+    days: Literal[7, 30]
+    asOf: str
+    timezone: str
+    baseRelease: str
+    totalVisitorDays: int
+    dailyVisitors: list[int]
+    reach: list[Part] | None = None
+    cta: Cta | None = None
+    buttons: list[ButtonStat]
+    hourly: list[HourStat]
+    releases: list[ReleaseStat]
 
 
 class Collect(Strict):
@@ -737,6 +779,17 @@ def report(siteId: str):
             )
         },
     )
+
+
+@router.get("/report/detail", response_model=ReportDetail, response_model_exclude_none=True)
+def report_detail(siteId: str, days: int = 7):
+    if days not in (7, 30):
+        raise HTTPException(422, "days must be 7 or 30")
+    with visit_store() as c:
+        result = visit_detail(c, siteId, days)
+    if not result:
+        raise HTTPException(404, "no public page")
+    return result
 
 
 @router.get(

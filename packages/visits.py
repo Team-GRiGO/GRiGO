@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import StringConstraints, model_validator
 
-from packages.local import db, get, put
+from packages.local import TestPostgresConnection, db, get, put
 from packages.sitespec import B, ID, Strict
 
 KST = timezone(timedelta(hours=9))
@@ -47,16 +47,26 @@ def split():
     return os.getenv("GRIGO_SPLIT_DB_TEST") == "1"
 
 
+def _ensure_hour_column(conn):
+    if isinstance(conn, TestPostgresConnection):
+        conn.execute("ALTER TABLE visits ADD COLUMN IF NOT EXISTS hour INTEGER")
+        return
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(visits)").fetchall()}
+    if "hour" not in cols:
+        conn.execute("ALTER TABLE visits ADD COLUMN hour INTEGER")
+
+
 @contextmanager
 def visit_store(scope="control"):
     with db(scope) as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS visits (
                 site TEXT, event_id TEXT, day TEXT, release_id TEXT,
-                visitor_id TEXT, type TEXT, block_id TEXT,
+                visitor_id TEXT, type TEXT, block_id TEXT, hour INTEGER,
                 PRIMARY KEY(site, event_id)
             )"""
         )
+        _ensure_hour_column(conn)
         conn.execute("CREATE INDEX IF NOT EXISTS visits_day ON visits (site, day)")
         yield conn
 
@@ -128,15 +138,26 @@ def record(conn, site, event):
         "SELECT 1 FROM visits WHERE site=? AND event_id=?", (site, event.eventId)
     ).fetchone():
         return
-    day = datetime.now(KST).date().isoformat()
+    now = datetime.now(KST)
+    day = now.date().isoformat()
     stored = conn.execute(
         "SELECT COUNT(*) FROM visits WHERE site=? AND day=?", (site, day)
     ).fetchone()[0]
     if stored >= DAILY_EVENTS:
         raise HTTPException(429, "Daily event limit reached")
     conn.execute(
-        "INSERT INTO visits VALUES (?,?,?,?,?,?,?)",
-        (site, event.eventId, day, event.releaseId, event.visitorId, event.type, event.blockId),
+        "INSERT INTO visits (site, event_id, day, release_id, visitor_id, type, block_id, hour) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (
+            site,
+            event.eventId,
+            day,
+            event.releaseId,
+            event.visitorId,
+            event.type,
+            event.blockId,
+            now.hour,
+        ),
     )
 
 
@@ -199,3 +220,125 @@ def visit_report(conn, site):
         # No comparison when this release had no visitor the day before.
         "before": before if known else None,
     }
+
+
+def visit_detail(conn, site, days=7):
+    """Detailed breakdown for 7 or 30 KST days without extra client collection.
+
+    Visitor IDs rotate each KST day, so multi-day totals sum distinct (day, visitor)
+    pairs rather than attempting cross-day identity matching.
+    """
+    page = live_page(conn, site)
+    if not page:
+        return None
+    today = datetime.now(KST).date()
+    period = [(today - timedelta(days=ago)).isoformat() for ago in range(days - 1, -1, -1)]
+    start, end = period[0], period[-1]
+
+    visitors_by_day = dict(
+        conn.execute(
+            "SELECT day, COUNT(DISTINCT visitor_id) FROM visits "
+            "WHERE site=? AND day>=? AND day<=? GROUP BY day",
+            (site, start, end),
+        ).fetchall()
+    )
+    daily = [visitors_by_day.get(day, 0) for day in period]
+
+    cur_id = page["releaseId"]
+    blocks = page["spec"]["blocks"]
+    button_blocks = [b for b in blocks if has_button(b)]
+    seen = {b["id"]: set() for b in blocks}
+    clicked = {b["id"]: set() for b in button_blocks}
+    any_clicked = set()
+
+    cur_rows = conn.execute(
+        "SELECT day, block_id, visitor_id, type FROM visits "
+        "WHERE site=? AND day>=? AND day<=? AND release_id=?",
+        (site, start, end, cur_id),
+    ).fetchall()
+    for day, block, visitor, kind in cur_rows:
+        who = (day, visitor)
+        if block and block in seen:
+            seen[block].add(who)
+            if kind == "click" and block in clicked:
+                clicked[block].add(who)
+                any_clicked.add(who)
+
+    parts = [b for b in blocks if not b["type"].startswith("SiteHeader")]
+    reach = [{"name": name_of(b), "seen": len(seen[b["id"]])} for b in parts]
+    buttons = [
+        {
+            "blockId": b["id"],
+            "name": name_of(b),
+            "seen": len(seen[b["id"]]),
+            "clicked": len(clicked[b["id"]]),
+        }
+        for b in button_blocks
+    ]
+    cta = (
+        {
+            "seen": len(set().union(*(seen[b["id"]] for b in button_blocks))),
+            "clicked": len(any_clicked),
+        }
+        if button_blocks
+        else None
+    )
+
+    hour_rows = conn.execute(
+        "SELECT DISTINCT hour, day, visitor_id FROM visits "
+        "WHERE site=? AND day>=? AND day<=? AND hour IS NOT NULL",
+        (site, start, end),
+    ).fetchall()
+    by_hour = {h: 0 for h in range(24)}
+    for hour, _, _ in hour_rows:
+        if 0 <= hour <= 23:
+            by_hour[hour] += 1
+    hourly = [{"hour": h, "visitors": by_hour[h]} for h in range(24)]
+
+    rel_rows = conn.execute(
+        "SELECT release_id, day, visitor_id, type FROM visits "
+        "WHERE site=? AND day>=? AND day<=?",
+        (site, start, end),
+    ).fetchall()
+    rel_visitors: dict[str, set[tuple[str, str]]] = {}
+    rel_clicked: dict[str, set[tuple[str, str]]] = {}
+    rel_days: dict[str, list[str]] = {}
+    for rid, day, visitor, kind in rel_rows:
+        who = (day, visitor)
+        rel_visitors.setdefault(rid, set()).add(who)
+        rel_days.setdefault(rid, []).append(day)
+        if kind == "click":
+            rel_clicked.setdefault(rid, set()).add(who)
+
+    release_ids = [cur_id] + sorted(
+        (rid for rid in rel_visitors if rid != cur_id),
+        key=lambda rid: (max(rel_days[rid]), len(rel_visitors[rid])),
+        reverse=True,
+    )
+    releases = [
+        {
+            "releaseId": rid,
+            "current": rid == cur_id,
+            "visitors": len(rel_visitors.get(rid, ())),
+            "clicked": len(rel_clicked.get(rid, ())),
+            "firstDay": min(rel_days[rid]) if rid in rel_days else None,
+            "lastDay": max(rel_days[rid]) if rid in rel_days else None,
+        }
+        for rid in release_ids
+    ]
+
+    result = {
+        "days": days,
+        "asOf": end,
+        "timezone": "Asia/Seoul",
+        "baseRelease": cur_id,
+        "totalVisitorDays": sum(daily),
+        "dailyVisitors": daily,
+        "reach": reach,
+        "buttons": buttons,
+        "hourly": hourly,
+        "releases": releases,
+    }
+    if cta is not None:
+        result["cta"] = cta
+    return result

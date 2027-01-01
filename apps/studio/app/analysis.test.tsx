@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { Analysis } from "./analysis";
+import type { Report, ReportDetail } from "./api";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const REAL_REPORT: Report = {
+  synthetic: false,
+  reportId: "visits-founder-a",
+  asOf: "2026-12-29",
+  dailyVisitors: [0, 0, 0, 0, 1, 2, 3],
+  siteName: "도예 공방",
+  cta: { seen: 2, clicked: 1 },
+  reach: [
+    { name: "소개", seen: 3 },
+    { name: "수업", seen: 1 },
+  ],
+  before: {
+    cta: { seen: 2, clicked: 1 },
+    reach: [
+      { name: "소개", seen: 2 },
+      { name: "수업", seen: 1 },
+    ],
+  },
+};
+
+const DETAIL_7: ReportDetail = {
+  days: 7,
+  asOf: "2026-12-29",
+  timezone: "Asia/Seoul",
+  baseRelease: "r2",
+  totalVisitorDays: 6,
+  dailyVisitors: [0, 0, 0, 0, 1, 2, 3],
+  reach: [
+    { name: "소개", seen: 5 },
+    { name: "수업", seen: 2 },
+  ],
+  cta: { seen: 4, clicked: 2 },
+  buttons: [
+    { blockId: "menu", name: "상단 신청", seen: 4, clicked: 2 },
+    { blockId: "bottom", name: "하단 문의", seen: 0, clicked: 0 },
+  ],
+  hourly: Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    visitors: hour === 14 ? 4 : hour === 20 ? 2 : 0,
+  })),
+  releases: [
+    {
+      releaseId: "r2",
+      current: true,
+      visitors: 4,
+      clicked: 2,
+      firstDay: "2026-12-28",
+      lastDay: "2026-12-29",
+    },
+    {
+      releaseId: "r1",
+      current: false,
+      visitors: 0,
+      clicked: 0,
+    },
+  ],
+};
+
+it("loads 7-day and 30-day breakdown for real reports and handles zero denominators", async () => {
+  vi.stubGlobal("React", React);
+  const onDetail = vi.fn(async (days: 7 | 30) => ({ ...DETAIL_7, days }));
+
+  render(
+    <Analysis
+      report={REAL_REPORT}
+      proposing={false}
+      onProposal={vi.fn()}
+      onDetail={onDetail}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "최근 7일" }));
+
+  await waitFor(() => {
+    expect(screen.getByText("최근 7일에는 오후 2시에 가장 많이 왔어요")).toBeTruthy();
+  });
+  expect(onDetail).toHaveBeenCalledWith(7);
+  expect(screen.getByText("상단 신청")).toBeTruthy();
+  expect(screen.getByText("하단 문의")).toBeTruthy();
+  expect(screen.getAllByText("계산할 수 없어요").length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByText("현재 공개본")).toBeTruthy();
+  expect(screen.getByText(/방문자가 적어 경향을 단정하기 어려워요/)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "최근 30일" }));
+  await waitFor(() => {
+    expect(onDetail).toHaveBeenCalledWith(30);
+  });
+});
+
+it("shows retry button on detail failure and recovers on retry", async () => {
+  vi.stubGlobal("React", React);
+  const onDetail = vi
+    .fn<(days: 7 | 30) => Promise<ReportDetail>>()
+    .mockRejectedValueOnce(new TypeError("network"))
+    .mockResolvedValueOnce(DETAIL_7);
+
+  render(
+    <Analysis
+      report={REAL_REPORT}
+      proposing={false}
+      onProposal={vi.fn()}
+      onDetail={onDetail}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "최근 7일" }));
+  await waitFor(() => {
+    expect(
+      screen.getAllByText("서버와 연결되지 않아 상세 기록을 확인하지 못했어요.").length,
+    ).toBeGreaterThan(0);
+  });
+
+  fireEvent.click(screen.getAllByRole("button", { name: "다시 시도" })[0]);
+  await waitFor(() => {
+    expect(screen.getByText("최근 7일에는 오후 2시에 가장 많이 왔어요")).toBeTruthy();
+  });
+  expect(onDetail).toHaveBeenCalledTimes(2);
+});
+
+it("keeps 7-day and 30-day buttons disabled on synthetic demo reports", () => {
+  vi.stubGlobal("React", React);
+  render(
+    <Analysis
+      report={{ ...REAL_REPORT, synthetic: true }}
+      proposing={false}
+      onProposal={vi.fn()}
+      onDetail={vi.fn()}
+    />,
+  );
+  expect(
+    (screen.getByRole("button", { name: "최근 7일" }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  expect(
+    (screen.getByRole("button", { name: "최근 30일" }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+});
