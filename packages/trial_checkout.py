@@ -112,9 +112,12 @@ def purchase(siteId: str, request: Request, body: payments.Purchase, key: Key):
 def status(
     siteId: str,
     request: Request,
+    lookup: payments.ReceiptLookup | None = None,
     key: Annotated[
         str | None, Header(alias="Idempotency-Key", min_length=1, max_length=100)
     ] = None,
 ):
     with db("runtime") as c:
-        return buyer_view(payments.visitor_status(c, siteId, visit(request), key))
+        return buyer_view(
+            payments.visitor_status(c, siteId, visit(request), key, lookup)
+        )

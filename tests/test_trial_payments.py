@@ -192,6 +192,20 @@ def test_receipt_survives_closure_and_expired_cookie_cannot_duplicate(shop):
     assert browser(shop.app).get(BUY).status_code == 404
 
 
+def test_an_open_tab_keeps_its_own_receipt_and_rejects_other_buyers(shop):
+    a = buy(shop, "first").json()
+    b = buy(shop, "second").json()
+    path = BUY + "/reconcile"
+    assert a["orderId"] != b["orderId"]
+    assert shop.post(path).json() == b
+    lookup = {"orderId": a["orderId"]}
+    assert shop.post(path, json=lookup).json() == a
+    other = browser(shop.app)
+    other.get(BUY)
+    assert other.post(path, json=lookup).status_code == 404
+    assert count("trial-order") == 2
+
+
 def test_uncertain_request_does_not_return_an_unrelated_receipt(shop):
     known = buy(shop, "earlier").json()
     path = BUY + "/reconcile"

@@ -127,18 +127,22 @@ export function TrialCheckout({ api, site }: { api: string; site: string }) {
         sessionStorage.setItem(storage, JSON.stringify(request));
         uncertain("retry");
       }
+      const lookup =
+        read && !saved && receipt ? { orderId: receipt.orderId } : undefined;
       const result = await fetch(url + (read ? "/reconcile" : "/orders"), {
         method: "POST",
         credentials: "include",
         headers: read
           ? saved
             ? { "Idempotency-Key": request.key }
-            : {}
+            : lookup
+              ? { "Content-Type": "application/json" }
+              : {}
           : {
               "Content-Type": "application/json",
               "Idempotency-Key": request.key,
             },
-        body: read ? undefined : JSON.stringify(request.body),
+        body: JSON.stringify(read ? lookup : request.body),
         signal: AbortSignal.timeout(12_000),
       });
       if (!result.ok) {

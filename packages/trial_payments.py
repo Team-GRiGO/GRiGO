@@ -39,6 +39,10 @@ class Purchase(Strict):
     simulate: Literal["approve", "decline", "timeout"] = "approve"
 
 
+class ReceiptLookup(Strict):
+    orderId: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class Refund(Strict):
     amount: int = Field(ge=1)
     expectedRefunded: int = Field(ge=0)
@@ -209,6 +213,7 @@ def place(conn, site, visitor, key, body):
             product["stock"] - left + body.quantity,
         )
         put(conn, site, "trial-visit", visitor, oid)
+        put(conn, site, "trial-order-visitor", oid, visitor)
         form = live_page(conn, site)["spec"].get("form")
         from packages.forms import form_version
 
@@ -250,8 +255,12 @@ def place(conn, site, visitor, key, body):
     return order(conn, site, oid)
 
 
-def visitor_status(conn, site, visitor, key=None):
-    if key is not None:
+def visitor_status(conn, site, visitor, key=None, lookup=None):
+    if lookup is not None:
+        oid = lookup.orderId
+        if key is not None or get(conn, site, "trial-order-visitor", oid) != visitor:
+            raise HTTPException(404, "UNKNOWN_ORDER")
+    elif key is not None:
         # An interrupted POST may not have reached the server at all. Never present
         # the previous order as proof of the attempted purchase.
         saved = get(conn, site, "trial-buy-key", attempt_key(visitor + ":" + key))
