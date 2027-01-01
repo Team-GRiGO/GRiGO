@@ -1,0 +1,42 @@
+# #212 격리 Studio 첫 화면
+
+이 모듈은 승인한 커밋의 실제 Studio 첫 화면과 배포 식별자를 확인한다. 로그인하지 않은 사용자의 `GET /v1/auth/me` 응답만 `200 {}`로 고정한다. 로그인, 계정 저장, AI, 관리자 API, 제작·게시·접수는 시험하지 않는다. `GRIGO_E2E_FADMIN`은 끈다. 운영과 스테이징의 도메인, 로그인 설정, 데이터, 비공개 컴포넌트 원본을 사용하지 않는다.
+
+## 로컬 확인
+
+Node 22와 Python 3.12를 사용한다. 새 체크아웃에서 테스트 의존성 및 Playwright가 사용할 Chrome을 먼저 준비한다. 아래 명령은 저장소 루트 기준이다.
+
+```sh
+python -m pytest -q infra/terraform/e2e-target/test_target.py
+terraform -chdir=infra/terraform/e2e-target fmt -check -recursive
+terraform -chdir=infra/terraform/e2e-target init -backend=false
+terraform -chdir=infra/terraform/e2e-target validate
+terraform -chdir=infra/terraform/e2e-target test
+```
+
+Terraform 시험은 1.7 이상에서 가짜 공급자와 계획만 사용한다. 초기화에는 고정한 공급자 설치가 필요하다. 아래 예시의 주소는 로컬 빌드에 넣을 가상 값이다. 브라우저에서 이 주소를 직접 열지 않는다.
+
+```powershell
+$sha = git rev-parse HEAD
+python -I infra/terraform/e2e-target/prepare.py --sha $sha --origin https://dexampleonly1.cloudfront.net --offline
+node infra/terraform/e2e-target/preview.mjs $sha
+```
+
+- `--offline`은 npm 캐시가 있을 때 쓴다. `prepare.py`가 해당 Git 커밋의 Studio와 의존 소스만 임시 폴더에 풀고 새로 빌드한다. 기존 빌드나 로컬 설정을 가져오지 않는다. 같은 SHA의 검토 폴더를 덮어쓰지 않는다. 다른 대상은 새 체크아웃에서 준비한다.
+- `preview.mjs`는 오프라인 Chrome의 요청에 로컬 파일로 응답한다. 두 화면에서 `guest OK`와 `unexpected requests and errors 0`을 확인한다. `.review/<SHA>/preview-1280.png`와 `preview-360.png`를 열면 로그인 버튼과 제작 요청란이 보인다. 로그인 전 요청란은 읽기 전용이다. 외부 글꼴을 차단해 시스템 글꼴로 표시될 수 있다.
+- `.review/<SHA>/manifest.json`의 파일과 해시를 확인한다. 홈페이지가 참조한 JS·CSS·아이콘, 채팅 아이콘, `release.txt`, 익명 응답만 포함한다. 소스맵, 관리자, 컴포넌트 원본, 환경 파일, 사진, 사전 생성된 다른 페이지를 올리지 않는다. 자동 검사는 일부 노출 징후를 찾으므로 검토자가 새 의존성과 민감 정보 유무를 함께 확인한다. 화면 캡처도 업로드 대상에서 제외한다.
+
+## 승인 후 담당자가 준비할 순서
+
+1. **Snoopykid**가 별도 상태 저장 위치, 격리할 계정과 비용, 승인 커밋, 회수 일정을 확인한다. 이 모듈에는 OIDC·CodeBuild·IAM 역할이나 DNS 설정이 없다. GitHub 환경 보호와 실행 권한은 [실행 모듈](../e2e/README.md)에서 따로 관리한다.
+2. `account_id`와 전용 `viewer_public_key_pem`만 주고 첫 계획을 검토한다. 이 단계의 배포는 비활성 상태이며 객체가 없다. 최초 승인 적용 후 `target_origin`, `viewer_key_id`, `expires_at`을 확인한다. 공개키만 입력한다. 개인키와 쿠키는 Terraform, 저장소, 배포 산출물, 출력에 넣지 않는다.
+3. 깨끗한 별도 체크아웃에서 위 빌드 명령의 `--origin`에 **실제 target_origin**을 사용한다. `prepare.py`의 같은 명령에 `--check`를 추가해 다시 검사한다. 표기된 `release_sha`, `manifest_sha256`을 각각 검토한 값으로 지정한다. 최초 계획과 동일한 상태를 유지한다. 아티팩트의 호스트와 SHA가 실제 대상에 맞고 모든 바이트와 인라인 스크립트 해시가 검토본과 일치해야 한다. 계획과 상태 파일에는 선별한 정적 파일이 담기므로 비공개로 관리한다.
+4. **Snoopykid**가 두 번째 계획과 공개 범위를 승인한 후에만 게시한다. 모든 파일을 올린 뒤 별도 실행 주체가 짧은 만료의 [CloudFront 서명 쿠키](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-signed-cookies.html)를 발급한다. 사용자 지정 정책의 리소스는 해당 `target_origin` 아래의 `/*`로 한정한다. 만료는 `expires_at`을 넘지 않는다. `CloudFront-Policy`, `CloudFront-Signature`, `CloudFront-Key-Pair-Id`를 호스트 전용 쿠키로 설정한다. 경로는 `/`이며 Secure·HttpOnly로 제한한다. 브라우저와 별도 HTTP 요청 컨텍스트 모두 필요하다. 서명 URL, 전역 인증 헤더, 공개 로그에 전달하지 않는다.
+5. **실행 담당자**가 무서명·만료 쿠키, 다른 SHA, 허용되지 않은 경로, 코드빌드 취소가 차단되는지 확인한다. 올바른 서명에서만 첫 화면과 `/release.txt` 첫 필드의 전체 SHA를 확인한다. 서명 검증은 신뢰 키 그룹을 설정한 CloudFront가 담당한다. 로컬 시험은 쿠키 누락과 경로 조건을 재현하며 실제 서명·배포·요금을 확인하지 않는다.
+
+## 격리와 회수
+
+- S3 공개 접근을 모두 차단한다. [OAC](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html)가 HTTPS로 서명하는 S3 REST 원점을 쓰며 배포 ARN과 검토된 경로로 읽기 범위를 제한한다. 외부 열람은 별도로 신뢰 키 그룹과 경로 검사에서 제한한다. 적용 전에는 권한을 가진 계정 내부의 기존 IAM 접근도 검토한다.
+- 기본 CloudFront 주소만 사용한다. 하나의 HTTPS 동작에서 GET과 HEAD, 승인한 경로만 허용한다. [캐시를 끄고](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-cache-policies.html) `no-store`로 응답한다. 외부 폰트·API·폼 전송은 CSP로 차단한다. 로컬 화면이 보여도 OAuth나 실 API의 정상 동작을 의미하지 않는다.
+- 최초 생성 후 168시간이 지나면 CloudFront 함수와 S3 정책 모두 차단한다. 재게시해도 만료 시각은 연장되지 않는다. S3 객체는 생성 후 7일 수명 규칙을 적용한다. [삭제는 지연될 수 있다](https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-expire-general-considerations.html). 만료가 인프라 삭제를 대신하지 않는다.
+- **Snoopykid**가 시험 직후 서명 발급을 중지하고 배포와 전용 리소스의 철거 계획을 따로 검토한다. 저장소 강제 비우기는 사용하지 않는다. 작은 규모라도 S3 저장·요청, CloudFront 요청·전송·함수, 별도 CodeBuild 실행 비용을 기록한다. 캐시가 없으므로 반복 조회도 원점 요청에 포함한다.
