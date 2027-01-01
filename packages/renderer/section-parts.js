@@ -190,26 +190,48 @@ function backdrop(e, root) {
 // 넘기는 섹션은 카드가 하나도 없으면 단추까지 함께 없앤다. 남기면 눌러도 움직일 것이 없다.
 const WIDGET = "[data-carousel], [data-focus], [data-slides], [data-story], [data-tabs], .site-dropdown";
 
+// 섹션에 보이는 것이 없는지. 첫 화면 안에 그린 상단바는 다른 섹션이라 세지 않는다.
+function bare(root) {
+  const copy = root.cloneNode(true);
+  copy.querySelectorAll("[data-block]").forEach((e) => e.remove());
+  return !copy.textContent.trim() && !copy.querySelector(MEDIA);
+}
+
 // 뺀 부분을 없앤다. 그래서 비게 된 상자도 함께 없애 빈자리를 남기지 않는다.
 export function hide(parts, hidden, whole) {
   const drop = (e) => {
     const root = e.closest("[data-block]");
-    let up = e.parentElement;
+    let up = e === root ? null : e.parentElement; // 섹션 전체가 넘김 틀이면 섹션 밖은 건드리지 않는다
     e.remove();
     while (up && up !== root && !up.textContent.trim() && !up.querySelector(`${MEDIA}, ${CONTROL}`)) {
       const next = up.parentElement;
       up.remove();
       up = next;
     }
-    if (whole && !root.textContent.trim() && !root.querySelector(MEDIA)) root.remove();
+    if (whole && !root.querySelector("[data-block]") && bare(root)) root.remove();
   };
-  for (const e of hidden.flatMap((key) => parts.get(key) ?? [])) {
-    if (!e.isConnected) continue;
+  const list = hidden.flatMap((key) => parts.get(key) ?? []);
+  const page = list[0]?.getRootNode(); // empties는 화면에 없는 복사본에서 뺀다
+  for (const e of list) {
+    if (e.getRootNode() !== page) continue;
     const widget = e.closest(WIDGET);
     if (backdrop(e, e.closest("[data-block]"))) delete e.dataset.part;
     else drop(e);
-    if (widget?.isConnected && !widget.querySelector("[data-part]")) drop(widget);
+    if (widget?.getRootNode() === page && !widget.querySelector("[data-part]")) drop(widget);
   }
+}
+
+// 이것들을 빼면 섹션에 아무것도 남지 않는지. 실제로 뺄 때와 같은 코드로 복사본에서 빼 본다.
+export function empties(roots, keys) {
+  const page = document.createDocumentFragment();
+  page.append(...roots.map((root) => root.cloneNode(true)));
+  const parts = new Map();
+  for (const e of page.querySelectorAll("[data-part]")) {
+    if (e.closest("[data-block]").parentNode !== page) continue;
+    parts.set(e.dataset.part, [...(parts.get(e.dataset.part) ?? []), e]);
+  }
+  hide(parts, keys);
+  return [...page.children].every(bare);
 }
 
 // 뺀 글이 화면낭독기용 이름이나 지도 주소에 남지 않게 한다.

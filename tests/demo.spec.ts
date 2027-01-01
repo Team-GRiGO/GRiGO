@@ -1226,6 +1226,58 @@ test("섹션 페이지 · 아이콘을 골라서 뺀다", async ({ page }) => {
   await expect(icon).toBeVisible();
 });
 
+test("섹션 페이지 · 넘기는 카드를 모두 빼면 빈 섹션을 남기지 않고, 첫 화면은 비우지 못한다", async ({ page }) => {
+  await fakeSections(page);
+  // 넘김 단추의 그림은 카드를 모두 빼면 함께 없어지므로 남은 내용으로 세지 않는다.
+  const slides = (...names: string[]) =>
+    `<div data-carousel>${names.map((n) => `<p>${n}</p>`).join("")}<button type="button" aria-label="다음"><svg width="16" height="16"><path d="M0 0h9v9z"/></svg></button></div>`;
+  const spec = {
+    ...socialSpec,
+    blocks: [
+      { id: "menu", type: "SiteHeader", variant: "basic", props: { html: "" } },
+      // 상단바는 첫 화면 안에 그려진다.
+      { id: "hero", type: "SlideHero", variant: "slides", props: { html: `<section style="padding:40px"><header>메뉴 이름</header>${slides("첫 화면 글")}</section>` } },
+      { id: "cards", type: "Cards", variant: "basic", props: { html: `<section style="padding:40px">${slides("카드 하나", "카드 둘")}</section>` } },
+      { id: "about", type: "About", variant: "basic", props: { html: '<section style="padding:40px"><h2>공방 소개</h2></section>' } },
+    ],
+  };
+  let saved: any;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() === "GET") return route.fulfill(answer({ spec, jobId: "slides", revision: 1, version: 1 }));
+    saved = route.request().postDataJSON();
+    return route.fulfill(answer({ ...saved, version: saved.version + 1 }));
+  });
+  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "slides", status: "succeeded", revision: 1, spec })));
+  await signIn(page);
+  await page.goto("http://127.0.0.1:3000/#make");
+  const frame = page.frameLocator("iframe.section-page");
+  const bar = page.getByRole("toolbar", { name: "편집 도구" });
+  const ids = () => frame.locator("[data-block]").evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.block).sort());
+  await expect(frame.locator("body")).toHaveClass(/edit/);
+  await expect.poll(ids).toEqual(["about", "cards", "hero", "menu"]);
+
+  const hero = frame.getByText("첫 화면 글");
+  await hero.click();
+  await bar.getByRole("button", { name: "지우기" }).click();
+  await expect(page.getByText("메뉴와 첫 화면, 맨 아래에는 내용이 하나 이상 있어야 해요.")).toBeVisible();
+  await expect(hero).toBeVisible();
+
+  // 카드가 하나라도 남으면 섹션과 넘김 단추를 그대로 둔다.
+  await frame.getByText("카드 하나").click();
+  await bar.getByRole("button", { name: "지우기" }).click();
+  await expect.poll(() => saved?.spec.blocks.find((b: any) => b.id === "cards")?.hidden).toEqual(["@p.0"]);
+  await expect(frame.locator('[data-block="cards"] button')).toBeVisible();
+  await bar.getByRole("button", { name: "되돌리기" }).click();
+
+  await frame.getByText("카드 하나").click();
+  await frame.getByText("카드 둘").click({ modifiers: ["Shift"] });
+  await bar.getByRole("button", { name: "지우기" }).click();
+  await expect.poll(() => saved?.spec.blocks.map((b: any) => b.id)).toEqual(["menu", "hero", "about"]);
+  await expect.poll(ids).toEqual(["about", "hero", "menu"]);
+  await bar.getByRole("button", { name: "되돌리기" }).click();
+  await expect(frame.getByText("카드 둘")).toBeVisible();
+});
+
 test("섹션 페이지 · 손가락으로 누를 때마다 부분을 더하고 뺀다", async ({ browser }) => {
   const context = await browser.newContext({ hasTouch: true });
   const page = await context.newPage();
