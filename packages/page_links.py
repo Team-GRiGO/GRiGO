@@ -196,7 +196,7 @@ def trial_item(conn, site, item_id):
     return result.model_dump(exclude_none=True)
 
 
-def prepare(conn, site, home, pages, *, restore=False):
+def prepare(conn, site, home, pages, *, restore=False, recovery=False):
     """Resolve links before recording a request. No DB changes on rejection."""
     from packages import booking, forms
     from packages.sitespec import PAGE
@@ -206,8 +206,10 @@ def prepare(conn, site, home, pages, *, restore=False):
     by_id = {p["pageId"]: p for p in pages if p.get("pageId")}
     if sum(p.get("kind") == "detail" for p in pages) > 1:
         raise HTTPException(422, "DUPLICATE_DETAIL_TEMPLATE")
-    # An immutable publication owns its item snapshot, but a later restore
-    # still checks that the target item and each feature are available.
+    # Owner publication still requires an open feature. An operator repairing
+    # a broken release, or reopening a stopped site, must not reopen intake.
+    # In both cases the archived form and the delivery capabilities still apply.
+    closed_ok = restore and recovery
     output = [compact(home, p) for p in pages]
     entries = {}
     for spec in [home, *(p["spec"] for p in visible_pages(home, output))]:
@@ -237,9 +239,9 @@ def prepare(conn, site, home, pages, *, restore=False):
                     entries[item] = trial_item(conn, site, item)
             elif kind == "feature":
                 if target["feature"] == "apply":
-                    enabled = home.get("form") and forms.accepting(conn, site)
+                    enabled = home.get("form") and (closed_ok or forms.accepting(conn, site))
                 else:
-                    enabled = not os.getenv("GRIGO_PUBLISH_STACK") and booking.accepting(conn, site)
+                    enabled = not os.getenv("GRIGO_PUBLISH_STACK") and (closed_ok or booking.accepting(conn, site))
                 if not enabled:
                     raise HTTPException(422, "FEATURE_UNAVAILABLE")
     if entries and not restore:

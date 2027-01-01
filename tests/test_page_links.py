@@ -69,6 +69,33 @@ def publish(owner, name, pages, links, version=0, home=None):
     )
 
 
+@pytest.mark.parametrize("feature", ["apply", "booking"])
+def test_reopen_keeps_closed_feature_and_published_page(clients, feature):
+    from packages import booking, customers, forms
+
+    owner, visitor = clients
+    module = booking if feature == "booking" else forms
+    with db() as conn:
+        if feature == "booking":
+            customers.set_open(conn, SITE, True)
+        module.set_open(conn, SITE, True)
+    links = [button("ask", kind="feature", feature=feature)]
+    assert publish(owner, "with-feature", [], links).status_code == 202
+    before = visitor.get("/sites/" + SITE).json()
+    assert owner.post(ROOT + "unpublish", headers={"Idempotency-Key": "hide"}).status_code == 200
+    with db() as conn:
+        module.set_open(conn, SITE, False)
+    reopened = owner.post(ROOT + "reopen", headers={"Idempotency-Key": "back"})
+    assert reopened.status_code == 200, reopened.text
+    after = visitor.get("/sites/" + SITE).json()
+    assert after["spec"]["links"] == links
+    assert after["releaseId"] == before["releaseId"]
+    with db() as conn:
+        assert not module.accepting(conn, SITE)
+    if feature == "apply":
+        assert "formVersion" not in after
+
+
 def test_reader_rollout_does_not_enable_writes(clients, monkeypatch):
     owner, visitor = clients
     assert owner.get(ROOT + "pages").json()["linksEnabled"] is True

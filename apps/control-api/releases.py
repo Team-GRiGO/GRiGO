@@ -476,7 +476,7 @@ def change_visibility(site, key, action, slug=None):
         existing = get(conn, site, "active", "current")
         if existing:
             page_links.prepare(
-                conn, site, existing["spec"], domains.published_pages(conn, site), restore=True,
+                conn, site, existing["spec"], domains.published_pages(conn, site), restore=True, recovery=True,
             )
         return domains.requested(conn, site, slug)
 
@@ -602,7 +602,7 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     # A feature might have been closed since preflight. Do not switch the
     # live version or expose the staged data if any target stopped working.
     try:
-        page_links.prepare(conn, site, spec, pages, restore=True)
+        page_links.prepare(conn, site, spec, pages, restore=True, recovery=bool(snapshot.get("incidentId")))
     except HTTPException:
         fail(conn, site, request_id, "LINK_TARGET_CHANGED")
         return
@@ -787,7 +787,9 @@ def accept(conn, site, request_id, background, *, spec, pages, source, **fields)
     restore = "targetGeneration" in source
     if not restore:
         page_links.guard_write(spec, pages)
-    pages = page_links.prepare(conn, site, spec, pages, restore=restore)
+    pages = page_links.prepare(
+        conn, site, spec, pages, restore=restore, recovery=bool(fields.get("incidentId")),
+    )
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and (
         pages or source.get("slug") or domains.addresses(conn, site)
     ):

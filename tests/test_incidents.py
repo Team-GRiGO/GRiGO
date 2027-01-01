@@ -75,6 +75,38 @@ def site(tmp_path, monkeypatch):
         yield env
 
 
+@pytest.mark.parametrize("feature", ["apply", "booking"])
+def test_operator_can_restore_a_checked_site_without_turning_intake_back_on(site, feature):
+    from test_page_links import FORM, button
+
+    from packages import booking, customers, forms
+
+    module = booking if feature == "booking" else forms
+    site.patch.setenv("GRIGO_PAGE_LINKS", "1")
+    site.broken.clear()
+    worker.run_once()
+    with db() as conn:
+        if feature == "booking":
+            customers.set_open(conn, A, True)
+        module.set_open(conn, A, True)
+    body = draft(site.control, "V3")
+    body["spec"].update(form=FORM, links=[button("ask", kind="feature", feature=feature)])
+    assert site.control.post(RELEASES, headers=headers("linked"), json=body).status_code == 202
+    linked = live(site)
+    worker.run_once()
+    publish(site, "V4")
+    site.broken.add((A, live(site)["releaseId"]))
+    incident = fail_twice(site)
+    assert incident["target"]["generation"] == 3
+    with db() as conn:
+        module.set_open(conn, A, False)
+    accepted = approve(site, incident)
+    assert accepted.status_code == 200, accepted.text
+    assert live(site)["spec"] == linked["spec"]
+    with db() as conn:
+        assert not module.accepting(conn, A)
+
+
 def add_site(env, name, age, spec=releases.A["spec"]):
     """Another live site. A lower age passed its check later, and OTHER is the oldest."""
     with db() as conn:
