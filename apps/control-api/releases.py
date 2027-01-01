@@ -29,7 +29,6 @@ from packages.sitespec import (
     B,
     Page,
     Strict,
-    as_sent_before,
     has_unknown_feature,
     release_hash,
     spec_hash,
@@ -904,7 +903,6 @@ def publish(
     with db() as c:
         fields = body.model_dump()
         if isinstance(body, Edited):
-            fields = as_sent_before(fields)
             for field in ("baseRelease", "slug", "pages", "pagesVersion"):
                 if fields[field] is None:
                     fields.pop(field)

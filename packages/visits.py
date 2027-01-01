@@ -10,7 +10,7 @@ from pydantic import StringConstraints, model_validator
 
 from packages.hidden import gone
 from packages.local import db, get, put
-from packages.sitespec import B, ID, WORDS, Strict
+from packages.sitespec import B, ID, PHOTO_WORDS, Strict
 
 KST = timezone(timedelta(hours=9))
 # shortcut: anyone can post events, so one site stores at most this many a day.
@@ -106,7 +106,7 @@ def has_button(block):
         if any(key.startswith(at + "site-button.") for key in hidden):
             return True
         shown = [(p, text.startswith("asset_")) for p, text in _texts(value, path)]
-        shown = [(p, photo) for p, photo in shown if p[-1] != "tab" and (photo or p[-1] in WORDS)]
+        shown = [(p, photo) for p, photo in shown if p[-1] != "tab" and (photo or p[-1] in PHOTO_WORDS)]
         # A card without a photo has something the page draws, like an arrow. The link stays until that goes too.
         pictured = any(photo for _, photo in shown) or any(key.startswith(at) for key in hidden)
         return pictured and bool(shown) and all(gone(hidden, p) for p, _ in shown)

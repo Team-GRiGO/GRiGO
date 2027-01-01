@@ -25,7 +25,6 @@ from packages.sitespec import (
     B,
     ID,
     PickedPart,
-    as_sent_before,
     ExistingPage,
     GenerationTimeout,
     InvalidOutput,
@@ -825,7 +824,7 @@ def edit(
 
     with accepting(background) as (c, start):
         # Preserve the idempotency digest of clients predating baseRelease.
-        fields = as_sent_before(body.model_dump())
+        fields = body.model_dump()
         if body.baseRelease is None:
             fields.pop("baseRelease")
         if body.fileIds is None:

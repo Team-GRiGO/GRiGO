@@ -272,6 +272,16 @@ def test_proposal_rewrites_only_the_original_title_slot(proposal_headings, kind,
     assert source.model_dump(exclude_none=True) == original == page
 
 
+def test_proposal_leaves_hidden_titles_alone(proposal_headings):
+    page = proposal_headings
+    page["blocks"][0].update(type="HeroFull", hidden=["title.line2"])
+    page["blocks"][0]["props"]["title"] = {"line1": "첫 줄", "line2": "뺀 줄"}
+    [heading] = analyze.section_titles(PAGE.validate_python(page))
+    assert heading["text"] == "첫 줄"
+    page["blocks"][0]["hidden"] = ["title"]
+    assert analyze.section_titles(PAGE.validate_python(page)) == []
+
+
 @pytest.mark.parametrize(("bad", "valid", "message"), [
     ("한 줄", "두 줄\n제목", "줄 수"),
     ("아주아주아주아주긴 제목\n제목", "짧은\n제목", "1~8"),

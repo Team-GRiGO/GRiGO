@@ -2,7 +2,7 @@
 
 import re
 
-from packages.sitespec import WORDS
+from packages.sitespec import PHOTO_WORDS
 
 # The page adds these up, so they stay.
 MONEY = {"amount", "original", "price"}
@@ -20,7 +20,7 @@ def _masked(value, key):
         return {k: _masked(v, k) for k, v in value.items()}
     if isinstance(value, list):
         return [_masked(v, key) for v in value]
-    if not isinstance(value, str) or key in MONEY or value.startswith("asset_") or (key not in WORDS and CODE.fullmatch(value)):
+    if not isinstance(value, str) or key in MONEY or value.startswith("asset_") or (key not in PHOTO_WORDS and CODE.fullmatch(value)):
         return value
     if value.startswith(("http://", "https://")):
         return "https://example.com"

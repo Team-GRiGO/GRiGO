@@ -15,15 +15,6 @@ def spec_hash(spec) -> str:
     return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
 
 
-def as_sent_before(fields):
-    """Request fields without an unset "hidden", so that keys sent before it existed still match."""
-    for holder in (fields, *(fields.get("pages") or [])):
-        for block in holder["spec"]["blocks"]:
-            if block.get("hidden", ...) is None:
-                del block["hidden"]
-    return fields
-
-
 def release_hash(spec, pages) -> str:
     # Preserve hashes of historical single-page versions.
     return spec_hash({"spec": spec, "pages": pages}) if pages else spec_hash(spec)
@@ -145,7 +136,8 @@ class Section(Strict):
     type: Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Za-z]{2,39}$")]
     variant: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z-]{1,39}$")]
     props: dict[str, Any]
-    hidden: list[PartKey] | None = Field(default=None, min_length=1, max_length=200)
+    # Left out when unset, so that request hashes from before it existed still match.
+    hidden: list[PartKey] | None = Field(default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None)
 
 
 STANDARD_SECTION_LIMIT = 9

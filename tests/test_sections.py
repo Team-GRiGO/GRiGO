@@ -693,6 +693,63 @@ def test_title_request_may_drop_its_accent(picked):
 
 
 @components
+def test_title_request_stays_inside_any_title_shape():
+    """두 줄 제목, 제목 묶음, 조각 제목도 제목만 바꾼다. 제목이 없으면 고른 부분 밖을 바꾸지 않는다."""
+    from workers.ai.sections.edit import check_scope
+
+    two = {"line1": "감 대신", "line2": "데이터로"}
+    new_two = {"line1": "느낌 말고", "line2": "숫자로"}
+    props = {
+        "hero": {"title": two, "description": "소개"},
+        "cards": {"heading": {"title": dict(two)}, "cards": [{"title": "가", "description": "나"}]},
+        "about": {"segments": [{"text": "공방 "}, {"text": "소개"}], "eyebrow": "안내"},
+        "links": {"links": [{"label": "가", "note": "나"}, {"label": "다", "note": "라"}]},
+    }
+    kinds = {"hero": "HeroFull", "cards": "FeatureCards", "about": "AboutSection", "links": "QuickLinks"}
+    page = {"siteName": "공방", "sections": [{"id": i, "type": kinds[i], "variant": "basic", "props": p} for i, p in props.items()]}
+
+    def run(picked, selected=None, site=None, **changes):
+        new = deepcopy(page)
+        new["siteName"] = site or new["siteName"]
+        for section in new["sections"]:
+            section["props"].update(changes.get(section["id"], {}))
+        check_scope(page, new, "제목 바꿔줘", selected, None, [], picked)
+
+    heading = {"heading": {"title": new_two}}
+    segments = {"segments": [{"text": "새 공방"}]}
+    first = {"links": [{"label": "새 이름", "note": "나"}, props["links"]["links"][1]]}
+    for picked, selected, change in (
+        (["hero/description"], None, {"hero": {"title": new_two}}),
+        (["hero/@site-hero-screen__title.0"], None, {"hero": {"title": new_two}}),
+        (["hero/title.line1"], None, {"hero": {"title": {**two, "line1": "느낌 말고"}}}),
+        ([], None, {"hero": {"title": new_two}}),
+        (["cards/cards.0.description"], None, {"cards": heading}),
+        ([], "cards", {"cards": heading}),
+        (["about/eyebrow"], None, {"about": segments}),
+        ([], "about", {"about": segments}),
+        (["links/links.0.label"], None, {"links": first}),
+        (["links/links.0@site-icon.0"], None, {"links": first}),
+        ([], "links", {"links": first}),
+    ):
+        run(picked, selected, **change)
+        ident = next(iter(change))
+        other = {"hero": {"description": "다른 소개"}} if ident != "hero" else {"about": {"eyebrow": "다른 안내"}}
+        for wrong in ({**change, **other}, {**change, "site": "다른 이름"}):
+            with pytest.raises(ValueError, match="바꾸세요"):
+                run(picked, selected, **wrong)
+    second = {"links": [props["links"]["links"][0], {"label": "새 이름", "note": "라"}]}
+    for picked, change in (
+        (["hero/description"], {"hero": {"title": new_two, "description": "다른 소개"}}),
+        (["hero/title.line1"], {"hero": {"title": new_two}}),
+        (["cards/cards.0.description"], {"cards": {"cards": [{"title": "가", "description": "다른 글"}]}}),
+        (["links/links.0.label"], {"links": second}),
+        (["links/links.0@site-icon.0"], {"links": second}),
+    ):
+        with pytest.raises(ValueError, match="고른 부분"):
+            run(picked, **change)
+
+
+@components
 def test_new_title_without_accent_is_saved(reply):
     """AI가 강조 문구를 그대로 보내도 서버가 비우고, 제목만 바꾼 것으로 받아들인다."""
     from workers.ai.sections.edit import edit, to_spec

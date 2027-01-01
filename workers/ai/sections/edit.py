@@ -200,20 +200,24 @@ def usable(page, request, images=(), picked=None):
     return {**(heroes if swap else {}), **out}
 
 
+def titles_at(props, path=()):
+    """props의 path 자리에 있는 제목 칸. 두 줄 제목과 조각으로 나눈 제목도 찾는다."""
+    at = [".".join([*path, *name]) for name in (("title",), ("name",), ("heading", "title"), ("lead", "title"), ("segments",))]
+    return [key for key in at if value_at(props, key) is not None]
+
+
 def title_parts(page, picked):
     """제목을 바꾸라는 요청에서 바꿔도 되는 (섹션, 칸). 제목을 고르지 않았으면 고른 것이 든 카드와 섹션의 제목이다."""
     keys = [tuple(p.split("/", 1)) for p in picked]
-    if any(not key or key.rpartition(".")[2] in ("title", "name") for _, key in keys):
+    if any(not key or re.search(r"(^|\.)(title(\.line[12])?|name)$", key) for _, key in keys):
         return keys
     props, found = {s["id"]: s["props"] for s in page["sections"]}, []
     for ident, key in keys:
         path = [k for k in key.partition("@")[0].split(".") if k]
         for n in range(len(path) + 1):
-            for name in ("title", "name"):
-                title = ".".join([*path[:n], name])
-                if isinstance(value_at(props[ident], title), str):
-                    found.append((ident, title))
-    return found
+            found += [(ident, title) for title in titles_at(props[ident], path[:n])]
+    # 제목이 없으면 고른 부분만, 꾸밈을 골랐으면 그 꾸밈이 든 카드나 섹션만 바꿀 수 있다.
+    return found or [(ident, key.partition("@")[0]) for ident, key in keys]
 
 
 def check_scope(page, new, request, selected, hero_request, changes, picked=()):
@@ -234,8 +238,6 @@ def check_scope(page, new, request, selected, hero_request, changes, picked=()):
     if re.fullmatch(r"(?:메인\s*|첫\s*화면\s*)?제목[을만]?" + command, request) and picked:
         expected, made = copy.deepcopy(page), {s["id"]: s for s in new["sections"]}
         allowed = title_parts(page, picked)
-        if not allowed:
-            return
         for section in expected["sections"]:
             for ident, key in allowed:
                 if ident == section["id"] and ident in made:
@@ -247,11 +249,12 @@ def check_scope(page, new, request, selected, hero_request, changes, picked=()):
     if re.fullmatch(r"(?:메인\s*|첫\s*화면\s*)?제목[을만]?" + command, request):
         for i, section in enumerate(page["sections"]):
             target = section["id"] == selected if selected else section["type"] in compose.HEROES
-            if target and "title" in section["props"]:
+            if target:
                 expected = copy.deepcopy(page)
                 if i < len(new["sections"]):
-                    expected["sections"][i]["props"]["title"] = new["sections"][i]["props"].get("title")
-                    copy_accent(expected["sections"][i]["props"], new["sections"][i]["props"], "title")
+                    for key in titles_at(section["props"]) or [""]:
+                        copy_value(expected["sections"][i]["props"], new["sections"][i]["props"], key)
+                        copy_accent(expected["sections"][i]["props"], new["sections"][i]["props"], key)
                 if new != expected:
                     raise ValueError(f"{section['id']}의 title만 바꾸세요.")
                 return
