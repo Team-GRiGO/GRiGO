@@ -482,7 +482,8 @@ export async function takesForms(site: string): Promise<boolean> {
 }
 export async function setTakesForms(site: string, open: boolean): Promise<boolean> {
   if (offline) return open;
-  const sent = call(site, "forms", { open }, undefined, patience());
+  const timeout = domainPublishing ? AbortSignal.timeout(240_000) : patience();
+  const sent = call(site, "forms", { open }, undefined, timeout);
   turning = sent.catch(() => {});
   return (await sent).open;
 }

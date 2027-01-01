@@ -6,7 +6,16 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from packages import booking, customers
-from packages.forms import Submission, accepting, form_store, form_version, receive
+from packages.forms import (
+    Submission,
+    accepting,
+    form_store,
+    form_version,
+    receive,
+    static_cors_headers,
+    static_origin_allowed,
+    submission_site_id,
+)
 from packages.local import app_for, db, get
 from packages.login import login_router, member_session
 from packages.modules import sender_of
@@ -15,6 +24,24 @@ from packages.visits import Event, collecting, live_page, record, split, visit_s
 
 app = app_for("runtime")
 app.include_router(login_router(founder=False))
+
+
+@app.middleware("http")
+async def static_submissions_cors(request: Request, call_next):
+    from starlette.concurrency import run_in_threadpool
+
+    origin = request.headers.get("origin")
+    sub_site = submission_site_id(request.url.path)
+    if sub_site and origin and await run_in_threadpool(static_origin_allowed, sub_site, origin):
+        if request.method == "OPTIONS":
+            return Response(status_code=204, headers=static_cors_headers(origin, preflight=True))
+        response = await call_next(request)
+        for k, v in static_cors_headers(origin).items():
+            response.headers[k] = v
+        if "access-control-allow-credentials" in response.headers:
+            del response.headers["access-control-allow-credentials"]
+        return response
+    return await call_next(request)
 
 
 class Public(Strict):

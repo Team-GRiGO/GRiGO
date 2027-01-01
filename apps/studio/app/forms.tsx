@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Apply, isSections, type FormConfig, type Spec } from "@grigo/renderer";
-import { proposeForm, setTakesForms, statusOf, takesForms, tryForm } from "./api";
+import { detailOf, proposeForm, setTakesForms, statusOf, takesForms, tryForm } from "./api";
 import { useTitle } from "./publish";
 
 type Field = FormConfig["fields"][number];
@@ -193,11 +193,18 @@ export function FormSetup({
     try {
       setOpen(await setTakesForms(site, on));
     } catch (e) {
+      const code = statusOf(e), detail = detailOf(e);
       failed(
         e,
-        statusOf(e) === 503
-          ? "아직 이 서비스에서 신청 받기를 켤 수 없어요. 폼은 페이지에 넣어 둘 수 있어요."
-          : "설정을 바꾸지 못했어요. 지금 설정을 확인해 주세요.",
+        code === 503 && detail === "FORMS_PUBLISH_FAILED"
+          ? "공개 주소를 업데이트하지 못했어요. 잠시 후 다시 시도해 주세요."
+          : code === 503 && detail === "EDGE_RECOVERY_REQUIRED"
+            ? on
+              ? "공개 주소 상태를 확인하지 못했어요. 잠시 후 다시 확인해 주세요."
+              : "신청 받기는 껐지만 공개 주소 확인이 필요해요. 잠시 후 다시 확인해 주세요."
+            : code === 503
+              ? "아직 이 서비스에서 신청 받기를 켤 수 없어요. 폼은 페이지에 넣어 둘 수 있어요."
+              : "설정을 바꾸지 못했어요. 지금 설정을 확인해 주세요.",
       );
       // 저장된 뒤 응답만 끊겼을 수 있어 서버의 지금 값을 보여준다.
       await takesForms(site).then(setOpen, () => setOpen(undefined));
