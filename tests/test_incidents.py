@@ -1,0 +1,360 @@
+import json
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
+import pytest
+import releases
+from fastapi.testclient import TestClient
+from main import app
+from runtime import app as runtime
+from test_admin import ACCOUNTS, COGNITO_SETTINGS, control, enter
+from test_releases import draft, headers
+
+from packages import admin_cognito, admin_login, incidents, login
+from packages.local import db, get, put
+from packages.login import digest, login_store
+from workers.checks import main as worker
+
+A, B = "founder-a", "founder-b"
+OTHER = "founder-" + "c" * 32
+RELEASES = f"/v1/sites/{A}/releases"
+URL = "/v1/admin/incidents"
+BROKEN = ["BLOCK_MISSING"]
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    """founder-a with a checked V1 and a fresh V2, and another site that passed its check."""
+    settings = {
+        **COGNITO_SETTINGS,
+        "GRIGO_DATA": str(tmp_path),
+        "GRIGO_STORAGE": "sqlite",
+        "GRIGO_DELAY": "0",
+        "GRIGO_PUBLISH_DELAY": "0",
+        "GRIGO_ROLE": "all",
+        "GRIGO_ADMIN_ACCOUNTS": ",".join(ACCOUNTS),
+    }
+    for key, value in settings.items():
+        monkeypatch.setenv(key, value)
+    clock = [time.time()]
+    monkeypatch.setattr(incidents, "now", lambda: clock[0])
+    with TestClient(app) as browser, TestClient(runtime) as public:
+        env = SimpleNamespace(
+            control=browser, public=public, clock=clock, broken=set(), patch=monkeypatch
+        )
+        # What the browser would find on each site. None is a checker error.
+        monkeypatch.setattr(
+            worker,
+            "browse",
+            lambda s, page: BROKEN if (s, page["releaseId"]) in env.broken else [],
+        )
+        with db() as conn:
+            page = {"siteId": OTHER, "releaseId": "a-other", "spec": releases.A["spec"]}
+            put(conn, OTHER, "active", "current", page)
+            releases.archive(conn, OTHER, 1, "a-other", page["spec"])
+            incidents.queue_check(conn, OTHER, 1, "a-other", releases.spec_hash(page["spec"]))
+        publish(env, "V1")
+        worker.run_once()
+        env.v1 = live(env)
+        publish(env, "V2")
+        env.v2 = live(env)
+        env.broken.add((A, env.v2["releaseId"]))
+        sign_in(browser)
+        yield env
+
+
+def sign_in(browser, mfa=True):
+    pool, client, subject = admin_cognito.config()
+    now = int(login.time())
+    sid = digest("sid")
+    with login_store() as conn:
+        conn.execute(
+            "INSERT INTO logins VALUES ('admin', 'cognito-session', ?, ?, ?, ?)",
+            (sid, admin_cognito.session_generation(pool, client), json.dumps([subject, now]), now + 900),
+        )
+        if mfa:
+            conn.execute(
+                "INSERT INTO logins VALUES ('admin', 'cognito-mfa', ?, '', ?, ?)",
+                (sid, str(now), now + 300),
+            )
+    browser.cookies.set(admin_login.COOKIE, "sid")
+
+
+def publish(env, text):
+    body = draft(env.control, text)
+    receipt = env.control.post(RELEASES, headers=headers("publish " + text.lower()), json=body)
+    assert receipt.status_code == 202, receipt.text
+    return receipt.json()["requestId"]
+
+
+def live(env, site=A):
+    return env.public.get("/sites/" + site).json()
+
+
+def feed(env):
+    response = env.control.get(URL)
+    assert response.status_code == 200, response.text
+    return response.json()["incidents"]
+
+
+def fail_twice(env):
+    worker.run_once()
+    [first] = feed(env)
+    assert first["status"] == "checking"
+    env.clock[0] += 14
+    worker.run_once()
+    assert feed(env) == [first]
+    env.clock[0] += 1
+    worker.run_once()
+    [incident] = feed(env)
+    return incident
+
+
+def approve(env, incident, key="approve", **changes):
+    return env.control.post(
+        f"{URL}/{incident['id']}/restore",
+        json={"version": incident["version"], **changes},
+        headers={"Idempotency-Key": key},
+    )
+
+
+def kinds(incident):
+    return [e["kind"] for e in incident["events"]]
+
+
+def check(generation, site=A):
+    with db() as conn:
+        return get(conn, site, incidents.CHECK, str(generation))
+
+
+def test_broken_page_is_restored_only_after_approval_and_a_new_check(site):
+    with db() as conn:
+        before = conn.execute(
+            "SELECT * FROM records WHERE kind='job' OR site IN (?, ?) ORDER BY site, kind, id",
+            (B, OTHER),
+        ).fetchall()
+    incident = fail_twice(site)
+    assert (incident["status"], incident["target"]["generation"]) == ("awaiting_approval", 1)
+    assert incident["events"][0]["reasons"] == BROKEN
+    assert "V1" not in json.dumps(incident)
+    assert live(site) == site.v2
+    # Watching on without a change adds nothing.
+    site.clock[0] += 60
+    worker.run_once()
+    assert feed(site) == [incident]
+
+    approved = approve(site, incident)
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "restoring"
+    after = live(site)
+    assert after["spec"] == site.v1["spec"]
+    assert after["releaseId"] not in (site.v1["releaseId"], site.v2["releaseId"])
+    [incident] = feed(site)
+    assert (incident["status"], incident["restoredGeneration"]) == ("restoring", 3)
+    worker.run_once()
+    [incident] = feed(site)
+    assert (incident["status"], incident["reason"]) == ("closed", "RECOVERED")
+    assert incident["recoveredAt"] == incident["closedAt"]
+    assert kinds(incident) == [
+        "check_failed", "awaiting_approval", "restore_approved", "restore_published", "recovered",
+    ]
+    assert incident["events"][2]["actor"] == COGNITO_SETTINGS["GRIGO_ADMIN_COGNITO_SUB"]
+    site.clock[0] += 60
+    worker.run_once()
+    assert check(2)["status"] == "void"
+    with db() as conn:
+        assert before == conn.execute(
+            "SELECT * FROM records WHERE kind='job' OR site IN (?, ?) ORDER BY site, kind, id",
+            (B, OTHER),
+        ).fetchall()
+
+
+@pytest.mark.parametrize("change", ["started", "published", "unpublish", "reopen", "hash"])
+def test_stale_approval_is_refused(site, change):
+    incident = fail_twice(site)
+    if change == "started":
+        site.patch.setattr(releases, "finish_publish", lambda *_: None)
+    if change in ("started", "published"):
+        publish(site, "V3")
+    elif change == "hash":
+        with db() as conn:
+            page = get(conn, A, "active", "current")
+            page["spec"]["blocks"][0]["text"] = "changed"
+            put(conn, A, "active", "current", page)
+    else:
+        for action in ("unpublish", "reopen")[: 1 + (change == "reopen")]:
+            path = f"/v1/sites/{A}/{action}"
+            assert site.control.post(path, headers=headers(action)).status_code == 200
+    with db() as conn:
+        generation = releases.current_generation(conn, A)
+    assert approve(site, incident).status_code == 409
+    with db() as conn:
+        assert releases.current_generation(conn, A) == generation
+    if change != "started":
+        reason = "UNPUBLISHED" if change in ("unpublish", "reopen") else "VERSION_CHANGED"
+        assert [(i["status"], i["reason"]) for i in feed(site)] == [("closed", reason)]
+    if change == "reopen":
+        assert (check(2)["status"], check(2)["failures"]) == ("pending", 0)
+
+
+@pytest.mark.parametrize("keys", [("one", "one"), ("one", "two")])
+def test_simultaneous_approvals_make_one_generation(site, keys):
+    incident = fail_twice(site)
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda key: approve(site, incident, key).status_code, keys))
+    assert sorted(results) == ([200, 200] if keys[0] == keys[1] else [200, 409])
+    with db() as conn:
+        assert releases.current_generation(conn, A) == 3
+
+
+def test_approval_follows_the_publishing_pause(site):
+    incident = fail_twice(site)
+    assert control(site.control, "publish", True, "pause").status_code == 200
+    assert approve(site, incident).status_code == 503
+    control(site.control, "publish", False, "resume")
+    assert approve(site, incident).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("cause", "status", "reason"),
+    [
+        ("shared", "confirmed", "SHARED_FAILURE"),
+        ("alone", "confirmed", "NO_COMPARISON"),
+        ("no target", "manual", "NO_GOOD_VERSION"),
+    ],
+)
+def test_no_approval_without_comparison_or_good_version(site, cause, status, reason):
+    if cause == "shared":
+        site.broken.add((OTHER, "a-other"))
+    else:
+        place = (OTHER, "1") if cause == "alone" else (A, "1")
+        with db() as conn:
+            old = get(conn, place[0], incidents.CHECK, place[1])
+            put(conn, place[0], incidents.CHECK, place[1], {**old, "status": "void"})
+    incident = fail_twice(site)
+    assert (incident["status"], incident["reason"], incident["target"]) == (status, reason, None)
+    assert approve(site, incident).status_code == 409
+    # The page works again by itself.
+    site.broken.clear()
+    site.clock[0] += 60
+    worker.run_once()
+    assert feed(site)[0]["reason"] == "RECOVERED"
+
+
+def test_checker_error_and_change_during_check_never_ask_for_approval(site):
+    worker.run_once()
+    found = worker.browse
+    site.patch.setattr(worker, "browse", lambda *_: None)
+    for _ in range(2):
+        site.clock[0] += 60
+        worker.run_once()
+    [incident] = feed(site)
+    assert incident["status"] == "checking"
+    assert kinds(incident) == ["check_failed", "checker_error"]
+
+    def publish_meanwhile(*args):
+        if args[0] == A:
+            publish(site, "V3")
+        return found(*args)
+
+    site.patch.setattr(worker, "browse", publish_meanwhile)
+    site.clock[0] += 60
+    worker.run_once()
+    [incident] = feed(site)
+    assert (incident["status"], incident["reason"]) == ("closed", "VERSION_CHANGED")
+    assert check(2)["status"] == "void"
+
+
+def test_repeated_run_changes_nothing(site):
+    for _ in range(2):
+        with db() as conn:
+            incidents.record(conn, A, get(conn, A, incidents.CHECK, "2"), "run", BROKEN, True)
+    assert check(2)["failures"] == 1
+    assert [i["id"] for i in feed(site)] == ["run"]
+
+
+def test_failed_restore_check_is_manual_and_final(site):
+    incident = fail_twice(site)
+    assert approve(site, incident).status_code == 200
+    site.broken.add((A, live(site)["releaseId"]))
+    for wait in (0, 15, 600):
+        site.clock[0] += wait
+        worker.run_once()
+    [incident] = feed(site)
+    assert (incident["status"], incident["reason"]) == ("manual", "RESTORE_FAILED")
+    assert check(3)["status"] == "failed" and len(check(3)["runs"]) == 2
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_failed_restore_release_is_manual(site, stopped):
+    incident = fail_twice(site)
+    finish = releases.finish_publish
+    site.patch.setattr(releases, "finish_publish", lambda *_: None)
+    request = approve(site, incident).json()["restoreRequestId"]
+    worker.run_once()
+    assert feed(site)[0]["status"] == "restoring"
+    if not stopped:  # otherwise the server stopped before finishing it
+        with db() as conn:
+            snapshot = get(conn, A, "release-input", request)
+            put(conn, A, "release-input", request, {**snapshot, "specHash": "0" * 64})
+        finish(A, request)
+    for _ in range(2):
+        site.clock[0] += 60
+        worker.run_once()
+    [incident] = feed(site)
+    assert (incident["status"], incident["reason"]) == ("manual", "RESTORE_FAILED")
+    assert live(site) == site.v2
+
+
+def test_closed_incidents_are_kept_for_90_days(site):
+    incident = fail_twice(site)
+    site.broken.clear()
+    site.clock[0] += 60
+    worker.run_once()
+    site.clock[0] += 89 * 86400
+    assert [i["id"] for i in feed(site)] == [incident["id"]]
+    site.clock[0] += 86400
+    assert feed(site) == []
+    assert approve(site, incident).status_code == 404
+
+
+def test_approval_needs_an_administrator_with_recent_mfa(site):
+    incident = fail_twice(site)
+    with TestClient(app) as other:
+        assert other.get(URL).status_code == 401
+        other_site = SimpleNamespace(control=other)
+        assert approve(other_site, incident).status_code == 401
+        with site.patch.context() as local:
+            local.delenv("GRIGO_ADMIN_AUTH_MODE")
+            enter(other, "eyes")
+            assert other.get(URL).json()["mfaUntil"] is None
+            assert approve(other_site, incident).status_code == 403
+            enter(other)
+            assert approve(other_site, incident).status_code == 428
+    assert site.control.get(URL).json()["mfaUntil"]
+    later = time.time() + 301
+    site.patch.setattr(login, "time", lambda: later)
+    assert approve(site, incident).status_code == 428
+    assert site.control.get(URL).json()["mfaUntil"] is None
+    assert live(site) == site.v2
+
+
+@pytest.mark.parametrize(
+    "stdout", ["", "SECRET", '{"ok":true,"reasons":["CTA_BROKEN"]}', '{"ok":false,"reasons":["X"]}']
+)
+def test_malformed_browser_output_is_a_checker_error(monkeypatch, caplog, stdout):
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append((command, json.loads(kwargs["input"]), kwargs["timeout"]))
+        return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="SECRET")
+
+    monkeypatch.setattr(worker.subprocess, "run", run)
+    page = {"releaseId": "v1", "spec": releases.B["current"]}
+    assert worker.browse(B, page) is None
+    assert "CHECKER_ERROR" in caplog.text and "SECRET" not in caplog.text
+    [(command, job, timeout)] = calls
+    assert command[0] == "node" and timeout == 60
+    assert job["cta"] == [b["id"] for b in releases.B["current"]["blocks"] if b["type"] == "button"]

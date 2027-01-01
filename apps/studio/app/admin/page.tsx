@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { control } from "../api";
+import { Incidents, returnTabKey } from "./incidents";
 import {
   adminRequest, isAccessError, localTime, SupportList, SupportRequest, WorkControls,
   type Blocks, type Overview, type SupportRow,
 } from "./operations";
 import styles from "./page.module.css";
 
-const tabs = ["현황", "작업 기록", "방문 및 전환율", "사용량과 비용", "작업 제어", "고객지원"] as const;
+const tabs = ["현황", "작업 기록", "방문 및 전환율", "사용량과 비용", "작업 제어", "장애", "고객지원"] as const;
 type Tab = (typeof tabs)[number];
 type Operator = { role: "admin" | "viewer"; userId: string };
 type Task = {
@@ -69,6 +70,16 @@ export default function AdminPage() {
       setLoginResult(result);
       url.searchParams.delete("login");
       window.history.replaceState(window.history.state, "", url);
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      const saved = tabs.find((item) => item === sessionStorage.getItem(returnTabKey));
+      sessionStorage.removeItem(returnTabKey);
+      if (saved) setTab(saved);
+    } catch {
+      // 저장소를 쓸 수 없으면 현황 탭을 그대로 연다.
     }
   }, []);
 
@@ -290,6 +301,9 @@ export default function AdminPage() {
               )}
               {tab === "작업 제어" && overview && (
                 <WorkControls initial={overview} selection={selection} canEdit={operator.role === "admin"} onAccessError={recheckAccess} />
+              )}
+              {tab === "장애" && (
+                <Incidents canEdit={operator.role === "admin"} onAccessError={recheckAccess} />
               )}
               {tab === "고객지원" && support && (
                 supportId && operator.role === "admin" ? (

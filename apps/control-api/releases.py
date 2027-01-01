@@ -1,4 +1,3 @@
-import hashlib
 import json
 import logging
 import os
@@ -10,8 +9,9 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field
 
+from packages.incidents import queue_check, settle
 from packages.local import blocked, db, get, once, owner, put
-from packages.sitespec import ROOT, A, B, Page, Strict, within_edits
+from packages.sitespec import ROOT, A, B, Page, Strict, spec_hash, within_edits
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 RELEASE_TTL = 30
@@ -82,10 +82,6 @@ def public_url(site):
     if not valid:
         raise HTTPException(503, "Invalid GRIGO_PUBLIC_ORIGIN")
     return f"{origin}/?site={site}"
-
-
-def spec_hash(spec):
-    return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
 
 
 def active_version(conn, site):
@@ -276,6 +272,12 @@ def change_visibility(site, key, action):
             if pending:
                 raise HTTPException(409, "release in progress")
             put(conn, site, "publication", "reopenUntil", None)
+            generation = current_generation(conn, site)
+            entry = get(conn, site, "release-history", str(generation))
+            if entry:
+                queue_check(conn, site, generation, entry["releaseId"], entry["specHash"])
+        # In this transaction, so that reopening cannot revive an old approval.
+        settle(conn)
         return publication_state(conn, site).model_dump(mode="json")
 
     with db() as conn:
@@ -345,6 +347,9 @@ def activate(conn, site, request_id, snapshot, *, delivered=False):
         },
     )
     put(conn, site, "publication", "reopenUntil", None)
+    queue_check(
+        conn, site, generation + 1, version, snapshot["specHash"], snapshot.get("incidentId")
+    )
     # The published draft can be edited and published again, but only by a screen
     # that saw this result: other tabs still hold the old revision.
     job_id = snapshot["source"].get("jobId")
@@ -398,6 +403,64 @@ def finish_publish(site, request_id):
                 fail(conn, site, request_id, "PUBLISH_FAILED")
 
 
+def publish_base(conn, site):
+    """The release and generation a new release replaces, when one may start now."""
+    public_url(site)
+    if blocked(conn, site, "publish"):
+        raise HTTPException(503, "Publishing is paused by operators")
+    if pending_request(conn, site):
+        raise HTTPException(409, "release in progress")
+    return active_version(conn, site), current_generation(conn, site)
+
+
+def restore_page(conn, site, body: Restore, generation, request_id):
+    """The stored page to restore and its new release ID."""
+    if body.expectedGeneration != generation or body.targetGeneration >= generation:
+        raise HTTPException(409, "stale generation or invalid target")
+    target = get(conn, site, "release-history", str(body.targetGeneration))
+    if not target:
+        raise HTTPException(404, "unknown generation")
+    if (
+        target["specHash"] != body.targetHash
+        or spec_hash(target["spec"]) != body.targetHash
+    ):
+        raise HTTPException(409, "restore hash mismatch")
+    version = f"v{generation + 1}" if site == B["siteId"] else "a-" + request_id
+    return target["spec"], version
+
+
+def accept(
+    conn,
+    site,
+    request_id,
+    background,
+    *,
+    spec,
+    version,
+    base,
+    generation,
+    source,
+    incident_id=None,
+):
+    snapshot = {
+        "spec": spec,
+        "specHash": spec_hash(spec),
+        "baseRelease": base,
+        "baseGeneration": generation,
+        "releaseId": version,
+        "deadline": time.time() + RELEASE_TTL,
+        "source": source,
+    }
+    if incident_id:
+        snapshot["incidentId"] = incident_id
+    result = {"requestId": request_id, "status": "pending"}
+    put(conn, site, "release-input", request_id, snapshot)
+    put(conn, site, "release", request_id, result)
+    put(conn, site, "release-pending", "current", request_id)
+    background.add_task(finish_publish, site, request_id)
+    return result
+
+
 @router.post("/releases", status_code=202, response_model=Pending)
 def publish(
     siteId: str,
@@ -406,31 +469,9 @@ def publish(
     idempotency_key: str = Header(min_length=1),
 ):
     def create(request_id):
-        public_url(siteId)
-        if blocked(c, siteId, "publish"):
-            raise HTTPException(503, "Publishing is paused by operators")
-        if pending_request(c, siteId):
-            raise HTTPException(409, "release in progress")
-        base = active_version(c, siteId)
-        generation = current_generation(c, siteId)
+        base, generation = publish_base(c, siteId)
         if isinstance(body, Restore):
-            if (
-                body.expectedGeneration != generation
-                or body.targetGeneration >= generation
-            ):
-                raise HTTPException(409, "stale generation or invalid target")
-            target = get(c, siteId, "release-history", str(body.targetGeneration))
-            if not target:
-                raise HTTPException(404, "unknown generation")
-            if (
-                target["specHash"] != body.targetHash
-                or spec_hash(target["spec"]) != body.targetHash
-            ):
-                raise HTTPException(409, "restore hash mismatch")
-            spec = target["spec"]
-            version = (
-                f"v{generation + 1}" if siteId == B["siteId"] else "a-" + request_id
-            )
+            spec, version = restore_page(c, siteId, body, generation, request_id)
         elif isinstance(body, Edited):
             if siteId == B["siteId"]:
                 raise HTTPException(403)
@@ -477,21 +518,11 @@ def publish(
             ):
                 raise HTTPException(409, "stale or unapproved proposal")
             version = f"v{generation + 1}"
-        snapshot = {
-            "spec": spec,
-            "specHash": spec_hash(spec),
-            "baseRelease": base,
-            "baseGeneration": generation,
-            "releaseId": version,
-            "deadline": time.time() + RELEASE_TTL,
-            "source": body.model_dump(exclude={"spec"}),
-        }
-        result = {"requestId": request_id, "status": "pending"}
-        put(c, siteId, "release-input", request_id, snapshot)
-        put(c, siteId, "release", request_id, result)
-        put(c, siteId, "release-pending", "current", request_id)
-        background.add_task(finish_publish, siteId, request_id)
-        return result
+        return accept(
+            c, siteId, request_id, background,
+            spec=spec, version=version, base=base, generation=generation,
+            source=body.model_dump(exclude={"spec"}),
+        )
 
     with db() as c:
         fields = body.model_dump()

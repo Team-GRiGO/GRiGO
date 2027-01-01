@@ -1,0 +1,328 @@
+"""Checks of published pages, and the incidents opened when one is broken. No page text."""
+
+import json
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+
+from pydantic import TypeAdapter, ValidationError
+
+from packages.local import get, put
+from packages.sitespec import ExistingPage, Page, Strict, spec_hash
+from packages.visits import live_page, split
+
+CHECK = "release-check"
+INCIDENT = "incident"
+RETRY = 15
+WATCH = 60
+KEEP = timedelta(days=90)
+PAGES = TypeAdapter(Page | ExistingPage)
+
+CheckReason = Literal["PAGE_UNAVAILABLE", "WRONG_VERSION", "BLOCK_MISSING", "CTA_BROKEN"]
+
+
+class Target(Strict):
+    generation: int
+    releaseId: str
+    specHash: str
+
+
+class IncidentEvent(Strict):
+    kind: Literal[
+        "check_failed",
+        "check_passed",
+        "checker_error",
+        "shared_failure",
+        "no_comparison",
+        "awaiting_approval",
+        "no_good_version",
+        "restore_approved",
+        "restore_published",
+        "restore_failed",
+        "version_changed",
+        "unpublished",
+        "recovered",
+    ]
+    at: datetime
+    actor: str | None
+    generation: int
+    reasons: list[CheckReason]
+
+
+class Incident(Strict):
+    id: str
+    siteId: str
+    generation: int
+    releaseId: str
+    specHash: str
+    status: Literal[
+        "checking", "confirmed", "awaiting_approval", "restoring", "manual", "closed"
+    ]
+    reason: (
+        Literal[
+            "SHARED_FAILURE",
+            "NO_COMPARISON",
+            "NO_GOOD_VERSION",
+            "RESTORE_FAILED",
+            "VERSION_CHANGED",
+            "UNPUBLISHED",
+            "RECOVERED",
+        ]
+        | None
+    )
+    target: Target | None
+    version: int
+    openedAt: datetime
+    recoveredAt: datetime | None
+    closedAt: datetime | None
+    restoreRequestId: str | None
+    restoredGeneration: int | None
+    events: list[IncidentEvent]
+
+
+def now():
+    return time.time()
+
+
+def stamp():
+    return datetime.fromtimestamp(now(), UTC).isoformat()
+
+
+def rows(conn, kind):
+    # shortcut: reads every record of the kind, add an index when they reach thousands.
+    return [
+        (site, json.loads(data))
+        for site, data in conn.execute(
+            "SELECT site, data FROM records WHERE kind=?", (kind,)
+        ).fetchall()
+    ]
+
+
+def incidents(conn):
+    return [item for _, item in rows(conn, INCIDENT)]
+
+
+def open_incident(conn, site):
+    return next(
+        (i for i in incidents(conn) if i["siteId"] == site and i["status"] != "closed"), None
+    )
+
+
+def change(conn, incident, kind, *, reasons=(), actor=None, generation=None, **fields):
+    incident.update(fields, version=incident["version"] + 1)
+    incident["events"].append(
+        {
+            "kind": kind,
+            "at": stamp(),
+            "actor": actor,
+            "generation": generation
+            or incident["restoredGeneration"]
+            or incident["generation"],
+            "reasons": list(reasons),
+        }
+    )
+    put(conn, "*", INCIDENT, incident["id"], incident)
+
+
+def close(conn, incident, kind, reason, **fields):
+    change(
+        conn, incident, kind, status="closed", reason=reason, closedAt=stamp(), **fields
+    )
+
+
+def queue_check(conn, site, generation, release_id, digest, incident_id=None):
+    """Ask for a check of the generation that just went live."""
+    put(
+        conn,
+        site,
+        CHECK,
+        str(generation),
+        {
+            "generation": generation,
+            "releaseId": release_id,
+            "specHash": digest,
+            "status": "pending",
+            "dueAt": now(),
+            "runs": [],
+            "failures": 0,
+            "incidentId": incident_id,
+        },
+    )
+    incident = get(conn, "*", INCIDENT, incident_id) if incident_id else None
+    if incident and incident["status"] == "restoring":
+        change(conn, incident, "restore_published", restoredGeneration=generation)
+
+
+def moved(conn, site, check):
+    """Why the page visitors see is no longer the checked one, or None."""
+    page = live_page(conn, site)
+    if not page:
+        return "UNPUBLISHED"
+    if (
+        get(conn, site, "release-generation", "current") != check["generation"]
+        or page["releaseId"] != check["releaseId"]
+        or spec_hash(page["spec"]) != check["specHash"]
+    ):
+        return "VERSION_CHANGED"
+    return None
+
+
+def release_failed(conn, site, request_id):
+    release = get(conn, site, "release", request_id)
+    if release["status"] == "pending" and not split():
+        # A stopped server leaves it pending. No release goes live after its deadline.
+        return now() >= get(conn, site, "release-input", request_id)["deadline"]
+    return release["status"] == "failed"
+
+
+def settle(conn):
+    """Close or stop open incidents whose page moved on, and delete old ones."""
+    for incident in incidents(conn):
+        site = incident["siteId"]
+        if incident["status"] == "closed":
+            if datetime.fromisoformat(incident["closedAt"]) + KEEP <= datetime.fromtimestamp(now(), UTC):
+                conn.execute(
+                    "DELETE FROM records WHERE site='*' AND kind=? AND id=?",
+                    (INCIDENT, incident["id"]),
+                )
+            continue
+        generation = incident["restoredGeneration"] or incident["generation"]
+        reason = moved(conn, site, get(conn, site, CHECK, str(generation)))
+        if reason:
+            close(conn, incident, reason.lower(), reason)
+        elif (
+            incident["status"] == "restoring"
+            and incident["restoredGeneration"] is None
+            and release_failed(conn, site, incident["restoreRequestId"])
+        ):
+            change(conn, incident, "restore_failed", status="manual", reason="RESTORE_FAILED")
+
+
+def due(conn):
+    """(site, check, page) of every check to run now, oldest first."""
+    found = []
+    for site, check in rows(conn, CHECK):
+        if check["status"] != "pending" or check["dueAt"] > now():
+            continue
+        if moved(conn, site, check):
+            put(conn, site, CHECK, str(check["generation"]), {**check, "status": "void"})
+        else:
+            found.append((site, check, live_page(conn, site)))
+    return sorted(found, key=lambda item: item[1]["dueAt"])
+
+
+def comparison(conn, site):
+    """(site, page) of another live site that passed its check, or None."""
+    for other, check in rows(conn, CHECK):
+        if other != site and check["status"] == "passed" and not moved(conn, other, check):
+            return other, live_page(conn, other)
+    return None
+
+
+def good_version(conn, site, generation):
+    """The newest earlier version that passed its check and is still intact."""
+    for number in range(generation - 1, 0, -1):
+        entry = get(conn, site, "release-history", str(number))
+        check = get(conn, site, CHECK, str(number))
+        if (
+            not entry
+            or not check
+            or check["status"] != "passed"
+            or not entry["specHash"] == check["specHash"] == spec_hash(entry["spec"])
+        ):
+            continue
+        try:
+            PAGES.validate_python(entry["spec"])
+        except ValidationError:
+            continue
+        return {k: entry[k] for k in Target.model_fields}
+    return None
+
+
+def judge(conn, incident, reasons, comparison_ok):
+    """Decide what a repeated failure needs. Nothing is stored when that is unchanged."""
+    target = None
+    if comparison_ok is None:
+        kind, status, reason = "no_comparison", "confirmed", "NO_COMPARISON"
+    elif not comparison_ok:
+        kind, status, reason = "shared_failure", "confirmed", "SHARED_FAILURE"
+    else:
+        target = good_version(conn, incident["siteId"], incident["generation"])
+        if target:
+            kind, status, reason = "awaiting_approval", "awaiting_approval", None
+        else:
+            kind, status, reason = "no_good_version", "manual", "NO_GOOD_VERSION"
+    new = {"status": status, "reason": reason, "target": target}
+    if any(incident[k] != v for k, v in new.items()):
+        change(conn, incident, kind, reasons=reasons, **new)
+
+
+def record(conn, site, seen, run_id, reasons, comparison_ok=None):
+    """Store one result of the check read by due().
+
+    reasons: [] passed, None the checker itself failed.
+    comparison_ok: whether the comparison site works, None without one.
+    """
+    key = str(seen["generation"])
+    check = get(conn, site, CHECK, key)
+    # A changed dueAt means another result, or a reopened page, came first.
+    if (
+        check["status"] != "pending"
+        or run_id in check["runs"]
+        or check["dueAt"] != seen["dueAt"]
+    ):
+        return
+    settle(conn)
+    if moved(conn, site, check):
+        put(conn, site, CHECK, key, {**check, "status": "void"})
+        return
+    incident = open_incident(conn, site)
+    restored = check["incidentId"] is not None
+    # Watching can go on for days. dueAt already refuses results older than these.
+    check["runs"] = [*check["runs"], run_id][-20:]
+    check["dueAt"] = now() + WATCH
+    if incident and incident["status"] == "restoring" and not restored:
+        pass  # The broken page is about to be replaced. Its check must not undo the approval.
+    elif reasons is None:
+        if incident and incident["events"][-1]["kind"] != "checker_error":
+            change(conn, incident, "checker_error")
+    elif not reasons:
+        check["status"] = "passed"
+        if incident:
+            close(conn, incident, "recovered", "RECOVERED", recoveredAt=stamp())
+    else:
+        check["failures"] += 1
+        if check["failures"] == 1:
+            check["dueAt"] = now() + RETRY
+            if not restored:
+                incident = {
+                    "id": run_id,
+                    "siteId": site,
+                    **{k: check[k] for k in Target.model_fields},
+                    "status": "checking",
+                    "reason": None,
+                    "target": None,
+                    "version": 0,
+                    "openedAt": stamp(),
+                    "recoveredAt": None,
+                    "closedAt": None,
+                    "restoreRequestId": None,
+                    "restoredGeneration": None,
+                    "events": [],
+                }
+            if incident:
+                change(conn, incident, "check_failed", reasons=reasons)
+        elif restored:
+            check["status"] = "failed"
+            if incident:
+                change(
+                    conn,
+                    incident,
+                    "restore_failed",
+                    reasons=reasons,
+                    status="manual",
+                    reason="RESTORE_FAILED",
+                )
+        elif incident and incident["reason"] != "RESTORE_FAILED":
+            judge(conn, incident, reasons, comparison_ok)
+    put(conn, site, CHECK, key, check)

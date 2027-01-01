@@ -1,0 +1,98 @@
+// Checks one public page like a visitor, without sending anything.
+// stdin: {url, siteId, releaseId, blocks: [{id, text|null}], cta: [blockId], form}
+// stdout: one line {ok, reasons}. Any other ending means the checker itself failed.
+// All waits together stay under the 60 seconds main.py allows.
+import { chromium } from "@playwright/test";
+import { text as read } from "node:stream/consumers";
+
+const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
+
+// Runs in the page. IDs of expected blocks that do not show anything.
+function missing(root, blocks) {
+  const plain = (s) => s.replace(/\s+/g, " ").trim();
+  const shown = (e) => {
+    const { width, height } = e.getBoundingClientRect();
+    return width > 0 && height > 0 && e.checkVisibility({ visibilityProperty: true });
+  };
+  const all = [...root.querySelectorAll("[data-block]")];
+  return blocks.filter(({ id, text }) =>
+    !all.some((block) =>
+      block.dataset.block === id &&
+      [block, ...block.querySelectorAll("*")].some(shown) &&
+      (text === null
+        ? plain(block.textContent) || block.querySelector("img,picture,svg,video,canvas")
+        : plain(block.textContent).includes(plain(text)))));
+}
+
+async function inspect(page, job) {
+  const answer = page.waitForResponse(
+    (r) => r.request().method() === "GET" && new URL(r.url()).pathname.endsWith("/sites/" + job.siteId),
+    { timeout: 20000 },
+  );
+  answer.catch(() => {}); // navigation can fail first
+  let site;
+  try {
+    const document = await page.goto(job.url, { waitUntil: "domcontentloaded", timeout: 15000 });
+    if (!document?.ok()) return ["PAGE_UNAVAILABLE"];
+    const response = await answer;
+    if (!response.ok()) return ["PAGE_UNAVAILABLE"];
+    site = await response.json();
+  } catch {
+    return ["PAGE_UNAVAILABLE"];
+  }
+  if (site?.releaseId !== job.releaseId) return ["WRONG_VERSION"];
+
+  const sections = job.blocks.some((b) => b.text === null);
+  const view = sections ? page.frameLocator("iframe.section-page") : page;
+  const until = Date.now() + 10000;
+  let absent = true;
+  while (absent && Date.now() < until) {
+    absent = await view.locator(":root").evaluate(missing, job.blocks, { timeout: 2000 })
+      .then((ids) => ids.length > 0, () => true);
+    if (absent) await page.waitForTimeout(250);
+  }
+  const reasons = absent ? ["BLOCK_MISSING"] : [];
+
+  try {
+    for (const id of job.cta) {
+      const button = view
+        // A banner can be one link, with both marks on the same element.
+        // Carousels keep the other slides in the page, but inert.
+        .locator(sections
+          ? `:is([data-block="${id}"] a, a[data-block="${id}"])[data-action]:not([inert] *)`
+          : `[data-block="${id}"] button`)
+        .filter({ visible: true })
+        .first();
+      await button.click({ trial: true, timeout: 3000 });
+      const target = site.spec.blocks.find((b) => b.id === id)?.targetId;
+      // Without formVersion the form is closed, and the button only shows a message.
+      if (!job.form || !site.formVersion || (!sections && target && target !== "open-apply")) continue;
+      await button.click({ timeout: 3000 });
+      const dialog = page.locator("dialog[open]");
+      await dialog.waitFor({ timeout: 3000 });
+      await dialog.evaluate((e) => e.close());
+    }
+  } catch {
+    reasons.push("CTA_BROKEN");
+  }
+  return reasons;
+}
+
+const job = JSON.parse(await read(process.stdin));
+const browser = await chromium.launch({
+  channel: process.env.BROWSER_CHANNEL || undefined,
+  headless: true,
+  timeout: 10000,
+});
+try {
+  const context = await browser.newContext({ serviceWorkers: "block", reducedMotion: "reduce" });
+  // Nothing may be submitted, and the check must not count as a visit.
+  await context.route("**/*", (route) =>
+    SAFE.has(route.request().method()) ? route.continue() : route.abort());
+  const reasons = await inspect(await context.newPage(), job);
+  // A browser that died is not a broken page.
+  if (!browser.isConnected()) throw new Error("browser closed");
+  console.log(JSON.stringify({ ok: !reasons.length, reasons }));
+} finally {
+  await browser.close();
+}
