@@ -6,7 +6,6 @@ python -m workers.checks.main [--loop]
 import argparse
 import json
 import logging
-import os
 import subprocess
 import time
 from uuid import uuid4
@@ -15,7 +14,7 @@ from pydantic import model_validator
 
 from packages import incidents
 from packages.local import db
-from packages.sitespec import ROOT, Strict
+from packages.sitespec import APPLY, ROOT, Strict
 from packages.visits import has_button
 
 LOG = logging.getLogger(__name__)
@@ -34,17 +33,21 @@ class Outcome(Strict):
         return self
 
 
-def browse(site, page):
+def browse(site, view):
     """Why the page is broken, [] when it works, None when the checker itself failed."""
-    origin = os.getenv("GRIGO_PUBLIC_ORIGIN", "http://127.0.0.1:3001").removesuffix("/")
-    blocks = page["spec"]["blocks"]
+    spec = view["spec"]
+    blocks = spec["blocks"]
     job = {
-        "url": f"{origin}/?site={site}",
+        "url": view["url"],
         "siteId": site,
-        "releaseId": page["releaseId"],
+        "releaseId": view["releaseId"],
         "blocks": [{"id": b["id"], "text": b.get("text")} for b in blocks],
-        "cta": [b["id"] for b in blocks if has_button(b)],
-        "form": bool(page["spec"].get("form")),
+        "cta": [
+            # Other buttons only scroll to a block of the page.
+            {"id": b["id"], "form": bool(spec.get("form")) and b.get("targetId") in (None, APPLY)}
+            for b in blocks
+            if has_button(b)
+        ],
     }
     try:
         done = subprocess.run(
@@ -63,9 +66,10 @@ def browse(site, page):
         return None
 
 
-def check_page(site, check, page):
+def check_page(site, check, views):
     comparison_ok = None
-    reasons = browse(site, page)
+    # Stops at the first page that is broken or could not be checked.
+    reasons = next((found for found in (browse(site, view) for view in views) if found != []), [])
     if reasons and check["failures"] and not check["incidentId"]:
         with db() as conn:
             other = incidents.comparison(conn, site)
@@ -84,9 +88,9 @@ def run_once():
     with db() as conn:
         incidents.settle(conn)
         found = incidents.due(conn)
-    for site, check, page in found:
+    for site, check, views in found:
         try:
-            check_page(site, check, page)
+            check_page(site, check, views)
         except Exception as exc:  # noqa: BLE001 - one site must not stop the others
             LOG.error("CHECK_FAILED site=%s error_type=%s", site, type(exc).__name__)
 

@@ -75,7 +75,7 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 
 | 요청 | 입력과 확인 |
 |---|---|
-| POST questions | 페이지를 만들기 전에 물을 것. 본문은 generate 예제와 같다 → 200 questions(최대 5개, 예상 대답은 options). 물을 것이 없거나 모의 모드면 빈 목록, 페이지 요청이 아니면 errorCode가 NOT_PAGE_REQUEST. 모델을 부르며(최대 30초) 실패하면 502, 사이트별 동시 2건이나 하루 한도를 넘으면 429. 하루 한도는 GRIGO_DAILY_JOB_LIMIT과 같은 수로 따로 센다. 실패하면 묻지 않고 generations를 보내면 된다 |
+| POST questions | 페이지를 만들기 전에 물을 것. 본문은 generate 예제와 같다 → 200 questions(최대 5개, 예상 대답은 options). 물을 것이 없거나 모의 모드면 빈 목록, 페이지 요청이 아니면 errorCode가 NOT_PAGE_REQUEST. 모델을 부르며(최대 30초) 실패하면 502, 사이트별 동시 2건, 서비스 전체 동시 10건이나 하루 한도를 넘으면 429. 하루 한도는 GRIGO_DAILY_JOB_LIMIT과 같은 수로 따로 센다. 실패하면 묻지 않고 generations를 보내면 된다 |
 | POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실제 AI 모드에서 요청에 빠진 정보가 있으면 succeeded에 questions(최대 3개) 포함. 만들기 전에 물어봐서 asked: true를 보냈으면 넣지 않는다. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(모델 호출 120초 초과 또는 접수 후 기본 130초 초과. 서버 중단으로 남은 작업도 130초가 지난 뒤 조회하면 해당) |
 | POST generations/{jobId}/edits → GET generations/{새 jobId} | A의 완성된 jobId와 edit 예제 → 202 running과 새 jobId → succeeded의 spec과 revision 1. 처리하지 못한 내용이 있으면 reason 포함. spec은 화면의 현재 페이지 전체, selected는 고른 블록 id(선택). 오래된 revision이나 완성되지 않은 작업은 409, 원본에 없는 블록은 422. 실패해도 원본 작업은 그대로이며 errorCode와 mock:fail은 생성과 같다 |
 | POST generations/{jobId}/cancel | 실행 중인 생성이나 수정을 멈춘다. 본문과 Idempotency-Key는 없다. 200으로 작업의 최종 상태를 반환하며 취소되면 failed와 CANCELLED, 이미 끝난 작업은 그 결과 그대로다. 다시 보내도 같다. 없는 작업은 404. 취소한 뒤 도착한 결과는 버린다. 이미 시작한 모델 호출은 끊지 않고, 취소와 거의 동시에 시작되는 호출은 막지 못할 수 있어 그 비용은 든다. 다시 만들 때는 새 Idempotency-Key를 쓴다 |
@@ -92,7 +92,7 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | POST /sites/{siteId}/submissions | 8001에서 {formVersion, answers: {항목 id: 값}, consent: true}와 Idempotency-Key → 201 submissionId. formVersion은 GET /sites/{siteId}가 신청을 받을 때만 준다. 같은 키와 내용은 처음 결과를 돌려준다. 끔 403, 폼 없음 404, 폼이 바뀌었거나 같은 키로 다른 내용 409, 틀린 답 422(detail.fields에 항목별 안내), 한 사람이 10분에 5건이나 사이트가 하루 300건을 넘으면 429 |
 | GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료 |
 
-생성과 수정은 합쳐서 한 사이트가 동시에 2건까지 한다. 넘으면 429이며, 앞 작업이 끝나거나 취소되면 다시 보낼 수 있다.
+생성과 수정은 합쳐서 한 사이트가 동시에 2건, 서비스 전체가 동시에 20건까지 한다. 넘으면 접수하지 않고 429이며 하루 횟수도 쓰지 않는다. 취소한 작업은 AI 응답이 올 때까지 전체 20건에 든다. 앞 작업이 끝나거나 취소되면 다시 보낼 수 있다.
 
 BE2 단독 실행 후 다른 PowerShell에서 아래 예제로 B를 전환할 수 있다.
 
@@ -167,7 +167,7 @@ FE는 로그인 후 메인에서 프로필을 조회하고 사진이 null이면 
 
 관리자 상세와 창업자 본인의 요청 목록에서 원문과 답변을 확인할 수 있다. 처리 이력에는 조치, 시각, 내부 운영자 ID, 변경 후 상태만 기록한다. 현황과 작업 목록은 페이지 내용, 생성 요청 문장, 회원 정보를 제외한다.
 
-새로 공개하거나 다시 연 페이지는 점검 프로그램이 실제 공개 주소를 브라우저로 열어 버전, 각 부분의 표시, 신청 버튼을 확인한다. 로컬에서는 서버와 공개 화면을 켠 뒤 `.venv` Python으로 `python -m workers.checks.main --loop`를 실행한다. `--loop`를 빼면 지금 점검할 것만 한 번 확인한다. 설치된 Chrome을 쓰려면 `BROWSER_CHANNEL=chrome`을 설정한다. 점검은 읽기 요청만 보내므로 방문이나 신청으로 기록되지 않는다.
+새로 공개하거나 다시 연 페이지는 점검 프로그램이 실제 공개 주소를 브라우저로 열어 버전, 각 부분의 표시, 신청 버튼을 확인한다. 자체 주소가 있는 사이트는 추가 페이지도 모두 확인하고 복원할 때 함께 되돌린다. 로컬에서는 서버와 공개 화면을 켠 뒤 `.venv` Python으로 `python -m workers.checks.main --loop`를 실행한다. `--loop`를 빼면 지금 점검할 것만 한 번 확인한다. 설치된 Chrome을 쓰려면 `BROWSER_CHANNEL=chrome`을 설정한다. 점검은 읽기 요청만 보내므로 방문이나 신청으로 기록되지 않는다.
 
 점검에 실패하면 15초 뒤 다시 확인한다. 두 번 실패하고 비교용 사이트는 정상이면 승인 대기 장애가 된다. 자동으로 복원하지 않으며, 관리자가 승인하면 점검을 통과한 이전 공개본을 새 세대로 공개하고 다시 확인해야 복구로 끝난다. 점검을 통과한 이전 공개본이 없으면 수동 조치가 필요하다. 이 기능 전에 공개한 세대는 점검 기록이 없어 복원 대상이 아니다. 종료된 장애는 90일 뒤 삭제한다. 로컬 ID/PW 로그인에는 MFA가 없어 복원 승인이 항상 428이다.
 

@@ -1,6 +1,95 @@
 {
   "components": {
     "schemas": {
+      "AdditionalPage": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
+            "title": "Path",
+            "type": "string"
+          },
+          "spec": {
+            "discriminator": {
+              "mapping": {
+                "1": "#/components/schemas/Landing",
+                "2": "#/components/schemas/Sections"
+              },
+              "propertyName": "schemaVersion"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Landing"
+              },
+              {
+                "$ref": "#/components/schemas/Sections"
+              }
+            ],
+            "title": "Spec"
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "title",
+          "spec"
+        ],
+        "title": "AdditionalPage",
+        "type": "object"
+      },
+      "AddressRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          }
+        },
+        "title": "AddressRequest",
+        "type": "object"
+      },
+      "Addresses": {
+        "additionalProperties": false,
+        "properties": {
+          "primary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary"
+          },
+          "slugs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Slugs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "primary",
+          "slugs"
+        ],
+        "title": "Addresses",
+        "type": "object"
+      },
       "Answer": {
         "additionalProperties": false,
         "properties": {
@@ -96,6 +185,31 @@
           "questions"
         ],
         "title": "Asked",
+        "type": "object"
+      },
+      "Availability": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "Availability",
         "type": "object"
       },
       "Block": {
@@ -472,6 +586,35 @@
         "title": "Draft",
         "type": "object"
       },
+      "DraftPages": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/AdditionalPage"
+            },
+            "maxItems": 12,
+            "title": "Pages",
+            "type": "array"
+          },
+          "version": {
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pages",
+          "version",
+          "changed"
+        ],
+        "title": "DraftPages",
+        "type": "object"
+      },
       "DraftSave": {
         "additionalProperties": false,
         "properties": {
@@ -629,10 +772,47 @@
             "title": "Jobid",
             "type": "string"
           },
+          "pages": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AdditionalPage"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages"
+          },
+          "pagesVersion": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pagesversion"
+          },
           "revision": {
             "minimum": 1.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
           },
           "spec": {
             "discriminator": {
@@ -986,6 +1166,17 @@
               }
             ],
             "title": "Jobid"
+          },
+          "mainSpecHash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mainspechash"
           },
           "releaseId": {
             "title": "Releaseid",
@@ -1363,6 +1554,23 @@
         "title": "Live",
         "type": "object"
       },
+      "NewSite": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 20,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "NewSite",
+        "type": "object"
+      },
       "Operator": {
         "additionalProperties": false,
         "properties": {
@@ -1420,6 +1628,30 @@
           "sites"
         ],
         "title": "Overview",
+        "type": "object"
+      },
+      "PageSave": {
+        "additionalProperties": false,
+        "properties": {
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/AdditionalPage"
+            },
+            "maxItems": 12,
+            "title": "Pages",
+            "type": "array"
+          },
+          "version": {
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pages",
+          "version"
+        ],
+        "title": "PageSave",
         "type": "object"
       },
       "Part": {
@@ -2099,6 +2331,28 @@
           "blocks"
         ],
         "title": "Sections",
+        "type": "object"
+      },
+      "Site": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 20,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "siteId": {
+            "title": "Siteid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "siteId"
+        ],
+        "title": "Site",
         "type": "object"
       },
       "SiteOverview": {
@@ -3445,6 +3699,83 @@
         "summary": "Start"
       }
     },
+    "/v1/sites": {
+      "get": {
+        "operationId": "list_sites_v1_sites_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Site"
+                  },
+                  "title": "Response List Sites V1 Sites Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Sites"
+      },
+      "post": {
+        "operationId": "create_site_v1_sites_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Site"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Site"
+      }
+    },
     "/v1/sites/{siteId}/collect": {
       "get": {
         "operationId": "collect_v1_sites__siteId__collect_get",
@@ -3543,6 +3874,103 @@
           }
         ],
         "summary": "Update Collect"
+      }
+    },
+    "/v1/sites/{siteId}/domains": {
+      "get": {
+        "operationId": "domains_for_site_v1_sites__siteId__domains_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Addresses"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Domains For Site"
+      }
+    },
+    "/v1/sites/{siteId}/domains/{slug}": {
+      "get": {
+        "operationId": "available_v1_sites__siteId__domains__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Availability"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Available"
       }
     },
     "/v1/sites/{siteId}/draft": {
@@ -4087,6 +4515,102 @@
         "summary": "Edit"
       }
     },
+    "/v1/sites/{siteId}/pages": {
+      "get": {
+        "operationId": "load_pages_v1_sites__siteId__pages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftPages"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Load Pages"
+      },
+      "post": {
+        "operationId": "save_pages_v1_sites__siteId__pages_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftPages"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Pages"
+      }
+    },
     "/v1/sites/{siteId}/publication": {
       "get": {
         "operationId": "publication_v1_sites__siteId__publication_get",
@@ -4395,6 +4919,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AddressRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

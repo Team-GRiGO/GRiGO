@@ -1,5 +1,5 @@
 // Checks one public page like a visitor, without sending anything.
-// stdin: {url, siteId, releaseId, blocks: [{id, text|null}], cta: [blockId], form}
+// stdin: {url, siteId, releaseId, blocks: [{id, text|null}], cta: [{id, form}]}
 // stdout: one line {ok, reasons}. Any other ending means the checker itself failed.
 // All waits together stay under the 60 seconds main.py allows.
 import { chromium } from "@playwright/test";
@@ -26,7 +26,12 @@ function missing(root, blocks) {
 
 async function inspect(page, job) {
   const answer = page.waitForResponse(
-    (r) => r.request().method() === "GET" && new URL(r.url()).pathname.endsWith("/sites/" + job.siteId),
+    (r) => {
+      const { pathname } = new URL(r.url());
+      // A site with its own address reads a published file instead of the API.
+      return r.request().method() === "GET" &&
+        (pathname === "/__published.json" || pathname.endsWith("/sites/" + job.siteId));
+    },
     { timeout: 20000 },
   );
   answer.catch(() => {}); // navigation can fail first
@@ -54,7 +59,7 @@ async function inspect(page, job) {
   const reasons = absent ? ["BLOCK_MISSING"] : [];
 
   try {
-    for (const id of job.cta) {
+    for (const { id, form } of job.cta) {
       const button = view
         // A banner can be one link, with both marks on the same element.
         // Carousels keep the other slides in the page, but inert.
@@ -64,9 +69,8 @@ async function inspect(page, job) {
         .filter({ visible: true })
         .first();
       await button.click({ trial: true, timeout: 3000 });
-      const target = site.spec.blocks.find((b) => b.id === id)?.targetId;
       // Without formVersion the form is closed, and the button only shows a message.
-      if (!job.form || !site.formVersion || (!sections && target && target !== "open-apply")) continue;
+      if (!form || !site.formVersion) continue;
       await button.click({ timeout: 3000 });
       const dialog = page.locator("dialog[open]");
       await dialog.waitFor({ timeout: 3000 });

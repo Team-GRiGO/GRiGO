@@ -12,7 +12,7 @@ from runtime import app as runtime
 from test_admin import ACCOUNTS, COGNITO_SETTINGS, control, enter
 from test_releases import draft, headers
 
-from packages import admin_cognito, admin_login, incidents, login
+from packages import admin_cognito, admin_login, domains, incidents, login, publish_assets
 from packages.local import db, get, put
 from packages.login import digest, login_store
 from workers.checks import main as worker
@@ -48,7 +48,7 @@ def site(tmp_path, monkeypatch):
         monkeypatch.setattr(
             worker,
             "browse",
-            lambda s, page: BROKEN if (s, page["releaseId"]) in env.broken else [],
+            lambda s, view: BROKEN if (s, view["releaseId"]) in env.broken else [],
         )
         with db() as conn:
             page = {"siteId": OTHER, "releaseId": "a-other", "spec": releases.A["spec"]}
@@ -82,8 +82,8 @@ def sign_in(browser, mfa=True):
     browser.cookies.set(admin_login.COOKIE, "sid")
 
 
-def publish(env, text):
-    body = draft(env.control, text)
+def publish(env, text, **extra):
+    body = {**draft(env.control, text), **extra}
     receipt = env.control.post(RELEASES, headers=headers("publish " + text.lower()), json=body)
     assert receipt.status_code == 202, receipt.text
     return receipt.json()["requestId"]
@@ -341,6 +341,53 @@ def test_approval_needs_an_administrator_with_recent_mfa(site):
     assert live(site) == site.v2
 
 
+def test_every_page_at_the_sites_own_address_is_checked_and_restored(site):
+    site.patch.setenv("GRIGO_PUBLISH_STACK", "test")
+    site.patch.setattr(publish_assets, "stage", lambda *_: "staged")
+    site.patch.setattr(publish_assets, "switch", lambda *_: None)
+    with db() as conn:
+        domains.bind(conn, A, ["shop"])
+    opened, broken = [], set()
+
+    def browse(_, view):
+        opened.append(view["url"])
+        return BROKEN if (view["url"], view["releaseId"]) in broken else []
+
+    site.patch.setattr(worker, "browse", browse)
+
+    def about(text):
+        spec = {**site.v1["spec"], "blocks": [{"id": "about", "type": "text", "text": text}]}
+        return {"path": "about", "title": "소개", "spec": spec}
+
+    publish(site, "V3", pages=[about("첫 소개")], pagesVersion=0)
+    worker.run_once()
+    assert opened == ["https://shop.grigo.site/", "https://shop.grigo.site/about"]
+    assert check(3)["status"] == "passed"
+    publish(site, "V4", pages=[about("새 소개")], pagesVersion=1)
+    broken.add(("https://shop.grigo.site/about", live(site)["releaseId"]))
+    incident = fail_twice(site)
+    assert (incident["status"], incident["target"]["generation"]) == ("awaiting_approval", 3)
+
+    # Visitors may see either version while the address is being switched.
+    with db() as conn:
+        put(conn, A, "edge-switch", "current", {"nonce": "n"})
+    opened.clear()
+    site.clock[0] += 60
+    worker.run_once()
+    assert opened == []
+    assert approve(site, incident, "busy").status_code == 409
+    with db() as conn:
+        put(conn, A, "edge-switch", "current", None)
+
+    assert approve(site, incident).status_code == 200
+    with db() as conn:
+        assert domains.published_pages(conn, A) == [about("첫 소개")]
+        drafts = get(conn, A, "page-drafts", "current")
+    assert drafts == [about("새 소개")]
+    worker.run_once()
+    assert feed(site)[0]["reason"] == "RECOVERED"
+
+
 @pytest.mark.parametrize(
     "stdout", ["", "SECRET", '{"ok":true,"reasons":["CTA_BROKEN"]}', '{"ok":false,"reasons":["X"]}']
 )
@@ -352,9 +399,11 @@ def test_malformed_browser_output_is_a_checker_error(monkeypatch, caplog, stdout
         return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="SECRET")
 
     monkeypatch.setattr(worker.subprocess, "run", run)
-    page = {"releaseId": "v1", "spec": releases.B["current"]}
-    assert worker.browse(B, page) is None
+    view = {"url": "http://127.0.0.1:3001/", "releaseId": "v1", "spec": releases.B["current"]}
+    assert worker.browse(B, view) is None
     assert "CHECKER_ERROR" in caplog.text and "SECRET" not in caplog.text
     [(command, job, timeout)] = calls
     assert command[0] == "node" and timeout == 60
-    assert job["cta"] == [b["id"] for b in releases.B["current"]["blocks"] if b["type"] == "button"]
+    assert [b["id"] for b in job["cta"]] == [
+        b["id"] for b in releases.B["current"]["blocks"] if b["type"] == "button"
+    ]

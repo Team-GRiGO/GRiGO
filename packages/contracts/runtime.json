@@ -366,6 +366,25 @@
         "title": "Member",
         "type": "object"
       },
+      "PageLink": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "title"
+        ],
+        "title": "PageLink",
+        "type": "object"
+      },
       "Public": {
         "additionalProperties": false,
         "properties": {
@@ -431,6 +450,81 @@
           "spec"
         ],
         "title": "Public",
+        "type": "object"
+      },
+      "PublishedPage": {
+        "additionalProperties": false,
+        "properties": {
+          "collect": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collect"
+          },
+          "formVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formversion"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/PageLink"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "releaseId": {
+            "title": "Releaseid",
+            "type": "string"
+          },
+          "siteId": {
+            "title": "Siteid",
+            "type": "string"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "1": "#/components/schemas/Landing",
+                    "2": "#/components/schemas/Sections"
+                  },
+                  "propertyName": "schemaVersion"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Landing"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Sections"
+                  }
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/ExistingPage"
+              }
+            ],
+            "title": "Spec"
+          }
+        },
+        "required": [
+          "siteId",
+          "releaseId",
+          "spec",
+          "pages"
+        ],
+        "title": "PublishedPage",
         "type": "object"
       },
       "Section": {
@@ -863,6 +957,105 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/hosts/{slug}": {
+      "get": {
+        "description": "Read the address, navigation and page from one published generation.",
+        "operationId": "published_page_hosts__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Published Page"
+      }
+    },
+    "/hosts/{slug}/{path}": {
+      "get": {
+        "description": "Read the address, navigation and page from one published generation.",
+        "operationId": "published_page_hosts__slug___path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Published Page"
       }
     },
     "/sites/{siteId}": {

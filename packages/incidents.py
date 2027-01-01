@@ -1,14 +1,16 @@
 """Checks of published pages, and the incidents opened when one is broken. No page text."""
 
 import json
+import os
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from pydantic import TypeAdapter, ValidationError
 
+from packages import domains
 from packages.local import get, put
-from packages.sitespec import ExistingPage, Page, Strict, spec_hash
+from packages.sitespec import ExistingPage, Page, Strict, release_hash
 from packages.visits import live_page, split
 
 CHECK = "release-check"
@@ -161,15 +163,37 @@ def moved(conn, site, check):
     if (
         get(conn, site, "release-generation", "current") != check["generation"]
         or page["releaseId"] != check["releaseId"]
-        or spec_hash(page["spec"]) != check["specHash"]
+        or release_hash(page["spec"], domains.published_pages(conn, site)) != check["specHash"]
     ):
         return "VERSION_CHANGED"
     return None
 
 
+def switching(conn, site):
+    """Whether the address is moving between versions, so visitors may see either."""
+    return bool(get(conn, site, "edge-switch", "current"))
+
+
+def views(conn, site):
+    """Every public page of the site: its address, release and content."""
+    page = live_page(conn, site)
+    slugs = domains.addresses(conn, site)
+    pages = [("", page["spec"])]
+    if slugs and os.getenv("GRIGO_PUBLISH_STACK"):
+        url = domains.url(slugs[0])
+        pages += [(p["path"], p["spec"]) for p in domains.published_pages(conn, site)]
+    else:
+        # Additional pages open only at the site's own address.
+        origin = os.getenv("GRIGO_PUBLIC_ORIGIN", "http://127.0.0.1:3001").removesuffix("/")
+        url = f"{origin}/?site={site}"
+    return [
+        {"url": url + path, "releaseId": page["releaseId"], "spec": spec} for path, spec in pages
+    ]
+
+
 def release_failed(conn, site, request_id):
     release = get(conn, site, "release", request_id)
-    if release["status"] == "pending" and not split():
+    if release["status"] == "pending" and not split() and not switching(conn, site):
         # A stopped server leaves it pending. No release goes live after its deadline.
         return now() >= get(conn, site, "release-input", request_id)["deadline"]
     return release["status"] == "failed"
@@ -199,23 +223,28 @@ def settle(conn):
 
 
 def due(conn):
-    """(site, check, page) of every check to run now, oldest first."""
+    """(site, check, views) of every check to run now, oldest first."""
     found = []
     for site, check in rows(conn, CHECK):
-        if check["status"] != "pending" or check["dueAt"] > now():
+        if check["status"] != "pending" or check["dueAt"] > now() or switching(conn, site):
             continue
         if moved(conn, site, check):
             put(conn, site, CHECK, str(check["generation"]), {**check, "status": "void"})
         else:
-            found.append((site, check, live_page(conn, site)))
+            found.append((site, check, views(conn, site)))
     return sorted(found, key=lambda item: item[1]["dueAt"])
 
 
 def comparison(conn, site):
-    """(site, page) of another live site that passed its check, or None."""
+    """(site, view) of another live site that passed its check, or None."""
     for other, check in rows(conn, CHECK):
-        if other != site and check["status"] == "passed" and not moved(conn, other, check):
-            return other, live_page(conn, other)
+        if (
+            other != site
+            and check["status"] == "passed"
+            and not switching(conn, other)
+            and not moved(conn, other, check)
+        ):
+            return other, views(conn, other)[0]
     return None
 
 
@@ -228,11 +257,14 @@ def good_version(conn, site, generation):
             not entry
             or not check
             or check["status"] != "passed"
-            or not entry["specHash"] == check["specHash"] == spec_hash(entry["spec"])
+            or not entry["specHash"]
+            == check["specHash"]
+            == release_hash(entry["spec"], entry.get("pages"))
         ):
             continue
         try:
-            PAGES.validate_python(entry["spec"])
+            for spec in (entry["spec"], *(p["spec"] for p in entry.get("pages", []))):
+                PAGES.validate_python(spec)
         except ValidationError:
             continue
         return {k: entry[k] for k in Target.model_fields}
@@ -270,6 +302,7 @@ def record(conn, site, seen, run_id, reasons, comparison_ok=None):
         check["status"] != "pending"
         or run_id in check["runs"]
         or check["dueAt"] != seen["dueAt"]
+        or switching(conn, site)
     ):
         return
     settle(conn)

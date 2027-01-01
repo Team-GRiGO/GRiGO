@@ -65,6 +65,10 @@ def approve_restore(
     if not mfa_until(request):
         raise HTTPException(428, "Recent MFA required")
     with db() as conn:
+        known = get(conn, "*", INCIDENT, id)
+    if known:
+        releases.reconcile(known["siteId"])
+    with db() as conn:
         # Closes the incident first if its page was changed or taken down.
         settle(conn)
         if not get(conn, "*", INCIDENT, id):
@@ -84,11 +88,11 @@ def approve_restore(
                 targetGeneration=target["generation"],
                 targetHash=target["specHash"],
             )
-            spec, version = releases.restore_page(conn, site, restore, generation, request_id)
+            spec, pages, version = releases.restore_page(conn, site, restore, generation, request_id)
             releases.accept(
                 conn, site, request_id, background,
-                spec=spec, version=version, base=base, generation=generation,
-                source=restore.model_dump(), incident_id=id,
+                spec=spec, pages=pages, source=restore.model_dump(),
+                baseRelease=base, baseGeneration=generation, releaseId=version, incidentId=id,
             )
             change(
                 conn, incident, "restore_approved", actor=caller.userId,

@@ -15,6 +15,11 @@ def spec_hash(spec) -> str:
     return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
 
 
+def release_hash(spec, pages) -> str:
+    # Preserve hashes of historical single-page versions.
+    return spec_hash({"spec": spec, "pages": pages}) if pages else spec_hash(spec)
+
+
 class InvalidOutput(RuntimeError):
     """The model answered, but no answer matched Landing."""
 
