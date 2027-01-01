@@ -2,8 +2,11 @@
 import os
 import re
 from contextlib import contextmanager
+from threading import BoundedSemaphore
 
 import psycopg
+
+_ORIGIN_SLOTS = BoundedSemaphore(4)
 
 
 def lock(conn, wait=None):
@@ -20,16 +23,37 @@ def seoul_host():
     return host
 
 
-@contextmanager
-def transaction(scope, wait=None):
+def _target(scope):
     if scope not in {"control", "runtime"}:
         raise RuntimeError("Unknown API role")
-    host = seoul_host()
+    return {
+        "host": seoul_host(), "dbname": "grigo_web", "user": "grigo_web_" + scope,
+        "password": os.environ["GRIGO_RDS_" + scope.upper() + "_PASSWORD"],
+        "sslmode": "verify-full", "sslrootcert": "/etc/grigo/seoul.pem",
+    }
+
+
+@contextmanager
+def transaction(scope, wait=None):
     with psycopg.connect(
-        host=host, dbname="grigo_web", user="grigo_web_" + scope,
-        password=os.environ["GRIGO_RDS_" + scope.upper() + "_PASSWORD"],
-        sslmode="verify-full", sslrootcert="/etc/grigo/seoul.pem",
+        **_target(scope),
         connect_timeout=5, options="-c search_path=pg_catalog,grigo -c lock_timeout=6000 -c statement_timeout=12000",
     ) as conn:
         lock(conn, wait)
         yield conn
+
+
+@contextmanager
+def origin_reader():
+    """Bound unauthenticated CORS lookups without joining the writer queue."""
+    if not _ORIGIN_SLOTS.acquire(blocking=False):
+        raise TimeoutError("Origin lookup capacity reached")
+    try:
+        with psycopg.connect(
+            **_target("runtime"), connect_timeout=2,
+            options=("-c search_path=pg_catalog,grigo -c default_transaction_read_only=on "
+                     "-c lock_timeout=250 -c statement_timeout=750"),
+        ) as conn:
+            yield conn
+    finally:
+        _ORIGIN_SLOTS.release()

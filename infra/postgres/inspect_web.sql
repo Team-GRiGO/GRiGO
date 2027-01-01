@@ -13,6 +13,11 @@ BEGIN
  END IF;
 END $$;
 SELECT current_database(), current_setting('transaction_read_only') AS read_only;
+SELECT datcollate, datlocprovider, datlocale FROM pg_database WHERE datname = current_database();
+SELECT t.relid::regclass AS relation, a.attcollation::regcollation AS id_collation
+ FROM pg_partition_tree('grigo.records') AS t
+ JOIN pg_attribute AS a ON a.attrelid = t.relid AND a.attname = 'id'
+ ORDER BY 1;
 SELECT relname, relkind, relrowsecurity FROM pg_class
  WHERE relnamespace = 'grigo'::regnamespace AND relkind IN ('r','p') AND NOT relispartition
  ORDER BY relname;

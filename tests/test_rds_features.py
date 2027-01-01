@@ -7,10 +7,12 @@ import psycopg
 import pytest
 from fastapi import HTTPException
 from jobs import discard_input, release_lease
-from test_rds_oauth import cluster as cluster, install, pytestmark as pytestmark
+from test_rds_oauth import cluster as cluster
+from test_rds_oauth import install
+from test_rds_oauth import pytestmark as pytestmark
 
 from infra.postgres.migrate_web import migrate
-from packages import booking, customers, domains, forms, incidents, modules, visits
+from packages import booking, customers, domains, forms, incidents, modules, rds, visits
 from packages.local import db, get, put
 from packages.login import login_store
 from packages.sitespec import A
@@ -28,6 +30,43 @@ def web(cluster, monkeypatch):
     install(open_db)
     monkeypatch.setattr(modules, "RECENT", {})
     return connect
+
+
+def test_existing_records_and_partitions_use_byte_order_after_upgrade(cluster):
+    open_db, _ = cluster
+    with open_db() as owner:
+        # Simulate the earlier initializer even on a cluster with a C locale.
+        owner.execute('ALTER TABLE grigo.records ALTER COLUMN id TYPE text COLLATE "default"')
+    install(open_db)
+    with open_db() as owner:
+        assert owner.execute("""
+            SELECT bool_and(a.attcollation = 'pg_catalog."C"'::regcollation)
+            FROM pg_partition_tree('grigo.records') AS t
+            JOIN pg_attribute AS a ON a.attrelid = t.relid AND a.attname = 'id'
+        """).fetchone() == (True,)
+    with db() as conn:
+        for key in ("j:1", "j:retry:2", "j0:1", "j;1"):
+            put(conn, SITE, "job-call", key, 1)
+        put(conn, "another", "job-call", "j:1", 1)
+        discard_input(conn, SITE, "j")
+        remaining = conn.execute("SELECT site,id FROM records WHERE kind='job-call'").fetchall()
+        assert set(remaining) == {(SITE, "j0:1"), (SITE, "j;1"), ("another", "j:1")}
+
+
+def test_static_origin_does_not_join_writer_queue(web):
+    setup_site()
+    with db() as writer:
+        domains.bind(writer, SITE, ["pending"])
+        # The old committed mapping stays visible without waiting on this writer.
+        assert forms.static_origin_allowed(SITE, "https://sample.grigo.site")
+        assert not forms.static_origin_allowed(SITE, "https://pending.grigo.site")
+        with rds.origin_reader() as conn:
+            assert conn.execute("SHOW transaction_read_only").fetchone() == ("on",)
+            assert conn.execute("SELECT current_user").fetchone() == ("grigo_web_runtime",)
+            with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+                conn.execute("UPDATE records SET data='null' WHERE false")
+    assert forms.static_origin_allowed(SITE, "https://pending.grigo.site")
+    assert not forms.static_origin_allowed(SITE, "https://sample.grigo.site")
 
 
 def test_transient_cleanup_and_lock_budget(web):

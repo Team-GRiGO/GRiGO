@@ -4,6 +4,16 @@ BEGIN;
 SET LOCAL lock_timeout = '6s';
 LOCK TABLE grigo.records, grigo.logins IN ACCESS EXCLUSIVE MODE;
 
+-- Older initializers inherited the database locale. Prefix ranges such as
+-- job-call [job:, job;) require byte ordering in every records partition.
+DO $$
+BEGIN
+    IF (SELECT attcollation FROM pg_attribute
+        WHERE attrelid = 'grigo.records'::regclass AND attname = 'id') <> 'pg_catalog."C"'::regcollation THEN
+        ALTER TABLE grigo.records ALTER COLUMN id TYPE text COLLATE "C";
+    END IF;
+END $$;
+
 CREATE INDEX records_kind ON grigo.records (kind);
 -- The broad control_records policy already applies to DELETE. An additional
 -- permissive policy would not narrow it. Only transient job rows and expired

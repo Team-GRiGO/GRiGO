@@ -70,6 +70,10 @@ python -m pytest -q tests/test_rds_cutover.py tests/test_rds_oauth.py tests/test
 2. 접수·예약을 재전송해도 각각 한 건만 저장된다. 예약 취소 뒤 좌석이 복구되고 공개 역할은 이전 신청 답변과 운영자 로그인에 접근할 수 없다.
 3. 관리 역할은 종료한 작업의 임대·실행·입력·호출 및 닫힌 장애 정보만 삭제할 수 있다. 작업 결과·초안·열린 장애는 남는다. 호출량 기록의 0.5초 잠금 대기는 공유 잠금을 잡기 전에 설정한다.
 4. 원본과 이관본의 내용이 다르면 전환을 중단한다. 방문·시간·신청·회차·예약·알림 테이블이 없던 과거 스냅샷도 읽을 수 있다. 공개 역할이 신청 답변을 읽지 않도록 전체 값은 관리 역할로 재검사한다. 이관 후 `All feature tables matched`를 확인한다.
+5. DB 기본 정렬이 `en_US.UTF-8` 등인 환경에서도 `grigo.records.id`와 모든 파티션에 `COLLATE "C"`를 사용한다. `j:`로 시작하는 호출 기록을 정리할 때 `j0:`와 다른 사이트의 호출은 남아야 한다. 신규 및 기존 빈 스키마 경로를 모두 시험한다.
+6. 정적 신청 주소 확인은 공개 역할의 읽기 전용 연결로 처리한다. 관리 쓰기 잠금을 보유한 동안에도 마지막으로 커밋한 주소만 허용한다. 이 조회는 프로세스당 동시 4개, 연결 제한 2초, 잠금 대기 250ms, 문장 실행 750ms로 설정한다. 한도 초과나 조회 실패 시 해당 출처를 허용하지 않는다.
+
+같은 로캘 이름이라도 정렬 제공자에 따라 구두점 순서가 달라진다. 격리 클러스터에서 `SELECT 'j:'::text < 'j;'::text`가 참이면, ICU 지원 PostgreSQL에서 별도 임시 클러스터를 `--locale-provider=icu --icu-locale=en-US`로 초기화해 거짓인 환경에서도 `tests/test_rds_features.py`를 실행한다. 운영 DB의 기본 로캘은 변경하지 않는다.
 
 별도의 `tests/test_rds_admin.py`를 실행하려면 같은 임시 클러스터에 비어 있는 시험 DB를 하나 더 만들고 위의 세 SQL 파일을 순서대로 적용한다. GRIGO_TEST_PG_PORT와 GRIGO_TEST_PG_DB를 그 시험 DB에만 지정한다. 실제 소셜 로그인, TLS 및 실환경 응답 시간은 승인된 별도 환경에서 확인한다.
 
@@ -110,7 +114,13 @@ alpha.env의 원본 데이터 폴더와 실제 저장소, 로그인 및 기존 �
 
 ### 전환 직전 필수 시험
 
-운영과 분리된 PostgreSQL 17에서 web.sql → oauth.sql을 적용한 빈 전용 시험 DB와 두 로그인 역할을 준비한다. GRIGO_TEST_PG_PORT, GRIGO_TEST_PG_DB, GRIGO_OAUTH_PG_PORT, PGPASSWORD는 로컬 시험 환경에서만 지정한다. python -m pytest -q tests/test_rds_admin.py tests/test_rds_oauth.py tests/test_rds_cutover.py 를 실행하고 운영자 시험이 skip되면 전환을 중단한다. #120을 포함한 방문 수집 중단·역할 경계와 양 역할의 TLS 및 요청 시간은 별도로 기록한다.
+운영과 분리된 PostgreSQL 17에서 두 로그인 역할을 준비한다. 운영자 시험 전용 빈 DB에는 `web.sql → oauth.sql → web_features.sql`을 순서대로 적용한다. GRIGO_TEST_PG_PORT, GRIGO_TEST_PG_DB, GRIGO_OAUTH_PG_PORT, PGPASSWORD는 로컬 시험 환경에서만 지정한다.
+
+```sh
+python -m pytest -q -rs tests/test_rds_admin.py tests/test_rds_oauth.py tests/test_rds_cutover.py tests/test_rds_features.py
+```
+
+필수 시험이 실패하거나 건너뛰면 전환을 중단한다. #120을 포함한 방문 수집 중단·역할 경계와 양 역할의 TLS 및 요청 시간은 별도로 기록한다.
 
 
 ## 2026-12-30 · #135 이미 초기화한 서울 대상 확인
@@ -120,4 +130,5 @@ alpha.env의 원본 데이터 폴더와 실제 저장소, 로그인 및 기존 �
 * 확인 당시 grigo_web의 grigo.records와 grigo.logins는 각 0건, 로그인 정책은 studio만 관리하고 나머지를 방문자에게 허용하는 구버전이다. accounts, oauth_links, visits는 없었다. 이 결과는 시험용 DB와 구분한다. 재확인 없이 DB를 삭제하거나 web.sql을 다시 실행하지 않는다.
 * 쓰기 중단·백업·소유권 및 양 역할 확인 후 다시 검사한다. 확인 당시와 동일한 빈 기존 스키마라면 web.sql을 건너뛰고 oauth.sql을 적용한다. 이 스크립트가 기존 logins 권한을 회수하고 새 정책과 운영자 실패 파티션을 만든다. 이어 web_features.sql을 한 번 적용한다. 이미 oauth.sql까지 적용한 빈 대상이라면 web_features.sql만 적용한다. 초기화와 증분 SQL은 재실행하지 않는다.
 * web_features.sql은 #120의 방문·시간대 테이블과 인덱스, 공개 역할의 주소·공개 페이지·수집 및 접수 설정 조회, 신청·예약·알림과 기존 운영자 세션을 추가한다. 정책 변경과 권한 설정은 한 트랜잭션에서 처리한다. 앱 역할에 테이블 생성 권한을 부여하지 않는다.
+* `inspect_web.sql`은 DB 기본 정렬과 `records` 및 각 파티션의 `id_collation`을 구분해 출력한다. `web_features.sql`은 이전 빈 스키마의 ID 정렬을 정책 변경 전에 보정한다. 적용 후 ID 열 중 하나라도 `"C"`가 아니면 이관을 중지한다. 이미 구버전 기능 마이그레이션까지 적용한 대상은 전체 스크립트를 다시 실행하지 말고 별도 증분 작업을 준비한다.
 * 두 경로 모두 이관 전 운영자 기록의 관리 전용 접근, 수집 중지 설정의 공개 역할 조회와 쓰기 차단을 검증한다. 위 검사를 다시 실행해 전환 전후 건수를 비교한다. SQL이 준비되지 않았거나 대상에 예상 밖의 데이터가 있으면 기존 서비스를 유지한다.

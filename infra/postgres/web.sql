@@ -4,7 +4,7 @@
 CREATE SCHEMA grigo;
 REVOKE ALL ON SCHEMA grigo FROM PUBLIC;
 CREATE TABLE grigo.records (
-    site text NOT NULL, kind text NOT NULL, id text NOT NULL,
+    site text NOT NULL, kind text NOT NULL, id text COLLATE "C" NOT NULL,
     data text NOT NULL CHECK (data IS JSON),
     PRIMARY KEY (site, kind, id)
 ) PARTITION BY LIST (kind);

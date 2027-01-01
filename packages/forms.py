@@ -89,6 +89,12 @@ def static_origin_allowed(site_id: str, origin: str | None) -> bool:
                 return False
             finally:
                 conn.close()
+        if os.getenv("GRIGO_STORAGE") == "rds":
+            from packages.local import PostgresConnection
+            from packages.rds import origin_reader
+
+            with origin_reader() as conn:
+                return slug in domains.addresses(PostgresConnection(conn), site_id)
         with db("runtime") as conn:
             return slug in domains.addresses(conn, site_id)
     except Exception:

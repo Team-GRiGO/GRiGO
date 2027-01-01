@@ -2,7 +2,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from packages import local, rds
+from packages import forms, local, rds
 from packages.login import login_store
 
 
@@ -56,6 +56,41 @@ def test_wait_applies_before_advisory_lock(monkeypatch, wait, timeout):
         assert calls == [("SELECT set_config('lock_timeout', %s, true)", (timeout,))]
     else:
         assert not calls
+
+
+def test_static_origin_lookup_has_separate_short_read_only_limits(monkeypatch):
+    from threading import BoundedSemaphore
+
+    calls = []
+
+    class Reader:
+        def execute(self, query, params):
+            calls.append(query)
+            assert params == ("sample", "domains", "current")
+            return self
+
+        def fetchone(self):
+            return ('["shop"]',)
+
+    @contextmanager
+    def connect(**settings):
+        assert settings["sslmode"] == "verify-full" and settings["user"] == "grigo_web_runtime"
+        assert settings["connect_timeout"] == 2
+        for option in ("default_transaction_read_only=on", "statement_timeout=750", "lock_timeout=250"):
+            assert option in settings["options"]
+        yield Reader()
+
+    monkeypatch.setenv("GRIGO_STORAGE", "rds")
+    monkeypatch.delenv("GRIGO_SPLIT_DB_TEST", raising=False)
+    monkeypatch.setenv("GRIGO_RDS_HOST", "example.example.ap-northeast-2.rds.amazonaws.com")
+    monkeypatch.setenv("GRIGO_RDS_RUNTIME_PASSWORD", "fixture")
+    monkeypatch.setattr(rds.psycopg, "connect", connect)
+    slot = BoundedSemaphore(1)
+    monkeypatch.setattr(rds, "_ORIGIN_SLOTS", slot)
+    with slot:
+        assert not forms.static_origin_allowed("sample", "https://shop.grigo.site")
+    assert forms.static_origin_allowed("sample", "https://shop.grigo.site")
+    assert calls == ["SELECT data FROM records WHERE site=%s AND kind=%s AND id=%s"]
 
 
 def test_no_rds_fallback(monkeypatch):

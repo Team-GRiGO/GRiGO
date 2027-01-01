@@ -2,7 +2,6 @@
 import json
 import os
 import sqlite3
-from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -35,13 +34,10 @@ def cluster(monkeypatch):
     def connect(scope):
         return open_db("grigo_web_" + scope)
 
-    @contextmanager
-    def transaction(scope, wait=None):
-        with connect(scope) as conn:
-            rds.lock(conn, wait)
-            yield conn
+    def local_target(scope):
+        return {"host": "127.0.0.1", "port": port, "dbname": name, "user": "grigo_web_" + scope}
 
-    monkeypatch.setattr(rds, "transaction", transaction)
+    monkeypatch.setattr(rds, "_target", local_target)
     monkeypatch.setenv("GRIGO_STORAGE", "rds")
     monkeypatch.delenv("GRIGO_SPLIT_DB_TEST", raising=False)
     with open_db(database="postgres") as admin:
