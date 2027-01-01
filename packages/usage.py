@@ -46,6 +46,14 @@ def save(record):
         conn.execute(INSERT, (*link, json.dumps(None)))
 
 
+def forget(record):
+    """Drop the start of a call that was never sent."""
+    key = record["startedAt"] + "-" + record["attemptId"]
+    with db(wait=WAIT) as conn:
+        for link in (("*", "ai-call", key), (record["jobId"] or record["taskId"], "ai-task-call", key)):
+            conn.execute("DELETE FROM records WHERE site=? AND kind=? AND id=?", link)
+
+
 def status(record, at):
     if record["result"] is not None:
         return record["usage_status"]

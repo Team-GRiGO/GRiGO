@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
+from subprocess import CompletedProcess
 from time import monotonic
 from urllib.error import URLError
 from uuid import uuid4
@@ -68,6 +69,10 @@ def record(at=AT, **fields):
         "siteId": "founder-a", "taskId": JOB, "jobId": None, "kind": "generate", "model": "fake",
         "startedAt": usage.stamp(at), "attemptId": uuid4().hex, "order": 1,
     } | fields
+
+
+def reject(raw):
+    raise ValueError
 
 
 def detail(api, task=JOB):
@@ -339,6 +344,35 @@ def test_default_wait(monkeypatch):
     usage.period(AT, AT + TICK)
     usage.task(JOB)
     assert timeouts == [5, 0.5, 30, 30]  # reading waits like everything else
+
+
+@pytest.mark.parametrize("sent", [0, 1], ids=["first", "retry"])
+@pytest.mark.parametrize("mode", ["real", "openai", "cli"])
+def test_cancelled_while_start_is_saved(api, fake_model, monkeypatch, caplog, mode, sent):
+    caplog.set_level("INFO")
+    monkeypatch.setenv("GRIGO_AI_MODE", mode)
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    monkeypatch.delenv("GRIGO_OPENAI_SECRET_ARN", raising=False)
+    monkeypatch.setattr(provider.shutil, "which", lambda name: name)
+    requests, cancelled, save = [], [], usage.save
+    text = {"type": "output_text", "text": "no"}
+    reply = json.dumps({"status": "completed", "output": [{"type": "message", "content": [text]}]})
+
+    def cancel_after(row):
+        save(row)
+        if "result" not in row and row["order"] > sent:
+            cancelled.append(True)
+
+    monkeypatch.setattr(usage, "save", cancel_after)
+    monkeypatch.setattr(provider, "send", lambda *_: requests.append(1) or reply)
+    monkeypatch.setattr(provider.subprocess, "run", lambda *_, **__: requests.append(1) or
+                        CompletedProcess([], 0, test_ai_provider.cli_reply("no"), ""))
+    with provider.usage_task(JOB), pytest.raises(RuntimeError, match="^stopped$"):
+        provider.ask("", PROMPT, reject, lambda: bool(cancelled), "other")
+    assert cancelled and len(requests) == sent
+    total = api.get(URL).json()["total"]
+    assert (total["calls"], total["running"]) == (sent, 0)
+    assert len(detail(api)) == len(token_lines(caplog)) == sent
 
 
 def test_unsent_and_mock(api, fake_model, monkeypatch):

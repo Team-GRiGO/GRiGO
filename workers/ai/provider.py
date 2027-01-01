@@ -119,6 +119,10 @@ Files = Sequence[tuple[str, str | bytes]]  # name and content; an image is WebP 
 _usage_task = ContextVar("usage_task", default=None)
 
 
+class Stopped(RuntimeError):
+    """Nobody waits for the result any more, so nothing was sent."""
+
+
 @contextmanager
 def usage_task(job_id: str | None = None, site_id: str | None = None):
     """Group the model attempts made while handling one user task."""
@@ -190,7 +194,7 @@ def ask(
     retry_group_id = uuid4().hex
     for attempt in (1, 2):
         if stopped():
-            raise RuntimeError("stopped")
+            raise Stopped("stopped")
         start = monotonic()
         if start >= deadline:
             raise GenerationTimeout("provider timeout")
@@ -201,7 +205,7 @@ def ask(
             "attemptId": attempt_id, "startedAt": started_at.isoformat(timespec="microseconds"),
         }
         # The call fills this in, so a refused reply still leaves its tokens.
-        used = {"record": record, "order": order, "saving": 0}
+        used = {"record": record, "order": order, "saving": 0, "stopped": stopped}
         try:
             raw = call(rules, parts, deadline - start, used)
             try:
@@ -263,20 +267,23 @@ def ask(
 def sending(used: dict, model: str) -> None:
     """Call just before a request is sent: the call counts from here, even without a result."""
     # An inference profile ARN holds the AWS account number: keep only its last part.
-    used["model"] = model = model.rpartition("/")[2]
+    model = model.rpartition("/")[2]
     if record := used.get("record"):
         record.update(model=model, order=next(used["order"]))
         save_usage(used)
-    used["sent_at"] = monotonic()
+        if used["stopped"]():  # again: the save can wait for the DB
+            save_usage(used, sent=False)
+            raise Stopped("stopped")
+    used.update(model=model, sent_at=monotonic())
 
 
-def save_usage(used: dict) -> None:
+def save_usage(used: dict, sent: bool = True) -> None:
     """A failed save must not stop the AI work."""
     start = monotonic()
     try:
         from packages import usage  # here, not above: it loads .env
 
-        usage.save(used["record"])
+        (usage.save if sent else usage.forget)(used["record"])
     except Exception as error:  # noqa: BLE001
         log.warning("token usage not saved: %s", type(error).__name__)
     used["saving"] += monotonic() - start
@@ -565,6 +572,8 @@ def claude(rules: str, parts: list[str | bytes], seconds: float, used: dict) -> 
             "stopReason": reply["stop_reason"],
         }
         return json.dumps(converse).encode()
+    except Stopped:
+        raise
     except subprocess.TimeoutExpired:
         raise GenerationTimeout("provider timeout") from None
     except Exception as error:  # noqa: BLE001 - sanitize subprocess errors
