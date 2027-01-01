@@ -11,10 +11,10 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
-from packages import credits
+from packages import credits, forms
 from packages.visit_summary import click_line, summarize
 from packages.local import blocked, db, get, put, once, owner
-from releases import current_generation, proposal_pages, spec_hash
+from releases import save_draft, current_generation, proposal_pages, spec_hash
 from packages.sitespec import (
     A,
     B,
@@ -279,16 +279,6 @@ def view(result):
 
 def draft_version(c, site):
     return (get(c, site, "draft", "current") or dict(version=0))["version"]
-
-
-def save_draft(c, site, job, spec):
-    """Replace the site's only draft. The same content keeps its version."""
-    draft = get(c, site, "draft", "current") or dict(version=0)
-    if (draft.get("jobId"), draft.get("spec")) != (job, spec):
-        now = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
-        draft = dict(jobId=job, spec=spec, version=draft["version"] + 1, savedAt=now)
-        put(c, site, "draft", "current", draft)
-    return draft
 
 
 def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), asked=False):
@@ -639,11 +629,16 @@ def period(siteId: str, base: str, days: Literal["1","7","30"], yesterday: bool=
         page=live_page(c,siteId)
         if not page or page["releaseId"]!=base:
             raise HTTPException(409,"refresh report")
-        day=datetime.now(KST).date()-timedelta(days=int(yesterday))
-        result=journey(c,siteId,day.isoformat(),page,int(days))
-        if result and yesterday:
-            result.update(move=None,comparison=None)
-        return result
+    day = datetime.now(KST).date() - timedelta(days=int(yesterday))
+    result = journey(None, siteId, day.isoformat(), page, int(days))
+    if result and page["spec"].get("form") and not split():
+        result["receivedCount"] = forms.received_count(siteId, base, result["start"], result["end"])
+    with db(read_only=True) as c:
+        if (live_page(c, siteId) or {}).get("releaseId") != base:
+            raise HTTPException(409, "refresh report")
+    if result and yesterday:
+        result.update(move=None, comparison=None)
+    return result
 
 
 @router.get("/report", response_model=Report, response_model_exclude_none=True)
@@ -651,8 +646,13 @@ def report(siteId: str):
     if siteId != B["siteId"]:
         with visit_store() as c:
             result = visit_report(c, siteId)
+            page = live_page(c, siteId)
         if not result:
             raise HTTPException(404, "no public page")
+        if page["spec"].get("form") and not split():
+            result["journey"]["receivedCount"] = forms.received_count(
+                siteId, result["baseRelease"], result["asOf"], result["asOf"]
+            )
         if result.get("journey", {}) and result["journey"]["visits"]:
             result["journey"]["summary"] = summarize(siteId, result)
         return result

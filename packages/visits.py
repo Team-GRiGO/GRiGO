@@ -2,7 +2,7 @@
 
 import os
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
@@ -248,40 +248,81 @@ def move_target(spec):
     return sum(b["type"].startswith(("SiteHeader","Hero","SlideHero")) for b in spec["blocks"])
 
 
+def daily_paths(conn, site, day, page, days, audience):
+    # Period requests release the transaction between days and before analysis.
+    end = datetime.fromisoformat(day).date()
+    for offset in reversed(range(days)):
+        date = (end - timedelta(days=offset)).isoformat()
+        with nullcontext(conn) if conn is not None else db(read_only=True) as reader:
+            paths, groups = paths_for(reader, site, date, page["releaseId"], audience=audience)
+            limited = at_limit(reader, site, date, date)
+        yield paths, groups, limited
+
+
 def journey(conn, site, day, page, days=1):
-    audience = Counter()
-    start=(datetime.fromisoformat(day).date()-timedelta(days=days-1)).isoformat()
-    paths, groups = paths_for(conn, site, day, page["releaseId"],start,audience)
-    if not paths:
+    audience, sources, devices, routes = Counter(), Counter(), Counter(), Counter()
+    impressions, clicks, active_counts, missing_counts = Counter(), Counter(), Counter(), Counter()
+    start = (datetime.fromisoformat(day).date() - timedelta(days=days - 1)).isoformat()
+    total = engaged = exposed = clicked_visits = 0
+    incomplete = limited = False
+    blocks = page["spec"]["blocks"]
+    actionable = {b["id"] for b in blocks if has_button(b) or external(b)}
+    for paths, groups, capped in daily_paths(conn, site, day, page, days, audience):
+        limited |= capped
+        incomplete |= len(paths) != len(groups)
+        total += len(groups)
+        for key, (device, source) in groups.items():
+            devices[device] += 1
+            sources[source] += 1
+            path = paths[key]
+            route = tuple(event for event in path if event[0] in ("seen", "click", "outbound"))
+            if route:
+                routes[route] += 1
+            did_click = did_see = did_stay = False
+            for (kind, block), seq in path.items():
+                if kind == "seen":
+                    impressions[block] += 1
+                    did_see |= block in actionable
+                elif kind == "active":
+                    did_stay = True
+                    active_counts[block] += ("seen", block) in path
+                elif kind in ("click", "outbound"):
+                    if seq > path.get(("seen", block), float("inf")):
+                        clicks[kind, block] += 1
+                        did_click = True
+                    else:
+                        missing_counts[kind, block] += 1
+            engaged += did_stay
+            exposed += did_see
+            clicked_visits += did_click
+    if not total and not incomplete and not page["spec"].get("form"):
         return None
-    limited = at_limit(conn, site, start, day)
-    visits = [p for p in paths.values() if ("visit", None) in p]
     steps = []
-    for block in page["spec"]["blocks"]:
+    for block in blocks:
         key = block["id"]
-        seen = [p for p in visits if ("seen", key) in p]
+        seen = impressions[key]
         actions = []
         if has_button(block):
             actions.append("click")
         if external(block):
             actions.append("outbound")
         for action in actions or ["read"]:
-            clicked = [p for p in seen if p.get((action, key), -1) > p["seen", key]]
-            missing = sum((action, key) in p for p in visits) - len(clicked)
-            active = sum(("active", key) in p for p in seen)
+            clicked = clicks[action, key]
+            missing = missing_counts[action, key]
+            active = active_counts[key]
             if limited:
                 advice = "일부 방문 기록이 빠졌을 수 있어 개선 제안을 쉬어 갈게요."
             elif action == "read":
                 advice = "열람 구간은 클릭 수로 평가하지 않아요."
-            elif missing or len(paths) != len(visits):
+            elif missing or incomplete:
                 advice = "일부 기록이 빠져 아직 개선 방향을 정하기 어려워요."
-            elif len(visits) < 30:
+            elif total < 30:
                 advice = "아직 방문이 적어요. 30회 이상 모이면 다시 살펴보세요."
-            elif len(visits) - len(seen) > len(seen) - len(clicked):
+            elif total - seen > seen - clicked:
                 advice = (
                     "이 부분이 화면에 나타나지 않은 방문이 더 많아요. 중요한 내용을 위쪽에서도 안내해 보세요."
                 )
-            elif len(seen) > len(clicked):
+            elif seen > clicked:
                 advice = "이 부분에서 클릭하지 않은 방문이 있어요. 누르면 무엇을 할 수 있는지 알려 주세요."
             else:
                 advice = "현재 기록에서 뚜렷한 이탈 구간이 없어요."
@@ -290,8 +331,8 @@ def journey(conn, site, day, page, days=1):
                     id=key,
                     name=name_of(block),
                     action=action,
-                    seen=len(seen),
-                    clicked=len(clicked),
+                    seen=seen,
+                    clicked=clicked,
                     active=active,
                     missing=missing,
                     advice=advice,
@@ -302,8 +343,8 @@ def journey(conn, site, day, page, days=1):
         not limited and days == 1 and page["spec"].get("pageType") == "landing"
         # A section impression does not establish visibility of a nested button.
         and page["spec"]["schemaVersion"] == 1
-        and len(paths) == len(visits)
-        and len(visits) >= 30
+        and not incomplete
+        and total >= 30
     ):
         blocks=page["spec"]["blocks"]
         positions={b["id"]:i for i,b in enumerate(blocks) if not b["type"].startswith("SiteFooter")}
@@ -312,34 +353,24 @@ def journey(conn, site, day, page, days=1):
                 positions.get(step["id"],-1) > move_target(page["spec"])
                 and step["action"] == "click"
                 and not step["missing"]
-                and step["seen"] * 2 < len(visits)
+                and step["seen"] * 2 < total
                 and steps[0]["seen"] > step["seen"]
             ):
                 move = step["id"]
                 break
-    # Each client sends the first observation of each action once per page open.
-    routes = Counter()
-    for path in visits:
-        route = tuple((kind, block) for kind,block in path if kind in ("seen","click","outbound"))
-        if route:
-            routes[route]+=1
     return dict(
         limited=limited,
         sectionBased=page["spec"]["schemaVersion"] != 1,
         audience=dict(audience),
         routes=[{"count":count,"events":[{"type":kind,"id":block} for kind,block in route]}
                 for route,count in routes.most_common(5)],
-        visits=len(visits),
-        start=start,end=day,
-        devices=dict(Counter(device for device,_ in groups.values())),
-        sources=dict(Counter(source for _,source in groups.values())),
-        engaged=sum(any(kind=="active" for kind,_ in p) for p in visits),
-        exposed=sum(any(("seen",step["id"]) in p for step in steps if step["action"]!="read") for p in visits),
-        clicked=sum(any(kind in ("click","outbound") and seq>p.get(("seen",block),float("inf"))
-                        for (kind,block),seq in p.items()) for p in visits),
+        visits=total,
+        start=start, end=day,
+        devices=dict(devices), sources=dict(sources),
+        engaged=engaged, exposed=exposed, clicked=clicked_visits,
         steps=steps,
         move=move,
-        comparison=comparison(conn, site, day, page, paths, groups) if days==1 and not limited else None,
+        comparison=comparison(conn, site, day, page, paths, groups) if conn is not None and days == 1 and not limited else None,
     )
 
 

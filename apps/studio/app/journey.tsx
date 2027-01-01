@@ -112,6 +112,13 @@ export function JourneyPanel({
           ))}
         </div>
       </header>
+      {state === "ready" && data?.receivedCount != null && (
+        <section className="g-path-step">
+          <strong>신청이 {data.receivedCount.toLocaleString("ko-KR")}건 접수됐어요.</strong>
+          <p>{data.start}{data.start !== data.end && " – " + data.end} · 한국 시간</p>
+          <p>현재 공개된 화면에서 접수가 완료된 건수예요. 방문 기록 수집에 동의하지 않은 신청도 포함해요.</p>
+        </section>
+      )}
       {state === "loading" ? (
         <p role="status">선택한 기간의 기록을 불러오고 있어요.</p>
       ) : state === "failed" ? (

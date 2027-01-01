@@ -69,7 +69,7 @@ def app_for(name):
 
 
 @contextmanager
-def db(scope="control"):
+def db(scope="control", *, read_only=False):
     storage = os.getenv("GRIGO_STORAGE", "sqlite")
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and storage != "postgres-test":
         raise RuntimeError("Split test mode requires local PostgreSQL")
@@ -87,7 +87,9 @@ def db(scope="control"):
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS records (site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))"
             )
-            conn.execute("BEGIN IMMEDIATE")
+            if read_only:
+                conn.execute("PRAGMA query_only = ON")
+            conn.execute("BEGIN" if read_only else "BEGIN IMMEDIATE")
             yield conn
     finally:
         conn.close()

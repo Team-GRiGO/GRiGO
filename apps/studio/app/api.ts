@@ -18,6 +18,7 @@ export type Report = Pick<
   journey?: {
     summary?: {lines:string[]; mode:"ai"|"basic"|"sample"};
     routes?: {events:{type:"seen"|"click"|"outbound";id:string}[];count:number}[];
+    receivedCount?: number;
     limited?: boolean;
     sectionBased?: boolean;
     audience?: Record<string,number>;

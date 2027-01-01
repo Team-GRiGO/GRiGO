@@ -407,3 +407,69 @@ def test_section_impression_is_not_an_individual_button_view():
     assert path["sectionBased"] is True
     assert not path.get("move")
     assert "구간" in path["summary"]["lines"][1]
+
+
+@pytest.mark.parametrize("separate_draft", [True, False])
+def test_move_keeps_editable_draft_and_republish(monkeypatch, separate_draft):
+    from jobs import save_draft
+    from copy import deepcopy
+
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    site = "founder-a"
+    root = "/v1/sites/founder-a/"
+    headers = {"Authorization": "Bearer dev-a"}
+    title, button, course = PAGE["blocks"]
+    page = {**PAGE, "blocks": [title, course, button]}
+    live(spec=page)
+    draft = deepcopy(page)
+    if separate_draft:
+        draft["blocks"][0]["text"] = "아직 공개하지 않은 초안"
+    with db() as c:
+        put(c, site, "job", "old", dict(jobId="old", spec=page, revision=2,
+                                         baseRelease="r1", status="succeeded"))
+        save_draft(c, site, "old", draft)
+    for i in range(30):
+        send(f"v{i}", visitId=f"s{i}")
+        send(f"s{i}", kind="seen", block="title", visitId=f"s{i}", sequence=1)
+    offer = control.get(root + "reports/visits-founder-a/proposal?base=r1", headers=headers).json()
+    approval = {k: offer[k] for k in ("candidateHash", "proposalId", "baseRelease")}
+
+    def post(path, data):
+        return control.post(root + path, headers={**headers, "Idempotency-Key": path + str(len(data))}, json=data)
+
+    assert post("releases", approval).status_code == 202
+    saved = control.get(root + "draft", headers=headers).json()
+    conflict = control.get(root + "generations/old", headers=headers).json()["conflict"]
+    applied = control.get(root + "generations/" + conflict["jobId"], headers=headers).json()
+    assert applied["spec"] == offer["candidate"]
+    if separate_draft:
+        assert saved["spec"] == draft
+    else:
+        assert saved["jobId"] == applied["jobId"] and saved["spec"] == applied["spec"]
+    body = {key: applied[key] for key in ("jobId", "revision", "spec")}
+    body["spec"]["blocks"][0]["text"] = "개선 후 수정"
+    assert post("draft", dict(body, version=saved["version"])).status_code == 200
+    edit = dict(spec=body["spec"], revision=body["revision"], request="더 짧게")
+    assert post("generations/" + body["jobId"] + "/edits", edit).status_code == 202
+    assert control.post(root+"releases", headers={**headers,"Idempotency-Key":"again"}, json=body).status_code == 202
+    assert public.get("/sites/founder-a").json()["spec"] == body["spec"]
+
+
+def test_period_releases_db_before_processing_each_day(monkeypatch):
+    live()
+    send("visit", visitId="one")
+    original = visits.daily_paths
+    processed = []
+
+    def checked(*args):
+        for batch in original(*args):
+            with db() as other:
+                put(other, "another-site", "draft", "current", {"ok": True})
+            processed.append(1)
+            yield batch
+
+    monkeypatch.setattr(visits, "daily_paths", checked)
+    response = control.get("/v1/sites/founder-a/journey?base=r1&days=30",
+                           headers={"Authorization": "Bearer dev-a"})
+    assert response.json()["visits"] == 1 and len(processed) == 30

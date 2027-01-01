@@ -260,3 +260,29 @@ def test_real_publish_and_restore_bring_the_form_back(monkeypatch):
     assert public.get("/sites/founder-a").json()["formVersion"] == forms.form_version(QUOTE)
     assert send("k4").status_code == 201
     assert [i["answers"][0]["label"] for i in manage().json()["items"]] == ["연락처", "이름", "연락처"]
+
+
+def test_receipts_are_scoped_to_site_release_and_korean_day():
+    from packages.visits import KST
+    from datetime import datetime, timedelta
+
+    live()
+    assert manage("report").json()["journey"]["receivedCount"] == 0
+    assert send().status_code == send().status_code == 201
+    assert send(key="bad", consent=False).status_code == 422
+    assert send(key="other").status_code == 201
+    midnight = datetime.now(KST).replace(hour=0, minute=0, second=0, microsecond=0)
+    with db() as c:
+        c.execute("UPDATE submissions SET created=? WHERE request_key=?",
+                  (forms.stamp(midnight - timedelta(microseconds=1)), "other"))
+    daily = manage("report")
+    assert daily.json()["journey"]["receivedCount"] == 1
+    assert GOOD["phone"] not in daily.text and "answers" not in daily.text
+    assert manage("journey?base=r1&days=1&yesterday=true").json()["receivedCount"] == 1
+    assert manage("journey?base=r1&days=30").json()["receivedCount"] == 2
+    assert manage("journey?base=r1&days=7", owner="b").status_code == 403
+    live(release="r2")
+    assert manage("report").json()["journey"]["receivedCount"] == 0
+    live(form=None)
+    assert "receivedCount" not in manage("report").text
+    assert manage("journey?base=r1&days=7").json() is None

@@ -3,7 +3,7 @@ import json
 import logging
 import os
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -299,6 +299,35 @@ def reopen(siteId: str, idempotency_key: str = Header(min_length=1)):
     return change_visibility(siteId, idempotency_key, "reopen")
 
 
+def save_draft(c, site, job, spec):
+    """Replace the site's only draft. The same content keeps its version."""
+    draft = get(c, site, "draft", "current") or dict(version=0)
+    if (draft.get("jobId"), draft.get("spec")) != (job, spec):
+        now = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
+        draft = dict(jobId=job, spec=spec, version=draft["version"] + 1, savedAt=now)
+        put(c, site, "draft", "current", draft)
+    return draft
+
+
+def publish_improvement(conn, site, version, spec, generation):
+    # Give the approved page its own editable job. Older tabs can resolve conflicts
+    # via the same release history as two independent drafts.
+    previous = get(conn, site, "release-history", str(generation)) or {}
+    draft = get(conn, site, "draft", "current")
+    current = get(conn, site, "active", "current")
+    follows_live = not draft or draft["spec"] == current["spec"]
+    source = previous.get("jobId") or (draft["jobId"] if draft and follows_live else None)
+    if source:
+        prompt = get(conn, site, "job-prompt", source)
+        if prompt:
+            put(conn, site, "job-prompt", version, prompt)
+    put(conn, site, "job", version, dict(
+        jobId=version, status="succeeded", spec=spec, revision=1, baseRelease=version,
+    ))
+    if follows_live:
+        save_draft(conn, site, version, spec)
+
+
 def activate(conn, site, request_id, snapshot, *, delivered=False):
     spec = snapshot["spec"]
     version = snapshot["releaseId"]
@@ -323,6 +352,10 @@ def activate(conn, site, request_id, snapshot, *, delivered=False):
                              release_id=version, spec=spec)
         enqueue(conn.conn, event)
         return
+    job_id = snapshot["source"].get("jobId")
+    if (snapshot["source"].get("proposalId") or "").startswith("reach-"):
+        publish_improvement(conn, site, version, spec, generation)
+        job_id = version
     archive(
         conn,
         site,
@@ -331,7 +364,7 @@ def activate(conn, site, request_id, snapshot, *, delivered=False):
         spec,
         request_id,
         snapshot["source"].get("targetGeneration"),
-        snapshot["source"].get("jobId"),
+        job_id,
     )
     put(
         conn,

@@ -3,6 +3,7 @@ import { useEffect, useState, useRef } from "react";
 import { contentOf, Landing, offline, Spec, textOf } from "@grigo/renderer";
 import {
   askFirst,
+  loadDraft,
   start,
   edit,
   cancel,
@@ -901,6 +902,19 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       { who: "ai", text: "채팅으로 요청하는 기능은 준비하고 있어요." },
     );
   }
+  async function resumeImprovement(site: string, offer: Proposal, url: string, requestId?: string) {
+    publication.done(url, requestId, offer.candidate);
+    const saved = await loadDraft(site).catch(() => null);
+    if (saved && same(saved.spec, offer.candidate) && (!made || same(made.spec, offer.current))) {
+      openSaved(saved);
+      saving.sync(draftOf(saved));
+    } else if (made) {
+      // A separate draft is still open. Keep its version until the owner chooses.
+      setId(made.jobId);
+      wait(true);
+    }
+    report(site).then(stats).catch(() => say("게시했어요. 최신 기록은 대시보드를 다시 열어 확인해 주세요."));
+  }
   async function send(site: string, body: object) {
     // 내 사이트 공개는 확인·완료 화면이, 개선 시안 적용은 비교 화면이 진행을 보여준다.
     const own = "jobId" in body;
@@ -910,7 +924,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const key = keyFor(hash);
     try {
       // 남은 저장을 끝낸 뒤 지금처럼 초안을 직접 보낸다. 저장에 실패해도 공개한다.
-      if (own) await saving.flush();
+      const improving = "proposalId" in body && String(body.proposalId).startsWith("reach-");
+      if ((own || improving) && await saving.flush()) return;
       if (own && made) keepSent(made);
       const result = await publish(site, body, key);
       if (result.status === "failed") {
@@ -931,7 +946,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         );
         return;
       }
-      // 개선안 적용은 초안과 상관없으니 공개본으로 기록하지 않는다.
       if (own && result.status === "live") {
         sessionStorage.removeItem(TAB.sent);
         publication.done(result.publicUrl, result.requestId);
@@ -941,8 +955,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       }
       if ("proposalId" in body && result.status === "live") {
         setApplied({ id: String(body.proposalId), url: result.publicUrl });
-        if (String(body.proposalId).startsWith("reach-")) {
-          report(site).then(stats).catch(()=>say("게시했어요. 최신 기록은 대시보드를 다시 열어 확인해 주세요."));
+        if (improving && p) {
+          await resumeImprovement(site, p, result.publicUrl, result.requestId);
         }
         return;
       }
@@ -955,9 +969,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         status === 409 &&
         p &&
         (await isApplied(site, p.candidate))
-      )
+      ) {
         setApplied({ id: p.proposalId, url: addressOf(site) });
-      else if (own && status !== 401)
+        if (p.proposalId.startsWith("reach-")) {
+          await resumeImprovement(site, p, addressOf(site));
+        }
+      } else if (own && status !== 401)
         say(
           status === 409 && made && (await canChoose(made))
             ? PUBLISH_CHOICE
