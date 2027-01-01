@@ -573,6 +573,49 @@ test("다른 창에서 공개한 뒤 · 새로고침하면 이 창에서 고친 
   expect(await (await page.request.get(live)).text()).toContain("이 창에서 고친 제목");
 });
 
+for (const newer of [false, true]) {
+  test("공개 충돌 선택 중 새로 만들기 · " + (newer ? "새 저장은 보호" : "보여 준 버전 사용"), async ({ page }) => {
+    const { other, retitleOther, pop } = await twoWindows(page);
+    await retitleOther("다른 창에서 공개한 제목");
+    await publish(other);
+    await page.reload();
+    await expect(pop).toBeVisible();
+    const id = await other.evaluate(() => sessionStorage.getItem("grigo-job"));
+    expect(id).toBeTruthy();
+    const shown = await (await page.request.get("http://127.0.0.1:8000/v1/sites/founder-a/generations/" + id, {
+      headers: { Authorization: "Bearer dev-a" },
+    })).json();
+    const saved = { jobId: shown.jobId, revision: shown.revision, spec: shown.spec, version: 41 };
+    if (newer) saved.version = 42;
+    if (newer) saved.spec = { ...saved.spec, blocks: saved.spec.blocks.map((b: { id: string; text: string }) =>
+      b.id === "title" ? { ...b, text: "보여 준 뒤 다른 창에서 저장한 제목" } : b) };
+    let saves = 0;
+    await page.unroute(DRAFT);
+    await page.route(DRAFT, (route) => {
+      if (route.request().method() === "GET") return route.fulfill(answer(saved));
+      saves++;
+      return route.fulfill(answer({}, 409));
+    });
+    await page.unroute(AI_REQUEST, legacyAIRequest);
+    const versions: number[] = [];
+    await page.route(AI_REQUEST, (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      versions.push(route.request().postDataJSON().version);
+      return route.fulfill(answer({}, 422));
+    });
+    await page.evaluate(() => (location.hash = ""));
+    await make(page);
+    if (newer) {
+      await expect(page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" })).toBeVisible();
+      expect(versions).toEqual([]);
+    } else {
+      await expect.poll(() => versions).toEqual([41]);
+    }
+    expect(saves).toBe(0);
+    await other.close();
+  });
+}
+
 test("다른 창에서 공개한 뒤 · 공개된 내용을 고르거나 두 내용이 같으면 묻지 않는다", async ({ page }) => {
   const { title, other, retitleOther, pop } = await twoWindows(page);
   await publish(other);

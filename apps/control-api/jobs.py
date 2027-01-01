@@ -739,7 +739,6 @@ def edit(
     page = body.spec.model_dump(exclude_none=True)
 
     def create(new):
-        draft_base = draft_version(c, siteId, body.version)
         source = current(c, siteId, jobId)
         if not source:
             raise HTTPException(404)
@@ -751,6 +750,9 @@ def edit(
             or (body.baseRelease or source.get("baseRelease")) != base_release
         ):
             raise HTTPException(409, "invalid job or revision")
+        # Publication conflicts must use the publication-choice flow.
+        # Check the draft version before claiming a slot or charging usage.
+        draft_base = draft_version(c, siteId, body.version)
         if not within_edits(source["spec"], page):
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:

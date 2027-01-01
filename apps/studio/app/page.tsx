@@ -308,11 +308,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 접수 응답을 기다리는 만들기나 수정 요청
   const sending = useRef("");
-  async function requestAI(hash: string, turn: number, send: (version: number, key: string) => Promise<Job>) {
+  async function requestAI(hash: string, turn: number, send: (version: number, key: string) => Promise<Job>, shownVersion?: number) {
     const resending = versions.current.has(hash);
     for (let attempt = 0; ; attempt++) {
       const key = keyFor(hash);
-      const version = versions.current.get(hash) ?? saving.currentVersion();
+      const version = versions.current.get(hash) ?? shownVersion ?? saving.currentVersion();
       versions.current.set(hash, version);
       sending.current = hash;
       try {
@@ -826,8 +826,21 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       const elsewhere = !versions.current.has(hash) && !choice && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE);
+      // Starting from the unanswered publication choice must not flush the old draft.
+      // Obtain a version only for the snapshot the user already saw. A later save
+      // still makes the server's atomic version check fail.
+      let shownVersion: number | undefined;
+      if (choice && !versions.current.has(hash)) {
+        shownVersion = await saving.versionOfShown(target, [choice.mine, choice.job]);
+        if (turn !== run.current) return;
+        if (shownVersion === undefined) {
+          await saving.changed(target);
+          if (turn === run.current) failed(text, SAVED_ELSEWHERE);
+          return;
+        }
+      }
       editing.reset();
-      const j = await requestAI(hash, turn, (version, key) => start(target, { ...body, version }, key));
+      const j = await requestAI(hash, turn, (version, key) => start(target, { ...body, version }, key), shownVersion);
       if (!j) {
         if (turn === run.current) failed(text, SAVED_ELSEWHERE);
         return;

@@ -183,6 +183,16 @@ export function useDraftSave({
     flush,
     changed,
     currentVersion: () => version.current,
+    // Read, but never save over a draft while the publication choice is unanswered.
+    // Only a draft already shown to the user may supply the new generation's CAS version.
+    async versionOfShown(of: string, shown: Draft[]): Promise<number | undefined> {
+      if (offline) return version.current;
+      await syncing.current;
+      await sending.current;
+      const d = await loadDraft(of);
+      if (shown.some((v) => v.revision === d.revision && keyOf(v.jobId, v.spec) === keyOf(d.jobId, d.spec)))
+        return d.version;
+    },
     isSaved() {
       const draft = latest.current;
       return !draft || !on || saved.current === keyOf(draft.jobId, draft.spec);

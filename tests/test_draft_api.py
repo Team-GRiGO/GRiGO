@@ -99,6 +99,40 @@ def test_stale_ai_request_preserves_other_tab_without_consuming_quota(monkeypatc
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("other_job", [False, True])
+def test_publication_conflict_precedes_stale_edit_version_without_side_effects(monkeypatch, other_job):
+    make()
+    mine = load().json()
+    if other_job:
+        make("other-tab")
+    other = load().json()
+    saved = save(other, spec=reworded(other, "다른 창이 저장하고 공개한 내용")).json()
+    publish(saved)
+    calls = []
+
+    def run(*args, **kwargs):
+        calls.append(kwargs)
+        return {"spec": A["spec"], "reason": None}
+
+    monkeypatch.setattr("workers.ai.edit.edit", run)
+    body = {
+        "revision": mine["revision"], "spec": mine["spec"],
+        "request": "짧게", "version": mine["version"],
+    }
+    before_draft = load().json()
+    assert before_draft["version"] > mine["version"]
+    with db() as c:
+        before = c.execute("SELECT * FROM records ORDER BY site,kind,id").fetchall()
+    response = post(a + f"generations/{mine['jobId']}/edits", body, "stale-published")
+    assert response.status_code == 409
+    assert response.json()["detail"] == "invalid job or revision"
+    assert calls == []
+    assert load().json() == before_draft
+    with db() as c:
+        assert c.execute("SELECT * FROM records ORDER BY site,kind,id").fetchall() == before
+
+
+
 @pytest.mark.parametrize("kind", ["edit", "generation"])
 def test_accepted_ai_retry_returns_original_job_despite_newer_draft(kind):
     make()
