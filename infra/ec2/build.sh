@@ -10,6 +10,7 @@ export NEXT_PUBLIC_GRIGO_STAGE_SHA=
 if [ "$GRIGO_CONTROL_ORIGIN" = https://staging.grigo.site ]; then
   : "${GRIGO_STAGE_SHA:?Approved staging revision required}"
   python3 infra/ec2/staging.py
+  export NEXT_PUBLIC_STATIC_PUBLISH=0
   export NEXT_PUBLIC_GRIGO_STAGE_SHA="$GRIGO_STAGE_SHA"
 elif [ -n "${GRIGO_STAGE_SHA:-}" ]; then
   echo "A staging revision cannot be used on another origin." >&2
