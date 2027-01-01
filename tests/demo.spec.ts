@@ -4153,3 +4153,184 @@ test("신청 폼 · 틀린 항목과 바뀐 폼을 알리고, 다시 보내도 �
   await page.getByRole("button", { name: /견적 받기/ }).click();
   await expect(phone).toHaveValue("");
 });
+
+test("신청 받기 · 말로 요청해 만든 폼을 체험하고 공개해서 접수한다", async ({ page, context, request }) => {
+  const api = "http://127.0.0.1:8000/v1/sites/founder-a/",
+    headers = { Authorization: "Bearer dev-a" };
+  const stored = async () => (await (await request.get(api + "submissions", { headers })).json()).items;
+  await request.post(api + "forms", { headers, data: { open: false } });
+  const before = (await stored()).length;
+  // 폼을 넣은 뒤의 저장이 서버에서 막히지 않는지도 보므로 진짜 초안을 쓴다.
+  await page.unroute(DRAFT);
+  const saves: number[] = [];
+  page.on("response", (r) => {
+    if (DRAFT.test(r.url()) && r.request().method() === "POST") saves.push(r.status());
+  });
+  await signIn(page);
+  const chat = await make(page);
+  await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
+
+  // 채팅으로 요청하면 폼 화면이 열리지만 확인하기 전에는 페이지가 그대로다.
+  const ask = page.getByLabel("바꾸고 싶은 점");
+  await ask.fill("상담 신청을 받게 해줘");
+  await ask.press("Enter");
+  const sheet = page.getByRole("region", { name: "미리보기" });
+  await expect(sheet.getByRole("heading", { name: "신청 받기" })).toBeVisible();
+  await expect(sheet.getByText("폼을 만들었어요")).toBeVisible();
+  const insert = sheet.getByRole("button", { name: "페이지에 넣기" });
+  await sheet.getByLabel("폼 제목").fill("상담 신청");
+  await sheet.getByLabel("버튼 글").fill("상담 신청하기");
+
+  // 물을 수 없는 것과 답할 방법이 없는 폼은 넣지 못한다.
+  await sheet.getByLabel("3번 항목 이름").fill("주민 등록번호");
+  await expect(sheet.getByRole("alert")).toContainText("물을 수 없어요");
+  await expect(insert).toBeDisabled();
+  await sheet.getByLabel("3번 항목 이름").fill("원하는 시간");
+  await sheet.getByLabel("3번 항목 형식").selectOption("choice");
+  await expect(insert).toBeDisabled();
+  await sheet.getByLabel("3번 항목 보기").fill("오전\n오후\n");
+  await expect(insert).toBeEnabled();
+
+  // 체험은 실제처럼 검사하지만 접수되지 않는다.
+  await sheet.getByRole("button", { name: "신청해 보기" }).click();
+  const pop = page.getByRole("dialog", { name: "상담 신청" });
+  await expect(pop.getByText("체험이에요")).toBeVisible();
+  await pop.getByLabel("이름").fill("시험");
+  await pop.getByLabel("연락처").fill("12");
+  await pop.getByLabel("원하는 시간 (선택)").selectOption("오후");
+  await pop.getByRole("checkbox").check();
+  await pop.getByRole("button", { name: "상담 신청하기" }).click();
+  await expect(pop.getByText("전화번호를 확인해 주세요.")).toBeVisible();
+  await pop.getByLabel("연락처").fill("010-0000-0000");
+  await pop.getByRole("button", { name: "상담 신청하기" }).click();
+  await expect(pop.getByText("접수했어요")).toBeVisible();
+  await pop.getByRole("button", { name: "확인" }).click();
+  expect(await stored()).toHaveLength(before);
+
+  // 화면을 옮겨도 넣지 않은 폼이 남는다.
+  await sheet.getByRole("button", { name: "편집 화면으로 가기" }).click();
+  await expect(sheet.getByRole("button", { name: /상담 신청하기/ })).toHaveCount(0);
+  await sheet.getByRole("button", { name: "신청 받기", exact: true }).click();
+  await expect(sheet.getByLabel("폼 제목")).toHaveValue("상담 신청");
+  await insert.click();
+  await expect(sheet.getByRole("button", { name: "페이지에 넣었어요" })).toBeDisabled();
+  await expect.poll(() => saves.length).toBeGreaterThan(0);
+  expect(new Set(saves)).toEqual(new Set([200]));
+  const turn = sheet.getByRole("switch", { name: "신청 접수" });
+  await expect(turn).not.toBeChecked();
+  await turn.click();
+  await expect(turn).toBeChecked();
+  await sheet.getByRole("button", { name: "편집 화면으로 가기" }).click();
+  await expect(sheet.getByRole("button", { name: /상담 신청하기/ })).toBeVisible();
+  await publish(page);
+
+  const visitor = await context.newPage();
+  await visitor.goto("http://127.0.0.1:3001/?site=founder-a&owner=1");
+  await visitor.getByRole("button", { name: /상담 신청하기/ }).click();
+  const real = visitor.getByRole("dialog", { name: "상담 신청" });
+  await expect(real.getByText("체험이에요")).toHaveCount(0);
+  await real.getByLabel("이름").fill("시험");
+  await real.getByLabel("연락처").fill("010-0000-0000");
+  await real.getByRole("checkbox").check();
+  await real.getByRole("button", { name: "상담 신청하기" }).click();
+  await expect(real.getByText("접수했어요")).toBeVisible();
+  expect(await stored()).toHaveLength(before + 1);
+
+  // 접수를 끄면 열려 있던 화면에서도 받지 않는다. 폼을 빼면 버튼도 함께 빠진다.
+  await sheet.getByRole("button", { name: "신청 받기", exact: true }).click();
+  await turn.click();
+  await expect(turn).not.toBeChecked();
+  await expect(turn).toBeEnabled();
+  await real.getByRole("button", { name: "확인" }).click();
+  await visitor.getByRole("button", { name: /상담 신청하기/ }).click();
+  await real.getByLabel("이름").fill("둘째");
+  await real.getByLabel("연락처").fill("010-0000-0000");
+  await real.getByRole("checkbox").check();
+  await real.getByRole("button", { name: "상담 신청하기" }).click();
+  await expect(real.getByRole("alert")).toContainText("지금은 신청을 받지 않아요");
+  await sheet.getByRole("button", { name: "페이지에서 폼 빼기" }).click();
+  await sheet.getByRole("button", { name: "편집 화면으로 가기" }).click();
+  await expect(sheet.getByRole("button", { name: /상담 신청하기/ })).toHaveCount(0);
+});
+
+test("신청 받기 · AI가 답하지 못하거나 아직 켤 수 없으면 알리고 좁은 화면에서도 넘치지 않는다", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route(/\/forms\/proposal$/, (route) =>
+    route.request().method() === "POST" ? route.fulfill(answer({ detail: "x" }, 502)) : route.fallback(),
+  );
+  await page.route(/\/forms$/, (route) =>
+    route.request().method() === "POST" ? route.fulfill(answer({ detail: "x" }, 503)) : route.fulfill(answer({ open: false })),
+  );
+  await signIn(page);
+  const chat = await make(page);
+  await chat.getByRole("button", { name: "신청 받기" }).click();
+  const sheet = page.getByRole("region", { name: "미리보기" });
+  await sheet.getByLabel("어떤 신청을 받을까요?").fill("견적 요청을 받고 싶어요");
+  await sheet.getByRole("button", { name: "AI로 만들기" }).click();
+  await expect(sheet.getByText("폼을 만들지 못했어요")).toBeVisible();
+  // 쓴 글은 남고 직접 만들 수 있다.
+  await expect(sheet.getByLabel("어떤 신청을 받을까요?")).toHaveValue("견적 요청을 받고 싶어요");
+  await sheet.getByRole("button", { name: "직접 만들기" }).click();
+  await expect(sheet.getByRole("button", { name: "페이지에 넣기" })).toBeEnabled();
+  const turn = sheet.getByRole("switch", { name: "신청 접수" });
+  await turn.click();
+  await expect(sheet.getByText("아직 이 서비스에서 신청 받기를 켤 수 없어요")).toBeVisible();
+  await expect(turn).not.toBeChecked();
+  expect(
+    await sheet.evaluate((e) => [e, ...e.querySelectorAll("*")].every((x) => x.getBoundingClientRect().right <= innerWidth + 1)),
+  ).toBe(true);
+});
+
+test("신청 받기 · 화면을 떠났다 와도 다시 만들거나 늦은 답으로 덮어쓰지 않고, 접수 설정은 서버와 같다", async ({ page }) => {
+  let asked = 0,
+    open = false,
+    reply = () => {},
+    turned = () => {};
+  await page.route(/\/forms\/proposal$/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    asked++;
+    await new Promise<void>((done) => (reply = done));
+    const field = { id: "phone", type: "phone", label: "늦은 항목", required: true };
+    const form = { title: "늦은 폼", purpose: "가", submitLabel: "나", doneMessage: "다", fields: [field] };
+    return route.fulfill(answer({ form }));
+  });
+  await page.route(/\/forms$/, async (route) => {
+    if (route.request().method() === "POST") {
+      await new Promise<void>((done) => (turned = done));
+      open = route.request().postDataJSON().open;
+    } else if (route.request().method() !== "GET") return route.fallback();
+    return route.fulfill(answer({ open }));
+  });
+  await signIn(page);
+  await make(page);
+  const sheet = page.getByRole("region", { name: "미리보기" }),
+    title = sheet.getByLabel("폼 제목"),
+    back = sheet.getByRole("button", { name: "편집 화면으로 가기" }),
+    enter = sheet.getByRole("button", { name: "신청 받기", exact: true });
+  const ask = page.getByLabel("바꾸고 싶은 점");
+  await expect(enter).toBeEnabled();
+  await ask.fill("상담 신청을 받게 해줘");
+  await ask.press("Enter");
+  await expect.poll(() => asked).toBe(1);
+  // 첫 화면에 갔다가 뒤로 온다.
+  await page.evaluate(() => (location.hash = ""));
+  await expect(sheet).toHaveCount(0);
+  await page.goBack();
+  await sheet.getByRole("button", { name: "직접 만들기" }).click();
+  await title.fill("내가 쓴 폼");
+  const late = page.waitForResponse(/\/forms\/proposal$/);
+  reply();
+  await late;
+  await page.waitForTimeout(300);
+  await expect(title).toHaveValue("내가 쓴 폼");
+  expect(asked).toBe(1);
+
+  const turn = sheet.getByRole("switch", { name: "신청 접수" });
+  await turn.click();
+  await back.click();
+  await enter.click();
+  await expect(turn).toBeDisabled();
+  turned();
+  await expect(turn).toBeChecked();
+  await expect(turn).toBeEnabled();
+});

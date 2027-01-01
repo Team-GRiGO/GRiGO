@@ -141,6 +141,8 @@ class Done(Strict):
     revision: int
     # What the model could not do, in its own words.
     reason: str | None = None
+    # The request asked for a form. The page is unchanged there: see POST /forms/proposal.
+    form: bool | None = None
     # Only for a new page: what the first request left out.
     questions: list[Question] | None = None
 
@@ -276,7 +278,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 put(c, site, "job", job, result)
             return result["status"] != "running"
 
-    asks = []
+    asks, wants_form = [], False
     try:
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
         # Do not pay for a model call whose result would be discarded.
@@ -295,6 +297,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
 
             edited = edit_page(**edit, prompt=prompt, stopped=stopped, files=files)
             raw, reason = edited["spec"], edited["reason"]
+            wants_form = edited.get("form", False)
         else:
             from workers.ai.provider import LIVE, generate
             from workers.ai.questions import questions
@@ -316,6 +319,8 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         if reason:
             result["reason"] = reason
+        if wants_form:
+            result["form"] = True
         if asks:
             result["questions"] = asks
     except (ValidationError, InvalidOutput):
@@ -346,6 +351,23 @@ async def wait(job):
     await asyncio.shield(asyncio.wrap_future(job))
 
 
+@contextmanager
+def asking(site, counter):
+    """Hold one of the few places for a short AI answer that the request itself waits for."""
+    with ASKING_LOCK:
+        if len(ASKING) >= QUESTIONS or ASKING.count(site) >= SITE_JOBS:
+            raise HTTPException(429, "Too many running questions")
+        ASKING.append(site)
+    try:
+        with db() as c:
+            # Counted apart, so asking never uses up the pages left for today.
+            consume_generation(c, site, counter)
+        yield
+    finally:
+        with ASKING_LOCK:
+            ASKING.remove(site)
+
+
 @router.post(
     "/questions", response_model=Asked, response_model_exclude_none=True
 )
@@ -364,15 +386,9 @@ def ask_first(siteId: str, body: Prompt):
     # The mock page is a fixed example, so answers would change nothing.
     if os.getenv("GRIGO_AI_MODE") not in LIVE:
         return dict(questions=[])
-    with ASKING_LOCK:
-        if len(ASKING) >= QUESTIONS or ASKING.count(siteId) >= SITE_JOBS:
-            raise HTTPException(429, "Too many running questions")
-        ASKING.append(siteId)
     try:
-        with db() as c:
-            # Counted apart, so asking never uses up the pages left for today.
-            consume_generation(c, siteId, "-questions")
-        return dict(questions=ask(body.prompt))
+        with asking(siteId, "-questions"):
+            return dict(questions=ask(body.prompt))
     except NotPageRequest:
         return dict(questions=[], errorCode="NOT_PAGE_REQUEST")
     except HTTPException:
@@ -380,9 +396,6 @@ def ask_first(siteId: str, body: Prompt):
     except Exception:
         # The provider already logged why, without the prompt.
         raise HTTPException(502, "Questions are unavailable") from None
-    finally:
-        with ASKING_LOCK:
-            ASKING.remove(siteId)
 
 
 @router.post("/generations", status_code=202, response_model=Running)
