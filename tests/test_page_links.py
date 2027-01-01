@@ -298,6 +298,42 @@ def test_shared_frame_skips_already_used_aliases():
     assert [b["id"] for b in page_links.shared_frame(home, body)] == ["shared_3", "shared_2", "shared_4"]
 
 
+def test_home_leaving_photo_set_preserves_the_published_child_answer(clients):
+    owner, visitor = clients
+    home = dict(
+        schemaVersion=2, pageType="landing", theme="clean-blue", siteName="Studio", set="photo",
+        blocks=[
+            dict(id="top", type="SiteHeader", variant="basic", props={"title": "Logo"}),
+            dict(id="copy", type="Faq", variant="basic", props={"items": [{"question": "When?", "answer": "Now"}]}),
+            dict(id="end", type="SiteFooter", variant="basic", props={"title": "Help"}),
+        ],
+    )
+    initial = publish(owner, "photo", [article(spec=deepcopy(home))], [], home=home)
+    assert initial.status_code == 202, initial.text
+    current = owner.get(ROOT + "pages").json()
+    current["pages"][0]["spec"]["blocks"][1]["props"]["items"][0]["answer"] = "Tomorrow"
+    edited = owner.post(ROOT + "pages", json={"pages": current["pages"], "version": current["version"]})
+    assert edited.status_code == 200, edited.text
+    plain = deepcopy(home)
+    plain.pop("set")
+    current = owner.get(ROOT + "pages").json()
+    moved = publish(owner, "plain", current["pages"], [], current["version"], plain)
+    assert moved.status_code == 202, moved.text
+    current = owner.get(ROOT + "pages").json()
+    child = current["pages"][0]["spec"]
+    assert "set" not in child
+    assert child["blocks"][1]["props"]["items"][0]["answer"] == "Tomorrow"
+    assert visitor.get("/sites/" + SITE).json()["pages"][0]["spec"] == child
+    again = owner.post(ROOT + "pages", json={"pages": current["pages"], "version": current["version"]})
+    assert again.status_code == 200, again.text
+    result = publish(owner, "again", current["pages"], [], again.json()["version"], plain)
+    assert result.status_code == 202, result.text
+    current = owner.get(ROOT + "pages").json()
+    current["pages"][0]["spec"]["blocks"][1]["props"]["items"][0]["answer"] = "A new, unchecked edit"
+    refused = owner.post(ROOT + "pages", json={"pages": current["pages"], "version": current["version"]})
+    assert refused.status_code == 422 and refused.json()["detail"] == "unexpected section edit"
+
+
 def test_scene_stores_frame_once_and_checks_inherited_section_ids(clients):
     def section(key, name):
         return dict(id=key, type=name, variant="basic", props={"title": key})

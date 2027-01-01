@@ -9,7 +9,7 @@ from pydantic import Field, model_validator
 from packages import domains, oauth, page_links, section_images, workspaces
 from packages.local import db, get, once, owner, put
 from packages.login import Founder, founder_session
-from packages.sitespec import Page, SiteName, Strict
+from packages.sitespec import PHOTO_WORDS, WORDS, Page, SiteName, Strict
 
 router = APIRouter(prefix="/v1/sites")
 owned = APIRouter(prefix="/{siteId}", dependencies=[Depends(owner)])
@@ -159,6 +159,17 @@ def check_version(conn, site, version):
         raise HTTPException(409, "PAGES_CHANGED")
 
 
+def _keep_photo_text(old, accepted, key=""):
+    """Freeze only text fields which become read-only outside a photo set."""
+    if isinstance(old, dict) and isinstance(accepted, dict):
+        return {k: _keep_photo_text(v, accepted.get(k), k) for k, v in old.items()}
+    if isinstance(old, list) and isinstance(accepted, list) and len(old) == len(accepted):
+        return [_keep_photo_text(a, b, key) for a, b in zip(old, accepted)]
+    if key in PHOTO_WORDS - WORDS and isinstance(old, str) and isinstance(accepted, str):
+        return accepted
+    return old
+
+
 def store_pages(conn, site, pages, *, published_home=None):
     trusted = page_links.originals(
         get(conn, site, "page-originals", "current") or {}, current_pages(conn, site),
@@ -177,10 +188,16 @@ def store_pages(conn, site, pages, *, published_home=None):
             if packed.get("inheritsHome"):
                 # Deleted body IDs must not force a different frame ID in the
                 # trusted baseline. Preserve the original props of survivors.
-                remaining = {b["id"] for b in item["spec"]["blocks"] if not page_links.framing(b)}
-                packed["spec"]["blocks"] = [
-                    b for b in packed["spec"]["blocks"] if b["id"] in remaining
-                ]
+                remaining = {b["id"]: b for b in item["spec"]["blocks"] if not page_links.framing(b)}
+                blocks = [b for b in packed["spec"]["blocks"] if b["id"] in remaining]
+                if originals[key].get("set") == "photo" and published_home.get("set") != "photo":
+                    # These particular edits passed validation under the prior
+                    # set. Do not grant future edits or trust new photo IDs.
+                    blocks = [
+                        {**b, "props": _keep_photo_text(b["props"], remaining[b["id"]]["props"])}
+                        for b in blocks
+                    ]
+                packed["spec"]["blocks"] = blocks
             originals[key] = page_links.expand(published_home, packed)["spec"]
     put(conn, site, "page-originals", "current", originals)
     put(conn, site, "page-drafts", "current", pages)

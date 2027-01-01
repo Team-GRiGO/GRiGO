@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("./api", () => ({
   ...api,
+  imageMessages: {},
   DRAFT_CHANGED: "draft changed elsewhere",
   ownerUrl: (url: string) => url,
   PAGE_LINKS_PAUSED: "페이지 연결을 확인해 주세요.",
