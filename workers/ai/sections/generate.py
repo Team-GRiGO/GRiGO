@@ -8,6 +8,7 @@ import re
 from unicodedata import normalize
 
 from packages.sitespec import NotPageRequest, site_name
+from packages.generation import NOTES, RULES as NOTE_RULES, checked as checked_notes
 from workers.ai import provider
 
 from . import colors, compose, parts, photos
@@ -212,7 +213,7 @@ def selection_guide(plan):
 
 def finish(data, prompt, images, plan, facts):
     """AI의 답에 서버가 정하는 값을 붙이고 검사한다."""
-    page = {k: v for k, v in data.items() if k != "reason"}
+    page = {k: v for k, v in data.items() if k not in ("reason", "notes")}
     if not follows(page["sections"], plan):
         raise ValueError("구성의 순서, variant, 필수 자리가 맞지 않음. 아래를 지킨다.\n" + outline(plan))
     page |= SERVER | {"sections": [{**s, "id": f"el_{i:03}"} for i, s in enumerate(page["sections"], 1)]}
@@ -238,21 +239,31 @@ def generate(prompt, stopped=lambda: False, rng=random, files=()):
     plan = compose.draw(prompt, images, rng)
     form = schema({x["type"]: [x["variant"]] for x in plan}, images, {x["type"] for x in plan})
     form["properties"]["reason"] = {"type": "string"}
+    notes_schema = NOTES.json_schema()
+    form.setdefault("$defs", {}).update(notes_schema.pop("$defs", {}))
+    form["properties"]["notes"] = notes_schema
     message = "\n\n".join([f"<구성>\n{outline(plan)}\n</구성>", photo_list(images), f"<요청>\n{prompt}\n</요청>"])
 
     facts = "\n".join([prompt, *provider.written(files)])
 
     def check(raw):
         data = answer(raw)
+        notices = data.pop("notes", []) if isinstance(data, dict) else []
         if data == {"pageType": "none"}:  # NOT_PAGE가 시킨 답 그대로일 때만
             raise NotPageRequest("not a page request")
-        return {"page": finish(data, prompt, images, plan, facts), "reason": data.get("reason")}
+        page = finish(data, prompt, images, plan, facts)
+        notices = checked_notes(notices)
+        return {"page": page, "reason": data.get("reason"),
+                "notes": [note.model_dump() for note in notices]}
 
-    rules = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8") + RULES + selection_guide(plan) + FORM + json.dumps(form, ensure_ascii=False)
+    rules = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8") + RULES + NOTE_RULES + selection_guide(plan) + FORM + json.dumps(form, ensure_ascii=False)
     done = provider.ask(rules, message, check, stopped, "sections", TOKENS, files)
     page = done["page"]
     parts.fill_photos(page, images)
     colors.paint(page, prompt)
     colors.letter(page, prompt)
     colors.shape(page, prompt)
-    return {"spec": to_spec(page), "reason": done["reason"]}
+    result = {"spec": to_spec(page), "reason": done["reason"]}
+    if done.get("notes"):
+        result["notes"] = done["notes"]
+    return result

@@ -121,6 +121,11 @@ function build() {
       (a.closest("li") ?? a).remove();
     else a.removeAttribute("href");
   }
+  // 바깥 링크는 새 탭에서 열어 이 페이지를 남긴다.
+  for (const a of page.querySelectorAll('a[href^="http:"], a[href^="https:"]')) {
+    a.target = "_blank";
+    a.rel = "noopener";
+  }
   document.documentElement.lang = "ko";
   document.body.dataset.siteTheme = spec.theme;
   document.body.replaceChildren(page);
@@ -362,10 +367,9 @@ function write(target) {
 // ---------------------------------------------------------------- 누르기와 옮기기
 document.addEventListener("click", (e) => {
   const link = e.target.closest("a");
-  // iframe이 다른 주소로 바뀌지 않게 링크의 이동은 모두 여기서 한다.
-  if (link && !/^(tel|https?):/.test(link.getAttribute("href") ?? "")) e.preventDefault();
+  // iframe이 다른 주소로 바뀌지 않게 한다. 전화와 바깥 링크만 공개 화면에서 기본 동작에 맡긴다.
+  if (link && (view.edit || view.still || !/^(tel|https?):/.test(link.getAttribute("href") ?? ""))) e.preventDefault();
   if (view.edit) {
-    if (link) e.preventDefault();
     if (writing?.contains(e.target)) return;
     const block = blockOf(e.target);
     if (!block) return;
@@ -385,6 +389,10 @@ document.addEventListener("click", (e) => {
   if (link.dataset.action) return on.apply?.();
   const id = link.getAttribute("href")?.slice(1);
   if (id) (id === "top" ? document.body : document.getElementById(id))?.scrollIntoView({ behavior: motion() });
+});
+// 가운데 버튼은 click이 아니라 auxclick으로 온다.
+document.addEventListener("auxclick", (e) => {
+  if ((view.edit || view.still) && e.target.closest("a")) e.preventDefault();
 });
 document.addEventListener("dblclick", (e) => {
   if (view.edit && !writing) write(e.target);
