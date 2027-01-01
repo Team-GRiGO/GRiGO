@@ -438,5 +438,5 @@ export function FormSetup({
 }
 
 // 서버가 받지 않는 꺾쇠를 빼고, 표에서 붙여 넣은 탭 같은 제어문자는 빈칸으로 바꾼다. 줄바꿈은 보기를 나눈다.
-const plain = (text: string) =>
+export const plain = (text: string) =>
   text.replace(/[<>]/g, "").replace(/[\x00-\x09\x0b-\x1f\x7f]/g, " ");

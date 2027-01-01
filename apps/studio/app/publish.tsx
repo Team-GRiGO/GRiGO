@@ -5,6 +5,7 @@ import {
   addressOf,
   PublicationUnknown,
   checkDomain,
+  isOpen,
   domains,
   namedAddress,
   validSlug,
@@ -139,8 +140,13 @@ export function PublishCheck({
     fresh = release === "new";
   const title = useTitle();
   // 알리기만 하고 막지 않는다. 섹션 페이지의 첫 화면은 신청 버튼을 뺄 수 없다.
+  // 예약을 받는 사이트에서는 신청 버튼이 예약 창을 연다.
+  const [booking, setBooking] = useState(false);
+  useEffect(() => {
+    isOpen(site, "booking").then(setBooking, () => {});
+  }, [site]);
   const formless =
-    !reopening && !!spec && !spec.form && [spec, ...pages.map((p) => p.spec)].some(opens);
+    !booking && !reopening && !!spec && !spec.form && [spec, ...pages.map((p) => p.spec)].some(opens);
   return (
     <div className="g-pub">
       <h1 ref={title} tabIndex={-1}>

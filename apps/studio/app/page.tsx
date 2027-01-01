@@ -49,6 +49,7 @@ import { Compare } from "./compare";
 import { Choose, Confirm } from "./confirm";
 import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
+import { BookingSetup } from "./booking";
 import { FormSetup } from "./forms";
 import { Login } from "./login";
 import { nameOfSite, pitchOf, renameSite } from "./proposal";
@@ -152,7 +153,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
   // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
   const site = founder?.siteId?.replace(/^founder-/, "") || "";
-  // a: 내 사이트, form: 신청 받기, me: 계정, b·review: 분석, check·done: 공개 확인·완료
+  // a: 내 사이트, form: 신청 받기, booking: 예약 받기, me: 계정, b·review: 분석, check·done: 공개 확인·완료
   const [view, setView] = useState("a"),
     [device, setDevice] = useState<Device>("pc"),
     [page, setPage] = useState(0);
@@ -378,6 +379,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     extras.editor.reset();
     setPage(0);
     go("form");
+    openView();
+  }
+  function openBooking() {
+    go("booking");
     openView();
   }
   function fixed(from: Fix, next: Draft, reason?: string, wantsForm?: boolean) {
@@ -1113,7 +1118,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     return <SessionCheck failed={session === "failed"} onRetry={verify} />;
   const tab = shipping
     ? undefined
-    : view === "a" || view === "form"
+    : view === "a" || view === "form" || view === "booking"
       ? "site"
       : view === "me"
         ? "me"
@@ -1262,6 +1267,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           }}
           onProposal={openProposal}
           onForm={() => openForm()}
+          onBooking={openBooking}
         />
         <section ref={viewBox} className="g-view" aria-label="미리보기">
           {!shipping && (
@@ -1286,6 +1292,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               page={page}
               formLocked={busy || locked}
               onForm={() => openForm()}
+              onBooking={openBooking}
               pageNames={extras.enabled ? ["메인 페이지", ...extras.pages.map((item) => item.title)] : PAGES}
               addPage={extras.enabled && spec && <>
                 {extras.active && (
@@ -1374,6 +1381,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   onExpired={expire}
                 />
               )
+            ) : view === "booking" ? (
+              <BookingSetup site={site} onBack={() => go("a")} onExpired={expire} />
             ) : view === "me" ? (
               <Account founder={founder} onLogout={signOut}>
                 {domainPublishing && <SitePicker founder={founder}
