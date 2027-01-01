@@ -18,6 +18,7 @@ afterEach(() => {
 
 it.each([
   [409, "SITE_IMAGE_LIMIT", imageMessages.SITE_IMAGE_LIMIT],
+  [409, "SITE_IMAGE_STORAGE_LIMIT", imageMessages.SITE_IMAGE_STORAGE_LIMIT],
   [409, "SITE_IMAGE_UNAVAILABLE", imageMessages.SITE_IMAGE_UNAVAILABLE],
   [422, "UNKNOWN_SITE_IMAGE", imageMessages.UNKNOWN_SITE_IMAGE],
   [409, "invalid job or revision", FIX_CHOICE],

@@ -18,13 +18,16 @@ const photo = (image: string) => ({
   spec: { schemaVersion: 2, blocks: [{ type: "Cards", id: "card", text: "", props: { image } }] },
 });
 
-it("사진 50장 한도는 저장을 중단하지 않고 되돌리기와 대체 사진 저장을 허용한다", async () => {
+it.each([
+  ["SITE_IMAGE_LIMIT", "50장"],
+  ["SITE_IMAGE_STORAGE_LIMIT", "250MB"],
+] as const)("%s이면 되돌리기와 대체 사진 저장을 허용한다", async (detail, limit) => {
   const saved = photo("asset_previous");
   const rejected = photo("asset_upload_" + "a".repeat(32));
   const next = photo("asset_another");
   const fetch = vi.spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(Response.json({ ...saved, version: 1 }))
-    .mockResolvedValueOnce(Response.json({ detail: "SITE_IMAGE_LIMIT" }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ detail }, { status: 409 }))
     .mockResolvedValueOnce(Response.json({ ...next, version: 2 }));
   const canChoose = vi.fn(async () => false);
   const { result, rerender } = renderHook((draft) => useDraftSave({
@@ -34,8 +37,8 @@ it("사진 50장 한도는 저장을 중단하지 않고 되돌리기와 대체 
   await flush();
   rerender(rejected);
   await flush();
-  expect(result.current.trouble).toContain("50장");
-  expect(PUBLISH_BLOCKS.SITE_IMAGE_LIMIT).toContain("50장");
+  expect(result.current.trouble).toContain(limit);
+  expect(PUBLISH_BLOCKS[detail]).toContain(limit);
   expect(result.current.conflict).toBeUndefined();
   expect(canChoose).not.toHaveBeenCalled();
   await flush();

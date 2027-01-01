@@ -267,13 +267,15 @@ export type EditorImage = {
   source: "stock" | "upload";
 };
 export const imageMessages = {
-  SITE_IMAGE_LIMIT: "이 사이트의 사진 보관 한도 50장에 도달했어요. 이전에 사용한 사진을 고르거나 해당 변경을 되돌려 주세요.",
+  SITE_IMAGE_LIMIT: "모든 페이지에서 직접 올린 사진을 합쳐 50장까지 쓸 수 있어요. 한 장을 공용 사진이나 지금 쓰는 다른 사진으로 바꾸고 저장한 뒤 다시 시도해 주세요.",
+  SITE_IMAGE_STORAGE_LIMIT: "복원용 사진을 포함해 250MB까지 보관할 수 있어요. 이미 쓰던 사진이나 더 작은 파일을 고르세요. 공간이 더 필요하면 관리자에게 문의해 주세요.",
   UNKNOWN_SITE_IMAGE: "이 사이트에서 사진을 찾지 못했어요. 색과 사진 바꾸기에서 다른 사진을 골라 주세요.",
   SITE_IMAGE_UNAVAILABLE: "지금 사용할 수 없는 사진이 있어요. 색과 사진 바꾸기에서 다른 사진을 골라 주세요.",
 };
 export function siteImageIssue(error: unknown) {
   const detail = detailOf(error);
-  if (statusOf(error) === 409 && (detail === "SITE_IMAGE_LIMIT" || detail === "SITE_IMAGE_UNAVAILABLE"))
+  if (statusOf(error) === 409 && (detail === "SITE_IMAGE_LIMIT" ||
+      detail === "SITE_IMAGE_STORAGE_LIMIT" || detail === "SITE_IMAGE_UNAVAILABLE"))
     return imageMessages[detail];
   if (statusOf(error) === 422 && detail === "UNKNOWN_SITE_IMAGE") return imageMessages[detail];
 }
@@ -284,7 +286,7 @@ export async function uploadEditorImage(site: string, file: File, key: string, s
   if (file.size > 5_000_000) throw new ApiError(413);
   if (!/\.(?:jpe?g|png|webp)$/i.test(file.name) ||
       (file.type && !/^image\/(?:jpe?g|png|webp)$/i.test(file.type))) throw new ApiError(415);
-  const result = await call(site, "files?name=" + encodeURIComponent(file.name), file, key,
+  const result = await call(site, "files?name=" + encodeURIComponent(file.name) + "&purpose=editor", file, key,
     AbortSignal.any([signal, AbortSignal.timeout(45_000)]));
   if (result?.kind !== "image" || !/^[0-9a-f]{32}$/.test(result.fileId)) throw new Error("invalid image response");
   return "asset_upload_" + result.fileId;

@@ -6246,6 +6246,20 @@
             }
           },
           {
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "default": "attachment",
+              "enum": [
+                "attachment",
+                "editor"
+              ],
+              "title": "Purpose",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "idempotency-key",
             "required": true,
@@ -6279,7 +6293,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "Idempotency conflict or SITE_IMAGE_LIMIT"
+            "description": "Idempotency conflict, SITE_IMAGE_LIMIT or SITE_IMAGE_STORAGE_LIMIT"
           },
           "422": {
             "content": {

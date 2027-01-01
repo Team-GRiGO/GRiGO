@@ -146,7 +146,7 @@ it("한 사이트에 원본을 보내고 재시도 키를 유지하며, 새 사�
   expect(screen.getByRole("button", { name: "공용" })).toBeTruthy();
   const uploads = fetcher.mock.calls.filter(([, init]) => init.method === "POST");
   expect(uploads).toHaveLength(2);
-  expect(uploads[1][0]).toContain("/files?name=" + encodeURIComponent(file.name));
+  expect(uploads[1][0]).toContain("/files?name=" + encodeURIComponent(file.name) + "&purpose=editor");
   expect(uploads[1][1]).toMatchObject({
     credentials: "include", headers: { "Content-Type": "application/octet-stream", "Idempotency-Key": expect.any(String) },
   });
@@ -158,9 +158,12 @@ it("한 사이트에 원본을 보내고 재시도 키를 유지하며, 새 사�
   expect(change).toHaveBeenCalledWith({ ...block, props: { image: uploaded.id } });
 });
 
-it("업로드가 한도에 걸리면 기존 목록은 계속 고를 수 있고 자동 재전송하지 않는다", async () => {
+it.each([
+  ["SITE_IMAGE_LIMIT", "50장", "바꾸고 저장"],
+  ["SITE_IMAGE_STORAGE_LIMIT", "250MB", "관리자에게 문의"],
+])("%s이면 대처 방법을 안내하고 기존 목록은 계속 고를 수 있다", async (detail, limit, action) => {
   const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ images: [stock] }))
-    .mockResolvedValueOnce(Response.json({ detail: "SITE_IMAGE_LIMIT" }, { status: 409 }));
+    .mockResolvedValueOnce(Response.json({ detail }, { status: 409 }));
   vi.stubGlobal("fetch", fetcher);
   const change = vi.fn();
   render(<Photos site="a" block={{ ...card, props: { image: "asset_first" } }} change={change} />);
@@ -168,7 +171,9 @@ it("업로드가 한도에 걸리면 기존 목록은 계속 고를 수 있고 �
   fireEvent.change(screen.getByLabelText("올릴 사진"), {
     target: { files: [new File(["file"], "new.webp", { type: "image/webp" })] },
   });
-  expect((await screen.findByRole("alert")).textContent).toContain("50장");
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain(limit);
+  expect(alert.textContent).toContain(action);
   fireEvent.load(choice.querySelector("img")!);
   fireEvent.click(choice);
   expect(change).toHaveBeenCalledOnce();

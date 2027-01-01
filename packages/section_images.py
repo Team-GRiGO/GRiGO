@@ -11,7 +11,9 @@ from packages.sitespec import IMAGE_KEYS, ROOT, within_edits
 
 UPLOAD = re.compile(r"asset_upload_([a-f0-9]{32})")
 STOCK = re.compile(r"asset_stock_[A-Za-z0-9_-]+")
-MAX_PINNED = 50  # Independent of the sliding window of temporary attachments.
+MAX_IMAGE = 5_000_000
+MAX_PINNED = 50  # Distinct uploads in the working drafts, across all pages.
+MAX_PINNED_BYTES = MAX_PINNED * MAX_IMAGE  # Includes photos retained only for recovery.
 WEBP = {"content": {"image/webp": {"schema": {"type": "string", "format": "binary"}}}}
 
 
@@ -139,10 +141,29 @@ def free_unused_pins(c, site, *, incoming=frozenset(), expired=None):
     return saved
 
 
-def check_pin_limit(saved, additional):
-    # Never evict a published, restorable or in-progress asset to admit another.
-    if additional and len(saved) + additional > MAX_PINNED:
-        raise HTTPException(409, "SITE_IMAGE_LIMIT")
+def _stored_size(site, asset, record):
+    if "size" in record:
+        return record["size"]
+    # Older pins predate size accounting. A missing file must never free its slot.
+    try:
+        return photo_path(site, asset).stat().st_size
+    except (HTTPException, OSError):
+        return MAX_IMAGE
+
+
+def check_pin_limit(c, site, saved, size, *, incoming=None):
+    """Preflight an editor upload and recheck its real selection under the writer lock."""
+    pending = int(incoming is None)  # The uploaded file has no asset ID yet.
+    incoming = incoming or set()
+    if len(saved.keys() | incoming) + pending > MAX_PINNED:
+        # Job and publication history keep their files, not lifetime editor slots.
+        home = get(c, site, "draft", "current") or {}
+        pages = get(c, site, "page-drafts", "current") or []
+        editing = selected(home.get("spec", {}), *(page["spec"] for page in pages))
+        if (pending or incoming - editing) and len(editing | incoming) + pending > MAX_PINNED:
+            raise HTTPException(409, "SITE_IMAGE_LIMIT")
+    if size and size + sum(_stored_size(site, key, item) for key, item in saved.items()) > MAX_PINNED_BYTES:
+        raise HTTPException(409, "SITE_IMAGE_STORAGE_LIMIT")
 
 
 def pending_cleanup(c, site, retained):
@@ -172,18 +193,18 @@ def require_uploads(c, site, spec, pages=(), *, pin=False, keep=()):
         raise HTTPException(422, "UNKNOWN_SITE_IMAGE")
     if additional and len(saved) + len(additional) > MAX_PINNED:
         saved = free_unused_pins(c, site, incoming=assets.union(keep))
-    check_pin_limit(saved, len(additional))
-    changed = False
+    additions = {}
     for asset in assets:
         try:
             data = _read(site, asset, saved[asset]["digest"] if asset in saved else None)
         except HTTPException:
             raise HTTPException(409, "SITE_IMAGE_UNAVAILABLE") from None
         if asset not in saved:
-            saved[asset] = {"label": current[asset], "digest": hashlib.sha256(data).hexdigest()}
-            changed = True
-    if changed:
-        put(c, site, "files", "editor", saved)
+            additions[asset] = {"label": current[asset], "digest": hashlib.sha256(data).hexdigest(), "size": len(data)}
+    if pin:
+        check_pin_limit(c, site, saved, sum(item["size"] for item in additions.values()), incoming=assets.union(keep))
+    if additions:
+        put(c, site, "files", "editor", {**saved, **additions})
 
 
 def _stock():

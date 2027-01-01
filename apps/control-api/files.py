@@ -13,13 +13,12 @@ from PIL import Image, ImageOps
 
 from packages.local import db, get, once, owner, put
 from packages.section_images import (
-    WEBP, check_pin_limit, choices, folder, free_unused_pins, image_digest, pending_cleanup, pinned, serve,
+    MAX_IMAGE, WEBP, check_pin_limit, choices, folder, free_unused_pins, image_digest, pending_cleanup, pinned, serve,
 )
 from packages.sitespec import Strict
 
 IMAGES = (".jpg", ".jpeg", ".png", ".webp")
 TEXTS = (".html", ".htm", ".css", ".js", ".jsx", ".ts", ".tsx", ".json", ".md", ".txt", ".py")
-MAX_IMAGE = 5_000_000  # bytes, as is MAX_TEXT
 MAX_TEXT = 100_000
 MAX_PIXELS = 25_000_000  # a small file can still decode to gigabytes
 SIDE = 2048
@@ -97,16 +96,18 @@ def as_text(data):
     return text.encode()
 
 
-def store(site, key, name, kind, data):
+def store(site, key, name, kind, data, purpose="attachment"):
     digest = hashlib.sha256(data).hexdigest()
     clean = as_webp(data) if kind == "image" else as_text(data)
+    if kind == "image" and len(clean) > MAX_IMAGE:
+        raise HTTPException(413, "file too large")
     path = folder(site)
     new, old = [], []
 
     def create(file):
         retained = free_unused_pins(c, site, expired=old) if kind == "image" else pinned(c, site)
-        if kind == "image":
-            check_pin_limit(retained, 1)
+        if kind == "image" and purpose == "editor":
+            check_pin_limit(c, site, retained, len(clean))
         old.extend(pending_cleanup(c, site, retained))
         path.mkdir(parents=True, exist_ok=True)
         new.append(file)
@@ -148,7 +149,7 @@ def attached(c, site, ids):
     "/files",
     status_code=201,
     response_model=Uploaded,
-    responses={409: {"description": "Idempotency conflict or SITE_IMAGE_LIMIT"}},
+    responses={409: {"description": "Idempotency conflict, SITE_IMAGE_LIMIT or SITE_IMAGE_STORAGE_LIMIT"}},
     openapi_extra={
         "requestBody": {
             "required": True,
@@ -162,6 +163,7 @@ async def upload(
     siteId: str,
     request: Request,
     name: str = Query(min_length=1, max_length=200),
+    purpose: Literal["attachment", "editor"] = "attachment",
     idempotency_key: str = Header(min_length=1),
 ):
     """Store one file. The body is the file itself; its name tells image from text."""
@@ -180,7 +182,7 @@ async def upload(
             data += chunk
             if len(data) > limit:
                 raise HTTPException(413, "file too large")
-        args = (siteId, idempotency_key, name, kind, bytes(data))
+        args = (siteId, idempotency_key, name, kind, bytes(data), purpose)
         return await asyncio.get_running_loop().run_in_executor(POOL, store, *args)
     finally:
         waiting -= 1

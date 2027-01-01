@@ -316,6 +316,9 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
         data = answer(raw)
         new = apply(page, data["changes"])
         if copy_only(request):
+            if new.get("brandColor") != page.get("brandColor"):
+                notice = "문구 수정으로 이해해 대표 색은 유지했어요. 색을 바꾸려면 ‘대표 색을 오렌지로’처럼 요청해 주세요."
+                data["reason"] = " ".join(filter(None, (data.get("reason"), notice)))
             if "brandColor" in page:
                 new["brandColor"] = page["brandColor"]
             else:

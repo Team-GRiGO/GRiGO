@@ -293,7 +293,7 @@ def manual_draft(page, monkeypatch):
     return {k: job[k] for k in ("jobId", "revision", "spec")}
 
 
-def upload_image(owner="a", key="photo", text=False):
+def upload_image(owner="a", key="photo", text=False, *, purpose="editor"):
     import io
     from PIL import Image
 
@@ -302,7 +302,7 @@ def upload_image(owner="a", key="photo", text=False):
     reply = control.post(
         f"/v1/sites/founder-{owner}/files",
         headers={"Authorization": f"Bearer dev-{owner}", "Idempotency-Key": key},
-        params={"name": "memo.txt" if text else "photo.png"},
+        params={"name": "memo.txt"} if text else {"name": "photo.png", "purpose": purpose},
         content=b"secret" if text else output.getvalue(),
     )
     assert reply.status_code == 201
@@ -501,12 +501,15 @@ def test_editor_photo_limit_preserves_pins_and_inflight_files(manual_draft, monk
     assert upload_image() == photo
     rejected = control.post(
         SITE + "files", headers={**AUTH, "Idempotency-Key": "overflow"},
-        params={"name": "new.webp"}, content=next(iter(initial.values())),
+        params={"name": "new.webp", "purpose": "editor"}, content=next(iter(initial.values())),
     )
     assert rejected.status_code == 409 and rejected.json()["detail"] == "SITE_IMAGE_LIMIT"
     assert {item.name: item.read_bytes() for item in folder.iterdir()} == initial
     with db() as conn:
         assert set(section_images.pinned(conn, "founder-a")) == {photo}
+    # Ordinary attachments can still be sent, but cannot bypass the selection cap.
+    select_photo(manual_draft, upload_image(key="attached", purpose="attachment"))
+    assert save(manual_draft).json()["detail"] == "SITE_IMAGE_LIMIT"
     select_photo(manual_draft, photo)
     assert post("releases", manual_draft).status_code == 202
     assert TestClient(runtime).get("/sites/founder-a/images/" + photo).status_code == 200
@@ -514,12 +517,73 @@ def test_editor_photo_limit_preserves_pins_and_inflight_files(manual_draft, monk
     assert upload_image(key="notes", text=True)
 
 
+def test_fifty_recoverable_photos_do_not_exhaust_draft_slots(manual_draft):
+    from packages import section_images
+    from packages.local import db, put
+
+    previous = [upload_image(key=f"old-{i}") for i in range(50)]
+    with db() as conn:
+        for index, photo in enumerate(previous):
+            select_photo(manual_draft, photo)
+            section_images.require_uploads(conn, "founder-a", manual_draft["spec"], pin=True)
+            kind = ("job", "release-history", "release-input")[index % 3]
+            put(conn, "founder-a", kind, f"old-{index}", {"spec": manual_draft["spec"]})
+    newest = upload_image(key="next")
+    select_photo(manual_draft, newest)
+    assert save(manual_draft).status_code == 200
+    assert control.get(SITE + "editor-images/" + previous[0], headers=AUTH).status_code == 200
+    with db() as conn:
+        assert set(section_images.pinned(conn, "founder-a")) == {*previous, newest}
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_retained_bytes_include_old_jobs_and_keep_ordinary_attachments(manual_draft, monkeypatch, legacy):
+    from packages import section_images
+    from packages.local import db, put
+
+    assert section_images.MAX_PINNED_BYTES == 250_000_000
+    original = deepcopy(manual_draft)
+    first = upload_image()
+    data = section_images.photo_path("founder-a", first).read_bytes()
+    monkeypatch.setattr(section_images, "MAX_PINNED_BYTES", len(data))
+    select_photo(manual_draft, first)
+    assert save(manual_draft).status_code == 200
+    with db() as conn:
+        put(conn, "founder-a", "job", "old", {"spec": manual_draft["spec"]})
+        if legacy:
+            pins = section_images.pinned(conn, "founder-a")
+            del pins[first]["size"]
+            put(conn, "founder-a", "files", "editor", pins)
+    assert save(original).status_code == 200
+    rejected = control.post(
+        SITE + "files", headers={**AUTH, "Idempotency-Key": "editor-overflow"},
+        params={"name": "new.webp", "purpose": "editor"}, content=data,
+    )
+    assert rejected.status_code == 409 and rejected.json()["detail"] == "SITE_IMAGE_STORAGE_LIMIT"
+    attached = control.post(
+        SITE + "files", headers={**AUTH, "Idempotency-Key": "ordinary"},
+        params={"name": "new.webp"}, content=data,
+    )
+    assert attached.status_code == 201
+    select_photo(manual_draft, "asset_upload_" + attached.json()["fileId"])
+    rejected = save(manual_draft)
+    assert rejected.status_code == 409 and rejected.json()["detail"] == "SITE_IMAGE_STORAGE_LIMIT"
+    assert save(original).status_code == 200
+    select_photo(manual_draft, first)
+    assert save(manual_draft).status_code == 200
+    assert control.get(SITE + "editor-images/" + first, headers=AUTH).content == data
+    with db() as conn:
+        assert set(section_images.pinned(conn, "founder-a")) == {first}
+
+
 def test_photo_visibility_and_restore(manual_draft, monkeypatch, tmp_path):
+    from packages import section_images
     from packages.sitespec import spec_hash
     import files
 
     public = TestClient(runtime)
     draft = manual_draft
+    original = deepcopy(draft)
     photo = upload_image()
     image_url = "/sites/founder-a/images/" + photo
     preview = control.get(SITE + "editor-images/" + photo, headers=AUTH)
@@ -540,9 +604,14 @@ def test_photo_visibility_and_restore(manual_draft, monkeypatch, tmp_path):
     assert post("reopen", {}).status_code == 200
     assert public.get(image_url).content == preview.content
 
-    # Older than the temporary attachment window. A published photo stays restorable.
+    # One editing slot. Release history retains the first photo without occupying
+    # that slot once the owner removes it from the saved draft.
+    monkeypatch.setattr(section_images, "MAX_PINNED", 1)
     monkeypatch.setattr(files, "KEEP", 1)
+    original.update(revision=draft["revision"] + 1, baseRelease=current["releaseId"])
+    assert save(original).status_code == 200
     next_photo = upload_image(key="next")
+    assert public.get(image_url).content == preview.content
     second = dict(deepcopy(draft), baseRelease=current["releaseId"], revision=draft["revision"] + 1)
     second["spec"].pop("brandColor")
     second["spec"]["blocks"][2].pop("background")
@@ -885,9 +954,26 @@ def test_copy_edit_preserves_direct_choices(reply):
         {"op": "setBrand", "brandColor": "#DEAD00"},
         {"op": "replace", "id": ident, "section": replacement},
     ]}
-    result = edit(page, "제목을 새 소식으로 바꿔줘")["spec"]
+    edited = edit(page, "제목을 새 소식으로 바꿔줘")
+    assert "대표 색은 유지" in edited["reason"]
+    result = edited["spec"]
     assert result["brandColor"] == "#2468AC"
     assert result["blocks"][4] == {**banner, "props": {**banner["props"], "title": "새 소식"}}
+
+
+@components
+@pytest.mark.parametrize("prefix", [None, "일부 요청은 처리할 수 없어요."])
+def test_copy_only_color_reply_explains_unchanged_page(reply, page, prefix):
+    from workers.ai.sections.edit import edit
+
+    page["blocks"] = reply["blocks"]
+    page["brandColor"] = "#101820"
+    reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": "#9B3A18"}], "reason": prefix}
+    edited = edit(page, "제목을 ‘오렌지’로 바꿔줘")
+    assert edited["spec"] == page
+    assert "대표 색은 유지" in edited["reason"] and "대표 색을 오렌지로" in edited["reason"]
+    if prefix:
+        assert prefix in edited["reason"]
 
 
 @pytest.mark.parametrize("prefix", ["asset_upload_", "asset_stock_"])
@@ -931,7 +1017,8 @@ def test_photo_protection_does_not_guess_people_or_restore_withheld_photos():
     "첫 화면 배경을 바꿔줘", "그림 바꿔줘", "제목과 배경을 함께 바꿔줘", "제목을 고치고 사진도 바꿔줘",
     "두 번째 카드를 삭제해줘", "두 카드 순서를 바꿔줘", "문구와 색상을 바꿔줘",
     "문구는 그대로 두고 보라로 바꿔줘", "텍스트는 유지하고 바꿔줘", "제목 건드리지 말고 고쳐줘",
-    "Keep the copy and use violet", "Make the title blue",
+    "Keep the copy and use violet", "Make the title blue", "Make the title gold", "문구를 orange로",
+    "제목을 오렌지로", "제목 골드로", "문구 연두로", "제목 카키로", "제목을 라벤더로",
     "제목과 테마를 바꿔줘", "제목을 더 진하게 해줘", "제목은 연하게", "제목과 배경을 화사하게",
 ])
 def test_visual_request_can_change_appearance(prompt):
@@ -941,7 +1028,7 @@ def test_visual_request_can_change_appearance(prompt):
 
 
 @pytest.mark.parametrize("prompt", ["제목을 새 소식으로 바꿔줘", "문구를 ‘그림 전시’로 변경",
-                                    "제목을 ‘보라’로 바꿔줘", "오타 수정", "Fix the title"])
+                                    "제목을 ‘보라’로 바꿔줘", "제목을 ‘오렌지’로 바꿔줘", "오타 수정", "Fix the title"])
 def test_copy_request_preserves_appearance(prompt):
     from workers.ai.sections.appearance import copy_only
 
@@ -962,6 +1049,11 @@ def test_copy_request_preserves_appearance(prompt):
     ("설명을 파랑으로 바꿔줘", "#204E9C"),
     ("제목 빨강으로 바꿔줘", "#9F1212"),
     ("문구를 노랑으로 바꿔줘", "#705800"),
+    ("제목을 오렌지로 바꿔줘", "#9B3A18"),
+    ("제목 골드로 바꿔줘", "#886300"),
+    ("문구를 연두로 바꿔줘", "#497600"),
+    ("제목을 카키로 바꿔줘", "#576236"),
+    ("Make the title gold", "#886300"),
 ])
 def test_brand_change_without_color_keyword(reply, page, prompt, color):
     from workers.ai.sections.edit import edit
@@ -969,7 +1061,9 @@ def test_brand_change_without_color_keyword(reply, page, prompt, color):
     page["blocks"] = reply["blocks"]
     page["brandColor"] = "#101820"
     reply["answer"] = {"changes": [{"op": "setBrand", "brandColor": color}]}
-    edited = edit(page, prompt)["spec"]
+    answer = edit(page, prompt)
+    assert not answer["reason"]
+    edited = answer["spec"]
     assert edited["brandColor"] == color and edited["blocks"] == page["blocks"]
 
 
