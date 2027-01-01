@@ -104,9 +104,10 @@ def _title_slots(definitions, kind, props):
     return []
 
 
-def section_titles(page):
+def section_titles(page, definitions=None):
     # Never send full props, media, forms, links or component schemas to the proposer.
-    definitions = _section_definitions()
+    if definitions is None:
+        definitions = _section_definitions()
     titles = []
     for block in page.blocks:
         slots = _title_slots(definitions, block.type, block.props)
@@ -229,6 +230,9 @@ def apply(page: Landing | ExistingPage | Sections, changes: list) -> Landing | E
         original = page.model_dump(exclude_none=True)
         updated = page.model_dump(exclude_none=True)
         definitions = _section_definitions()
+        # Only preserve visible accents from the original proposal input, even
+        # when several changes target the same heading.
+        keep = {item["id"]: item["keep"] for item in section_titles(page, definitions) if "keep" in item}
         by_id = {item["id"]: item for item in updated["blocks"]}
         for change in changes:
             if change.op != "text" or change.id not in by_id:
@@ -244,7 +248,9 @@ def apply(page: Landing | ExistingPage | Sections, changes: list) -> Landing | E
                     raise ValueError(f"제목은 빈칸을 포함해 한 줄에 1~{limit}자로 써 주세요.")
                 owner[key] = line
             accent = props.get("accent")
-            if block["type"] == "HeroStats" and accent and (not isinstance(accent, str) or accent not in change.text):
+            if block["type"] == "HeroStats" and accent and not isinstance(accent, str):
+                raise ValueError("제목의 강조 문구를 확인해 주세요.")
+            if change.id in keep and keep[change.id] not in change.text:
                 raise ValueError("제목에 기존 강조 문구를 그대로 남겨 주세요.")
         if not within_edits(original, updated):
             raise ValueError("invalid section change")
