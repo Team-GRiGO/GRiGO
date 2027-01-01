@@ -10,6 +10,10 @@ terraform {
 
 variable "account_id" {
   type = string
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.account_id))
+    error_message = "Use the 12-digit account for the isolated CodeBuild project."
+  }
 }
 
 variable "target_origin" {
@@ -18,7 +22,9 @@ variable "target_origin" {
   validation {
     condition = (
       can(regex("^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$", var.target_origin)) &&
-      !can(regex("^https://((api|www|origin)[.])?grigo[.]site[.]*(:[0-9]+)?/?$", lower(var.target_origin)))
+      !can(regex("^https://((api|www|origin)[.])?grigo[.]site[.]*(:[0-9]+)?/?$", lower(var.target_origin))) &&
+      (!can(regex("^https://([a-z0-9.-]+[.])?cloudfront[.]net[.]*(:[0-9]+)?/?$", lower(var.target_origin))) ||
+      can(regex("^https://d[a-z0-9]{6,50}[.]cloudfront[.]net/?$", var.target_origin)))
     )
     error_message = "Use the isolated AWS HTTPS origin, never the production GRiGO origin."
   }
@@ -30,8 +36,15 @@ provider "aws" {
 }
 
 locals {
-  name        = "grigo-e2e"
-  project_arn = "arn:aws:codebuild:ap-northeast-2:${var.account_id}:project/${local.name}"
+  name             = "grigo-e2e"
+  project_arn      = "arn:aws:codebuild:ap-northeast-2:${var.account_id}:project/${local.name}"
+  distribution     = try(regex("^https://(d[a-z0-9]{6,50})[.]cloudfront[.]net/?$", var.target_origin)[0], null)
+  viewer_parameter = local.distribution == null ? null : "/grigo/e2e/viewer/${local.distribution}"
+  viewer_permissions = local.viewer_parameter == null ? [] : [{
+    Effect   = "Allow"
+    Action   = "ssm:GetParameters"
+    Resource = "arn:aws:ssm:ap-northeast-2:${var.account_id}:parameter${local.viewer_parameter}"
+  }]
 }
 
 resource "aws_cloudwatch_log_group" "e2e" {
@@ -64,7 +77,7 @@ resource "aws_iam_role_policy" "build" {
   role = aws_iam_role.build.name
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
@@ -75,7 +88,7 @@ resource "aws_iam_role_policy" "build" {
         Action   = ["codebuild:CreateReport", "codebuild:UpdateReport", "codebuild:BatchPutTestCases"]
         Resource = aws_codebuild_report_group.e2e.arn
       }
-    ]
+    ], local.viewer_permissions)
   })
 }
 
@@ -95,10 +108,22 @@ resource "aws_codebuild_project" "e2e" {
       name  = "GRIGO_E2E_TARGET_ORIGIN"
       value = var.target_origin
     }
+    dynamic "environment_variable" {
+      for_each = local.viewer_parameter == null ? [] : [local.viewer_parameter]
+      content {
+        name  = "GRIGO_E2E_VIEWER"
+        type  = "PARAMETER_STORE"
+        value = environment_variable.value
+      }
+    }
   }
   source {
-    type      = "NO_SOURCE"
-    buildspec = templatefile("${path.module}/buildspec.yml", { report_group_arn = aws_codebuild_report_group.e2e.arn })
+    type = "NO_SOURCE"
+    buildspec = templatefile("${path.module}/buildspec.yml", {
+      report_group_arn = aws_codebuild_report_group.e2e.arn
+      target_origin    = var.target_origin
+      signed           = local.viewer_parameter != null
+    })
   }
   logs_config {
     cloudwatch_logs {

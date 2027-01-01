@@ -1,10 +1,120 @@
 import json
+import runpy
+import shutil
 import signal
 import subprocess
+from pathlib import Path
+from textwrap import dedent
 
 import pytest
 
 from scripts import codebuild_e2e as e2e
+
+SPEC = Path(__file__).resolve().parents[1] / "infra/terraform/e2e/buildspec.yml"
+TARGET = "https://dexampleonly1.cloudfront.net"
+
+
+def spec_script(tmp_path, phase, origin, signed):
+    command = SPEC.read_text(encoding="utf8").split(f"\n  {phase}:\n", 1)[1]
+    script = command.split("<<'PY'\n", 1)[1].split("\n        PY", 1)[0]
+    target = tmp_path / (phase + ".py")
+    target.write_text(dedent(script).replace("${signed}", str(signed).lower()).replace("${target_origin}", origin),
+                      encoding="utf8")
+    return str(target)
+
+
+@pytest.mark.parametrize(("revision", "checkout", "failure"), [
+    ("a" * 40, "a" * 40, None),
+    ("b" * 40, "b" * 40, None),
+    ("c" * 40, "", "not a current"),
+    ("a" * 40 + "\n", "", "Invalid smoke"),
+    ("a" * 40, "b" * 40, "Checkout does not match"),
+])
+def test_install_only_sees_a_branch_tip_and_no_viewer(tmp_path, monkeypatch, revision, checkout, failure):
+    """Exercise the embedded installation code with fake git, npm and Chrome."""
+    monkeypatch.setenv("GRIGO_E2E_SHA", revision)
+    monkeypatch.setenv("GRIGO_E2E_RUN", "23-1")
+    monkeypatch.setenv("GRIGO_E2E_TARGET_ORIGIN", TARGET)
+    monkeypatch.setenv("GRIGO_E2E_VIEWER", "example-viewer")
+    monkeypatch.setenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "example-credential")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(shutil, "which", lambda _: None)
+    calls = []
+
+    def child(args, *, env, **kwargs):
+        assert set(env) == {"PATH", "HOME", "CI", "GIT_TERMINAL_PROMPT"}
+        assert "example-viewer" not in str(args) and "example-credential" not in str(args)
+        calls.append(tuple(args))
+        if args[1] == "rev-parse":
+            return {
+                "refs/remotes/e2e/main^{commit}": "a" * 40,
+                "refs/remotes/e2e/develop^{commit}": "b" * 40,
+                "HEAD^{commit}": checkout,
+            }[args[-1]].encode()
+        assert kwargs["check"]
+
+    monkeypatch.setattr(subprocess, "run", child)
+    monkeypatch.setattr(subprocess, "check_output", child)
+    script = spec_script(tmp_path, "pre_build", TARGET, True)
+    if failure:
+        with pytest.raises(SystemExit, match=failure):
+            runpy.run_path(script)
+        assert not any(c[0] in ("npm", "node", "google-chrome") for c in calls)
+    else:
+        runpy.run_path(script)
+        assert calls[1] == (
+            "git", "fetch", "--no-tags", "--no-recurse-submodules", "--depth=1",
+            "https://github.com/Team-GRiGO/GRiGO.git",
+            "refs/heads/main:refs/remotes/e2e/main", "refs/heads/develop:refs/remotes/e2e/develop",
+        )
+        assert ("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund") in calls
+        assert calls[-2][:3] == ("node", "node_modules/@playwright/test/cli.js", "install")
+
+
+@pytest.mark.parametrize(("signed", "provided", "valid"), [
+    (True, True, True), (False, False, True), (True, False, False), (False, True, False),
+])
+def test_only_the_cloudfront_runner_inherits_the_viewer(monkeypatch, tmp_path, capsys, signed, provided, valid):
+    origin = TARGET if signed else "https://isolated.example"
+    monkeypatch.chdir(tmp_path)
+    for name, value in {
+        "GRIGO_E2E_SHA": "a" * 40, "GRIGO_E2E_RUN": "123-1", "GRIGO_E2E_TARGET_ORIGIN": origin,
+        "CODEBUILD_BUILD_ID": "sample:build", "HOME": str(tmp_path), "AWS_SESSION_TOKEN": "example-token",
+    }.items():
+        monkeypatch.setenv(name, value)
+    if provided:
+        monkeypatch.setenv("GRIGO_E2E_VIEWER", "example-viewer")
+    else:
+        monkeypatch.delenv("GRIGO_E2E_VIEWER", raising=False)
+    viewer_module = tmp_path / "infra/terraform/e2e/viewer.ts"
+    viewer_module.parent.mkdir(parents=True)
+    viewer_module.touch()
+    runner = spec_script(tmp_path, "build", origin, signed)
+    calls = []
+
+    def child(args, *, env, **kwargs):
+        assert "AWS_SESSION_TOKEN" not in env and "example-viewer" not in str(args)
+        browser = args[1] == "node_modules/@playwright/test/cli.js"
+        assert ("GRIGO_E2E_VIEWER" in env) == (signed and browser)
+        if signed and browser:
+            assert env["GRIGO_E2E_VIEWER"] == "example-viewer"
+            assert kwargs["stderr"] == subprocess.DEVNULL
+        calls.append(browser)
+        return b"2\n"
+
+    monkeypatch.setattr(subprocess, "run", child)
+    monkeypatch.setattr(subprocess, "check_output", child)
+    if valid:
+        runpy.run_path(runner)
+        assert calls == [True, False, True, False]
+    else:
+        with pytest.raises(SystemExit, match="Target and viewer"):
+            runpy.run_path(runner)
+        assert not calls
+    captured = capsys.readouterr()
+    assert "example-viewer" not in captured.out + captured.err
+    if valid:
+        assert captured.out.strip() == "2"
 
 
 def test_report_must_pass_every_case():
