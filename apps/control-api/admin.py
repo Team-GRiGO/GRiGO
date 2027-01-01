@@ -7,10 +7,12 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from incidents import router as incidents
 from jobs import expired
 from pydantic import Field, StringConstraints
 from releases import RELEASE_TTL, Publication, active_version, publication_state
 from support_requests import router as support_requests
+from usage import router as usage
 
 from packages.admin_login import Operator, operator
 from packages.admin_login import router as login
@@ -216,4 +218,6 @@ def control_log(limit: int = Query(50, ge=1, le=200)):
 router = APIRouter()
 router.include_router(login)
 router.include_router(api)
+router.include_router(incidents)
 router.include_router(support_requests)
+router.include_router(usage)
