@@ -707,11 +707,11 @@ test("다시 만들기에 실패한 뒤 · 고른 부분이 없으면 새로 만
   await expect(ask).toHaveValue("mock:fail");
   await expect(file).toBeVisible();
   expect(posts).toEqual([]);
-  // 새로 만들기를 골라 또 실패해도 이전 초안은 남는다.
+  // 새로 만들기를 골라 또 실패해도 이전 초안은 남고, 다시 보낼 수 있게 첨부도 되돌려놓는다.
   await ask.press("Enter");
   await pop.getByRole("button", { name: "새로 만들기" }).click();
   await expect(failed).toHaveCount(2);
-  await expect(file).toHaveCount(0);
+  await expect(file).toBeVisible();
   await expect(title).toContainText("이전 초안");
   // 지금 사이트 고치기를 고르면 쓴 글로 이전 초안을 고친다.
   await send("제목을 짧게 줄여줘");
@@ -1010,7 +1010,7 @@ test("파일 첨부 · 업로드 후 생성과 수정 요청에 fileIds를 함�
   await ask.fill("첨부 없이 다시 고치기");
   await ask.press("Enter");
   await expect(chat.getByText("페이지를 바꿨어요.")).toHaveCount(3);
-  await page.getByRole("link", { name: /GRiGO/ }).click();
+  await page.evaluate(() => (location.hash = ""));
   await page.getByRole("button", { name: /계정 메뉴$/ }).click();
   await page.getByRole("button", { name: "내 사이트 가기" }).click();
   await expect(page.getByRole("list", { name: "첨부한 파일" })).toHaveCount(0);

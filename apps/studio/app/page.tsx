@@ -719,7 +719,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     return () => clearInterval(timer);
   }, [id, waiting, phase]);
   function uploadReason(e: unknown) {
-    if (e instanceof Error && e.message.startsWith("첨부 파일은 ")) return e.message;
+    if (
+      e instanceof Error &&
+      (e.message.startsWith("첨부 파일은 ") || e.message.startsWith("첨부 파일이 "))
+    )
+      return e.message;
     const code = statusOf(e);
     if (code === 413)
       return "첨부 파일이 너무 커요(이미지는 5MB, 글 파일은 100KB 이하). 크기를 줄인 뒤 다시 보내 주세요.";
@@ -739,6 +743,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       throw Error(
         `첨부 파일은 한 번에 ${MAX_UPLOAD_FILES}개까지 보낼 수 있어요. 파일 수를 줄여서 다시 보내 주세요.`,
       );
+    for (const file of files) {
+      const limit = /\.(jpe?g|png|webp)$/i.test(file.name) ? 5_000_000 : 100_000;
+      if (file.size > limit)
+        throw Error(
+          "첨부 파일이 너무 커요(이미지는 5MB, 글 파일은 100KB 이하). 크기를 줄인 뒤 다시 보내 주세요.",
+        );
+    }
     const ids: string[] = [];
     for (const file of files) {
       const cacheKey = [targetSite, file.name, file.size, file.lastModified].join("/");
