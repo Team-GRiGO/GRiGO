@@ -3,6 +3,7 @@ import { Dispatch, SetStateAction, useEffect, useState } from "react";
 import { isSections, type Editor, type Spec } from "@grigo/renderer";
 import { Icon } from "./icons";
 import { Segment } from "./segment";
+import { Appearance } from "./appearance";
 
 export type Device = "pc" | "phone";
 const DEVICES = [
@@ -133,6 +134,7 @@ export function useEditor({
     },
   };
   return {
+    spec,
     editor,
     tool,
     clear,
@@ -187,18 +189,26 @@ export function useEditor({
 // 미리보기 아래에 떠 있는 편집 막대
 export function EditBar({
   on,
+  site,
   tools,
   device,
   onDevice,
 }: {
   on: ReturnType<typeof useEditor>;
-  // 만들거나 고치거나 공개하는 중에는 PC·모바일 전환만 남긴다.
+  site: string;
+  // 편집할 수 없거나 생성·수정·공개 중이면 PC·모바일 전환만 남긴다.
   tools: boolean;
   device: Device;
   onDevice: (device: Device) => void;
 }) {
+  const [preview, setPreview] = useState<Spec>();
+  const available = tools && on.spec && isSections(on.spec) && on.spec.blocks.length > 0;
+  const open = available && preview && preview === on.spec;
   useEffect(() => {
-    if (!tools) return;
+    if (!open) setPreview(undefined);
+  }, [open]);
+  useEffect(() => {
+    if (!tools || open) return;
     function key(e: KeyboardEvent) {
       const at = e.target as HTMLElement;
       // 글을 쓰는 중에는 입력칸의 기본 동작을 그대로 둔다.
@@ -256,6 +266,20 @@ export function EditBar({
               <Icon size={18} weight={2} d={d} />
             </button>
           ))}
+          {available && action(
+            "색과 사진 바꾸기",
+            "M12 3a9 9 0 1 0 0 18c3 0-.5-5 3-5h2a5 5 0 0 0 5-5c0-4-5-8-10-8ZM7 13h.1M9 8h.1M14 7h.1M18 11h.1",
+            () => setPreview(on.spec),
+            true,
+          )}
+          {open && <Appearance
+            key={site}
+            site={site}
+            original={preview}
+            selected={on.editor.selected}
+            close={() => setPreview(undefined)}
+            apply={on.editor.change}
+          />}
           <i aria-hidden="true" />
           {action("지우기", TRASH, on.remove, !!on.editor.selected)}
           {action("되돌리기", UNDO, on.undo, on.canUndo)}

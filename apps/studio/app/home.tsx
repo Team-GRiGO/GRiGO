@@ -6,6 +6,7 @@ import { Confirm } from "./confirm";
 import { DOWN, Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
+import { PolicyLinks } from "./policy-links";
 import { lines } from "./questions";
 import { FINDING, RetryButton } from "./studio";
 
@@ -273,30 +274,29 @@ export function Home({
           </button>
         ))}
       </PromptBox>
-      {(trouble || finding) && (
-        <div className="g-home-note">
-          {trouble && (
+      <div className="g-home-info g-home-note">
+        {trouble && (
+          <p className="g-home-error g-lines" role="alert">
+            {lines(trouble)}
+          </p>
+        )}
+        {finding === "checking" && (
+          <p className="g-wait" role="status">
+            {FINDING}
+          </p>
+        )}
+        {finding === "failed" && (
+          <>
             <p className="g-home-error g-lines" role="alert">
-              {lines(trouble)}
+              {lines(
+                "만들던 사이트가 있는지 확인하지 못했어요. 다시 시도한 뒤 만들어 주세요.",
+              )}
             </p>
-          )}
-          {finding === "checking" && (
-            <p className="g-wait" role="status">
-              {FINDING}
-            </p>
-          )}
-          {finding === "failed" && (
-            <>
-              <p className="g-home-error g-lines" role="alert">
-                {lines(
-                  "만들던 사이트가 있는지 확인하지 못했어요. 다시 시도한 뒤 만들어 주세요.",
-                )}
-              </p>
-              <RetryButton plain checking={retrying} onClick={again} />
-            </>
-          )}
-        </div>
-      )}
+            <RetryButton plain checking={retrying} onClick={again} />
+          </>
+        )}
+        <PolicyLinks />
+      </div>
       <Confirm
         pop={ask}
         title="새로 만들까요?"

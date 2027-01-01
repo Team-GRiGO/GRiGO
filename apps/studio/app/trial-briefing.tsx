@@ -13,6 +13,9 @@ type Profile = {
   frequency: "manual" | "daily" | "weekly";
 };
 const changes = { amend: "마감일 연장", expire: "마감", withdraw: "철회" };
+const trialFields = { price: "가격", refund: "환불", terms: "약관" };
+type TrialField = keyof typeof trialFields;
+type Wording = { before: string; after: string };
 type Notice = {
   id: string;
   issuer: string;
@@ -39,6 +42,8 @@ type Card = {
   impact: string;
   next: string;
   preview: string | null;
+  review?: Partial<Record<TrialField, Wording>>;
+  trialCopy?: Partial<Record<TrialField, string>>;
 };
 type Snapshot = {
   version: number;
@@ -166,6 +171,53 @@ function Evidence({ source }: { source: Notice }) {
           {h.before !== h.after && h.before + " → " + h.after}
         </p>
       ))}
+    </details>
+  );
+}
+
+function ReviewWording({
+  field,
+  pair,
+  current,
+  decide,
+}: {
+  field: TrialField;
+  pair: Wording;
+  current: string;
+  decide: (action: "approve" | "undo") => void;
+}) {
+  const [checked, check] = useState(false);
+  const title = trialFields[field];
+  const applied = current === pair.after;
+  return (
+    <details className={styles.wording}>
+      <summary>
+        {title} 문구 · {applied ? "사본에 반영됨" : "검토하기"}
+      </summary>
+      <dl>
+        <dt>변경 전</dt>
+        <dd>{pair.before}</dd>
+        <dt>변경 후</dt>
+        <dd>{pair.after}</dd>
+      </dl>
+      <p>현재 시험 사본 · {current}</p>
+      {!applied && (
+        <label>
+          <input
+            type="checkbox"
+            checked={checked}
+            onChange={(e) => check(e.currentTarget.checked)}
+          />
+          {title} 문구의 변경 전후를 확인했어요
+        </label>
+      )}
+      <button
+        type="button"
+        disabled={!applied && !checked}
+        onClick={() => decide(applied ? "undo" : "approve")}
+      >
+        {applied ? title + " 문구 되돌리기" : "시험 사본의 " + title + " 변경 승인"}
+      </button>
     </details>
   );
 }
@@ -303,7 +355,7 @@ export function TrialBriefing({ site }: { site: string }) {
                 )}
                 <p>
                   {data.stale
-                    ? "공개 상태나 집계 기준이 바뀌었어요. 방문 지표를 갱신해 주세요."
+                    ? "공개 상태나 공고, 집계 기준이 바뀌었어요. 방문 지표를 갱신해 주세요."
                     : data.context}
                 </p>
                 {!data.stale && !active.length && (
@@ -330,8 +382,40 @@ export function TrialBriefing({ site }: { site: string }) {
                           <strong>검토용 시안</strong>
                           <p>{card.preview}</p>
                           <small>
-                            초안·공개 페이지와 가격·환불·약관은 바뀌지 않아요.
+                            초안과 공개 페이지, 실제 거래 조건은 바뀌지 않아요.
                           </small>
+                          {card.review && card.trialCopy && (
+                            <>
+                              <p>
+                                아래 문구는 가상 예시예요. 승인한 문구만 이
+                                시안의 시험 사본에 반영돼요. 시안이 사라지면
+                                사본도 사라져요.
+                              </p>
+                              {(Object.keys(trialFields) as TrialField[]).map((field) => {
+                                const pair = card.review?.[field];
+                                const current = card.trialCopy?.[field];
+                                if (!pair || !current) return null;
+                                return (
+                                  <ReviewWording
+                                    key={data.version + field}
+                                    field={field}
+                                    pair={pair}
+                                    current={current}
+                                    decide={(action) =>
+                                      update("/copy", {
+                                        noticeId: card.id,
+                                        field,
+                                        action,
+                                        before: pair.before,
+                                        after: pair.after,
+                                        confirmed: true,
+                                      })
+                                    }
+                                  />
+                                );
+                              })}
+                            </>
+                          )}
                         </div>
                       )}
                       <div className={styles.actions}>

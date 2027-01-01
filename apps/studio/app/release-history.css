@@ -1,0 +1,90 @@
+.g-history-link {
+  display: flex;
+  justify-content: flex-end;
+  padding: 14px 20px;
+}
+
+.g-history {
+  max-width: 900px;
+  margin: auto;
+  padding: 24px 20px;
+  font: 15px/1.6 var(--g-font);
+  color: var(--g-ink);
+  overflow-wrap: anywhere;
+}
+
+.g-history header,
+.g-history li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.g-history h1 {
+  margin: 0;
+  font-size: var(--g-title);
+}
+
+.g-history ol {
+  list-style: none;
+  padding: 0;
+}
+
+.g-history li {
+  border-top: 1px solid var(--g-line);
+  padding: 18px 0;
+}
+
+.g-history li span {
+  margin-left: 10px;
+  font-size: 13px;
+  background: var(--g-lime-tint);
+  padding: 4px 8px;
+  border-radius: var(--g-r-tag);
+}
+
+.g-history small {
+  display: block;
+  color: var(--g-mute);
+}
+
+.g-history [role="alert"] {
+  color: var(--g-error-text);
+}
+
+.g-history a {
+  color: var(--g-link);
+}
+
+.g-history .g-btn {
+  min-height: 44px;
+}
+
+.g-history-approval {
+  background: var(--g-fill-panel);
+  padding: 16px;
+  border-radius: var(--g-r-field);
+}
+
+.g-history-approval p {
+  margin-top: 0;
+}
+
+.g-history-approval button + button {
+  margin-left: 10px;
+}
+
+.g-history select {
+  margin-top: 16px;
+  max-width: 100%;
+  min-height: 44px;
+}
+
+.g-history-preview {
+  margin-top: 16px;
+  border: 1px solid var(--g-line);
+  border-radius: var(--g-r-field);
+  overflow: hidden;
+}
