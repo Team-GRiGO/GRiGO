@@ -20,6 +20,7 @@ HEARTBEAT = "checker-heartbeat"
 RETRY = 15
 WATCH = 60
 BEAT = 30
+OVERDUE = 300  # a check this late crashed before it could leave a result
 # DNS and CDN changes reach visitors late, and an early lookup caches "no such name".
 FIRST_CHECK = 60
 SETTLE = 300
@@ -355,11 +356,13 @@ def beat(conn):
 
 
 def unchecked_sites(conn):
-    """How many sites still wait because the checker could not open their page."""
+    """How many sites still wait because their page could not be checked."""
     return len({
         site
         for site, check in rows(conn, CHECK)
-        if check["status"] == "pending" and check.get("checkerError") and not moved(conn, site, check)
+        if check["status"] == "pending"
+        and (check.get("checkerError") or check["dueAt"] < now() - OVERDUE)
+        and not moved(conn, site, check)
     })
 
 

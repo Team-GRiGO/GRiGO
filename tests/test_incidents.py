@@ -407,6 +407,9 @@ def test_heartbeat_stops_while_checks_crash(site):
         site.clock[0] += 60
         worker.run_once()
         assert checked_at(site) is None
+    # The crash leaves no result, but the page must still count as unchecked.
+    site.clock[0] += 300
+    assert unchecked_sites(site) == 1
 
 
 def test_page_the_checker_cannot_open_is_counted_and_others_go_on(site):
