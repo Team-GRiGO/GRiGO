@@ -480,8 +480,20 @@ def test_call_error(real, failure, prefix):
 
 
 def test_default_timeout():
-    # C9 기본 전체 제한 시간은 120초
-    assert getattr(provider, "TIMEOUT", None) == 120
+    # C9 무응답 호출은 재요청을 합쳐 최대 5분으로 제한한다.
+    assert getattr(provider, "TIMEOUT", None) == 300
+
+
+def test_valid_response_after_old_timeout(monkeypatch, real):
+    calls, replies = real
+
+    def slow_valid():
+        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + 131)
+        return response(VALID)
+
+    replies.append(slow_valid)
+    assert provider.generate(PROMPT) == PAGE
+    assert 120 < calls[0][1] <= provider.TIMEOUT
 
 
 @pytest.fixture
@@ -989,7 +1001,7 @@ def test_token_unsent(monkeypatch, real, caplog, late):
     caplog.set_level(logging.INFO)
 
     def slow_invalid():
-        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + 121)
+        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + provider.TIMEOUT + 1)
         return response("invalid")
 
     real[1].append(slow_invalid)
@@ -1210,7 +1222,7 @@ def test_job_deadline(monkeypatch, tmp_path, real, blocked, repair):
         return response(VALID)
 
     def slow_invalid():
-        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + 121)
+        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + provider.TIMEOUT + 1)
         return response("invalid")
 
     replies.append(slow_invalid if repair else hang)
@@ -1265,7 +1277,7 @@ def test_edit_order(real, draft, after):
     first = [title, NOTE] if after else [NOTE, title]
     assert result == expected([*first, COURSE], "완료")
     [(request, timeout)] = calls
-    assert 0 < timeout <= 120
+    assert 0 < timeout <= provider.TIMEOUT
     [message] = json.loads(body_text(request))["messages"]
     assert message["role"] == "user"
     [part] = message["content"]
@@ -1492,9 +1504,9 @@ def test_edit_call_error(real, draft, failure, kind, prefix):
 
 
 def test_edit_deadline(monkeypatch, real, draft):
-    # E6 재요청도 최초 호출부터 120초 제한 적용
+    # E6 재요청도 최초 호출부터 전체 제한 시간을 적용한다.
     def expired():
-        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + 121)
+        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + provider.TIMEOUT + 1)
         return response("invalid")
 
     real[1].append(expired)
@@ -2054,7 +2066,7 @@ def test_first_questions_invalid(real, bad):
 
 
 def test_first_questions_timeout(monkeypatch, real):
-    # 페이지를 만드는 120초보다 짧게 기다린다.
+    # 페이지 생성보다 짧게 기다린다.
     from workers.ai import questions
 
     calls, replies = real

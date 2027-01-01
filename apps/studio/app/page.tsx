@@ -70,6 +70,7 @@ import { useDraftSave } from "./save";
 import { forget, keepDraft, keepSent, keptDraft, sentDrafts, TAB } from "./tab";
 import {
   BUSY,
+  DRAINING,
   finish,
   FILES_UNSENT,
   Fix,
@@ -816,7 +817,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status && status < 500) dropKey(hash, key);
       if (turn !== run.current) return;
       if (status === 401) expire();
-      else failed(text, status === 429 ? BUSY : MAKE_REASONS[status ?? ""]);
+      else failed(text, status === 429 ? (detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : BUSY) : MAKE_REASONS[status ?? ""]);
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -863,7 +864,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (status === 401) return expire();
       const other = status === 409 && (await canChoose(from));
       if (turn !== run.current) return;
-      unfixed(next, other ? FIX_CHOICE : FIX_REASONS[status ?? ""]);
+      unfixed(next, other ? FIX_CHOICE : detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : FIX_REASONS[status ?? ""]);
     } finally {
       if (turn === run.current) lock(false);
     }

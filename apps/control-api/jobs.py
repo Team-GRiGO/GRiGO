@@ -6,7 +6,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from threading import Lock
+from threading import Event, Lock, Thread
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
@@ -45,6 +45,7 @@ POOL = ThreadPoolExecutor(JOBS, "ai-job")
 # Jobs holding a thread. A cancelled job holds its thread until the model answers, so
 # stored jobs cannot tell whether POOL is full.
 WORKING: set[Future] = set()
+LEASE_SECONDS = 45
 ACCEPTING = Lock()
 # Questions wait in the default pool of 40 threads, which also serves public pages.
 QUESTIONS = 10  # questions all sites can write at once
@@ -98,30 +99,85 @@ def accepting(background):
     with ACCEPTING:
         with db() as c:
             yield c, lambda *args: waiting.append(args)
+            for site, job, *_ in waiting:
+                put(c, site, "job-lease", job, time.time() + LEASE_SECONDS)
         for args in waiting:
-            job = POOL.submit(finish, *args)
+            try:
+                job = POOL.submit(run_job, *args)
+            except Exception:
+                with db() as c:
+                    release_lease(c, args[0], args[1])
+                raise
             WORKING.add(job)
             job.add_done_callback(WORKING.discard)
             background.add_task(wait, job)
 
 
+def release_lease(c, site, job):
+    c.execute("DELETE FROM records WHERE site=? AND kind='job-lease' AND id=?", (site, job))
+
+
+def renew_lease(c, site, job):
+    until = get(c, site, "job-lease", job)
+    if until is None or until <= time.time():
+        return False  # An expired worker must not resurrect its lease.
+    put(c, site, "job-lease", job, time.time() + LEASE_SECONDS)
+    return True
+
+
+def heartbeat(site, job, stopped):
+    while not stopped.wait(LEASE_SECONDS / 3):
+        try:
+            with db() as c:
+                if not renew_lease(c, site, job):
+                    return
+        except Exception:
+            logging.getLogger(__name__).exception("job lease renewal failed")
+
+
+def run_job(site, job, *args):
+    stopped = Event()
+    pulse = Thread(target=heartbeat, args=(site, job, stopped), daemon=True)
+    try:
+        pulse.start()
+        finish(site, job, *args)
+    finally:
+        stopped.set()
+        if pulse.ident is not None:
+            pulse.join()
+        with db() as c:
+            release_lease(c, site, job)
+
+
+def holding_slot(c, site, job):
+    item = current(c, site, job)
+    until = get(c, site, "job-lease", job)
+    return bool(item and item["status"] == "running") or (
+        until is not None and until > time.time()
+    )
+
+
 def claim(c, site, job, sites=None):
     """Take one of the owner's job slots in the transaction that stores the job.
 
-    Only the ids are kept. Reading each job again frees the slot of one that finished,
-    was cancelled or timed out, so nothing has to give a slot back.
+    A cancelled job still holds its slot until the worker releases its lease.
     """
     # A job waiting for a thread would use up its time limit before it starts.
     if len(WORKING) >= JOBS:
         raise HTTPException(429, "Too many running jobs on the service")
     running = 0
+    draining = False
     local_ids = []
     for owned in sites or [site]:
         ids = get(c, owned, "running-jobs", "current") or []
-        active = [i for i in ids if (current(c, owned, i) or {}).get("status") == "running"]
+        active = [i for i in ids if holding_slot(c, owned, i)]
+        draining |= any(
+            (get(c, owned, "job", i) or {}).get("errorCode") == "CANCELLED"
+            for i in active
+        )
         running += len(active)
         if running >= SITE_JOBS:
-            raise HTTPException(429, "Too many running jobs")
+            raise HTTPException(429, "CANCELLED_JOBS_DRAINING" if draining else "Too many running jobs")
         if owned == site:
             local_ids = active
     put(c, site, "running-jobs", "current", [*local_ids, job])
@@ -251,14 +307,22 @@ def overdue(job):
     return time.time() - started >= float(os.getenv("GRIGO_TIMEOUT", "130"))
 
 
+def expired(c, site, job, item):
+    until = get(c, site, "job-lease", job)
+    return until <= time.time() if until is not None else overdue(item)
+
+
 def current(c, site, job):
-    """Fail an overdue job on read, so a stopped server cannot leave it running."""
+    """Expire abandoned jobs; elapsed time alone cannot expire a live worker."""
     result = get(c, site, "job", job)
     if result and result["status"] == "running":
-        if overdue(result):
+        if expired(c, site, job, result):
             result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
             put(c, site, "job", job, result)
         result.pop("startedAt", None)
+    until = get(c, site, "job-lease", job)
+    if until is not None and until <= time.time():
+        release_lease(c, site, job)
     return result
 
 
@@ -356,7 +420,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
     except Exception:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
     with db() as c:
-        # Late results must not replace a job that timed out or was cancelled.
+        # Abandoned or cancelled jobs must not accept late results.
         if current(c, site, job)["status"] == "running":
             put(c, site, "job", job, {**result, "baseRelease": base_release})
             active = get(c, site, "active", "current")
