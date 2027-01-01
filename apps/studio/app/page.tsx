@@ -58,6 +58,7 @@ import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
 import { reopenExpired, useRelease } from "./release";
 import {
   Account,
+  SiteCard,
   Chat,
   Message,
   PAGES,
@@ -1103,7 +1104,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         onAccount={() => {
           go("me");
           // 좁은 화면에서는 계정 페이지가 화면 쪽에 열린다.
-          location.hash = narrow ? "view" : "make";
+          location.hash = "view";
         }}
         onStart={(text, attached) => {
           setView("a");
@@ -1385,7 +1386,21 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             ) : view === "booking" ? (
               <BookingSetup site={site} onBack={() => go("a")} onExpired={expire} />
             ) : view === "me" ? (
-              <Account founder={founder} onLogout={signOut}>
+              <Account
+                key={JSON.stringify([founder.userId, founder.siteId])}
+                founder={founder}
+                onLogout={signOut}
+                open={open}
+                siteName={spec ? nameOfSite(spec) : "내 사이트"}
+                onTab={(next) => {
+                  if (next === "site" && !founder.siteId) {
+                    go("a");
+                    openChat();
+                    return;
+                  }
+                  onTab(next);
+                }}
+              >
                 {domainPublishing && <SitePicker founder={founder}
                   flush={async () => !locked && !busy && !choice && !saving.trouble && !(await saving.flush()) && saving.isSaved() && await extras.saved()}/>}
               </Account>
@@ -1423,7 +1438,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 />
               )
             ) : view === "b" ? (
-              stage === "off" ? (
+              <>
+              {site && <SiteCard key={JSON.stringify([founder.userId, site, open])} founder={founder}
+                name={spec ? nameOfSite(spec) : "내 사이트"} />}
+              {stage === "off" ? (
                 <NotCollecting onStart={() => record(true)} />
               ) : r ? (
                 <Analysis
@@ -1448,7 +1466,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                     }
                   />
                 )
-              )
+              )}
+              </>
             ) : (
               p &&
               r && (

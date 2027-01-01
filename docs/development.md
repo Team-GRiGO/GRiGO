@@ -290,7 +290,7 @@ OpenAI 서버 배포에서는 `GRIGO_OPENAI_SECRET_ARN`을 지정하면 같은 �
 
 | 요청 | 동작 |
 |---|---|
-| GET /publication | 현재 상태 조회. 최초 게시 전은 `never`, 공개 중은 `live`, 내렸으면 `unpublished` |
+| GET /publication | 현재 상태 조회. 최초 게시 전은 `never`, 공개 중은 `live`, 내렸으면 `unpublished`. `?includeRequest=true`로 조회하면 마지막으로 접수한 게시 요청 번호 `latestRequestId`도 반환한다. 요청이 없으면 `null`이며, 번호가 있으면 `GET /releases/{requestId}`로 결과를 재확인한다. |
 | POST /unpublish | 진행 중 게시를 `failed` / `PUBLISH_CANCELLED`로 종료하고 마지막 공개본을 숨긴다. 첫 게시 취소 시 `never` 유지 |
 | POST /reopen | 내린 시각부터 7일 미만에 마지막 성공본을 그대로 노출한다. 기한 만료·공개본 없음은 409 |
 
