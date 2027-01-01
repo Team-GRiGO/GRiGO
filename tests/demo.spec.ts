@@ -3741,8 +3741,11 @@ const serverTitle = async (page: Page): Promise<string> => {
   return (await response.json()).spec.blocks[0].text;
 };
 // 화면이 저장의 답을 받았으면 저장하지 못한 편집의 표시가 없다. 같은 내용이면 번호가 오르지 않아 이것을 본다.
+// 실패를 처리하기 전에 되돌리면 다음 저장이 재시도(5초)로 밀릴 수 있어 넉넉히 기다린다.
 const settled = (page: Page) =>
-  expect.poll(() => page.evaluate(() => sessionStorage.getItem("grigo-unsaved"))).toBeNull();
+  expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("grigo-unsaved")), { timeout: 15_000 })
+    .toBeNull();
 async function savedTitle(here: Awaited<ReturnType<typeof savedDraft>>, page: Page, text: string) {
   const done = here.saved(text);
   await here.retitle(text);
@@ -4136,6 +4139,30 @@ test("초안 저장 · 거절된 편집을 두고 새로고침하면 확인 중�
   const { close } = await closedWhileChecking(page, here, "거절할 제목");
   expect(close).toEqual(["beforeunload"]);
 });
+
+for (const status of [403, 422] as const) {
+  test(`초안 저장 · 보내는 중에 되돌린 뒤 ${status}이 오면 새로고침해 확인 중에 닫아도 묻지 않는다`, async ({ page }) => {
+    const here = await savedDraft(page);
+    await savedTitle(here, page, "원래 제목");
+    let release = () => {},
+      reached = false;
+    const held = new Promise<void>((done) => (release = done));
+    await page.route(DRAFT, async (route) => {
+      if (route.request().method() !== "POST" || reached) return route.fallback();
+      reached = true;
+      await held;
+      return route.fulfill(answer({ detail: "no" }, status));
+    });
+    await here.retitle("거절할 제목");
+    await expect.poll(() => reached).toBe(true);
+    await page.getByRole("button", { name: "되돌리기" }).click();
+    await expect(here.title).toContainText("원래 제목");
+    release();
+    // 화면이 거절을 처리하면 보낸 저장 목록에서 뺀다.
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("grigo-saving"))).toBe("[]");
+    expect(await closedWhileChecking(page, here, "원래 제목")).toEqual({ reload: [], close: [] });
+  });
+}
 
 // 확인 저장보다 늦게 닿은 내 저장은 가릴 수 없다. 덮어쓰지 않고 묻는다.
 test("초안 저장 · 되돌린 내용이 저장된 뒤 옛 저장이 늦게 닿으면 묻는다", async ({ page }) => {
