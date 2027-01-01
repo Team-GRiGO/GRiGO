@@ -59,22 +59,25 @@ def since(conn, at):
     return datetime.fromisoformat(get(conn, "*", "conversion-since", "current"))
 
 
-def login_started(conn, attempt):
+def login_started(conn, attempt, expires):
     with recording(conn):
         at = stamp(now())
         since(conn, at)
         add(conn, "login-start", f"{at}-{attempt}")
-        # The callback knows only the attempt, not its start time.
-        add(conn, "login-attempt", attempt, f"{at}-{attempt}")
+        # The callback knows only the attempt, not its start time. Expired logins rows are removed.
+        conn.execute("INSERT INTO logins VALUES ('studio', 'landing', ?, '', ?, ?)",
+                     (attempt, f"{at}-{attempt}", expires))
 
 
 def login_succeeded(conn, attempt, founder, *, new, real):
     with recording(conn):
         at = stamp(now())
         since(conn, at)
-        started = get(conn, "*", "login-attempt", attempt)
+        started = conn.execute(
+            "SELECT value FROM logins WHERE site='studio' AND kind='landing' AND id=?", (attempt,)
+        ).fetchone()
         if started:
-            add(conn, "login-success", started, at)
+            add(conn, "login-success", started[0], at)
         user = founder.userId
         history = get(conn, "*", "conversion-account", user)
         if history == "counted" or get(conn, "*", "first-generation", user):

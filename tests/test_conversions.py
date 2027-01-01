@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
+from time import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -33,9 +34,9 @@ def clock(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(oauth, "authorize", lambda provider, state, founder: f"/?state={state}")
     monkeypatch.setattr(oauth, "exchange", lambda provider, code, *_: (IDENTITY + code, NAME, None))
-    time = SimpleNamespace(at=AT)
-    monkeypatch.setattr(conversions, "now", lambda: time.at)
-    return time
+    frozen = SimpleNamespace(at=AT)
+    monkeypatch.setattr(conversions, "now", lambda: frozen.at)
+    return frozen
 
 
 def browser(target=app):
@@ -113,7 +114,10 @@ def test_login_rate(clock):
     clock.at = AT + timedelta(seconds=300) - TICK
     assert logins() == (2, 1, 1, 0.5, "observing")
     clock.at = AT + timedelta(seconds=300)
+    assert logins() == (2, 1, 0, 0.5, "observing")  # the day can still bring more
+    clock.at = AT + timedelta(days=1)
     assert logins() == (2, 1, 0, 0.5, "final")
+    clock.at = AT + timedelta(seconds=300)
     assert report()["since"] == "2026-12-31T15:00:00Z"
     sign_in(client)  # every login is its own attempt
     assert logins()[:2] == (3, 2)
@@ -270,6 +274,34 @@ def test_history_is_known_from_an_ineligible_first_login(clock, monkeypatch):
     assert first() == (2, 0, 2, 0, 0)
 
 
+def test_all_converted_is_not_final_before_the_period_ends(clock):
+    client = browser()
+    sign_in(client)
+    assert generate(client) == 202
+    for at, status in ((AT, "observing"), (AT + timedelta(days=1), "final")):
+        clock.at = at
+        result = report()["firstGeneration"]
+        assert (result["rate"], result["status"]) == (1, status)
+
+
+def test_start_keeps_one_lasting_row_and_survives_a_slow_exchange(monkeypatch):
+    client = browser()
+    state = start(client)
+    with local.db() as conn:
+        kinds = [kind for (kind,) in conn.execute("SELECT kind FROM records ORDER BY kind")]
+    assert kinds == ["conversion-since", "login-start"]
+    later = time() + 299
+
+    def slow(provider, code, *_):
+        monkeypatch.setattr("packages.login.time", lambda: later + 30)
+        return IDENTITY + code, NAME, None
+
+    monkeypatch.setattr("packages.login.time", lambda: later)
+    monkeypatch.setattr(oauth, "exchange", slow)
+    assert "loginError" not in finish(client, state).headers["location"]
+    assert logins()[:2] == (1, 1)
+
+
 def test_lost_generation_record_is_still_history(monkeypatch):
     client = browser()
     sign_in(client, entry=None)
@@ -349,7 +381,7 @@ def test_recording_failure_and_privacy(monkeypatch, caplog, fail):
     assert first() == ((0, 0, 0, 0, 0) if fail else (1, 1, 0, 0, 0))
     with local.db() as conn:
         stored = conn.execute("SELECT site, kind, id, data FROM records").fetchall()
-    kinds = {"conversion-since", "login-start", "login-attempt", "login-success",
+    kinds = {"conversion-since", "login-start", "login-success",
              "conversion-account", "first-login", "first-generation"}
     mine = [row for row in stored if row[1] in kinds]
     assert {row[1] for row in mine} == ({"conversion-since"} if fail else kinds)

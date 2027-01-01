@@ -48,7 +48,7 @@ def rate(part, whole, waiting):
     }
 
 
-def first_generation(rows, at):
+def first_generation(rows, at, unfinished):
     counts = dict.fromkeys(("converted", "observing", "expired", "unknown"), 0)
     for login, known, generated in rows:
         if not known:
@@ -58,7 +58,7 @@ def first_generation(rows, at):
         else:
             counts["observing" if at - login <= DEADLINE else "expired"] += 1
     accounts = len(rows) - counts["unknown"]
-    return {"accounts": accounts, **counts, **rate(counts["converted"], accounts, counts["observing"])}
+    return {"accounts": accounts, **counts, **rate(counts["converted"], accounts, counts["observing"] or unfinished)}
 
 
 @router.get("", response_model=Conversions)
@@ -88,9 +88,10 @@ def summary(period: Literal["today", "month", "custom"] = "today",
     counting, (started, succeeded, pending), rows = conversions.period(
         start_at, end_at, at, timedelta(seconds=STATE_TTL)
     )
+    unfinished = at < end_at  # more can still come
     return {
         "asOf": at, "since": counting, "start": start_at, "end": end_at,
         "login": {"started": started, "succeeded": succeeded, "pending": pending,
-                  **rate(succeeded, started, pending)},
-        "firstGeneration": first_generation(rows, at),
+                  **rate(succeeded, started, pending or unfinished)},
+        "firstGeneration": first_generation(rows, at, unfinished),
     }
