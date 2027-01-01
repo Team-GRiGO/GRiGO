@@ -420,16 +420,18 @@ def _metadata(c, site, *, migrate=False, remember=False):
         if key.startswith("id:") and _page_key(key) not in present
         and row.get("listed") is False
     ]
-    reviewed = get(c, site, "trial-seo-review", "ids")
     # A later exclusion takes precedence over a stale opt-in in the other
     # format. Text is never copied between different identities.
     current = []
     for key, path, title, excluded in routes:
         meta = saved.get(key, {})
         if key.startswith("id:"):
-            cutoff = _exclusion(path_exclusions.values(), key)
-            if not meta and reviewed is not None and reviewed >= cutoff:
-                cutoff = -1
+            # Only release defaults for the exact opt-outs already reviewed.
+            # Old site-wide counters cannot prove which pages had converted.
+            cutoff = _exclusion((
+                row for row in path_exclusions.values()
+                if meta or row.get("reviewedForIds") != row.get("decision", 0)
+            ), key)
         elif key:
             cutoff = _exclusion(identified, key)
             if path in path_exclusions:
@@ -480,16 +482,31 @@ def save_metadata(c, site, body):
             if other and other.startswith("id:") != key.startswith("id:")
         })
     put(c, site, "trial-seo", key, row)
-    legacy = _exclusion(_legacy_exclusions(saved).values(), key)
-    if legacy >= 0 and key.startswith("id:") and not any(
-        other.startswith("id:") and other != key and page.get("reviewRequired")
-        for other, page in current
-    ):
-        # The owner reviewed the transition. Future pages and items start with
-        # normal defaults. Restoring the legacy page still honors its own row.
-        reviewed = get(c, site, "trial-seo-review", "ids")
-        if reviewed is None or reviewed < legacy:
-            put(c, site, "trial-seo-review", "ids", legacy)
+    if not key.startswith("id:"):
+        return
+    pending = {
+        other for other, page in current
+        if other.startswith("id:") and page.get("reviewRequired")
+    }
+    if pending != {key}:
+        return
+    # The last outstanding ID was reviewed. Exclusions on pages that are
+    # still legacy must survive their own later transition, in either order.
+    active_legacy = {
+        page["path"] for other, page in current
+        if other and not other.startswith("id:")
+    }
+    ids = {_page_key(other) for other, _ in current if other.startswith("id:")}
+    excluded = _legacy_exclusions(saved)
+    for source, entry in saved.items():
+        path = entry.get("path", source)
+        if path in active_legacy or excluded.get(path) is not entry:
+            continue
+        if ids.issubset(entry.get("separate", ())):
+            continue
+        reviewed = entry.get("decision", 0)
+        if entry.get("reviewedForIds") != reviewed:
+            put(c, site, "trial-seo", source, {**entry, "reviewedForIds": reviewed})
 
 
 def html_head(page):

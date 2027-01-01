@@ -457,7 +457,35 @@ def test_completed_review_does_not_move_back_after_a_partial_restore_or_edit(cli
     assert_search_urls(final, expected)
     assert not any(p.get("reviewRequired") for p in final["pages"])
     with db() as c:
-        assert get(c, "founder-a", "trial-seo-review", "ids") == 2
+        from packages.trial_connections import _legacy_key
+
+        initial = get(c, "founder-a", "trial-seo", _legacy_key(first))
+        assert initial["reviewedForIds"] == initial["decision"] == 1
+
+
+@pytest.mark.parametrize("include_old", [True, False])
+@pytest.mark.parametrize("reverse", [True, False])
+def test_reviewing_one_converted_page_cannot_release_a_still_legacy_exclusion(client, include_old, reverse):
+    about = legacy_page("본문")
+    other = {"path": "old", "title": "기록"}
+    known = dict(other, pageId="p_old")
+    converted = dict(about, pageId="p_about")
+    published_catalog(client, "legacy", about, other)
+    for path in (["old", "about"] if reverse else ["about", "old"]):
+        assert save_search(client, "legacy", path, listed=False).status_code == 200
+
+    mixed = published_catalog(client, "mixed", about, known)
+    assert mixed["pages"][2]["reviewRequired"]
+    assert save_search(client, "mixed", "old", listed=include_old).status_code == 200
+    # A previous application version may have left a global high-water mark.
+    # It proves nothing about an individual page that was still legacy.
+    with db() as c:
+        put(c, "founder-a", "trial-seo-review", "ids", 2)
+    later = published_catalog(client, "converted", converted, known)
+    assert later["pages"][1]["reviewRequired"] and not later["pages"][1]["listed"]
+    assert_search_urls(later, ["", "old"] if include_old else [""])
+    final = save_search(client, "converted", "about", listed=True).json()["search"]
+    assert_search_urls(final, ["", "about", "old"] if include_old else ["", "about"])
 
 
 def test_later_coexistence_distinguishes_new_ids_without_reviewing_unknown_pages(client):
