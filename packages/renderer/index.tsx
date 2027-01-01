@@ -38,6 +38,7 @@ export type FormConfig = {
     options?: string[];
   }[];
 };
+export { Apply } from "./apply";
 export { Sections };
 export const isSections = (spec: Spec) => spec.schemaVersion === 2;
 // 서버는 필드 순서가 다를 수 있어 값만 비교한다.

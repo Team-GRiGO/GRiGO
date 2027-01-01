@@ -1,8 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Landing, isSections, offline, Sections, Spec } from "@grigo/renderer";
+import { Apply, Landing, isSections, offline, Sections, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
-import { Apply } from "./apply";
 import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
 import { Broken, Loading, Missing } from "./status";
@@ -201,7 +200,13 @@ export default function Runtime() {
   const dialog = site?.formVersion && site.spec.form && (
     <Apply
       pop={form}
-      url={api + "/sites/" + site.siteId + "/submissions"}
+      send={(body, key) =>
+        fetch(api + "/sites/" + site.siteId + "/submissions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+          body: JSON.stringify(body),
+        })
+      }
       form={site.spec.form}
       version={site.formVersion}
       color={site.spec.brandColor}
