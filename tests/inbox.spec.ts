@@ -16,6 +16,7 @@ test("신청 목록 · 직접 열고 이전 접수를 읽으며 재조회 권한
   await page.route("**/sites/founder-a/submissions*", route => {
     const cursor = new URL(route.request().url()).searchParams.get("before");
     queries.push(cursor || "");
+    if (cursor && queries.length === 2) return route.fulfill({ status: 503 });
     return denied ? route.fulfill({ status: 403 }) : route.fulfill({ json: {
       items: [cursor ? { ...entry, submissionId: "id-2" } : entry],
       next: cursor ? null : "id-1",
@@ -33,8 +34,11 @@ test("신청 목록 · 직접 열고 이전 접수를 읽으며 재조회 권한
   await expect(panel).toContainText("제출 당시 질문");
   await expect(panel.getByText("모의 답변")).toBeVisible();
   await panel.getByText("이전 신청 더 보기").click();
+  await expect(panel.getByRole("alert")).toContainText("이전 신청을 불러오지 못했어요");
+  await expect(panel.getByText("모의 답변")).toBeVisible();
+  await panel.getByRole("button", { name: "이전 신청 더 보기" }).click();
   await expect(panel.locator("summary")).toHaveCount(2);
-  expect(queries).toEqual(["", "id-1"]);
+  expect(queries).toEqual(["", "id-1", "id-1"]);
   await page.goto("http://127.0.0.1:3000/");
   await page.reload();
   await account(page);

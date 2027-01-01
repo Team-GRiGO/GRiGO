@@ -25,6 +25,7 @@ function Entries({ founder }: { founder: Founder }) {
   const [error, setError] = useState("");
   useEffect(() => {
     let current = true;
+    let verified = false;
     const controller = new AbortController();
     async function read() {
       setBusy(true);
@@ -38,12 +39,17 @@ function Entries({ founder }: { founder: Founder }) {
         setError("로그인 계정이나 사이트가 바뀌었어요. 화면을 새로고침해 주세요.");
         return;
       }
+      verified = true;
       const result = await submissions(selected.siteId.replace(/^founder-/, ""), query.before, controller.signal);
       if (current) setPages(previous => query.before ? [...previous, result] : [result]);
     }
     read().catch(reason => {
       if (!current) return;
       const code = statusOf(reason);
+      if (verified && query.before && (code === undefined || (code >= 500 && code !== 501))) {
+        setError("이전 신청을 불러오지 못했어요. ‘이전 신청 더 보기’를 다시 눌러 주세요.");
+        return;
+      }
       setPages([]);
       setError(code === 403 || code === 401 ? "이 사이트의 신청 내역을 볼 권한이 없어요."
         : code === 501 ? "이 환경에서는 신청 내역을 볼 수 없어요."
