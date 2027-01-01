@@ -994,7 +994,7 @@ test("파일 첨부 · 업로드 후 생성과 수정 요청에 fileIds를 함�
   expect(uploaded).toHaveLength(2);
   expect(sentFileIds[2]).toEqual([uploaded[1]]);
 
-  // 지원하지 않는 파일은 업로드를 막고 재시도 방법을 안내한다.
+  // 지원하지 않는 파일은 업로드를 막고 재시도 방법을 안내하며 첨부 목록을 되돌려놓는다.
   await page.locator('.g-prompt input[type="file"]').setInputFiles({
     name: "bad.exe",
     mimeType: "application/octet-stream",
@@ -1003,6 +1003,7 @@ test("파일 첨부 · 업로드 후 생성과 수정 요청에 fileIds를 함�
   await ask.fill("잘못된 파일 첨부");
   await ask.press("Enter");
   await expect(chat.getByText(/지원하지 않는 파일 형식이에요/)).toBeVisible();
+  await expect(page.getByRole("list", { name: "첨부한 파일" }).getByText("bad.exe")).toBeVisible();
 });
 
 test("방문자 화면 · 없는 사이트, 서버 오류, 점검 중을 구분한다", async ({ page }) => {

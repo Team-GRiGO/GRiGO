@@ -528,6 +528,7 @@ export function Chat({
   onChange,
   onSend,
   sent,
+  restored,
   input,
   about,
   onAboutClear,
@@ -559,6 +560,8 @@ export function Chat({
   onSend: (text: string, files: File[]) => boolean;
   // 팝업에서 확인한 뒤 보낸 횟수
   sent: number;
+  // 실패·중지 후 되돌려놓을 첨부 파일
+  restored?: { seq: number; files: File[] };
   input: RefObject<HTMLTextAreaElement | null>;
   about?: string;
   onAboutClear: () => void;
@@ -712,6 +715,7 @@ export function Chat({
         onChange={onChange}
         onSend={send}
         sent={sent}
+        restored={restored}
         input={input}
         about={about}
         onAboutClear={onAboutClear}

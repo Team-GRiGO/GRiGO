@@ -212,7 +212,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 이전 초안이 있는데 새로 만들게 되는 글. 팝업에서 고를 때까지 보내지 않는다.
   const renew = useRef<HTMLDialogElement>(null),
     pending = useRef({ text: "", files: [] as File[] }),
-    [sent, clearFiles] = useState(0);
+    [sent, clearFiles] = useState(0),
+    [restoredFiles, setRestoredFiles] = useState<{ seq: number; files: File[] }>({
+      seq: 0,
+      files: [],
+    }),
+    uploadedFiles = useRef(new Map<string, string>()),
+    askedFiles = useRef<File[]>([]);
   // 다른 창에서 공개한 내용과 이 창에서 고친 내용. 고를 때까지 탭에 남은 초안을 바꾸지 않는다.
   const [choice, choose] = useState<{ mine: Draft; mineJob: Built; job: Built }>();
   const takeDown = useRef<HTMLDialogElement>(null),
@@ -352,25 +358,31 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   function add(...next: Message[]) {
     setMessages((now) => [...now, ...next]);
   }
+  function restoreAttachments(files?: File[]) {
+    if (files?.length)
+      setRestoredFiles((now) => ({ seq: now.seq + 1, files }));
+  }
   function failed(
     text: string,
     reason = "사이트를 만들지 못했어요. 내용을 확인하고 다시 보내주세요.",
+    files?: File[],
   ) {
     setPhase("failed");
-    // 다시 보낼 수 있게 요청 문장을 입력창에 돌려놓는다. 다시 보내면 처음부터 새로 만들므로
-    // 기다리며 써 둔 글이 있으면 그 앞에 붙여 원래 요청이 빠지지 않게 한다.
+    // 다시 보낼 수 있게 요청 문장과 첨부 파일을 입력창에 돌려놓는다.
     setDraft((now) =>
       !now.trim() ? text : now.includes(text) ? now : text + "\n" + now,
     );
+    restoreAttachments(files);
     add({ who: "ai", text: reason });
   }
-  // 고치지 못하면 페이지와 되돌리기 기록은 그대로 두고, 보낸 문장과 고른 부분을 돌려놓는다.
+  // 고치지 못하면 페이지와 되돌리기 기록은 그대로 두고, 보낸 문장·고른 부분·첨부를 돌려놓는다.
   function unfixed(from: Fix, text = FIX_FAILED) {
     sessionStorage.removeItem(TAB.fix);
     setPhase("done");
     // 모아 보낸 답은 확인하는 자리에 그대로 있다. 새로고침해 질문이 없으면 문장으로 돌려놓는다.
     if (!from.answers || !questions.state) setDraft((now) => now || from.text);
     if (from.id) editing.select(from.id);
+    restoreAttachments(from.files);
     add({ who: "ai", text });
   }
   function openForm(request = "") {
@@ -725,10 +737,24 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       );
     const ids: string[] = [];
     for (const file of files) {
+      const cacheKey = [targetSite, file.name, file.size, file.lastModified].join("/");
+      const cached = uploadedFiles.current.get(cacheKey);
+      if (cached) {
+        ids.push(cached);
+        continue;
+      }
       const saved = await uploadFile(targetSite, file, crypto.randomUUID());
+      uploadedFiles.current.set(cacheKey, saved.fileId);
       ids.push(saved.fileId);
     }
     return ids;
+  }
+  function dropUploadedCache(targetSite: string, files?: File[]) {
+    for (const file of files ?? []) {
+      uploadedFiles.current.delete(
+        [targetSite, file.name, file.size, file.lastModified].join("/"),
+      );
+    }
   }
   async function generate(text: string, fresh = false, files: File[] = []) {
     if (fresh) setMessages([]);
@@ -739,6 +765,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 보내기 전에 멈출 때 이전 요청의 키를 버리지 않게 한다.
     sending.current = "";
     asked.current = text;
+    askedFiles.current = files;
     sessionStorage.removeItem(TAB.fix);
     // 고르지 않고 첫 화면에서 새로 만들면 실패했을 때 이 창의 초안이 남게 한다.
     if (choice) {
@@ -763,10 +790,23 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     });
     const hashOf = (asked: boolean) =>
       JSON.stringify({ site: target, ...bodyOf(asked) });
+    // 이미 업로드한 fileId가 모두 캐시에 있으면 같은 본문 해시로 재시도 매칭을 유지한다.
+    const cachedIds =
+      target && files.length
+        ? files.map((f) =>
+            uploadedFiles.current.get(
+              [target, f.name, f.size, f.lastModified].join("/"),
+            ),
+          )
+        : [];
+    if (cachedIds.length === files.length && cachedIds.every(Boolean)) {
+      fileIds = cachedIds as string[];
+    }
     // 접수됐는지 모르는 같은 요청이 남아 있으면 다시 묻지 않고 그때 본문 그대로 보낸다.
-    const unsure = !files.length
-      ? [true, false].find((asked) => writes.current.has(hashOf(asked)))
-      : undefined;
+    const unsure =
+      !files.length || fileIds.length === files.length
+        ? [true, false].find((asked) => writes.current.has(hashOf(asked)))
+        : undefined;
     let answered =
       unsure ??
       (phase === "failed" && !!told.current && text.includes(told.current));
@@ -785,7 +825,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           const status = statusOf(e);
           if (status === 401) return expire();
           lock(false);
-          return failed(text, status === 403 ? NO_SITE : undefined);
+          return failed(text, status === 403 ? NO_SITE : undefined, files);
         }
       }
       if (files.length) {
@@ -796,14 +836,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           if (turn !== run.current) return;
           lock(false);
           if (statusOf(e) === 401) return expire();
-          return failed(text, uploadReason(e));
+          return failed(text, uploadReason(e), files);
         }
       }
       const found = await askFirst(target, text).catch(() => undefined);
       if (turn !== run.current) return;
       if (found?.errorCode) {
         lock(false);
-        return failed(text, MAKE_REASONS[found.errorCode]);
+        return failed(text, MAKE_REASONS[found.errorCode], files);
       }
       if (found?.questions.length) {
         setPhase("asking");
@@ -828,8 +868,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       answered = !!found;
       told.current = answered ? text : "";
       add(...opening(""));
+      setPhase("making");
     } else {
       add(...opening(text));
+      // 재시도 업로드 중에도 멈추기 버튼을 쓸 수 있게 바로 making으로 전환한다.
+      setPhase("making");
       if (files.length) {
         try {
           if (!target) {
@@ -844,11 +887,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           if (turn !== run.current) return;
           lock(false);
           if (statusOf(e) === 401) return expire();
-          return failed(text, uploadReason(e));
+          return failed(text, uploadReason(e), files);
         }
       }
     }
-    setPhase("making");
     const body = bodyOf(answered);
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = hashOf(answered);
@@ -857,7 +899,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
       const elsewhere = !choice && (await saving.flush());
       if (turn !== run.current) return;
-      if (elsewhere) return failed(text, SAVED_ELSEWHERE);
+      if (elsewhere) return failed(text, SAVED_ELSEWHERE, files);
       editing.reset();
       // 보내지 않은 요청이 접수됐을지 모르는 요청으로 남지 않게 보내기 직전에 만든다.
       key = keyFor(hash);
@@ -878,9 +920,22 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     } catch (e) {
       const status = statusOf(e);
       if (status && status < 500) dropKey(hash, key);
+      if (status === 422 && detailOf(e) === "unknown file")
+        dropUploadedCache(target, files);
       if (turn !== run.current) return;
       if (status === 401) expire();
-      else failed(text, status === 429 ? (detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : BUSY) : MAKE_REASONS[status ?? ""]);
+      else
+        failed(
+          text,
+          status === 422 && detailOf(e) === "unknown file"
+            ? "첨부 파일 보관 기간이 지났어요. 다시 보내면 새로 올려서 진행할게요."
+            : status === 429
+              ? detailOf(e) === "CANCELLED_JOBS_DRAINING"
+                ? DRAINING
+                : BUSY
+              : MAKE_REASONS[status ?? ""],
+          files,
+        );
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -943,11 +998,22 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     } catch (e) {
       const status = statusOf(e);
       if (status && status < 500) dropKey(hash, key);
+      if (status === 422 && detailOf(e) === "unknown file")
+        dropUploadedCache(site, attachedFiles);
       if (turn !== run.current) return;
       if (status === 401) return expire();
       const other = status === 409 && (await canChoose(from));
       if (turn !== run.current) return;
-      unfixed(next, other ? FIX_CHOICE : detailOf(e) === "CANCELLED_JOBS_DRAINING" ? DRAINING : FIX_REASONS[status ?? ""]);
+      unfixed(
+        next,
+        other
+          ? FIX_CHOICE
+          : status === 422 && detailOf(e) === "unknown file"
+            ? "첨부 파일 보관 기간이 지났어요. 다시 보내면 새로 올려서 진행할게요."
+            : detailOf(e) === "CANCELLED_JOBS_DRAINING"
+              ? DRAINING
+              : FIX_REASONS[status ?? ""],
+      );
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -971,6 +1037,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       failed(
         asked.current,
         "만들기를 멈췄어요. 내용을 고쳐서 다시 보내주세요.",
+        askedFiles.current,
       );
     }
     chat.current?.focus();
@@ -979,6 +1046,22 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     if (answering ? questions.over(text) : text.length > LIMIT) {
       setDraft(text);
       add({ who: "ai", text: TOO_LONG });
+      return false;
+    }
+    if (files.length > MAX_UPLOAD_FILES) {
+      setDraft(text);
+      add({
+        who: "ai",
+        text: `첨부 파일은 한 번에 ${MAX_UPLOAD_FILES}개까지 보낼 수 있어요. 파일 수를 줄여서 다시 보내 주세요.`,
+      });
+      return false;
+    }
+    if (files.length && (answering || (analysis && !renews(text)))) {
+      setDraft(text);
+      add({
+        who: "ai",
+        text: "질문에 답하거나 분석 화면에서는 파일을 함께 보낼 수 없어요. 첨부를 빼고 보내거나 제작 화면에서 보내 주세요.",
+      });
       return false;
     }
     // 이전 초안이 있으면 새로 만들기 전에 묻는다. 닫으면 쓴 글과 첨부가 그대로 남는다.
@@ -1304,6 +1387,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           onChange={setDraft}
           onSend={ask}
           sent={sent}
+          restored={restoredFiles}
           input={chat}
           about={answering ? answering.label + " 답하기" : kind}
           // 만들기 전의 질문을 지우면 만들기를 멈추고 처음 요청을 돌려놓는다.
