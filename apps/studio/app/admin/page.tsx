@@ -1,18 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { control } from "../api";
+import {
+  adminRequest, isAccessError, localTime, SupportList, SupportRequest, WorkControls,
+  type Blocks, type Overview, type SupportRow,
+} from "./operations";
 import styles from "./page.module.css";
 
-const tabs = ["현황", "작업 기록", "방문 및 전환율", "사용량과 비용"] as const;
+const tabs = ["현황", "작업 기록", "방문 및 전환율", "사용량과 비용", "작업 제어", "고객지원"] as const;
 type Tab = (typeof tabs)[number];
-type Operator = { role: "admin" | "viewer" };
-type Blocks = { ai: boolean; publish: boolean };
-type Overview = {
-  asOf: string;
-  blocked: Blocks;
-  sites: { siteId: string; blocked: Blocks }[];
-};
+type Operator = { role: "admin" | "viewer"; userId: string };
 type Task = {
   id: string;
   siteId: string;
@@ -20,31 +18,9 @@ type Task = {
   type: string | null;
   createdAt: string | null;
   outcome: string;
+  jobId?: string | null;
 };
 type Status = "loading" | "login" | "forbidden" | "error" | "ready";
-
-async function adminRequest<T>(
-  path: string,
-  signal?: AbortSignal,
-  method = "GET",
-): Promise<T> {
-  const response = await fetch(control() + "/v1/admin/" + path, {
-    method,
-    credentials: "include",
-    cache: "no-store",
-    signal,
-  });
-  if (!response.ok) throw response.status;
-  return response.json();
-}
-
-function localTime(value: string) {
-  return new Intl.DateTimeFormat("ko-KR", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "Asia/Seoul",
-  }).format(new Date(value));
-}
 
 function blockStatus(blocked: Blocks) {
   return (
@@ -61,10 +37,30 @@ export default function AdminPage() {
   const [operator, setOperator] = useState<Operator | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [support, setSupport] = useState<SupportRow[] | null>(null);
+  const [supportId, setSupportId] = useState<string | null>(null);
+  const [task, setTask] = useState<Task | null>(null);
+  const [selection, setSelection] = useState<{ siteId: string; target: keyof Blocks } | null>(null);
+  const [accessChanged, setAccessChanged] = useState(false);
   const [loginResult, setLoginResult] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
   const [logoutError, setLogoutError] = useState(false);
+
+  const recheckAccess = useCallback(() => {
+    setSupportId(null);
+    setAccessChanged(true);
+    setStatus("loading");
+    setRetry((value) => value + 1);
+  }, []);
+
+  function navigate(item: Tab) {
+    if (item !== tab) setStatus("loading");
+    setTab(item);
+    setSupportId(null);
+    setTask(null);
+    setAccessChanged(false);
+  }
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -82,21 +78,26 @@ export default function AdminPage() {
       setStatus("loading");
       setOverview(null);
       setTasks([]);
+      setSupport(null);
       try {
-        const current = await adminRequest<Operator>("me", request.signal);
+        const options = { signal: request.signal };
+        const current = await adminRequest<Operator>("me", options);
         if (request.signal.aborted) return;
         setOperator(current);
-        const summary =
-          tab === "현황"
-            ? await adminRequest<Overview>("overview", request.signal)
-            : null;
-        const rows =
-          tab === "작업 기록"
-            ? await adminRequest<Task[]>("tasks", request.signal)
-            : [];
+        const [summary, rows, requests] = await Promise.all([
+          tab === "현황" || tab === "작업 제어" ? adminRequest<Overview>("overview", options) : null,
+          tab === "작업 기록" ? adminRequest<Task[]>("tasks", options) : [],
+          tab === "현황" || tab === "고객지원"
+            ? adminRequest<SupportRow[]>("support/requests", options).catch((error) => {
+                if (tab === "고객지원" || isAccessError(error)) throw error;
+                return null;
+              })
+            : null,
+        ]);
         if (request.signal.aborted) return;
         setOverview(summary);
         setTasks(rows);
+        setSupport(requests);
         setStatus("ready");
       } catch (error) {
         if (request.signal.aborted) return;
@@ -114,10 +115,12 @@ export default function AdminPage() {
     setSigningOut(true);
     setLogoutError(false);
     try {
-      await adminRequest("logout", undefined, "POST");
+      await adminRequest("logout", { method: "POST" });
       setOperator(null);
       setOverview(null);
       setTasks([]);
+      setSupport(null);
+      setSupportId(null);
       setStatus("login");
     } catch {
       setLogoutError(true);
@@ -201,7 +204,11 @@ export default function AdminPage() {
                 key={item}
                 aria-current={tab === item ? "page" : undefined}
                 disabled={signingOut}
-                onClick={() => setTab(item)}
+                onClick={() => {
+                  if (item === tab) return;
+                  setSelection(null);
+                  navigate(item);
+                }}
               >
                 {item}
               </button>
@@ -210,8 +217,13 @@ export default function AdminPage() {
           {status === "ready" && (
             <section className={styles.panel} aria-label={tab}>
               <h2>{tab}</h2>
+              {accessChanged && <p role="alert">변경 권한을 다시 확인했습니다. 현재 역할을 확인해 주세요.</p>}
               {tab === "현황" && overview && (
                 <>
+                  <button className={styles.summaryCard} onClick={() => navigate("고객지원")}>
+                    <strong>지원 요청</strong>
+                    <span>{support ? "미해결 " + support.filter((row) => row.status !== "resolved").length + "건" : "요청 수 조회 실패"}</span>
+                  </button>
                   <p>조회 시각 {localTime(overview.asOf)} KST</p>
                   <p>전체 운영 설정 · {blockStatus(overview.blocked)}</p>
                   <ul>
@@ -223,8 +235,29 @@ export default function AdminPage() {
                   </ul>
                 </>
               )}
-              {tab === "작업 기록" && <p>최근 작업 최대 50건</p>}
-              {tab === "작업 기록" &&
+              {tab === "작업 기록" && !task && <p>최근 작업 최대 50건</p>}
+              {tab === "작업 기록" && task && (
+                <>
+                  <button onClick={() => setTask(null)}>작업 목록</button>
+                  <h3>작업 상세</h3>
+                  <dl className={styles.details}>
+                    <dt>작업 종류</dt><dd>{task.type ?? task.kind}</dd>
+                    <dt>결과</dt><dd>{task.outcome}</dd>
+                    <dt>사이트</dt><dd>{task.siteId}</dd>
+                    <dt>작업 ID</dt><dd>{task.id}</dd>
+                    {task.jobId && <><dt>연결된 작업 ID</dt><dd>{task.jobId}</dd></>}
+                    <dt>시각</dt><dd>{task.createdAt ? localTime(task.createdAt) + " KST" : "시각 미기록"}</dd>
+                  </dl>
+                  <button onClick={() => {
+                    setSelection({
+                      siteId: task.siteId,
+                      target: task.kind === "release" || task.type === "publish" ? "publish" : "ai",
+                    });
+                    navigate("작업 제어");
+                  }}>이 사이트 작업 제어</button>
+                </>
+              )}
+              {tab === "작업 기록" && !task &&
                 (tasks.length ? (
                   <ul className={styles.tasks}>
                     {tasks.map((task) => (
@@ -235,6 +268,7 @@ export default function AdminPage() {
                         <span>
                           {task.siteId} · {task.id}
                         </span>
+                        <button onClick={() => setTask(task)}>작업 상세 {task.id}</button>
                         <span>
                           {task.createdAt
                             ? localTime(task.createdAt) + " KST"
@@ -253,6 +287,24 @@ export default function AdminPage() {
                 <p>
                   호출 기록, AI 추정 비용과 AWS 비용 원천이 연결되면 표시됩니다.
                 </p>
+              )}
+              {tab === "작업 제어" && overview && (
+                <WorkControls initial={overview} selection={selection} canEdit={operator.role === "admin"} onAccessError={recheckAccess} />
+              )}
+              {tab === "고객지원" && support && (
+                supportId && operator.role === "admin" ? (
+                  <SupportRequest
+                    key={supportId}
+                    id={supportId}
+                    operatorId={operator.userId}
+                    onAccessError={recheckAccess}
+                    onBack={() => {
+                      setSupportId(null);
+                      setStatus("loading");
+                      setRetry((value) => value + 1);
+                    }}
+                  />
+                ) : <SupportList rows={support} canEdit={operator.role === "admin"} onOpen={setSupportId} />
               )}
             </section>
           )}
