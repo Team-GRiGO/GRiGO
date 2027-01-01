@@ -93,7 +93,7 @@ install -m 644 "$dir/infra/ec2/grigo-web@.service" "$unit_file"
 if [ "$old_unit" = grigo-web-alpha ]; then
   # Its default stop limit (90 s) is shorter than an AI job.
   install -d /etc/systemd/system/grigo-web-alpha.service.d
-  printf '[Service]\nTimeoutStopSec=180\n' > /etc/systemd/system/grigo-web-alpha.service.d/stop.conf
+  printf '[Service]\nTimeoutStopSec=1200\n' > /etc/systemd/system/grigo-web-alpha.service.d/stop.conf
 fi
 systemctl daemon-reload
 systemctl enable --now "grigo-web@$new"

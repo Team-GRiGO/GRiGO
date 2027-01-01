@@ -49,7 +49,9 @@ export const STEPS = [
 // 색은 아직 바꿀 수 없어 권하지 않는다.
 // 후기 칩은 실제 후기를 먼저 묻는다. 나머지는 누르면 바로 보낸다.
 const REVIEW_CHIP = "고객 후기를 추가해줘";
-const CHIPS = [REVIEW_CHIP, "배너 문구를 바꿔줘"];
+// 신청 받기 칩은 폼을 만드는 화면을 연다.
+const FORM_CHIP = "신청 받기";
+const CHIPS = [REVIEW_CHIP, "배너 문구를 바꿔줘", FORM_CHIP];
 
 // 공개 확인·완료 화면에서는 선택된 탭이 없다.
 // locked는 공개나 접수 요청을 보내고 기다리는 중이다.
@@ -270,6 +272,8 @@ export function ViewBar({
   pages,
   page,
   onPage,
+  formLocked,
+  onForm,
   pageNames,
   addPage,
   ...tabs
@@ -283,6 +287,8 @@ export function ViewBar({
   pages: boolean;
   page: number;
   onPage: (page: number) => void;
+  formLocked: boolean;
+  onForm: () => void;
 }) {
   return (
     <div className={"g-pages" + (pages ? "" : " g-pages--tabs")}>
@@ -291,6 +297,16 @@ export function ViewBar({
       </div>
       {pages && <PagePicker pageNames={pageNames} siteName={siteName} page={page} onPage={onPage} />}
       {pages && <RenameSite key={siteName} name={siteName} onRename={onRename} locked={renameLocked} />}
+      {pages && (
+        <button
+          type="button"
+          className="g-pages-form"
+          disabled={formLocked}
+          onClick={onForm}
+        >
+          신청 받기
+        </button>
+      )}
       {pages && addPage}
     </div>
   );
@@ -476,6 +492,27 @@ function asksOf(messages: Message[]): Ask[] {
 }
 
 // step: 마지막 단계 목록에서 진행 중인 번호. -1이면 멈춤
+export function LongWait({ active }: { active: boolean }) {
+  const [long, setLong] = useState(false);
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!active || !long) return;
+    const log = notice.current?.parentElement;
+    log?.scrollTo?.({ top: log.scrollHeight });
+  }, [active, long]);
+  useEffect(() => {
+    setLong(false);
+    if (!active) return;
+    const timer = setTimeout(() => setLong(true), 120_000);
+    return () => clearTimeout(timer);
+  }, [active]);
+  return active && long ? (
+    <div ref={notice} className="g-ai" role="status">
+      평소보다 오래 걸리고 있어요. 계속 작업 중이며, 완료되면 화면에 보여드릴게요.
+    </div>
+  ) : null;
+}
+
 export function Chat({
   messages,
   step,
@@ -502,6 +539,7 @@ export function Chat({
   questions,
   onAnswers,
   onAskReviews,
+  onForm,
 }: {
   messages: Message[];
   step: number;
@@ -535,6 +573,7 @@ export function Chat({
   questions?: Questions;
   onAnswers: () => void;
   onAskReviews: () => void;
+  onForm: () => void;
 }) {
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -615,6 +654,7 @@ export function Chat({
               )}
             </div>
           ))}
+          <LongWait key={current} active={busy && !!onStop && !signal} />
           {reading && (
             <div className="g-ai">
               요청을 읽고 있어요.
@@ -650,7 +690,11 @@ export function Chat({
                   key={text}
                   disabled={busy}
                   onClick={() =>
-                    text === REVIEW_CHIP ? onAskReviews() : onSend(text, 0)
+                    text === REVIEW_CHIP
+                      ? onAskReviews()
+                      : text === FORM_CHIP
+                        ? onForm()
+                        : onSend(text, 0)
                   }
                 >
                   {text}

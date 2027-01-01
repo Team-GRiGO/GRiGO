@@ -7,7 +7,7 @@ from pathlib import Path
 
 KNOWN = (
     "active", "collect", "control", "control-key", "control-log", "daily-job-count", "draft",
-    "file-key", "files", "forms", "job", "job-key", "job-meta", "job-prompt", "member",
+    "file-key", "files", "forms", "job", "job-key", "job-lease", "job-meta", "job-prompt", "member",
     "personal-site", "proposal", "publication", "publication-key",
     "release", "release-generation", "release-history", "release-input",
     "release-key", "release-pending", "running-jobs",

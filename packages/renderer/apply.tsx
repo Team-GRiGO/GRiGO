@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { FormConfig } from "@grigo/renderer";
+import type { FormConfig } from "./index";
 
 const LENGTHS = { text: 100, long: 2000, phone: 20, email: 254, choice: 40 };
 const FAILED =
@@ -15,17 +15,28 @@ const FAILED =
 // 신청 버튼을 누르면 페이지 위에 열리는 창. 닫아도 보내기 전의 내용은 남는다.
 export function Apply({
   pop,
-  url,
+  send: post,
   form,
   version,
   color = "#17181c",
+  note,
   renew,
 }: {
   pop: RefObject<HTMLDialogElement | null>;
-  url: string;
+  // 신청을 보낸다. 공개 화면은 접수하고 Studio의 체험은 검사만 한다.
+  send: (
+    body: {
+      formVersion: string;
+      answers: Record<string, string>;
+      consent: boolean;
+    },
+    key: string,
+  ) => Promise<Response>;
   form: FormConfig;
   version: string;
   color?: string;
+  // 제목 아래에 붙이는 안내
+  note?: string;
   // 새 폼을 받으면 true
   renew: () => Promise<boolean>;
 }) {
@@ -53,26 +64,20 @@ export function Apply({
   async function send(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (state === "sending") return;
-    const body = JSON.stringify({
+    const entry = {
       formVersion: version,
       // 폼이 바뀌어 없어진 항목은 보내지 않는다.
       answers: Object.fromEntries(form.fields.map((f) => [f.id, valueOf(f)])),
       consent,
-    });
+    };
+    const body = JSON.stringify(entry);
     if (last.current.body !== body)
       last.current = { key: crypto.randomUUID(), body };
     set("sending");
     say("");
     setWrong({});
     try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": last.current.key,
-        },
-        body,
-      });
+      const res = await post(entry, last.current.key);
       if (res.ok) {
         last.current = { key: "", body: "" };
         setAnswers({});
@@ -125,6 +130,7 @@ export function Apply({
           ✕
         </button>
       </header>
+      {note && <p className="apply-note">{note}</p>}
       {state === "done" ? (
         <div className="apply-done" role="status">
           <b>접수했어요</b>
