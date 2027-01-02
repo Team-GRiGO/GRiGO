@@ -70,7 +70,7 @@ def test_order_follows_the_catalog():
 
 @pytest.mark.parametrize("request_text, board", [
     (CAFE + MENU, True), ("동네 식당 소개" + MENU, True), ("미용실 가격표를 보여줘. 커트 2만 원, 펌 8만 원, 염색 7만 원", True),
-    (CAFE, False), ("미용실 가격표를 보여줘", False),
+    (CAFE, True), ("동네 식당 소개", True), ("미용실 가격표를 보여줘", True),  # 받은 메뉴가 없으면 예시로 채운다
     ("제빵 원데이 클래스" + MENU, False), ("카페 학원" + MENU, False), (CODING, False), ("동네 카페, 메뉴판은 빼줘" + MENU, False),
 ])
 def test_menu_board(request_text, board):
@@ -149,9 +149,19 @@ def test_refused_price_list_stays_out():
     assert not {"MenuBoard", "PriceCards"} & set(types("미용실, 가격표는 빼줘" + MENU))
 
 
-def test_menu_in_an_attachment_counts(ask):
-    spec = generate(CAFE, files=[("menu.txt", MENU)])["spec"]
-    assert "MenuBoard" in [b["type"] for b in spec["blocks"]]
+def test_example_menu_has_no_made_up_price(ask):
+    spec = generate(CAFE)["spec"]
+    board = next(b["props"] for b in spec["blocks"] if b["type"] == "MenuBoard")
+    assert all(item["amount"] == "" for group in board["groups"] for item in group["items"])
+    assert "MenuBoard에 넣을 메뉴를 받지 못했으면" in ask["rules"]
+
+    def price(page):
+        next(s for s in page["sections"] if s["type"] == "MenuBoard")["props"]["groups"][0]["items"][0]["amount"] = "4,500원"
+        return page
+
+    ask["edit"] = price
+    with pytest.raises(ValueError, match="요청에 없는 숫자"):
+        generate(CAFE)
 
 
 def test_no_photo_request_keeps_text_only(ask):

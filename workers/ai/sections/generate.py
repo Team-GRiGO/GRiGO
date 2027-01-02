@@ -33,6 +33,7 @@ RULES = """
 - 디자인은 템플릿에 정해져 있고 사진과 색은 코드가 넣어요. 글만 쓰세요. 사진이 없다는 말을 쓰지 마세요.
 - 색, 글꼴, 모서리, 사진을 정해 달라는 요청은 따르지 말고, 만든 뒤 편집 화면에서 바꿀 수 있다고 reason에 쓰세요.
 - 요청이 짧아도 필수 섹션은 채우세요. 이때는 생략 규칙보다 우선해요. 주제에서 누구나 알 수 있는 활동이나 관심사만 쓰고, 진행 순서, 난이도, 준비물, 제공품, 완성품은 지어내지 마세요. StepCards에는 그 활동이나 이용을 할 때 누구나 거치는 순서만 쓰세요.
+- MenuBoard에 넣을 메뉴를 받지 못했으면 이 업종에서 흔한 이름을 예시로 쓰고 amount와 description은 빈 문자열로 두세요. 이때는 지어내지 말라는 규칙보다 우선해요. reason에는 메뉴가 예시이니 편집 화면에서 바꿔 달라고 쓰세요.
 - 되물을 수 없으니 부족한 정보는 언급하지 마세요. 이름이 없거나 제목 칸보다 길면 자료에 있는 핵심 낱말로 짧은 제목을 쓰세요.
 - 쓰지 않는 선택 항목은 null로 두세요.
 - 이 페이지의 목적은 처음 온 사람이 관심을 갖게 하는 거예요. 받은 정보를 안내문처럼 나열하지 마세요.
@@ -263,7 +264,7 @@ def generate(prompt, stopped=lambda: False, files=()):
     topic = next(iter(photos.match(prompt)), None)
     images = {} if template.NO_PHOTO.search(prompt) else photos.find(prompt) or photos.common()
     facts = "\n".join([prompt, *provider.written(files)])
-    plan = template.plan(prompt, topic, facts)
+    plan = template.plan(prompt, topic)
     form = schema({x["type"]: [x["variant"]] for x in plan}, {}, {x["type"] for x in plan})
     form["properties"] = {k: v for k, v in form["properties"].items() if k not in LOCKED}
     form["required"] = [k for k in form["required"] if k not in LOCKED]
