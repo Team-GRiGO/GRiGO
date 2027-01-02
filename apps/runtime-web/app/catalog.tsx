@@ -100,7 +100,7 @@ function List({ at, site, photo }: { at: string; site: string; photo: (asset: st
             <label key={found ? "ready" : "waiting"}>분류
               <select name="category" defaultValue={asked.category}>
                 <option value="">전체</option>
-                {categories.map((c) => <option key={c}>{c}</option>)}
+                {categories.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
             </label>
             <label>최소 가격(원)

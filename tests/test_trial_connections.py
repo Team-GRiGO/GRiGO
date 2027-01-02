@@ -271,6 +271,11 @@ def published_catalog(client, release, *pages):
     publish(release)
     with db() as c:
         put(c, "founder-a", "published-pages", "current", list(pages))
+        # Only items still in the site's catalog have a visitor page.
+        for page in pages:
+            for item in page.get("entries") or ():
+                if isinstance(item, dict) and isinstance(item.get("id"), str):
+                    put(c, "founder-a", "catalog-item", item["id"], {"visible": True})
     return client.get(A, headers=AUTH).json()["search"]
 
 
@@ -992,6 +997,29 @@ def test_detail_metadata_is_per_item_and_follows_only_the_public_snapshot(client
     assert_search_urls(hidden, [""])
     assert len(hidden["pages"]) == 2
     assert save_search(client, "r3", "products?item=item_one").status_code == 409
+
+
+@pytest.mark.parametrize("gone", [{"visible": False}, None])
+def test_item_hidden_or_removed_after_publishing_leaves_search(client, gone):
+    detail = {
+        "pageId": "product", "kind": "detail", "path": "products", "title": "상세",
+        "entries": [{"id": "item_one", "name": "가방"}, {"id": "item_two", "name": "운동화"}],
+    }
+    published_catalog(client, "r1", detail)
+    assert save_search(client, "r1", "products?item=item_one", listed=True).status_code == 200
+    with db() as c:
+        if gone:
+            put(c, "founder-a", "catalog-item", "item_one", gone)
+        else:
+            c.execute("DELETE FROM records WHERE kind='catalog-item' AND id='item_one'")
+    search = client.get(A, headers=AUTH).json()["search"]
+    assert_search_urls(search, ["", "products?item=item_two"])
+    assert "item_one" not in json.dumps(search)
+    assert save_search(client, "r1", "products?item=item_one").status_code == 409
+    with db() as c:
+        put(c, "founder-a", "catalog-item", "item_one", {"visible": True})
+    back = client.get(A, headers=AUTH).json()["search"]
+    assert back["pages"][1]["title"] == "저장한 제목"
 
 
 def test_search_routes_do_not_trust_invalid_ids_or_hidden_content():
