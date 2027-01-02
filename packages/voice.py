@@ -36,20 +36,23 @@ MAX_SUMMARY = 300
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _QUESTION_ID = re.compile(r"^[a-z0-9_-]{1,32}$")
 _FORBIDDEN_LABEL = re.compile(
-    r"주민등록|주민번호|여권|운전면허|면허증번호|외국인등록번호|비밀번호|패스워드|password|카드번호|계좌번호|cvc|cvv",
+    r"주민등록|주민번호|여권번호|면허증번호|외국인등록번호|비밀번호|패스워드|password|카드번호|계좌번호|cvc|cvv",
     re.IGNORECASE,
 )
 
 # Rule-based de-identification patterns for phase-1 automatic refinement.
 _EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 _URL_RE = re.compile(
-    r"(?:https?://|www\.)\S+|"
-    r"(?<![@\w])(?:[a-z0-9-]+\.)+(?:com|net|org|kr|co\.kr|io|me|site|app|gg|ly|link)(?:/\S*)?(?!\w)",
+    r"(?:https?://|www\.)[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+|"
+    r"(?<![@A-Za-z0-9_])(?:[a-z0-9-]+\.)+(?:com|net|org|kr|co\.kr|io|me|site|app|gg|ly|link)"
+    r"(?:/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?(?![A-Za-z0-9_])",
     re.IGNORECASE,
 )
 _PHONE_RE = re.compile(
-    r"(?<!\d)(?:\+?82[\s.\-–()/·_]{0,3})?0\d{1,2}[\s.\-–()/·_]{0,3}\d{3,4}[\s.\-–()/·_]{0,3}\d{4}(?!\d)"
+    r"(?<!\d)(?:\+?82[\s.\-–()/·_]{0,3}0?|0)\d{1,3}[\s.\-–()/·_]{0,3}\d{3,4}[\s.\-–()/·_]{0,3}\d{4}(?!\d)"
 )
+_RRN_SPACED_RE = re.compile(r"(?<!\d)\d{6}[\s.\-–()/·_]{1,3}\d{7}(?!\d)")
+_ACCOUNT_SPACED_RE = re.compile(r"(?<!\d)\d{3,4}[\s.\-–()/·_]{1,3}\d{2,4}[\s.\-–()/·_]{1,3}\d{4,7}(?!\d)")
 _CARD_SPACED_RE = re.compile(r"(?<!\d)\d{4}(?:[\s.\-–()/·_]{1,3}\d{4}){3}(?!\d)")
 _LONG_DIGITS_RE = re.compile(r"(?<!\d)\d(?:[.\-–()/·_]{0,2}\d){9,}(?!\d)")
 
@@ -334,7 +337,9 @@ def _mask_pii(text: str) -> tuple[str, bool]:
         (_EMAIL_RE, "[이메일]"),
         (_URL_RE, "[링크]"),
         (_PHONE_RE, "[연락처]"),
+        (_RRN_SPACED_RE, "[번호]"),
         (_CARD_SPACED_RE, "[번호]"),
+        (_ACCOUNT_SPACED_RE, "[번호]"),
         (_LONG_DIGITS_RE, "[번호]"),
     ):
         updated, count = pattern.subn(token, out)

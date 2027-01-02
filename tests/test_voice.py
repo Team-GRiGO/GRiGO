@@ -135,6 +135,25 @@ def test_config_creation_validation_and_open_guard(clients):
         == 422
     )
 
+    # Normal non-sensitive phrases containing '여권' or '운전면허' or '참여 권유' must be allowed.
+    for normal_cfg in (
+        {
+            **CONFIG_CRAFT,
+            "review": {**CONFIG_CRAFT["review"], "prompt": "여권 사진 촬영은 어떠셨나요?"},
+        },
+        {
+            **CONFIG_CRAFT,
+            "survey": {
+                "enabled": True,
+                "title": "운전면허 수업 만족도",
+                "questions": [
+                    {"id": "recommend", "type": "rating", "label": "친구에게 참여 권유 의향", "required": True},
+                ],
+            },
+        },
+    ):
+        assert control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=normal_cfg).status_code == 200
+
     # Save valid config (industry 1: craft workshop) and open.
     saved = control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=CONFIG_CRAFT)
     assert saved.status_code == 200
@@ -400,10 +419,15 @@ def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
         ("010/1234/5678", "1234"),
         ("010_1234_5678", "5678"),
         ("010·1234·5678", "1234"),
+        ("0507 1234 5678", "0507"),
+        ("+82 10 1234 5678", "5678"),
+        ("900101 1234567", "1234567"),
+        ("110 123 456789", "456789"),
         ("4000-1234-5678-9010", "4000"),
         ("12345678901234561225", "1225"),
         ("open.kakao.com/o/abcd1234", "kakao.com"),
-        ("instagram.com/grigo_test", "instagram.com"),
+        ("인스타instagram.com/hong", "instagram.com"),
+        ("myname.tistory.com에서", "tistory.com"),
     ]
     for idx, (raw_val, forbidden_fragment) in enumerate(samples):
         if idx % 4 == 0:
@@ -494,7 +518,7 @@ def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
 
     old_sum = control.get(f"/v1/sites/{SITE_A}/voice/summary?voiceVersion={v1}", headers=AUTH_A).json()
     assert old_sum["voiceVersion"] == v1
-    assert old_sum["approvedCount"] == 10  # 9 reviews + 1 survey in v1 only (v2 excluded)
+    assert old_sum["approvedCount"] == 15  # 14 reviews + 1 survey in v1 only (v2 excluded)
     assert old_sum["surveys"]["count"] == 1
     assert old_sum["surveys"]["questionCounts"] == {"overall": {"2": 1}, "channel": {"검색": 1}}
 
