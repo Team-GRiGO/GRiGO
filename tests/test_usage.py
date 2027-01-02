@@ -320,6 +320,41 @@ def test_since_covers_refused_saves():
     assert usage.period(AT - TICK, AT + TICK)[0] == AT - TICK
 
 
+def test_since_is_the_earliest_server_start(api, monkeypatch):
+    """One server stores its start at AT; another began before it but could not save then."""
+    began = AT - timedelta(minutes=5)
+    call = record(began + TICK)
+    monkeypatch.setattr(usage, "now", lambda: began)
+    with local.db():
+        for save in (usage.start, lambda: usage.save(call)):
+            with pytest.raises(sqlite3.OperationalError):
+                save()
+    with local.db() as conn:
+        assert local.get(conn, "*", "ai-call-since", "current") == usage.stamp(AT)
+    assert datetime.fromisoformat(api.get(URL).json()["since"]) == began
+    counting, [row] = usage.period(began, AT)
+    assert counting == began and row["startedAt"] == call["startedAt"]
+
+
+def test_since_is_not_after_a_waiting_call(api, monkeypatch):
+    began = AT - timedelta(minutes=5)
+    with local.db(), pytest.raises(sqlite3.OperationalError):
+        usage.save(record(began))
+    monkeypatch.setattr(usage, "started", AT)
+    assert usage.period(began, AT)[0] == began
+
+
+def test_since_survives_a_restart(api, monkeypatch):
+    def rewritten(*args):
+        raise AssertionError("since was written again")
+
+    monkeypatch.setattr(usage, "put", rewritten)
+    for time in (AT, AT + timedelta(minutes=5)):
+        monkeypatch.setattr(usage, "now", lambda time=time: time)
+        usage.start()
+        assert api.get(URL).json()["since"] == "2026-12-31T15:00:00Z"
+
+
 def test_result_during_a_flush_is_kept(monkeypatch):
     start = record()
 
