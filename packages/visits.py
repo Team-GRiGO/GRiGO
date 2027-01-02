@@ -50,6 +50,9 @@ def split():
 @contextmanager
 def visit_store(scope="control"):
     with db(scope) as conn:
+        if os.getenv("GRIGO_STORAGE") == "rds":
+            yield conn
+            return
         conn.execute(
             """CREATE TABLE IF NOT EXISTS visits (
                 site TEXT, event_id TEXT, day TEXT, release_id TEXT,

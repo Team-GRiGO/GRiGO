@@ -47,7 +47,7 @@ export function Apply({
   done?: string;
   // 미리 채워 둘 답
   start?: Record<string, string>;
-  // 받지 않은 이유를 따로 알릴 때 그 문장을 준다.
+  // HTTP 성공이어도 실제로 접수되지 않았으면 그 이유를 알린다.
   refused?: (res: Response) => Promise<string | undefined>;
 }) {
   const failed = `${what}을 보내지 못했어요. 입력한 내용은 그대로 있으니 다시 보내 주세요.`;
@@ -89,18 +89,19 @@ export function Apply({
     setWrong({});
     try {
       const res = await post(entry, last.current.key);
+      const said = await refused?.(res.clone());
+      if (said) {
+        // 성공 응답에 취소된 이전 접수가 오면 다음 제출은 새 요청이다.
+        if (res.ok) last.current = { key: "", body: "" };
+        if (res.ok || res.status === 409) agree(false);
+        set("open");
+        return say(said);
+      }
       if (res.ok) {
         last.current = { key: "", body: "" };
         setAnswers({});
         agree(false);
         return set("done");
-      }
-      const said = await refused?.(res.clone());
-      if (said) {
-        // 고른 내용이 달라졌을 수 있으므로 동의를 다시 받는다.
-        if (res.status === 409) agree(false);
-        set("open");
-        return say(said);
       }
       if (res.status === 409) {
         // 목적과 항목이 달라질 수 있으므로 동의를 다시 받는다.

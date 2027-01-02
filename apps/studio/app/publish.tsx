@@ -227,10 +227,10 @@ export function PublishCheck({
             <div className="g-pub-address">{namedAddress(slug)}</div>
           )}
           <p>
-            이 주소에서는 신청 폼으로 접수할 수 없어요. 신청을 받으려면 접수용 주소를 공유해 주세요.{" "}
+            신청 접수를 켜면 이 주소의 신청 폼으로 받을 수 있어요. 접수용 주소도 사용할 수 있어요.{" "}
             <a href={addressOf(site)} target="_blank" rel="noopener noreferrer">{addressOf(site)}</a>
           </p>
-          {booking && <p>예약도 접수용 주소에서만 받을 수 있어요.</p>}
+          {booking && <p>예약은 접수용 주소에서만 받을 수 있어요.</p>}
           {current && current !== slug && (
             <p>기존 주소 {current}.grigo.site도 계속 연결됩니다.</p>
           )}
