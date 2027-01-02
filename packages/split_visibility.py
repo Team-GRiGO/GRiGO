@@ -9,15 +9,17 @@ from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
 from packages.release_delivery import AddressTaken, claim_address
-from packages.split_runtime import session
+from packages.split_runtime import baseline, session
 
 
 def _state(raw, site):
     row = raw.execute(
         "SELECT generation,release_id,reopen_until FROM grigo_delivery.active "
-        "WHERE site_id=%s AND generation>0",
+        "WHERE site_id=%s AND (generation>0 OR reopen_until IS NOT NULL)",
         (site,),
     ).fetchone()
+    if not row and (demo := baseline(site)):
+        row = (1, demo["releaseId"], None)
     if not row:
         return {"status": "never", "reopenUntil": None}, None
     deadline = row[2]
@@ -32,9 +34,15 @@ def publication(site):
         return _state(raw, site)[0]
 
 
+def current(site):
+    """Generation, release and closure deadline as observed in the target."""
+    with session(site, "visibility", owner=True) as raw:
+        return _state(raw, site)[1]
+
+
 def change(site, key, action, *, generation, version, pending, slug=None, already_primary=False):
-    # Receipt and switch live in the same transaction. No partial second write
-    # to the control DB. The worker uses the same per-site transaction lock.
+    # Keep the original response separate from the current state. A replay
+    # can arrive after a reopen or even after another generation went live.
     request = hashlib.sha256(key.encode()).hexdigest()
     with session(site, "visibility", owner=True) as raw:
         receipt = raw.execute(
@@ -44,7 +52,7 @@ def change(site, key, action, *, generation, version, pending, slug=None, alread
         if receipt:
             if receipt[0] != action or receipt[1].pop("slug", None) != slug:
                 raise HTTPException(409, "Idempotency key already used")
-            return receipt[1]
+            return receipt[1], _state(raw, site)[1], False
         if pending:
             raise HTTPException(409, "release in progress")
         state, row = _state(raw, site)
@@ -68,15 +76,16 @@ def change(site, key, action, *, generation, version, pending, slug=None, alread
                 claim_address(raw, site, slug)
             except AddressTaken:
                 raise HTTPException(409, "DOMAIN_TAKEN") from None
-        if row and row[2] != deadline:
+        changed = row is not None and row[2] != deadline
+        if changed:
             if raw.execute(
                 "UPDATE grigo_delivery.active SET reopen_until=%s WHERE site_id=%s AND generation=%s AND release_id=%s",
                 (deadline, site, generation, version),
             ).rowcount != 1:
                 raise HTTPException(409, "Release delivery has changed")
-            state, _ = _state(raw, site)
+            state, row = _state(raw, site)
         raw.execute(
             "INSERT INTO grigo_delivery.visibility_receipts (site,request_key,action,result) VALUES (%s,%s,%s,%s)",
             (site, request, action, Jsonb(state if slug is None else {**state, "slug": slug})),
         )
-        return state
+        return state, row, changed

@@ -22,9 +22,8 @@ from sites import (
 from sites import router as sites
 
 from packages import domains, section_images
-from packages.incidents import queue_check, settle
+from packages.incidents import queue_check, settle, sync_visibility
 from packages.local import blocked, db, get, once, owner, put
-from packages.stock_photos import require_available, require_publishable
 from packages.sitespec import (
     ROOT,
     A,
@@ -36,6 +35,7 @@ from packages.sitespec import (
     release_hash,
     spec_hash,
 )
+from packages.stock_photos import require_available, require_publishable
 
 site_releases = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 RELEASE_TTL = 30
@@ -499,11 +499,13 @@ def change_visibility(site, key, action, slug=None):
 
             def switch(_):
                 names = domains.requested(conn, site, slug) if slug is not None else []
-                state = delivered_switch(
-                    site, key, action, pending=pending, generation=current_generation(conn, site),
-                    version=active_version(conn, site), slug=slug,
+                generation, version = current_generation(conn, site), active_version(conn, site)
+                state, current, changed = delivered_switch(
+                    site, key, action, pending=pending, generation=generation, version=version, slug=slug,
                     already_primary=domains.addresses(conn, site)[:1] == [slug],
                 )
+                if current and current[:2] == (generation, version):
+                    sync_visibility(conn, site, generation, current[2], changed)
                 if names:
                     domains.bind(conn, site, names)
                 return state

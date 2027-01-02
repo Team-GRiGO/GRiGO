@@ -227,7 +227,8 @@ def public(siteId: str, response: Response):
             if not configured or configured[0] != target:
                 raise HTTPException(503, "Runtime environment mismatch")
             row = c.execute(
-                "SELECT release_id,spec,reopen_until FROM grigo_delivery.active WHERE site_id=? AND generation>0",
+                "SELECT release_id,spec,reopen_until FROM grigo_delivery.active "
+                "WHERE site_id=? AND (generation>0 OR reopen_until IS NOT NULL)",
                 (siteId,),
             ).fetchone()
             if row and row[2] is not None:

@@ -3,7 +3,7 @@
 from fastapi import HTTPException
 
 from packages.domains import invalid_slug
-from packages.split_runtime import configured, session
+from packages.split_runtime import baseline, configured, session
 
 
 def enabled():
@@ -29,6 +29,8 @@ def page(*, slug=None, site=None):
             "SELECT closed, release_id, spec, pages FROM grigo_delivery.public_page WHERE site_id=%s", (site,),
         ).fetchone()
     if not row:
+        if slug is None and (demo := baseline(site)):
+            return demo, []
         raise HTTPException(404)
     if row[0]:
         return None

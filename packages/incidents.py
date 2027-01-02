@@ -5,6 +5,7 @@ import os
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
@@ -165,6 +166,7 @@ def queue_check(conn, site, generation, release_id, digest, incident_id=None):
             "dueAt": now() + (FIRST_CHECK if static else 0),
             "settlesAt": now() + SETTLE if static else 0,
             "runs": [],
+            **({"cycle": uuid4().hex} if split() else {}),
             "failures": 0,
             "incidentId": incident_id,
         },
@@ -184,8 +186,56 @@ def queue_check(conn, site, generation, release_id, digest, incident_id=None):
         )
 
 
+def sync_visibility(conn, site, generation, deadline, changed):
+    """Mirror a committed runtime switch, never a historic retry response."""
+    previous = get(conn, site, "publication", "reopenUntil")
+    if not changed and previous == deadline:
+        return
+    put(conn, site, "publication", "reopenUntil", deadline)
+    key = str(generation)
+    check = get(conn, site, CHECK, key)
+    if check and check["status"] == "pending":
+        put(conn, site, CHECK, key, {**check, "status": "void"})
+    incident = open_incident(conn, site)
+    if incident and (incident["restoredGeneration"] or incident["generation"]) == generation:
+        close(conn, incident, "unpublished", "UNPUBLISHED")
+    if deadline is None:
+        entry = get(conn, site, "release-history", key)
+        if entry:
+            queue_check(conn, site, generation, entry["releaseId"], entry["specHash"])
+
+
 def moved(conn, site, check):
     """Why the page visitors see is no longer the checked one, or None."""
+    if split():
+        from packages.split_runtime import configured
+
+        if configured("visibility", owner=True):
+            from packages.split_visibility import current
+
+            # A target commit can outlive a failed control transaction.
+            # Check before probing and again before recording a probe result.
+            actual = current(site)
+            if not actual or actual[2] is not None:
+                return "UNPUBLISHED"
+            if actual[:2] != (check["generation"], check["releaseId"]):
+                return "VERSION_CHANGED"
+        elif configured("delivery", owner=False):
+            # A checker can have only the same read-only role as visitors.
+            from fastapi import HTTPException
+
+            from packages.split_delivery import page as public_page
+
+            try:
+                delivered = public_page(site=site)
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+                return "UNPUBLISHED"
+            if not delivered:
+                return "UNPUBLISHED"
+            if delivered[0]["releaseId"] != check["releaseId"]:
+                return "VERSION_CHANGED"
     page = live_page(conn, site)
     if not page:
         return "UNPUBLISHED"
@@ -431,10 +481,11 @@ def record(conn, site, seen, run_id, reasons, comparison_ok=None):
     """
     key = str(seen["generation"])
     check = get(conn, site, CHECK, key)
-    # A changed dueAt means another result, or a reopened page, came first.
+    # A split site may reopen the same generation in the same clock tick.
     if (
         check["status"] != "pending"
         or run_id in check["runs"]
+        or check.get("cycle") != seen.get("cycle")
         or check["dueAt"] != seen["dueAt"]
         or switching(conn, site)
     ):

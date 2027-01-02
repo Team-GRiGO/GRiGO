@@ -27,7 +27,8 @@ CREATE VIEW grigo_delivery.public_page WITH (security_barrier=true) AS
         CASE WHEN a.reopen_until IS NULL THEN coalesce(n.pages, '[]'::jsonb) END AS pages
     FROM grigo_delivery.active a LEFT JOIN grigo_delivery.navigation n
         ON n.site_id=a.site_id AND n.generation=a.generation
-    WHERE a.site_id=NULLIF(current_setting('grigo.tenant_id', true), '') AND a.generation>0;
+    WHERE a.site_id=NULLIF(current_setting('grigo.tenant_id', true), '')
+        AND (a.generation>0 OR a.reopen_until IS NOT NULL);
 REVOKE ALL ON grigo_delivery.navigation, grigo_delivery.addresses, grigo_delivery.public_page FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE (generation,pages) ON grigo_delivery.navigation TO grigo_delivery_worker;
 GRANT SELECT, INSERT ON grigo_delivery.addresses TO grigo_delivery_worker;
