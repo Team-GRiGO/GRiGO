@@ -21,6 +21,17 @@ ALTER TABLE grigo_delivery.active ENABLE ROW LEVEL SECURITY;
 CREATE POLICY site_scope ON grigo_delivery.active
     USING (site_id = NULLIF(current_setting('grigo.tenant_id', true), ''))
     WITH CHECK (site_id = NULLIF(current_setting('grigo.tenant_id', true), ''));
+-- A stop and its pending request are fenced in the same target transaction.
+-- No customer data or content is needed to prevent a late worker from reopening.
+CREATE TABLE grigo_delivery.withdrawals (
+    site_id text NOT NULL,
+    request_id text NOT NULL,
+    PRIMARY KEY(site_id, request_id)
+);
+ALTER TABLE grigo_delivery.withdrawals ENABLE ROW LEVEL SECURITY;
+CREATE POLICY site_scope ON grigo_delivery.withdrawals
+    USING (site_id = NULLIF(current_setting('grigo.tenant_id', true), ''))
+    WITH CHECK (site_id = NULLIF(current_setting('grigo.tenant_id', true), ''));
 CREATE TABLE grigo_delivery.receipts (
     request_id text PRIMARY KEY,
     digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$')

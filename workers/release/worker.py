@@ -11,7 +11,7 @@ from psycopg.conninfo import conninfo_to_dict
 from psycopg.pq import TransactionStatus
 
 from infra.smoke.check_postgres_connection import validate_dsn
-from packages.release_delivery import AddressTaken, ReleaseEvent, deliver
+from packages.release_delivery import AddressTaken, ReleaseEvent, Withdrawn, deliver
 from packages.split_images import ImageUnavailable
 
 
@@ -25,6 +25,7 @@ def run_once(control: psycopg.Connection, open_target: Callable, *, limit: int =
         "SELECT request_id,payload,attempts FROM grigo_delivery.outbox "
         "WHERE NOT delivered AND next_attempt_at<=clock_timestamp() "
         "AND last_error IS DISTINCT FROM 'AddressTaken' AND last_error IS DISTINCT FROM 'ImageUnavailable' "
+        "AND last_error IS DISTINCT FROM 'Withdrawn' "
         "ORDER BY next_attempt_at,request_id LIMIT %s", (limit,)
     ).fetchall()
     succeeded = failed = 0
@@ -34,6 +35,9 @@ def run_once(control: psycopg.Connection, open_target: Callable, *, limit: int =
             with open_target(event.target) as runtime:
                 deliver(control, runtime, request_id, target=event.target)
             succeeded += 1
+        except Withdrawn:
+            # A requested stop is terminal and is not a failed delivery.
+            continue
         except (AddressTaken, ImageUnavailable):
             # deliver() has already recorded the outcome under the outbox lock.
             failed += 1
@@ -44,7 +48,8 @@ def run_once(control: psycopg.Connection, open_target: Callable, *, limit: int =
                 "UPDATE grigo_delivery.outbox SET attempts=attempts+1, "
                 "next_attempt_at=clock_timestamp()+(%s * interval '1 second'), last_error=%s "
                 "WHERE request_id=%s AND NOT delivered AND attempts=%s "
-                "AND last_error IS DISTINCT FROM 'AddressTaken' AND last_error IS DISTINCT FROM 'ImageUnavailable'",
+                "AND last_error IS DISTINCT FROM 'AddressTaken' AND last_error IS DISTINCT FROM 'ImageUnavailable' "
+                "AND last_error IS DISTINCT FROM 'Withdrawn'",
                 (delay, type(error).__name__, request_id, attempts),
             )
     return succeeded, failed

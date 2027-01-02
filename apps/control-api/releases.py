@@ -498,10 +498,27 @@ def change_visibility(site, key, action, slug=None):
             def switch(_):
                 names = domains.requested(conn, site, slug) if slug is not None else []
                 generation, version = current_generation(conn, site), active_version(conn, site)
-                state, current, changed = delivered_switch(
+                queued = None
+                if pending and action == "unpublish":
+                    target = os.getenv("GRIGO_DELIVERY_TARGET", "live")
+                    event = conn.execute(
+                        "SELECT payload->>'target',payload->>'site_id' FROM grigo_delivery.outbox WHERE request_id=?",
+                        (pending,),
+                    ).fetchone()
+                    if event != (target, site) or target != os.getenv("GRIGO_RUNTIME_TARGET", "live"):
+                        raise HTTPException(503, "Pending delivery target mismatch")
+                    queued = get(conn, site, "release-input", pending)
+                state, current, changed, withdrawn = delivered_switch(
                     site, key, action, pending=pending, generation=generation, version=version, slug=slug,
+                    queued_version=queued["releaseId"] if queued else None,
                     already_primary=domains.addresses(conn, site)[:1] == [slug],
                 )
+                if queued and withdrawn == pending:
+                    _release_address(conn, site, queued)
+                    fail(conn, site, pending, "PUBLISH_CANCELLED")
+                elif queued and current and current[:2] == (generation + 1, queued["releaseId"]):
+                    activate(conn, site, pending, queued, delivered=True)
+                    generation, version = current_generation(conn, site), active_version(conn, site)
                 if current and current[:2] == (generation, version):
                     sync_visibility(conn, site, generation, current[2], changed)
                 if names:
@@ -611,7 +628,10 @@ VISIBILITY_ERRORS = {
 }
 
 
-@site_releases.post("/unpublish", response_model=Publication, responses=VISIBILITY_ERRORS)
+@site_releases.post(
+    "/unpublish", response_model=Publication,
+    responses={409: {"description": "Conflicting visibility request or generation"}, **VISIBILITY_ERRORS},
+)
 def unpublish(siteId: str, idempotency_key: str = Header(min_length=1)):
     return change_visibility(siteId, idempotency_key, "unpublish")
 

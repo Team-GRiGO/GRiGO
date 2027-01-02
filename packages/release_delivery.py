@@ -41,6 +41,10 @@ class ReleaseEvent(Strict):
         return self
 
 
+class Withdrawn(ValueError):
+    """An explicit site stop cancelled this request on the target."""
+
+
 class AddressTaken(ValueError):
     """A permanent conflict. Retrying must never reassign an existing address."""
 
@@ -56,7 +60,9 @@ def pending_outcome(conn, site, request_id) -> Literal["delivered", "pending", "
         return None
     if row[0]:
         return "delivered"
-    code = {"AddressTaken": "DOMAIN_TAKEN", "ImageUnavailable": "SITE_IMAGE_UNAVAILABLE"}.get(row[1])
+    code = {
+        "AddressTaken": "DOMAIN_TAKEN", "ImageUnavailable": "SITE_IMAGE_UNAVAILABLE", "Withdrawn": "PUBLISH_CANCELLED",
+    }.get(row[1])
     if not code:
         return "pending"
     put(conn, site, "release", request_id, {"requestId": request_id, "status": "failed", "errorCode": code})
@@ -111,6 +117,13 @@ def apply(conn: psycopg.Connection, event: ReleaseEvent, digest: str, *, target:
         # Form acceptance and visit collection use this lock too. Readers of
         # the active generation do not need UPDATE permission on this table.
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (event.site_id,))
+        # The visibility owner holds the same lock when it records a stop.
+        # Even a worker that already fetched this event must honor it.
+        if conn.execute(
+            "SELECT 1 FROM grigo_delivery.withdrawals WHERE site_id=%s AND request_id=%s",
+            (event.site_id, event.request_id),
+        ).fetchone():
+            raise Withdrawn("publication cancelled")
         # The initial row lock also serializes the first release for this site.
         conn.execute("INSERT INTO grigo_delivery.active(site_id,generation) VALUES (%s,0) ON CONFLICT DO NOTHING", (event.site_id,))
         current, closed = conn.execute(
@@ -162,6 +175,8 @@ def deliver(control: psycopg.Connection, runtime: psycopg.Connection, request_id
         ).fetchone()
         if not row:
             raise LookupError("release not found")
+        if row[2] == "Withdrawn":
+            raise Withdrawn("publication cancelled")
         if row[2] == "AddressTaken":
             raise AddressTaken("address already claimed")
         if row[2] == "ImageUnavailable":
@@ -171,14 +186,14 @@ def deliver(control: psycopg.Connection, runtime: psycopg.Connection, request_id
             raise ValueError("request id mismatch")
         try:
             apply(runtime, event, row[1], target=target)
-        except (AddressTaken, ImageUnavailable) as failure:
+        except (AddressTaken, ImageUnavailable, Withdrawn) as failure:
             error = failure
             # The shared attempt count includes network failures. Only count
             # consecutive image checks, so a connection error resets the streak.
             if isinstance(failure, ImageUnavailable):
                 code = {"ImageRetry": "ImageRetry2", "ImageRetry2": "ImageUnavailable"}.get(row[2], "ImageRetry")
             else:
-                code = "AddressTaken"
+                code = "Withdrawn" if isinstance(failure, Withdrawn) else "AddressTaken"
             retry = code in {"ImageRetry", "ImageRetry2"}
             control.execute(
                 "UPDATE grigo_delivery.outbox SET attempts=attempts+1, last_error=%s, "

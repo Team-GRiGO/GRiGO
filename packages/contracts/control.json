@@ -7592,6 +7592,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "Conflicting visibility request or generation"
+          },
           "422": {
             "content": {
               "application/json": {

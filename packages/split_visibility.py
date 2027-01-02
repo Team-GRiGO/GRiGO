@@ -40,7 +40,7 @@ def current(site):
         return _state(raw, site)[1]
 
 
-def change(site, key, action, *, generation, version, pending, slug=None, already_primary=False):
+def change(site, key, action, *, generation, version, pending, queued_version=None, slug=None, already_primary=False):
     # Keep the original response separate from the current state. A replay
     # can arrive after a reopen or even after another generation went live.
     request = hashlib.sha256(key.encode()).hexdigest()
@@ -52,12 +52,26 @@ def change(site, key, action, *, generation, version, pending, slug=None, alread
         if receipt:
             if receipt[0] != action or receipt[1].pop("slug", None) != slug:
                 raise HTTPException(409, "Idempotency key already used")
-            return receipt[1], _state(raw, site)[1], False
-        if pending:
+            withdrawn = receipt[1].pop("withdrawn", None)
+            return receipt[1], _state(raw, site)[1], False, withdrawn
+        if pending and action != "unpublish":
             raise HTTPException(409, "release in progress")
         state, row = _state(raw, site)
-        if (not row and version) or (row and row[:2] != (generation, version)):
+        withdrawn = None
+        if pending and row and row[:2] == (generation + 1, queued_version):
+            # The worker committed but has not acknowledged the delivery.
+            # Close the actual visitor copy and let control record its history.
+            generation, version = row[:2]
+        elif (not row and version) or (row and row[:2] != (generation, version)):
             raise HTTPException(409, "Release delivery has changed")
+        elif pending:
+            # The worker and this transaction serialize on the target site.
+            # Neither a control rollback nor a later reopen can undo this stop.
+            raw.execute(
+                "INSERT INTO grigo_delivery.withdrawals(site_id,request_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                (site, pending),
+            )
+            withdrawn = pending
         deadline = row[2] if row else None
         if row and action == "unpublish" and deadline is None:
             deadline = time.time() + 7 * 86400
@@ -84,8 +98,13 @@ def change(site, key, action, *, generation, version, pending, slug=None, alread
             ).rowcount != 1:
                 raise HTTPException(409, "Release delivery has changed")
             state, row = _state(raw, site)
+        result = dict(state)
+        if slug is not None:
+            result["slug"] = slug
+        if withdrawn:
+            result["withdrawn"] = withdrawn
         raw.execute(
             "INSERT INTO grigo_delivery.visibility_receipts (site,request_key,action,result) VALUES (%s,%s,%s,%s)",
-            (site, request, action, Jsonb(state if slug is None else {**state, "slug": slug})),
+            (site, request, action, Jsonb(result)),
         )
-        return state, row, changed
+        return state, row, changed, withdrawn

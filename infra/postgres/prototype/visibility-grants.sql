@@ -16,3 +16,4 @@ GRANT SELECT ON grigo_delivery.environment TO grigo_visibility_owner;
 GRANT SELECT (site_id, generation, release_id, reopen_until, images), UPDATE (reopen_until)
     ON grigo_delivery.active TO grigo_visibility_owner;
 GRANT SELECT, INSERT ON grigo_delivery.visibility_receipts TO grigo_visibility_owner;
+GRANT INSERT ON grigo_delivery.withdrawals TO grigo_visibility_owner;

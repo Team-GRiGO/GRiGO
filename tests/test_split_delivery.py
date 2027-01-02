@@ -193,7 +193,7 @@ def test_delivery_restore_guards_confirmed_draft_and_pages(routed):
     assert post("/draft", "earlier", edit).status_code == 409
     draft(control, "concurrent generation")
     assert get("/draft") == saved
-    assert post("/unpublish", "while-restoring").status_code == 409
+    assert post("/reopen", "while-restoring").status_code == 409
     assert run(routed) == (1, 0)
     # Opening the draft without polling the original tab must acknowledge it once.
     current = get("/draft")
@@ -235,6 +235,67 @@ def test_delivery_reopen_is_scoped_and_retry_does_not_rebind(routed):
     assert post("/reopen", "change", {"slug": "gallery"}).status_code == 200
     assert post("/reopen", "open", {"slug": "another"}).json() == opened.json()
     assert get("/domains")["primary"] == "gallery"
+
+
+@pytest.mark.parametrize("already_live", [False, True])
+def test_unpublish_fences_a_pending_release_even_after_restart(routed, already_live):
+    if already_live:
+        old = submit("old", draft(control, "old") | {"slug": "original"})
+        assert run(routed) == (1, 0)
+        version = get(old)["releaseId"]
+    body = draft(control, "next") | {"slug": "pending-alias"}
+    pending = submit("queued", body)
+    request = get(pending)["requestId"]
+    with psycopg.connect(routed["control"]) as raw:
+        payload, digest = raw.execute(
+            "SELECT payload,digest FROM grigo_delivery.outbox WHERE request_id=%s", (request,),
+        ).fetchone()
+    assert post("/reopen", "premature").status_code == 409
+    stop = post("/unpublish", "stop")
+    assert stop.status_code == 200, stop.text
+    assert stop.json()["status"] == ("unpublished" if already_live else "never")
+    assert get(pending)["errorCode"] == "PUBLISH_CANCELLED"
+    assert public.get(PAGE).status_code == (503 if already_live else 404)
+    with db() as conn:
+        assert stored(conn, "studio", "edge-reservation", "pending-alias") is None
+    if already_live:
+        assert post("/reopen", "again").status_code == 200
+        assert public.get(PAGE).json()["releaseId"] == version
+    # Even a worker that fetched this event before the stop must not switch.
+    from packages.release_delivery import Withdrawn
+
+    with target_worker("live") as worker, pytest.raises(Withdrawn):
+        apply(worker, ReleaseEvent.model_validate(payload), digest, target="live")
+    assert run(routed) == (0, 0)
+    with psycopg.connect(routed["control"]) as raw:
+        assert raw.execute(
+            "SELECT delivered,last_error FROM grigo_delivery.outbox WHERE request_id=%s", (request,),
+        ).fetchone() == (False, "Withdrawn")
+    assert public.get("/hosts/pending-alias").status_code == 404
+    latest = submit("new", body)
+    assert post("/unpublish", "stop").json() == stop.json()
+    assert get(latest)["status"] == "pending"
+    assert run(routed) == (1, 0)
+    assert public.get("/hosts/pending-alias").json()["releaseId"] == get(latest)["releaseId"]
+
+
+def test_unpublish_after_target_commit_before_acknowledgement(routed):
+    pending = submit("queued", draft(control, "next") | {"slug": "published"})
+    with psycopg.connect(routed["control"]) as raw:
+        payload, digest = raw.execute("SELECT payload,digest FROM grigo_delivery.outbox").fetchone()
+    with target_worker("live") as worker:
+        apply(worker, ReleaseEvent.model_validate(payload), digest, target="live")
+    assert get(pending)["status"] == "pending"
+    assert public.get(PAGE).status_code == 200
+    closed = post("/unpublish", "stop")
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["status"] == "unpublished"
+    assert get(pending)["status"] == "live"
+    assert run(routed) == (1, 0)
+    assert public.get("/hosts/published").status_code == 503
+    assert len(get("/releases")) == 1
+    assert post("/reopen", "resume").json()["status"] == "live"
+    assert public.get(PAGE).json()["releaseId"] == get(pending)["releaseId"]
 
 
 def test_delivery_conflict_keeps_previous_version_and_is_not_retried(routed):

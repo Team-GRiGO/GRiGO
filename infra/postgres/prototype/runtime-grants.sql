@@ -6,6 +6,8 @@ GRANT SELECT ON grigo_delivery.active TO grigo_runtime_api;
 CREATE POLICY public_release ON grigo_delivery.active FOR SELECT TO grigo_runtime_api
     USING (generation > 0 AND reopen_until IS NULL);
 CREATE POLICY deliver ON grigo_delivery.active TO grigo_delivery_worker USING (true) WITH CHECK (true);
+CREATE POLICY check_withdrawal ON grigo_delivery.withdrawals FOR SELECT TO grigo_delivery_worker USING (true);
+GRANT SELECT ON grigo_delivery.withdrawals TO grigo_delivery_worker;
 GRANT SELECT ON grigo_delivery.environment, grigo_delivery.active, grigo_delivery.receipts
     TO grigo_delivery_worker;
 GRANT INSERT ON grigo_delivery.active, grigo_delivery.receipts TO grigo_delivery_worker;
