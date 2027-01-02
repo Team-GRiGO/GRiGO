@@ -26,6 +26,8 @@ const sheets = [...site.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(
   (m) => m[1],
 );
 const local = sheets.filter((x) => x.startsWith("../")).map((x) => x.slice(3));
+if (local.some((path) => !path.endsWith(".css") || /[\\:]|(^|\/)\.\.?(\/|$)|^\//.test(path)))
+  throw new Error("Unexpected public stylesheet");
 // 외부 글꼴이 늦어도 화면이 먼저 나오게 CSS에서 떼어 page.js가 나중에 불러온다.
 const IMPORT = /^@import url\('([^']+)'\);\n/gm;
 const fonts = [
@@ -107,13 +109,22 @@ const view = {
   "review/parts.js": read("review/parts.js"),
 };
 for (const [, , path] of scripts) view[path] = read(path);
-for (const name of readdirSync(join(repo, "review/assets")))
+for (const name of readdirSync(join(repo, "review/assets"))) {
+  if (!name.endsWith(".svg")) throw new Error("Unexpected public component asset");
   view[`assets/${name}`] = read(`review/assets/${name}`);
+}
 for (const out of outs)
   for (const [path, text] of Object.entries(view)) files[out + path] = text;
-const photos = JSON.parse(files[ai + "photos.json"]).assets.filter((x) =>
-  existsSync(join(repo, "assets/image-set/images", x.file)),
+// The downloader checks approval before fetching. Keep the AI inventory and
+// every topic in sync with exactly the photos exposed by the renderer.
+const inventory = JSON.parse(files[ai + "photos.json"]);
+const photos = inventory.assets.filter((x) =>
+  x.source === "pixabay" && existsSync(join(repo, "assets/image-set/images", x.file)),
 );
+const photoIds = new Set(photos.map((x) => x.id));
+for (const topic of Object.values(inventory.topics ?? {}))
+  topic.assets = topic.assets.filter((id) => photoIds.has(id));
+files[ai + "photos.json"] = json({ ...inventory, assets: photos, count: photos.length });
 
 // 여기까지 모두 읽은 뒤에 바꾼다. 새 버전에서 사라진 예시가 남지 않게 폴더를 비운다.
 for (const path of [ai, ...outs])

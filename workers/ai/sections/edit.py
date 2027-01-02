@@ -5,11 +5,12 @@ import json
 import os
 import re
 
+from packages.stock_photos import HERO_SCOPE, edit_choices, references, require_available
 from workers.ai import provider
 from workers.ai.edit import FORM_WORDS
 from packages.sitespec import section_limit
 
-from . import compose, parts, photos
+from . import compose, legacy, parts, photos
 from .appearance import copy_only, retain_photos
 from .components.build import FOOTERS, HEADERS
 from .generate import (
@@ -149,11 +150,11 @@ def header_change(sections, hero_type):
         raise ValueError("이 첫 화면의 상단바에는 기존 하위 메뉴를 유지할 수 없어요.")
     limits = parts.menu_limits(wanted)
     targets = {m["target"] for m in menu}
-    spare = [t for t in dict.fromkeys(s["type"] for s in sections) if t in parts.MENU and t not in targets]
+    spare = [t for t in dict.fromkeys(s["type"] for s in sections) if parts.menu_label(t) and t not in targets]
     needed = max(0, limits["minItems"] - len(menu))
     if len(spare) < needed or len(menu) > limits["maxItems"]:
         raise ValueError(f"이 첫 화면은 상단 메뉴가 {limits['minItems']}~{limits['maxItems']}개 필요해요.")
-    return wanted, menu + [{"label": parts.MENU[t], "target": t} for t in spare[:needed]]
+    return wanted, menu + [{"label": parts.menu_label(t), "target": t} for t in spare[:needed]]
 
 
 def match_header(page):
@@ -175,7 +176,7 @@ def match_header(page):
 
 
 def targets_hero(request, picked):
-    return picked in compose.HEROES or re.search("첫 ?(화면|섹션)|히어로|hero|메인|맨 ?위", request, re.I)
+    return picked in compose.HEROES or HERO_SCOPE.search(request)
 
 
 def usable(page, request, images=(), picked=None):
@@ -193,6 +194,8 @@ def usable(page, request, images=(), picked=None):
     if not names and re.search(more, request):
         names = list(compose.FREE)
     defs = parts.catalog()["$defs"]
+    if legacy.needs_migration(page["sections"], defs):
+        raise ValueError("이전 섹션이 남아 있어요. 저장된 페이지를 먼저 변환한 뒤 수정해 주세요.")
     out = {name: list(defs[name]["properties"]["variant"]["enum"]) for name in names}
     out |= {s["type"]: list(defs[s["type"]]["properties"]["variant"]["enum"]) for s in page["sections"]}
     for s in page["sections"]:
@@ -499,8 +502,10 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
     before = [s["type"] for s in page["sections"]]
     limit = section_limit(page.get("set"))
     used = re.findall(r"asset_[\w-]+", " ".join(texts(page["sections"])))
-    images = {**dict.fromkeys(used, "페이지에 있는 이미지"), **photos.find(f"{prompt}\n{request}")}
+    used.extend(f"asset_{name[:-5]}" for name in references(spec))
+    images = edit_choices({**dict.fromkeys(used, "페이지에 있는 이미지"), **photos.find(f"{prompt}\n{request}")})
     kind = next((s["type"] for s in page["sections"] if s["id"] == selected), None)
+    held = set(references(spec)) - set(references(images))
     choices = usable(page, request, images, kind)
     hero_request = targets_hero(request, kind)
     if hero_request:
@@ -510,13 +515,22 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
                 header_change(page["sections"], asked[0])
             except ValueError as error:
                 return {"spec": spec, "reason": str(error)}
-    # 승인되지 않은 배경이라도 지금 쓰는 것이면 글만 고칠 때 그대로 둘 수 있게 한다.
+    # 예전 페이지의 배경도 이번에 승인된 후보로만 제시한다.
     current = next((s["props"].get("backgroundImage") for s in page["sections"] if s["type"] == "HeroFull"), None)
+    if current and current not in images:
+        if held.intersection(references(current)) and "HeroFull" not in compose.heroes(images):
+            # No approved background fits. Let the owner repair this header
+            # without forcing an out-of-scope edit to any other section.
+            choices = usable(page, request, images, "HeroFull")
+            choices.pop("HeroFull", None)
+        current = None
     form = change_schema(choices, images, set(choices), [s["id"] for s in page["sections"]], current)
     now = {k: v for k, v in page.items() if k not in ("siteId", "courseId", "baseVersion", "set")}
     message = "\n\n".join([
         f"<섹션안내>\n{guides(choices)}\n</섹션안내>",
         photo_list(images),
+        *(["현재 페이지에서 다음 공용 사진은 쓸 수 없습니다. 요청 범위와 관계없이 승인된 후보로 바꾸거나 제거하세요. "
+           + ", ".join(sorted(held))] if held else []),
         f"<최초요청>\n{prompt or '없음'}\n</최초요청>",
         f"<현재페이지>\n{json.dumps(now, ensure_ascii=False)}\n</현재페이지>",
         *filter(None, [hidden_parts(page, spec)]),
@@ -552,6 +566,8 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
         if len(types) > limit:
             raise ValueError(f"섹션은 최대 {limit}개입니다. 기존 섹션을 유지하고 추가할 자리가 없으면 reason에 알려주세요.")
         errors = [e for e in page_errors(new, facts, images) if e not in known]
+        if held.intersection(references(new)):
+            errors.append("쓸 수 없는 공용 사진이 남아 있습니다. 승인된 후보로 바꾸거나 제거하세요.")
         if len(types) < 3 or parts.place(new["sections"][0]) != parts.place(page["sections"][0]) or (before[-1] in FOOTERS and types[-1] not in FOOTERS):
             errors.append("맨 위 메뉴와 맨 아래 정보는 지울 수 없다")
         if new == page and "강좌명" in (data.get("reason") or ""):
@@ -564,4 +580,9 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
         return {**made, "form": True} if data.get("form") is True else made
 
     rules = edit_rules(limit) + FORM + json.dumps(form, ensure_ascii=False)
-    return provider.ask(rules, message, check, stopped, "sections-edit", TOKENS, files)
+    try:
+        return provider.ask(rules, message, check, stopped, "sections-edit", TOKENS, files)
+    except provider.InvalidOutput:
+        if held:
+            require_available(spec)
+        raise

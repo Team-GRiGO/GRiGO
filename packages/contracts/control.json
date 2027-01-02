@@ -4315,6 +4315,8 @@
             "enum": [
               "GENERATION_FAILED",
               "INVALID_OUTPUT",
+              "STOCK_PHOTO_UNAVAILABLE",
+              "STOCK_PHOTO_CHECK_FAILED",
               "GENERATION_TIMEOUT",
               "CANCELLED",
               "NOT_PAGE_REQUEST"
