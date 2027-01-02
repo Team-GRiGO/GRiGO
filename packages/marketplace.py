@@ -71,17 +71,28 @@ CATALOG = {
 }
 
 
-def item(item_id):
+def item(item_id, conn=None):
     entry = CATALOG.get(item_id)
-    if entry is None:
-        raise HTTPException(404, "MARKET_ITEM_UNAVAILABLE")
-    return dict(
-        id=item_id,
-        author="GRiGO 팀",
-        license="GRiGO 사이트에서 사용 및 수정 가능",
-        modules=[],
-        **entry,
-    )
+    if entry is not None:
+        return dict(
+            id=item_id,
+            author="GRiGO 팀",
+            source="GRiGO 팀",
+            license="GRiGO 사이트에서 사용 및 수정 가능",
+            modules=[],
+            **entry,
+        )
+    if conn is not None:
+        from packages import creator
+
+        return creator.published_item(conn, item_id)
+    raise HTTPException(404, "MARKET_ITEM_UNAVAILABLE")
+
+
+def catalog_ids(conn):
+    from packages import creator
+
+    return [*CATALOG.keys(), *creator.published_ids(conn)]
 
 
 def records(c, user, kind):

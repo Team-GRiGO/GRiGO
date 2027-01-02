@@ -6,8 +6,8 @@ from jobs import save_draft
 from pydantic import Field
 from sites import Caller
 
+from packages import creator, workspaces
 from packages import marketplace as market
-from packages import workspaces
 from packages.local import db, get, once, put
 from packages.sitespec import Page, Strict
 
@@ -29,6 +29,7 @@ class MarketItem(Strict):
     title: str
     description: str
     author: str
+    source: str | None = None
     license: str
     price: int
     modules: list[str]
@@ -64,7 +65,7 @@ class MarketCatalog(Strict):
 
 
 def product(c, user, item_id):
-    data = market.item(item_id)
+    data = market.item(item_id, c)
     if data["price"]:
         data.pop("content", None)
     likes = c.execute(
@@ -103,7 +104,7 @@ def catalog(user: Caller):
             market.grant(c, user.userId)
     with db(read_only=True) as c:
         return {
-            "items": [product(c, user.userId, key) for key in market.CATALOG],
+            "items": [product(c, user.userId, key) for key in market.catalog_ids(c)],
             "balance": market.balance(c, user.userId),
             "creditHistory": market.records(c, user.userId, "market-credit"),
             "receipts": [
@@ -119,8 +120,8 @@ def catalog(user: Caller):
     response_model_exclude_none=True,
 )
 def like(item_id: str, body: Like, user: Caller):
-    market.item(item_id)
     with db() as c:
+        market.item(item_id, c)
         put(c, "marketplace", "like:" + item_id, user.userId, body.liked)
         return product(c, user.userId, item_id)
 
@@ -139,7 +140,7 @@ def receive(
     with db() as c:
 
         def create(receipt_id):
-            data = market.item(item_id)
+            data = market.item(item_id, c)
             if data["version"] != body.version:
                 raise HTTPException(409, "MARKET_VERSION_CHANGED")
             for receipt in market.records(c, user.userId, "market-receipt"):
@@ -187,6 +188,11 @@ def use(receipt_id: str, user: Caller):
         if receipt.get("used", True):
             return receipt_view(receipt)
         data = receipt["item"]
+        # Block first-time use of a suspended external creator item; already-used sites stay intact.
+        if data["id"] not in market.CATALOG:
+            ext = creator.get_item(c, data["id"])
+            if ext and ext["status"] == "suspended":
+                raise HTTPException(409, "MARKET_ITEM_SUSPENDED")
         if data["kind"] == "template":
             default = user.siteId or workspaces.assignment(c, user.userId)
             workspace = workspaces.create_workspace(
@@ -242,3 +248,52 @@ def refund(receipt_id: str, user: Caller):
             receipt["refunded"] = True
             put(c, user.userId, "market-receipt", receipt_id, receipt)
         return receipt_view(receipt)
+
+
+@router.post("/creator/submissions", status_code=201)
+def create_submission(
+    body: creator.CreatorSubmissionInput,
+    user: Caller,
+    idempotency_key: Annotated[str, Header(min_length=1, max_length=128)],
+):
+    """Submit external creator content for review with source, license, and script checks."""
+    with db() as c:
+        return creator.submit_new(c, user.userId, body, idempotency_key)
+
+
+@router.post("/creator/submissions/{item_id}/versions", status_code=201)
+def create_submission_version(
+    item_id: str,
+    body: creator.CreatorVersionInput,
+    user: Caller,
+    idempotency_key: Annotated[str, Header(min_length=1, max_length=128)],
+):
+    """Submit an updated version of an existing creator item for re-review."""
+    with db() as c:
+        return creator.submit_version(c, user.userId, item_id, body, idempotency_key)
+
+
+@router.get("/creator/submissions")
+def my_submissions(user: Caller):
+    """List the caller's own creator submissions, versions, reports, and appeals."""
+    with db(read_only=True) as c:
+        return {"items": creator.list_submissions(c, creator_id=user.userId)}
+
+
+@router.post("/items/{item_id}/report", status_code=201)
+def report_item(
+    item_id: str,
+    body: creator.ReportInput,
+    user: Caller,
+    idempotency_key: Annotated[str, Header(min_length=1, max_length=128)],
+):
+    """Report a marketplace item for copyright, malicious content, spam, or policy issues."""
+    with db() as c:
+        return creator.submit_report(c, user.userId, item_id, body, idempotency_key)
+
+
+@router.post("/creator/submissions/{item_id}/appeals", status_code=201)
+def appeal_submission(item_id: str, body: creator.AppealInput, user: Caller):
+    """Submit an appeal for a rejected or suspended creator item."""
+    with db() as c:
+        return creator.submit_appeal(c, user.userId, item_id, body)
