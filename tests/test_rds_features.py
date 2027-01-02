@@ -10,7 +10,7 @@ from time import monotonic
 
 import psycopg
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from jobs import discard_input, release_lease
 from releases import edge_switch
 from test_rds_oauth import cluster as cluster
@@ -548,8 +548,9 @@ def test_founder_booking_cancel_and_conversions_on_rds(web, monkeypatch):
 
     founder = Founder(userId="u-conv", provider="google", name="Conv", profileImageUrl=None, siteId=SITE)
     now_ts = int(datetime.now(UTC).timestamp())
+    request = Request({"type": "http", "client": ("203.0.113.7", 1), "headers": []})
     with login_store() as conn:
-        conversions.login_started(conn, "attempt-rds-1", now_ts + 600)
+        conversions.login_started(conn, "attempt-rds-1", now_ts + 600, request)
         conversions.login_succeeded(conn, "attempt-rds-1", founder, new=True, real=False)
         conversions.generation_accepted(conn, founder)
     with db("runtime") as conn:
