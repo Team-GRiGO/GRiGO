@@ -1,21 +1,15 @@
 import { useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import { moment } from "@grigo/renderer";
 import {
   locOf,
   me,
-  moderateVoice,
   ownerUrl,
   saveVoice,
   setVoiceOpen,
   statusOf,
-  voiceEntries,
   voiceSettings,
   voiceSummary,
   type Founder,
-  type Moderation,
   type VoiceConfig,
-  type VoiceEntry,
-  type VoiceFilter,
   type VoiceQuestion,
   type VoiceSettings,
   type VoiceSummary,
@@ -28,7 +22,7 @@ import "./voice.css";
 // 저장하지 않은 설정. 다른 사이트의 것을 쓰지 않게 사이트를 함께 남긴다.
 export type VoiceDraft = { site: string; config: VoiceConfig };
 type Trouble = "" | "failed" | "denied" | "off";
-type Place = "list" | "summary" | "setup";
+type Place = "summary" | "setup";
 // 떠난 화면, 풀린 로그인, 없는 권한처럼 여기서 더 알릴 것이 없는 실패면 true
 type Lost = (e: unknown) => boolean;
 
@@ -142,7 +136,7 @@ function refused(e: unknown, { survey }: VoiceConfig): Wrong {
   ];
 }
 
-// 방문자가 보낸 리뷰와 설문을 보고, 집계할 것을 고르고, 받기를 켜고 끄는 탭.
+// 방문자가 보낸 리뷰와 설문을 숫자로 보고, 받을 내용을 정하고, 받기를 켜고 끄는 탭.
 type VoiceProps = {
   founder: Founder;
   // 방문자가 의견을 남기는 공개 주소. 공개 중이 아니면 없다.
@@ -152,24 +146,20 @@ type VoiceProps = {
   onExpired: () => void;
 };
 export function Voice(props: VoiceProps) {
-  // 계정이나 사이트가 바뀌면 이전 의견과 늦게 온 답을 함께 버린다.
+  // 계정이나 사이트가 바뀌면 이전 설정과 숫자, 늦게 온 답을 함께 버린다.
   return <VoiceTab key={JSON.stringify([props.founder.userId, props.founder.siteId])} {...props} />;
 }
 
 function VoiceTab({ founder, url, draft, onDraft, onExpired }: VoiceProps) {
   const site = (founder.siteId ?? "").replace(/^founder-/, "");
   const here = useRef(true),
-    // 창을 벗어난 뒤로 아직 받은 의견을 보겠다고 하지 않았는지
-    away = useRef(false),
     // 늦게 온 이전 확인은 버린다.
     turn = useRef(0);
   const [settings, setSettings] = useState<VoiceSettings>(),
     [summary, setSummary] = useState<VoiceSummary>(),
     [trouble, setTrouble] = useState<Trouble>(""),
     [checking, check] = useState(true),
-    [place, setPlace] = useState<Place>("list"),
-    // 올리면 받은 의견을 처음부터 다시 읽는다.
-    [round, setRound] = useState(0);
+    [place, setPlace] = useState<Place>("summary");
 
   const lost: Lost = (e) => {
     if (!here.current) return true;
@@ -186,7 +176,7 @@ function VoiceTab({ founder, url, draft, onDraft, onExpired }: VoiceProps) {
     check(false);
     return true;
   };
-  // 신청 목록처럼 읽기 전에 다른 탭에서 계정이나 사이트를 바꾸지 않았는지 확인한다.
+  // 신청 목록처럼 읽거나 바꾸기 전에 다른 탭에서 계정이나 사이트를 바꾸지 않았는지 확인한다.
   async function same() {
     const user = await me();
     if (!user) throw SIGNED_OUT;
@@ -217,16 +207,11 @@ function VoiceTab({ founder, url, draft, onDraft, onExpired }: VoiceProps) {
   useEffect(() => {
     here.current = true;
     void refresh();
-    const leave = () => void (away.current = true);
     // 돌아왔을 때 계정이 바뀌어 있으면 이전 사이트의 설정과 숫자도 지운다.
     const back = () => void refresh();
-    window.addEventListener("pagehide", leave);
-    window.addEventListener("blur", leave);
     window.addEventListener("focus", back);
     return () => {
       here.current = false;
-      window.removeEventListener("pagehide", leave);
-      window.removeEventListener("blur", leave);
       window.removeEventListener("focus", back);
     };
   }, []);
@@ -234,23 +219,18 @@ function VoiceTab({ founder, url, draft, onDraft, onExpired }: VoiceProps) {
   const first = !!settings && !settings.config;
   const broken = trouble === "off" || trouble === "denied" || (!settings && !!trouble);
   const inSetup = first || place === "setup";
-  const retry = () => {
-    away.current = false;
-    void refresh();
-  };
   return (
     <div className="g-voice">
       <h1>{first ? "의견 받기" : "의견"}</h1>
       <p className="g-voice-sub">
         {first
           ? "방문자에게 리뷰와 설문을 받을 수 있어요. 받은 의견은 페이지에 공개되지 않아요."
-          : "방문자가 보낸 리뷰와 설문이에요. 페이지에는 공개되지 않아요."}
+          : "방문자의 리뷰와 설문을 숫자로 봐요. 페이지에는 공개되지 않아요."}
       </p>
       {settings && !first && !broken && (
         <nav className="g-voice-tabs" aria-label="의견 메뉴">
           {(
             [
-              ["list", "받은 의견" + (summary?.pendingCount ? ` · 확인 전 ${summary.pendingCount}` : "")],
               ["summary", "집계"],
               ["setup", "받기 설정"],
             ] as const
@@ -261,12 +241,8 @@ function VoiceTab({ founder, url, draft, onDraft, onExpired }: VoiceProps) {
               aria-current={place === key ? "page" : undefined}
               onClick={() => {
                 setPlace(key);
-                if (key === "list") {
-                  away.current = false;
-                  setRound((n) => n + 1);
-                }
                 // 그사이 들어온 의견의 숫자를 다시 읽는다.
-                if (key !== "setup") void refresh();
+                if (key === "summary") void refresh();
               }}
             >
               {label}
@@ -275,35 +251,27 @@ function VoiceTab({ founder, url, draft, onDraft, onExpired }: VoiceProps) {
         </nav>
       )}
       {broken ? (
-        <Broken trouble={trouble} checking={checking} onRetry={retry} />
+        <Broken trouble={trouble} checking={checking} onRetry={() => void refresh()} />
       ) : !settings ? (
         <p className="g-voice-wait" role="status">
           의견을 불러오고 있어요.
         </p>
-      ) : inSetup ? null : place === "summary" ? (
-        summary ? (
-          <Summary summary={summary} config={settings.config!} />
-        ) : trouble ? (
-          <Broken trouble={trouble} checking={checking} onRetry={retry} />
-        ) : (
-          <p className="g-voice-wait" role="status">
-            집계를 불러오고 있어요.
-          </p>
-        )
-      ) : (
-        <Entries
-          key={round}
-          site={site}
+      ) : inSetup ? null : summary ? (
+        <Summary
+          summary={summary}
+          config={settings.config!}
           open={settings.open}
           url={url}
-          total={summary && summary.approvedCount + summary.pendingCount + summary.hiddenCount}
-          refresh={refresh}
+          checking={checking}
+          onAgain={() => void refresh()}
           onSetup={() => setPlace("setup")}
-          same={same}
-          away={away}
-          here={here}
-          lost={lost}
         />
+      ) : trouble ? (
+        <Broken trouble={trouble} checking={checking} onRetry={() => void refresh()} />
+      ) : (
+        <p className="g-voice-wait" role="status">
+          집계를 불러오고 있어요.
+        </p>
       )}
       {/* 저장하는 중에 다른 메뉴에 다녀와도 결과와 잠금이 이어지게 숨기기만 한다. */}
       {settings && !broken && (
@@ -324,6 +292,7 @@ function VoiceTab({ founder, url, draft, onDraft, onExpired }: VoiceProps) {
           }}
           onOpen={(open) => setSettings((now) => now && { ...now, open })}
           refresh={refresh}
+          same={same}
           here={here}
           lost={lost}
         />
@@ -356,374 +325,6 @@ function Broken({ trouble, checking, onRetry }: { trouble: Trouble; checking: bo
   );
 }
 
-const STATES: Record<Moderation, string> = {
-  pending: "확인 전",
-  approved: "집계에 넣음",
-  hidden: "숨김",
-};
-const ACTIONS: Record<Moderation, [label: string, to: Moderation, done: string][]> = {
-  pending: [
-    ["집계에 넣기", "approved", "집계에 넣었어요."],
-    ["숨기기", "hidden", "숨겼어요."],
-  ],
-  approved: [
-    ["집계에서 빼기", "pending", "집계에서 뺐어요."],
-    ["숨기기", "hidden", "숨겼어요."],
-  ],
-  hidden: [["확인 전으로 되돌리기", "pending", "확인 전으로 되돌렸어요."]],
-};
-// 상태는 창업자가 고른 것이다. 실제로 센 수는 집계에만 있다. 서버는 정리를 마친 의견만 센다.
-const UNREADY = "내용을 정리하지 못해 집계 숫자에는 들어가지 않아요.";
-const unready = (item: VoiceEntry) =>
-  item.moderation === "approved" && item.refinement.status !== "ready";
-
-function Entries({
-  site,
-  open,
-  url,
-  total,
-  refresh,
-  onSetup,
-  same,
-  away,
-  here,
-  lost,
-}: {
-  site: string;
-  open: boolean;
-  url?: string;
-  // 받은 의견의 수. 모르면 undefined
-  total?: number;
-  refresh: () => Promise<void>;
-  onSetup: () => void;
-  same: () => Promise<void>;
-  away: { current: boolean };
-  here: { current: boolean };
-  lost: Lost;
-}) {
-  // undefined면 아직 읽지 않았거나 개인정보 보호를 위해 비운 것이다.
-  const [items, setItems] = useState<VoiceEntry[]>(),
-    [next, setNext] = useState<string | null>(null),
-    [filter, setFilter] = useState<VoiceFilter>({}),
-    [busy, setBusy] = useState(true),
-    [trouble, setTrouble] = useState<Trouble | "more">(""),
-    [said, say] = useState("");
-  const reading = useRef<AbortController>(undefined);
-
-  async function load(asked: VoiceFilter, before?: string) {
-    away.current = false;
-    reading.current?.abort();
-    const mine = (reading.current = new AbortController());
-    setBusy(true);
-    setTrouble("");
-    say("");
-    if (!before) {
-      setItems(undefined);
-      setNext(null);
-    }
-    try {
-      await same();
-      if (mine.signal.aborted) return;
-      const page = await voiceEntries(site, { ...asked, before }, mine.signal);
-      if (mine.signal.aborted) return;
-      setItems((now = []) =>
-        before
-          ? [...now, ...page.items.filter((i) => !now.some((n) => n.entryId === i.entryId))]
-          : page.items,
-      );
-      setNext(page.next);
-    } catch (e) {
-      if (mine.signal.aborted || lost(e)) return;
-      if (before && statusOf(e) === 404) {
-        // 이어 읽을 자리가 사라졌다. 같은 자리를 다시 묻지 않는다.
-        await load(asked);
-        return say("목록이 바뀌어 처음부터 다시 불러왔어요.");
-      }
-      const why = troubleOf(e);
-      if (before && why === "failed") return setTrouble("more");
-      setItems(undefined);
-      setNext(null);
-      setTrouble(why);
-    } finally {
-      if (!mine.signal.aborted) setBusy(false);
-    }
-  }
-  useEffect(() => {
-    // 설정을 읽는 사이에 창을 벗어났으면 보겠다고 할 때까지 읽지 않는다.
-    if (away.current) setBusy(false);
-    else void load(filter);
-    // 신청 목록처럼 창을 벗어나면 방문자가 쓴 내용을 지운다.
-    const clear = () => {
-      reading.current?.abort();
-      setItems((now) => (now?.length ? undefined : now));
-      setNext(null);
-      setBusy(false);
-      setTrouble("");
-      say("");
-    };
-    window.addEventListener("pagehide", clear);
-    window.addEventListener("blur", clear);
-    return () => {
-      reading.current?.abort();
-      window.removeEventListener("pagehide", clear);
-      window.removeEventListener("blur", clear);
-    };
-  }, []);
-
-  if (trouble && trouble !== "more")
-    return <Broken trouble={trouble} checking={false} onRetry={() => void load(filter)} />;
-  const filtered = !!(filter.kind || filter.moderation);
-  const again = () => {
-    void load(filter);
-    void refresh();
-  };
-  if (items && !items.length && !filtered)
-    return <Empty open={open} url={url} onSetup={onSetup} onAgain={again} />;
-  const narrow = (part: VoiceFilter) => {
-    const asked = { ...filter, ...part };
-    setFilter(asked);
-    void load(asked);
-  };
-  return (
-    <div aria-busy={busy}>
-      {/* 아직 받은 의견이 없으면 읽는 동안에도 고를 것이 없다. */}
-      {!(busy && !items && !filtered && total === 0) && (
-        <div className="g-voice-filter">
-          <select
-            aria-label="종류"
-            value={filter.kind ?? ""}
-            onChange={(e) => narrow({ kind: (e.target.value || undefined) as VoiceFilter["kind"] })}
-          >
-            <option value="">리뷰와 설문</option>
-            <option value="review">리뷰</option>
-            <option value="survey">설문</option>
-          </select>
-          <select
-            aria-label="상태"
-            value={filter.moderation ?? ""}
-            onChange={(e) => narrow({ moderation: (e.target.value || undefined) as Moderation | undefined })}
-          >
-            <option value="">모든 상태</option>
-            {Object.entries(STATES).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="g-btn" onClick={again}>
-            새로 확인
-          </button>
-        </div>
-      )}
-      <p className="g-voice-said" role="status">
-        {busy && !items ? "의견을 불러오고 있어요." : said}
-      </p>
-      {!busy && !items && (
-        <p className="g-voice-sub">개인정보 보호를 위해 내용을 숨겼어요. ‘새로 확인’을 눌러 주세요.</p>
-      )}
-      {items && !items.length && <p className="g-voice-sub">고른 조건에 맞는 의견이 없어요.</p>}
-      {!!items?.length && (
-        <ul className="g-voice-list">
-          {items.map((item) => (
-            <Card
-              key={item.entryId}
-              site={site}
-              item={item}
-              here={here}
-              lost={lost}
-              refresh={refresh}
-              onItem={(changed, done) => {
-                // 고른 상태와 달라져도 바로 되돌릴 수 있게 다시 확인할 때까지 그 자리에 둔다.
-                setItems((now) => now?.map((i) => (i.entryId === changed.entryId ? changed : i)));
-                say(unready(changed) ? UNREADY : done);
-                void refresh();
-              }}
-            />
-          ))}
-        </ul>
-      )}
-      {trouble === "more" && (
-        <p className="g-voice-err" role="alert">
-          이전 의견을 불러오지 못했어요. ‘이전 의견 더 보기’를 다시 눌러 주세요.
-        </p>
-      )}
-      {next && (
-        <div className="g-voice-more">
-          <button
-            type="button"
-            className="g-btn g-btn--md"
-            aria-disabled={busy}
-            onClick={() => !busy && void load(filter, next)}
-          >
-            {busy ? "불러오는 중…" : "이전 의견 더 보기"}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Empty({
-  open,
-  url,
-  onSetup,
-  onAgain,
-}: {
-  open: boolean;
-  url?: string;
-  onSetup: () => void;
-  onAgain: () => void;
-}) {
-  const [copied, set] = useState<boolean>();
-  return (
-    <div className="g-empty">
-      <div>
-        <h2>방문자가 남긴 의견을 여기서 봐요</h2>
-        <p role="status">
-          {copied
-            ? "링크를 복사했어요. 원하는 곳에 붙여 넣어 보내세요."
-            : copied === false
-              ? "복사하지 못했어요. ‘사이트 보기’로 열린 주소를 복사해 주세요."
-              : !open
-                ? "지금은 의견 접수가 꺼져 있어요."
-                : url
-                  ? "아직 받은 의견이 없어요. 페이지 주소를 알려 보세요."
-                  : "아직 받은 의견이 없어요. 페이지를 공개하면 받을 수 있어요."}
-        </p>
-        {!open ? (
-          <button type="button" className="g-btn g-btn--lg" onClick={onSetup}>
-            받기 설정 열기
-          </button>
-        ) : (
-          url && (
-            <button
-              type="button"
-              className="g-btn g-btn--lg"
-              onClick={() =>
-                // 안전하지 않은 주소에서는 clipboard가 없어서 바로 오류가 난다.
-                Promise.resolve()
-                  .then(() => navigator.clipboard.writeText(url))
-                  .then(
-                    () => set(true),
-                    () => set(false),
-                  )
-              }
-            >
-              링크 복사
-            </button>
-          )
-        )}
-        <button type="button" className="g-btn g-btn--lg" onClick={onAgain}>
-          새로 확인
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function Card({
-  site,
-  item,
-  onItem,
-  refresh,
-  here,
-  lost,
-}: {
-  site: string;
-  item: VoiceEntry;
-  onItem: (changed: VoiceEntry, done: string) => void;
-  refresh: () => Promise<void>;
-  here: { current: boolean };
-  lost: Lost;
-}) {
-  const box = useRef<HTMLLIElement>(null),
-    sending = useRef(false),
-    before = useRef(item.moderation);
-  const [busy, setBusy] = useState(false),
-    [failed, fail] = useState("");
-  const { rating, comment, tags } = item.payload;
-  const head = "voice-" + item.entryId;
-  useEffect(() => {
-    if (before.current === item.moderation) return;
-    before.current = item.moderation;
-    // 누른 버튼이 사라졌으면 같은 의견의 버튼으로 포커스를 옮긴다.
-    if (document.activeElement === document.body) box.current?.querySelector("button")?.focus();
-  }, [item.moderation]);
-  async function move(to: Moderation, done: string) {
-    if (sending.current) return;
-    sending.current = true;
-    setBusy(true);
-    fail("");
-    try {
-      const changed = await moderateVoice(site, item.entryId, to);
-      if (here.current) onItem(changed, done);
-    } catch (e) {
-      if (lost(e)) return;
-      if ((statusOf(e) ?? 500) < 500) return fail("바꾸지 못했어요. 다시 눌러 주세요.");
-      // 바뀐 뒤 답만 끊겼을 수 있다. 다시 보내도 결과는 같다.
-      fail("바뀌었는지 확인하지 못했어요. 다시 눌러 주세요.");
-      void refresh();
-    } finally {
-      sending.current = false;
-      setBusy(false);
-    }
-  }
-  return (
-    <li ref={box} aria-busy={busy}>
-      <div className="g-voice-top" id={head}>
-        <b>{item.kind === "review" ? `리뷰 ★ ${rating}` : "설문"}</b>
-        <time dateTime={item.receivedAt}>{moment(item.receivedAt)}</time>
-        <span className={"g-voice-state" + (item.moderation === "approved" ? " in" : "")}>
-          {STATES[item.moderation]}
-        </span>
-      </div>
-      {item.kind === "review" ? (
-        <>
-          {comment && <p>{comment}</p>}
-          {!!tags?.length && <div className="g-voice-tags">{tags.join(", ")}</div>}
-        </>
-      ) : item.surveyAnswers?.length ? (
-        <dl>
-          {item.surveyAnswers.map((a) => (
-            <div key={a.id}>
-              <dt>{a.label}</dt>
-              <dd>{a.type === "rating" ? a.value + "점" : a.value}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : (
-        <p>답한 질문이 없어요.</p>
-      )}
-      {item.refinement.piiMasked && (
-        <small className="g-voice-warn">
-          연락처처럼 보이는 내용이 있어요. 집계에는 별점과 고른 항목만 들어가요.
-        </small>
-      )}
-      {unready(item) && <small className="g-voice-warn">{UNREADY}</small>}
-      {failed && (
-        <p className="g-voice-err" role="alert">
-          {failed}
-        </p>
-      )}
-      <div className="g-voice-acts">
-        {ACTIONS[item.moderation].map(([label, to, done], i) => (
-          <button
-            key={i}
-            type="button"
-            className="g-btn g-btn--md"
-            aria-describedby={head}
-            aria-disabled={busy}
-            // 두 번 누르기의 두 번째가 바뀐 버튼에 닿아 되돌리지 않게 한다.
-            onClick={(e) => e.detail < 2 && void move(to, done)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-    </li>
-  );
-}
-
 // 방문자가 쓴 말이 이름이므로 객체에 원래 있는 이름과 섞이지 않게 센다.
 const countOf = (counts: Record<string, number> | undefined, key: string) =>
   counts && Object.hasOwn(counts, key) ? counts[key] : 0;
@@ -745,7 +346,64 @@ function Bars({ rows }: { rows: [string, number][] }) {
   );
 }
 
-function Summary({ summary, config }: { summary: VoiceSummary; config: VoiceConfig }) {
+// 아직 숫자가 없을 때 할 일 하나
+function Start({ open, url, onSetup }: { open: boolean; url?: string; onSetup: () => void }) {
+  const [copied, set] = useState<boolean>();
+  if (!open)
+    return (
+      <>
+        <p className="g-voice-sub">지금은 의견 접수가 꺼져 있어요.</p>
+        <button type="button" className="g-btn g-btn--md" onClick={onSetup}>
+          받기 설정 열기
+        </button>
+      </>
+    );
+  if (!url) return <p className="g-voice-sub">페이지를 공개하면 의견을 받을 수 있어요.</p>;
+  return (
+    <>
+      <p className="g-voice-sub" role="status">
+        {copied
+          ? "링크를 복사했어요. 원하는 곳에 붙여 넣어 보내세요."
+          : copied === false
+            ? "복사하지 못했어요. ‘사이트 보기’로 열린 주소를 복사해 주세요."
+            : "페이지 주소를 알려 보세요."}
+      </p>
+      <button
+        type="button"
+        className="g-btn g-btn--md"
+        onClick={() =>
+          // 안전하지 않은 주소에서는 clipboard가 없어서 바로 오류가 난다.
+          Promise.resolve()
+            .then(() => navigator.clipboard.writeText(url))
+            .then(
+              () => set(true),
+              () => set(false),
+            )
+        }
+      >
+        링크 복사
+      </button>
+    </>
+  );
+}
+
+function Summary({
+  summary,
+  config,
+  open,
+  url,
+  checking,
+  onAgain,
+  onSetup,
+}: {
+  summary: VoiceSummary;
+  config: VoiceConfig;
+  open: boolean;
+  url?: string;
+  checking: boolean;
+  onAgain: () => void;
+  onSetup: () => void;
+}) {
   const { reviews, surveys } = summary;
   const counted = reviews.count + surveys.count,
     // 이전 설문에 답했거나 정리하지 못해 아래 숫자에 없는 의견
@@ -768,18 +426,24 @@ function Summary({ summary, config }: { summary: VoiceSummary; config: VoiceConf
         </li>
       </ul>
       <p className="g-voice-sub g-voice-note">
-        ‘집계에 넣기’를 누른 의견만 세요. 여기 숫자는 방문자에게 보이지 않아요.
+        집계에 넣은 의견만 세요. 여기 숫자는 방문자에게 보이지 않아요.
       </p>
       {left > 0 && (
         <p className="g-voice-sub">
           집계에 넣은 의견 중 {left}건은 이전 설문의 답이거나 내용을 정리하지 못해 빠져 있어요.
         </p>
       )}
-      {!counted && (
-        <>
-          <h2>아직 집계한 의견이 없어요</h2>
-          <p className="g-voice-sub">‘받은 의견’에서 ‘집계에 넣기’를 누르면 여기에 숫자가 모여요.</p>
-        </>
+      <button type="button" className="g-btn g-voice-again" aria-disabled={checking} onClick={() => !checking && onAgain()}>
+        {checking ? "확인 중…" : "새로 확인"}
+      </button>
+      {!summary.approvedCount && (
+        <div className="g-voice-start">
+          <h2>아직 집계에 넣은 의견이 없어요</h2>
+          {/* 받은 의견이 있으면 주소를 알리라고 하지 않는다. */}
+          {(!open || !(summary.approvedCount + summary.pendingCount + summary.hiddenCount)) && (
+            <Start open={open} url={url} onSetup={onSetup} />
+          )}
+        </div>
       )}
       {!!reviews.count && (
         <>
@@ -834,6 +498,7 @@ function Setup({
   onSaved,
   onOpen,
   refresh,
+  same,
   here,
   lost,
 }: {
@@ -848,6 +513,7 @@ function Setup({
   onSaved: (now: VoiceSettings) => void;
   onOpen: (open: boolean) => void;
   refresh: () => Promise<void>;
+  same: () => Promise<void>;
   here: { current: boolean };
   lost: Lost;
 }) {
@@ -912,7 +578,7 @@ function Setup({
     setAnswer(undefined);
     say("");
     try {
-      const now = await saveVoice(site, clean);
+      const now = await saveVoice(site, clean, same);
       onSent(draft);
       if (!here.current) return;
       onSaved(now);
@@ -940,7 +606,7 @@ function Setup({
     setBusy("open");
     say("");
     try {
-      const now = await setVoiceOpen(site, open);
+      const now = await setVoiceOpen(site, open, same);
       if (!here.current) return;
       onOpen(now);
       say(now ? "의견을 받기 시작했어요." : "의견 받기를 멈췄어요. 받은 의견은 남아 있어요.");

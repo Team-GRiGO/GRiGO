@@ -1,23 +1,23 @@
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
-import { moderateVoice, voiceSettings } from "./api";
+import { saveVoice, voiceSettings, type VoiceConfig } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("의견을 바꾼 답에 담긴 방문자의 글을 메모리에 남기지 않는다", async () => {
+it("저장한 답을 메모리에 남기지 않는다", async () => {
   setFlagsFromString("--expose_gc");
   const collect = runInNewContext("gc") as () => void;
   const answers: WeakRef<object>[] = [];
   vi.stubGlobal("fetch", async () => ({
     ok: true,
     json: async () => {
-      const entry = { payload: { comment: "방문자가 쓴 글" } };
+      const entry = { config: {} };
       answers.push(new WeakRef(entry));
       return entry;
     },
   }));
-  for (const id of ["1", "2", "3"]) await moderateVoice("a", id, "approved");
+  for (let n = 0; n < 3; n++) await saveVoice("a", {} as VoiceConfig, async () => {});
   await voiceSettings("a");
   await new Promise((done) => setTimeout(done, 20));
   collect();

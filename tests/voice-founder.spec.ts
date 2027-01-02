@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 
 const CONTROL = "http://127.0.0.1:8000/v1/sites/founder-b/";
+const OWNER = { Authorization: "Bearer dev-b" };
 const PUBLIC = "http://127.0.0.1:8001/sites/founder-b/";
 // 업종이 달라도 같은 화면으로 쓸 수 있는지 두 가지로 확인한다. 공개본이 있는 B 사이트를 함께 쓴다.
 const TRADES = [
@@ -43,12 +44,12 @@ test("의견 · 처음에는 설정만 보이고 저장한 뒤 접수를 켠다"
   await intake.focus();
   await page.keyboard.press("Space");
   await expect(intake).toBeChecked();
-  await view.getByRole("button", { name: "받은 의견" }).click();
-  await expect(view.getByText("방문자가 남긴 의견을 여기서 봐요")).toBeVisible();
+  await view.getByRole("button", { name: "집계" }).click();
+  await expect(view.getByText("아직 집계에 넣은 의견이 없어요")).toBeVisible();
 });
 
 for (const trade of TRADES)
-  test(`의견 · ${trade.name}의 질문으로 받고 키보드로 집계에 넣는다`, async ({ page, request }) => {
+  test(`의견 · ${trade.name}의 질문을 저장해 받고 집계에 넣은 숫자를 키보드로 확인한다`, async ({ page, request }) => {
     await openVoice(page, "kakao");
     const view = page.getByLabel("미리보기", { exact: true });
     const setup = view.getByRole("button", { name: "받기 설정" });
@@ -79,27 +80,21 @@ for (const trade of TRADES)
     await submit(request, { kind: "review", rating: 4, comment: trade.comment, tags: [trade.tags[1]] });
     await submit(request, { kind: "survey", answers: { q1: 5, q2: trade.options[1] } });
 
-    await view.getByRole("button", { name: /^받은 의견/ }).click();
-    const review = view.getByRole("listitem").filter({ hasText: trade.comment });
-    const answer = view.getByRole("listitem").filter({ hasText: trade.question });
-    await expect(review).toContainText("연락처처럼 보이는 내용이 있어요");
-    await expect(answer).toContainText(trade.options[1]);
-    await expect(view.getByRole("button", { name: "받은 의견 · 확인 전 2" })).toBeVisible();
-    for (const card of [review, answer]) {
-      await card.getByRole("button", { name: "집계에 넣기" }).focus();
-      await page.keyboard.press("Enter");
-      await expect(card).toContainText("집계에 넣음");
-      await expect(card.getByRole("button", { name: "집계에서 빼기" })).toBeFocused();
-    }
-    await view.getByLabel("상태").selectOption("approved");
-    await view.getByLabel("종류").selectOption("review");
-    await expect(review).toBeVisible();
-    await expect(answer).toHaveCount(0);
-    // 창을 벗어나면 방문자가 쓴 내용이 사라진다.
-    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-    await expect(review).toHaveCount(0);
-
-    await view.getByRole("button", { name: "집계", exact: true }).click();
+    await view.getByRole("button", { name: "집계", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    const waiting = view.getByRole("listitem").filter({ hasText: "확인 전" });
+    await expect(waiting).toContainText("2건");
+    // 고르는 화면은 아직 없어 관리 API로 집계에 넣는다.
+    const { items } = await (await request.get(CONTROL + "voice/entries?moderation=pending", { headers: OWNER })).json();
+    for (const { entryId } of items)
+      expect((await request.post(CONTROL + "voice/entries/" + entryId, {
+        headers: OWNER, data: { moderation: "approved" },
+      })).status()).toBe(200);
+    const again = view.getByRole("button", { name: "새로 확인" });
+    await again.focus();
+    await page.keyboard.press("Enter");
+    await expect(waiting).toContainText("0건");
+    await expect(again).toBeFocused();
     await expect(view.getByRole("heading", { name: /설문 1건/ })).toBeVisible();
     await expect(view.getByRole("heading", { name: trade.question })).toBeVisible();
     await expect(view.getByRole("listitem").filter({ hasText: trade.options[1] })).toContainText("1");
@@ -118,9 +113,9 @@ test("의견 · 375px에서 가로로 넘치지 않고 누르는 곳이 44px 이
   await page.setViewportSize({ width: 375, height: 800 });
   await openVoice(page, "kakao");
   const view = page.getByLabel("미리보기", { exact: true });
-  for (const place of [/^받은 의견/, "집계", "받기 설정"]) {
+  for (const place of ["집계", "받기 설정"]) {
     await view.getByRole("button", { name: place, exact: true }).click();
-    await expect(view.locator(".g-voice-list, .g-voice-nums, .g-voice-box").first()).toBeVisible();
+    await expect(view.locator(".g-voice-nums:visible, .g-voice-box:visible").first()).toBeVisible();
     expect(await view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
     const heights = await view.locator(".g-voice").locator("button:visible, select:visible").evaluateAll((all) =>

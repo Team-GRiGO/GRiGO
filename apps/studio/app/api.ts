@@ -655,7 +655,7 @@ export async function setCollects(site: string, on: boolean) {
 // 방문자의 신청을 받고 있는지. 처음에는 꺼져 있다. FE 모의 실행에는 이 API가 없어 늘 꺼져 있다.
 // 바꾸는 중에 화면을 나갔다 오면 바꾸기 전 값을 읽지 않게 끝날 때까지 기다린다.
 let turning: Promise<unknown> = Promise.resolve();
-// 끝났는지만 남긴다. 답을 남기면 방문자가 쓴 글이 로그아웃한 뒤에도 메모리에 쌓인다.
+// 끝났는지만 남긴다. 답을 남기면 앞의 답이 로그아웃한 뒤에도 메모리에 쌓인다.
 function hold(sent: Promise<unknown>) {
   turning = Promise.allSettled([turning, sent]).then(() => undefined);
 }
@@ -783,19 +783,6 @@ export type VoiceConfig = {
 };
 // config가 null이면 아직 저장한 적이 없다.
 export type VoiceSettings = { open: boolean; voiceVersion: string | null; config: VoiceConfig | null };
-export type VoiceKind = "review" | "survey";
-// approved는 집계에 넣었다는 뜻이다. 페이지에 공개하지 않는다.
-export type Moderation = "pending" | "approved" | "hidden";
-export type VoiceEntry = {
-  entryId: string;
-  receivedAt: string;
-  kind: VoiceKind;
-  moderation: Moderation;
-  payload: { rating?: number; comment?: string; tags?: string[] };
-  surveyAnswers: { id: string; label: string; type: VoiceQuestion["type"]; value: string | number }[] | null;
-  refinement: { status: "ready" | "needs_review" | "failed"; piiMasked: boolean };
-};
-export type VoiceFilter = { kind?: VoiceKind; moderation?: Moderation };
 export type VoiceSummary = {
   approvedCount: number;
   pendingCount: number;
@@ -809,8 +796,9 @@ export type VoiceSummary = {
   surveys: { count: number; questionCounts: Record<string, Record<string, number>> };
 };
 // 바꾸는 중에 다시 읽으면 바꾸기 전 값이 온다. 신청 접수처럼 끝날 때까지 기다린다.
-function change(site: string, path: string, body: unknown) {
-  const sent = live(site, path, body);
+// check는 보내기 전에 확인할 일이다. 그동안 다시 읽어도 기다리게 함께 묶는다.
+function change(site: string, path: string, body: unknown, check: () => Promise<void>) {
+  const sent = check().then(() => live(site, path, body));
   hold(sent);
   return sent;
 }
@@ -819,22 +807,16 @@ export async function voiceSettings(site: string): Promise<VoiceSettings> {
   await turning;
   return live(site, "voice");
 }
-export const saveVoice = (site: string, config: VoiceConfig): Promise<VoiceSettings> =>
-  change(site, "voice", config);
-export const setVoiceOpen = async (site: string, open: boolean): Promise<boolean> =>
-  (await change(site, "voice/open", { open })).open;
-export async function voiceEntries(
+export const saveVoice = (
   site: string,
-  query: VoiceFilter & { before?: string },
-  signal: AbortSignal,
-): Promise<{ items: VoiceEntry[]; next: string | null }> {
-  if (offline) return { items: [], next: null };
-  await turning;
-  const asked = new URLSearchParams(Object.entries(query).filter(([, value]) => value)).toString();
-  return call(site, "voice/entries" + (asked && "?" + asked), undefined, undefined, AbortSignal.any([signal, patience()]));
-}
-export const moderateVoice = (site: string, id: string, moderation: Moderation): Promise<VoiceEntry> =>
-  change(site, "voice/entries/" + id, { moderation });
+  config: VoiceConfig,
+  check: () => Promise<void>,
+): Promise<VoiceSettings> => change(site, "voice", config, check);
+export const setVoiceOpen = async (
+  site: string,
+  open: boolean,
+  check: () => Promise<void>,
+): Promise<boolean> => (await change(site, "voice/open", { open }, check)).open;
 export async function voiceSummary(site: string): Promise<VoiceSummary | undefined> {
   if (offline) return;
   await turning;
