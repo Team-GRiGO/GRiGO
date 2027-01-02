@@ -1382,7 +1382,7 @@
     grid-column: 1 / -1;
   }
 }
-.g-pub > .g-book-list {
+.g-pub .g-book-list {
   display: grid;
   margin: 0 0 12px;
   padding: 0 16px;
@@ -1400,6 +1400,7 @@
 }
 .g-book-list > li > div {
   display: grid;
+  margin-right: auto;
   gap: 2px;
   min-width: 0;
   font-size: 15px;

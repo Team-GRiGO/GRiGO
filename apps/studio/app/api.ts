@@ -735,6 +735,22 @@ export const saveSession = (
   key: string,
   id?: string,
 ): Promise<BookingSession> => live(site, "booking/sessions" + (id ? "/" + id : ""), session, key);
+// 말에서 읽은 회차. 저장하지 않으므로 창업자가 확인하고 넣는다. 말하지 않은 값은 비어 있다.
+export type ProposedSession = {
+  title: string;
+  startsAt: string;
+  endsAt: string | null;
+  capacity: number | null;
+  closesAt: string | null;
+  cancelUntil: string | null;
+};
+export const proposeSessions = (
+  site: string,
+  request: string,
+): Promise<{ sessions: ProposedSession[]; reason: string | null }> =>
+  offline
+    ? Promise.resolve({ sessions: [], reason: "모의 실행에서는 AI가 시간을 만들지 않아요. 직접 더해 주세요." })
+    : call(site, "booking/proposal", { request }, undefined, AbortSignal.timeout(35_000));
 export const bookingRecords = async (
   site: string,
   before?: string,

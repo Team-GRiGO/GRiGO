@@ -248,6 +248,8 @@ export default function Runtime() {
       .catch(() => show("broken"));
   }, []);
   function apply() {
+    if (site?.current && site.spec.form)
+      return say("신청은 홈에서 할 수 있어요. 페이지 이동 메뉴의 홈을 눌러 주세요.");
     if (site?.formVersion) form.current?.showModal();
     // 신청 폼이 없는 사이트는 신청 버튼으로 예약을 받는다.
     else if (booking && !site?.spec.form) book((n) => n + 1);

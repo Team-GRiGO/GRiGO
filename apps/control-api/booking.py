@@ -1,11 +1,14 @@
+import os
 from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
+from jobs import Caller, asking
+from pydantic import Field
 
 from packages import booking
 from packages.local import once, owner
-from packages.sitespec import Strict
+from packages.sitespec import B, Strict
 from packages.visits import split
 
 
@@ -36,6 +39,27 @@ class Session(Strict):
     capacity: int
     booked: int
     open: bool
+
+
+class SessionRequest(Strict):
+    request: str = Field(min_length=1, max_length=2000)
+
+
+class ProposedSession(Strict):
+    # Empty or null where the founder did not say it, to fill in before saving.
+    title: str
+    startsAt: datetime
+    endsAt: datetime | None
+    capacity: int | None
+    # Null: until it starts.
+    closesAt: datetime | None
+    cancelUntil: datetime | None
+
+
+class SessionProposal(Strict):
+    sessions: list[ProposedSession]
+    # What was left out or is missing, for the founder to read.
+    reason: str | None
 
 
 class Booking(Strict):
@@ -82,6 +106,34 @@ def update_switch(siteId: str, body: BookingSwitch):
     with booking.booking_store() as conn:
         booking.set_open(conn, siteId, body.open)
     return body
+
+
+@router.post(
+    "/booking/proposal",
+    response_model=SessionProposal,
+    responses={
+        429: {"description": "Too many requests now or today"},
+        502: {"description": "The AI gave no usable times"},
+    },
+)
+def propose_sessions(siteId: str, body: SessionRequest, caller: Caller):
+    """Sessions read from the founder's words, to check and save one by one. Nothing is stored."""
+    if siteId == B["siteId"]:
+        raise HTTPException(403)
+    if os.getenv("GRIGO_ROLE") == "be1":
+        raise HTTPException(502, "The AI is off on this server")
+    from workers.ai.provider import usage_task
+    from workers.ai.sessions import write_sessions
+
+    try:
+        # Shares the daily limit of form proposals.
+        with asking(siteId, "-forms", caller), usage_task(site_id=siteId):
+            return write_sessions(body.request)
+    except HTTPException:
+        raise
+    except Exception:
+        # The provider already logged why, without the request.
+        raise HTTPException(502, "The proposal is unavailable") from None
 
 
 @router.get("/booking/sessions", response_model=list[Session])
