@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import boto3
 import pytest
+from botocore.exceptions import ReadTimeoutError
 from fastapi.testclient import TestClient
 from main import app
 from test_admin import ACCOUNTS, enter
@@ -148,7 +149,7 @@ def test_pages_and_corrections(api, aws, clock):
 
 
 @pytest.mark.parametrize("second", [
-    RuntimeError(SECRET), page(day("2027-01-01", ("EC2", "GRiGO", "NaN"))), page(day("2020-01-01")), {},
+    RuntimeError(SECRET), ReadTimeoutError(endpoint_url=SECRET), page(day("2027-01-01", ("EC2", "GRiGO", "NaN"))), page(day("2020-01-01")), {},
 ])
 def test_a_failed_page_changes_only_the_status(api, aws, clock, caplog, second):
     aws.replies = [page(day("2027-01-01", ("EC2", "GRiGO", "1")))]

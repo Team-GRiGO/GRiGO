@@ -107,7 +107,8 @@ def collect():
     try:
         days = attribute(fetch(start, end), start, end)
     except Exception as error:  # noqa: BLE001 - AWS messages can name the account
-        code = getattr(error, "response", {}).get("Error", {}).get("Code", type(error).__name__)
+        response = getattr(error, "response", None) or {}  # None on timeouts
+        code = response.get("Error", {}).get("Code", type(error).__name__)
         logging.getLogger(__name__).warning("AWS costs not collected: %s", code)
     with db(wait=30) as conn:
         status = get(conn, *STATUS)
