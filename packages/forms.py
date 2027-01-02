@@ -187,9 +187,20 @@ def stamp(moment):
     return moment.astimezone(UTC).isoformat(timespec="microseconds")
 
 
-def listing(conn, site, before=None):
+def mark(conn, site, submission, status):
+    """Set received or done, and return it as listed."""
+    if not conn.execute(
+        "UPDATE submissions SET status=? WHERE site=? AND id=?", (status, site, submission)
+    ).rowcount:
+        raise HTTPException(404, "unknown submission")
+    return listing(conn, site, only=submission)["items"][0]
+
+
+def listing(conn, site, before=None, only=None):
     """The newest submissions, or the ones older than the submission named before."""
     where, values = "site=?", [site]
+    if only:
+        where, values = where + " AND id=?", [site, only]
     if before:
         last = conn.execute(
             "SELECT created, id FROM submissions WHERE site=? AND id=?", (site, before)

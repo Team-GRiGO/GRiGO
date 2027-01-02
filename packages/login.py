@@ -11,7 +11,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 
-from packages import customers, oauth
+from packages import booking, customers, oauth
 from packages.conversions import login_started, login_succeeded
 from packages.local import db, get, put
 from packages.sitespec import Strict
@@ -210,7 +210,7 @@ def login_router(*, founder: bool):
         with login_store("control" if founder else "runtime") as conn:
             if not founder:
                 try:  # a page opened before the founder closed it still has the button
-                    customers.admit(conn, site)
+                    customers.admit(conn, site, booking.ahead(conn, site))
                 except HTTPException as exc:
                     return callback_failure(request, site, provider, exc, "closed")
             conn.execute(
@@ -284,7 +284,7 @@ def login_router(*, founder: bool):
             refused = None
             if not founder:
                 try:  # the founder may have closed it since the start
-                    customers.admit(conn, site)
+                    customers.admit(conn, site, booking.ahead(conn, site))
                 except HTTPException as exc:
                     refused = exc
         if refused:
