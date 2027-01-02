@@ -123,8 +123,11 @@ def test_split_booking_active_release_and_atomic_notice(connected, monkeypatch):
     accepted = submit(slot, headers)
     assert accepted.status_code == 201
     with psycopg.connect(connected["live"]) as db:
-        db.execute("UPDATE grigo_delivery.active SET generation=0, release_id=NULL, spec=NULL, digest=NULL "
-                   "WHERE site_id=%s", (SITE,))
+        # B has a virtual v1 before its first delivery. An explicit unpublish,
+        # rather than an empty initial row, must prevent any new reservations.
+        assert db.execute(
+            "UPDATE grigo_delivery.active SET reopen_until=1 WHERE site_id=%s", (SITE,),
+        ).rowcount == 1
     assert public.get(URL + "/booking").status_code == 404
     assert submit(slot, member("next")).status_code == 404
     assert submit(slot, headers).json() == accepted.json()

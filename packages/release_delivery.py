@@ -139,7 +139,7 @@ def deliver(control: psycopg.Connection, runtime: psycopg.Connection, request_id
     # A retry after a target commit still verifies the existing receipt in apply().
     with control.transaction():
         row = control.execute(
-            "SELECT payload,digest,last_error,attempts FROM grigo_delivery.outbox "
+            "SELECT payload,digest,last_error FROM grigo_delivery.outbox "
             "WHERE request_id=%s FOR UPDATE", (request_id,),
         ).fetchone()
         if not row:
@@ -155,12 +155,18 @@ def deliver(control: psycopg.Connection, runtime: psycopg.Connection, request_id
             apply(runtime, event, row[1], target=target)
         except (AddressTaken, ImageUnavailable) as failure:
             error = failure
-            retry = isinstance(failure, ImageUnavailable) and row[3] < 2
+            # The shared attempt count includes network failures. Only count
+            # consecutive image checks, so a connection error resets the streak.
+            if isinstance(failure, ImageUnavailable):
+                code = {"ImageRetry": "ImageRetry2", "ImageRetry2": "ImageUnavailable"}.get(row[2], "ImageRetry")
+            else:
+                code = "AddressTaken"
+            retry = code in {"ImageRetry", "ImageRetry2"}
             control.execute(
                 "UPDATE grigo_delivery.outbox SET attempts=attempts+1, last_error=%s, "
                 "next_attempt_at=CASE WHEN %s THEN clock_timestamp()+interval '2 seconds' "
                 "ELSE 'infinity'::timestamptz END WHERE request_id=%s AND NOT delivered",
-                ("ImageRetry" if retry else type(failure).__name__, retry, request_id),
+                (code, retry, request_id),
             )
         else:
             control.execute(

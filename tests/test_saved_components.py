@@ -173,16 +173,29 @@ def test_delivered_receipt_survives_photo_approval_change(release, tmp_path, mon
     site, request = "founder-a", "req-1"
     page = section("stock_class__01")
     monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "1")
-    with closing(sqlite3.connect(":memory:")) as conn:
+
+    class TestControl(sqlite3.Connection):
+        @property
+        def conn(self):
+            return self
+
+    def enqueue(raw, event):
+        assert event.site_id == site and event.request_id == request
+        raw.execute("INSERT INTO grigo_delivery.outbox VALUES (?,0,NULL)", (event.request_id,))
+
+    # Acceptance and the outbox row now share a transaction. Stub only the
+    # PostgreSQL writer, then exercise the real pending and acknowledgement code.
+    monkeypatch.setattr("packages.release_delivery.enqueue", enqueue)
+    with closing(sqlite3.connect(":memory:", factory=TestControl)) as conn:
         conn.execute("CREATE TABLE records(site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))")
         conn.execute("ATTACH DATABASE ':memory:' AS grigo_delivery")
-        conn.execute("CREATE TABLE grigo_delivery.outbox(request_id TEXT PRIMARY KEY, delivered INTEGER)")
+        conn.execute("CREATE TABLE grigo_delivery.outbox(request_id TEXT PRIMARY KEY, delivered INTEGER,last_error TEXT)")
         accepted = releases.accept(
             conn, site, request, BackgroundTasks(), spec=page, pages=[], source={},
             releaseId="v1", baseRelease=None, baseGeneration=0,
         )
         assert accepted["status"] == "pending"
-        conn.execute("INSERT INTO grigo_delivery.outbox VALUES (?,0)", (request,))
+        assert conn.execute("SELECT request_id,delivered FROM grigo_delivery.outbox").fetchall() == [(request, 0)]
         assert releases.pending_request(conn, site) == request
         assert get(conn, site, "active", "current") is None
         conn.execute("UPDATE grigo_delivery.outbox SET delivered=1 WHERE request_id=?", (request,))

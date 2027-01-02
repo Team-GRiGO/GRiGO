@@ -94,7 +94,8 @@ def test_target_checks_every_asset_before_switch_and_reopen(shared, manual_draft
     assert public.get(address).content == expected
 
 
-def test_damaged_copy_releases_the_pending_lock_and_new_request_repairs_it(shared, manual_draft):  # noqa: F811
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_failed_copy_ends_and_republish_repairs_it(shared, manual_draft, interrupted):  # noqa: F811
     root, urls = shared
     image = upload_image()
     select_photo(manual_draft, image)
@@ -110,6 +111,16 @@ def test_damaged_copy_releases_the_pending_lock_and_new_request_repairs_it(share
         return psycopg.connect(urls[name])
 
     with psycopg.connect(urls["control"], autocommit=True) as worker:
+        if interrupted:
+            def disconnected(_):
+                raise ConnectionError("test connection unavailable")
+
+            # Neither failures before the first image check nor an interrupted
+            # streak may consume checks of the current copy.
+            for open_db in (disconnected, disconnected, target, disconnected):
+                worker.execute("UPDATE grigo_delivery.outbox SET next_attempt_at=clock_timestamp()")
+                assert run_once(worker, open_db) == (0, 1)
+                assert control.get(status, headers=AUTH).json()["status"] == "pending"
         for attempt in range(3):
             worker.execute("UPDATE grigo_delivery.outbox SET next_attempt_at=clock_timestamp()")
             assert run_once(worker, target) == (0, 1)
