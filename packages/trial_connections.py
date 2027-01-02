@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from packages import domains
 from packages.local import get, once, put
+from packages.section_images import catalog_rows
 from packages.visits import live_page
 
 CHANNELS = {
@@ -477,7 +478,9 @@ def _metadata(c, site, *, migrate=False, remember=False):
     hostname = "preview-" + hashlib.sha256(site.encode()).hexdigest()[:16] + ".test"
     published = domains.published_pages(c, site)
     saved = _saved_metadata(c, site, active, published, migrate=migrate or remember)
-    routes = list(_routes(active["spec"], published))
+    # An item hidden or removed after publishing is a 404 for visitors.
+    shown = {"", *(item for item, _ in catalog_rows(c, site, shown=True))}
+    routes = [r for r in _routes(active["spec"], published) if r[0].partition(":item:")[2] in shown]
     # A published ID (including its detail items) cannot also be the legacy
     # page next to it. Only absent IDs can represent a rollback to old data.
     by_id = {

@@ -38,6 +38,13 @@ it("주소의 조건을 함께 보내고 잘못된 값은 버린다", async () =
   expect(screen.getByRole("link", { name: /상품 1/ }).getAttribute("href")).toBe("/?site=founder-a&products=item_1");
 });
 
+it("공백이 이어진 분류도 저장된 값 그대로 보낸다", async () => {
+  load.mockResolvedValue(answer(200, page({ categories: ["주말  수업"] })));
+  show("products=1");
+  await screen.findByText("상품 1");
+  expect(screen.getByRole<HTMLOptionElement>("option", { name: /주말/ }).value).toBe("주말  수업");
+});
+
 it("값이 빈 상품 주소는 목록으로 연다", async () => {
   load.mockResolvedValue(answer(200, page()));
   show("products=");
