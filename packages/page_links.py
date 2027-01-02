@@ -203,7 +203,7 @@ def catalog_item(conn, site, item_id):
     return item and entry_of(item_id, item)
 
 
-def prepare(conn, site, home, pages, *, restore=False, recovery=False):
+def prepare(conn, site, home, pages, *, restore=False, recovery=False, reopening=False):
     """Resolve links before recording a request. No DB changes on rejection."""
     from packages import booking, forms
     from packages.sitespec import PAGE
@@ -247,7 +247,8 @@ def prepare(conn, site, home, pages, *, restore=False, recovery=False):
                 item = target["itemId"]
                 if item not in entries:
                     entries[item] = catalog_item(conn, site, item)
-                    if not entries[item]:
+                    # The same release comes back, and live_entries leaves out what was hidden meanwhile.
+                    if not entries[item] and not reopening:
                         raise LinkUnavailable("ITEM_NOT_FOUND")
             elif kind == "feature":
                 if target["feature"] == "apply":

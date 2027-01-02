@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from main import app
 from runtime import app as runtime
 
-from packages import domains, incidents, page_links
+from packages import catalog, domains, incidents, page_links
 from packages.local import db, get, put
 from packages.sitespec import PAGE, A
 from workers.checks import main as worker
@@ -94,6 +94,24 @@ def test_reopen_keeps_closed_feature_and_published_page(clients, feature):
         assert not module.accepting(conn, SITE)
     if feature == "apply":
         assert "formVersion" not in after
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_reopen_works_after_a_linked_item_is_hidden_or_removed(clients, removed):
+    owner, visitor = clients
+    links = [button("details", kind="item", pageId="p_more", itemId="item_one")]
+    assert publish(owner, "with-item", [article(kind="detail")], links).status_code == 202
+    release = visitor.get("/sites/" + SITE).json()["releaseId"]
+    assert owner.post(ROOT + "unpublish", headers={"Idempotency-Key": "hide"}).status_code == 200
+    with db() as conn:
+        if removed:
+            catalog.remove(conn, SITE, "item_one")
+        else:
+            put(conn, SITE, "catalog-item", "item_one", catalog_row("오전 프로그램", 24000, visible=False))
+    reopened = owner.post(ROOT + "reopen", headers={"Idempotency-Key": "back"})
+    assert reopened.status_code == 200, reopened.text
+    after = visitor.get("/sites/" + SITE).json()
+    assert after["releaseId"] == release and "items" not in after
 
 
 def test_reader_rollout_does_not_enable_writes(clients, monkeypatch):
