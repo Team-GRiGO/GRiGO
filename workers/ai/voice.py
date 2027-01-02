@@ -25,7 +25,7 @@ RULES = """너는 웹사이트 방문자에게 의견을 받는 설문과 리뷰
 
 규칙
 - 위 예시는 형식만 보여 준다. 예시의 문구를 베끼지 말고 page와 request에 맞는 내용만 쓴다.
-- survey는 질문에 답하는 설문이고, review는 별점과 후기 글을 받는 리뷰다. request가 말한 것만 enabled를 true로 한다. 어느 쪽인지 말하지 않았으면 request를 보고 정한다. 적어도 하나는 true여야 한다.
+- survey는 질문에 답하는 설문이고, review는 별점과 후기 글을 받는 리뷰다. config가 null이면 request가 말한 것만 enabled를 true로 하고, 어느 쪽인지 말하지 않았으면 request를 보고 정한다. config가 있으면 켜거나 끄라는 말이 없는 한 enabled를 그대로 둔다. 꺼져 있던 쪽을 만들거나 고쳐 달라고 하면 그쪽도 켠다. 적어도 하나는 true여야 한다.
 - 끈 쪽은 config에 있던 내용을 그대로 두고, 없었으면 글은 "", 목록은 []로 비운다.
 - config가 있으면 request가 말한 곳만 바꾸고 나머지 내용과 모든 id는 그대로 둔다.
 - 질문의 type은 rating(별 1~5개), choice(하나 고르기), text(짧은 글), long(긴 글)만 쓴다. rating의 label에 점수 범위를 쓰지 않는다. options는 choice에만 서로 다르게 2~6개 쓴다.
