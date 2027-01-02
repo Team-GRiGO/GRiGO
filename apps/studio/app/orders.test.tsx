@@ -192,6 +192,13 @@ it("주문하는 사이 로그인이 끝나도 창과 적은 내용이 남는다
   expect(screen.getByLabelText<HTMLInputElement>("이름").value).toBe("박손님");
 });
 
+it("주문했다는 안내는 새로고침하면 다시 나오지 않는다", async () => {
+  show("orders&placed=1");
+  await screen.findByText("아직 주문이 없어요.");
+  expect(screen.getByText("주문했어요.")).toBeTruthy();
+  expect(location.search).toBe("?site=founder-a&products=orders");
+});
+
 it("내 주문은 상태를 구분하고, 취소 응답이 끊기면 다시 누를 수 있다", async () => {
   server["GET /orders"] = () => answer(200, { next: null, items: [
     order(), order({ orderId: "o2", status: "expired" }), order({ orderId: "o3", status: "cancelled" }),

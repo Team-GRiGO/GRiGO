@@ -375,7 +375,11 @@ export function MyOrders({ api, site, style, login, onLogin }: Screen & { login:
       else set("failed");
     }
   }
-  useEffect(() => void load(), []);
+  useEffect(() => {
+    // 주문했다는 안내는 한 번만 보여준다. 새로고침하거나 로그아웃한 뒤에 다시 나오지 않게 한다.
+    if (new URLSearchParams(location.search).has("placed")) history.replaceState(null, "", catalogHref(site, "orders"));
+    void load();
+  }, []);
   async function more() {
     lock(true);
     say("");
