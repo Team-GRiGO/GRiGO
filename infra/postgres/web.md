@@ -4,7 +4,7 @@
 
 이 단계는 한 DB 안에서 두 역할로 접근을 분리한다. #107의 관리·체험·공개 DB 분리와 #183의 독립 게시 작업자 및 장애 격리는 추가 작업이다.
 
-* 전용 grigo_web DB, TLS verify-full, 생성 권한 없는 grigo_web_control 및 grigo_web_runtime 역할을 사용한다. web.sql은 초기 설정 전용이다. 운영 역할에 스키마 소유권을 주지 않는다. 관리와 방문자 데이터의 분리는 DB 정책으로, 개별 사이트 권한은 기존 API에서 검사한다.
+* 전용 grigo_web DB, TLS verify-full, 생성 권한 없는 grigo_web_control 및 grigo_web_runtime 역할을 사용한다. web.sql은 초기 설정 전용이다. 운영 역할에 스키마 소유권을 주지 않는다. 관리와 방문자 데이터의 분리, 방문자 역할의 사이트별 제한은 DB 정책으로, 관리 역할의 사이트 권한은 기존 API에서 검사한다.
 * 비공개 설정 디렉터리 `/etc/grigo`는 root 소유 0700, `/etc/grigo/rds.env`는 root 소유 0600으로 유지한다. GRIGO_STORAGE=rds, GRIGO_RDS_HOST, GRIGO_RDS_CONTROL_PASSWORD, GRIGO_RDS_RUNTIME_PASSWORD가 필요하다. 서울 RDS 공개 CA 묶음만 `/etc/pki/grigo/seoul.pem`에 둔다. 저장소와 명령 로그에 비밀값을 남기지 않는다.
 * 전환 전 SQLite 설정으로 새 코드를 먼저 배포한다. EC2에서 스냅샷을 확보하고 작업을 마친 후 쓰기 요청을 차단한다. 기존 프로세스가 모두 종료되면 서비스의 Python으로 python -m infra.postgres.migrate_web --apply를 실행한다. 기본 실행은 각 역할의 삽입·전체 대조 후 롤백한다. 역할별로 커밋하므로 실패하면 전환을 멈추고 두 역할 모두 검증할 때까지 RDS 트래픽을 열지 않는다. 재시도는 같은 값만 허용한다.
 * 설정 파일을 활성화하고 서비스를 시작한다. 계정·방문자 로그인, 기존 작업 조회, 게시와 공개 경로를 확인한다. 새 쓰기 전에는 이전 환경 파일과 SQLite로 복구할 수 있다. 단, 같은 RDS에서 #135 코드로 복귀하는 경우 아래 계정 대조를 먼저 실행한다. 새 쓰기 후에는 변경분을 역이관하고 검산한 뒤 전환한다. SQLite 자동 폴백을 사용하지 않는다.
@@ -43,7 +43,8 @@ runuser -u ssm-user -- test -s /etc/pki/grigo/seoul.pem
    psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/web_orders.sql &&
    python -m infra.postgres.migrate_web &&
    python -m infra.postgres.migrate_web --apply &&
-   python -m infra.postgres.migrate_web
+   python -m infra.postgres.migrate_web &&
+   psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/web_sites.sql
    ```
 
 2. 최초와 부분 실패 재시도 모두 같은 원본을 사용한다. 원본에는 제공자가 없으므로 NULL만 허용한다. 이미 제공자가 채워지면 일반 재시도를 차단한다. 담당자가 역할과 오류 종류를 확인해 기존 연결의 출처를 조사한다. 제공자 덮어쓰기나 일괄 NULL 초기화를 하지 않는다. 트래픽 개시 뒤에는 초기 이관을 재실행하지 않는다.
@@ -183,7 +184,7 @@ systemctl start "grigo-web@${PORT:?set active port}"
 
 ### 전환 직전 필수 시험
 
-운영과 분리된 PostgreSQL 17에서 두 로그인 역할을 준비한다. 운영자 시험 전용 빈 DB에는 `web.sql → oauth.sql → web_features.sql → web_images.sql → web_voice.sql → web_catalog.sql → web_orders.sql`을 순서대로 적용한다. GRIGO_TEST_PG_PORT, GRIGO_TEST_PG_DB, GRIGO_OAUTH_PG_PORT, PGPASSWORD는 로컬 시험 환경에서만 지정한다.
+운영과 분리된 PostgreSQL 17에서 두 로그인 역할을 준비한다. 운영자 시험 전용 빈 DB에는 `web.sql → oauth.sql → web_features.sql → web_images.sql → web_voice.sql → web_catalog.sql → web_orders.sql`을 순서대로 적용한다. 이 시험은 이관을 실행하므로 web_sites.sql은 적용하지 않는다. GRIGO_TEST_PG_PORT, GRIGO_TEST_PG_DB, GRIGO_OAUTH_PG_PORT, PGPASSWORD는 로컬 시험 환경에서만 지정한다.
 
 ```sh
 python -m pytest -q -rs tests/test_rds_admin.py tests/test_rds_oauth.py tests/test_rds_cutover.py tests/test_rds_features.py
@@ -197,9 +198,22 @@ python -m pytest -q -rs tests/test_rds_admin.py tests/test_rds_oauth.py tests/te
 스키마 소유자로 psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/inspect_web.sql 실행. 읽기 전용으로 최상위 테이블 건수와 역할·정책을 확인한다. 오류가 나거나 건수가 다르면 중단한다. 발표 전에는 조회만 허용한다.
 
 * 확인 당시 grigo_web의 grigo.records와 grigo.logins는 각 0건, 로그인 정책은 studio만 관리하고 나머지를 방문자에게 허용하는 구버전이다. accounts, oauth_links, visits는 없었다. 이 결과는 시험용 DB와 구분한다. 재확인 없이 DB를 삭제하거나 web.sql을 다시 실행하지 않는다.
-* 쓰기 중단·백업·소유권 및 양 역할 확인 후 다시 검사한다. 확인 당시와 동일한 빈 기존 스키마라면 web.sql을 건너뛰고 oauth.sql을 적용한다. 이 스크립트가 기존 logins 권한을 회수하고 새 정책과 운영자 실패 파티션을 만든다. 이어 web_features.sql을 한 번 적용한다. 이미 oauth.sql까지 적용한 빈 대상이라면 web_features.sql부터 이어서 적용한다. 이어서 web_images.sql, web_voice.sql, web_catalog.sql, web_orders.sql을 순서대로 각 한 번 적용한다. 초기화와 증분 SQL은 재실행하지 않는다.
+* 쓰기 중단·백업·소유권 및 양 역할 확인 후 다시 검사한다. 확인 당시와 동일한 빈 기존 스키마라면 web.sql을 건너뛰고 oauth.sql을 적용한다. 이 스크립트가 기존 logins 권한을 회수하고 새 정책과 운영자 실패 파티션을 만든다. 이어 web_features.sql을 한 번 적용한다. 이미 oauth.sql까지 적용한 빈 대상이라면 web_features.sql부터 이어서 적용한다. 이어서 web_images.sql, web_voice.sql, web_catalog.sql, web_orders.sql을 순서대로 각 한 번 적용한다. web_sites.sql은 이관과 마지막 대조가 끝난 뒤에만 적용한다. 초기화와 증분 SQL은 재실행하지 않는다.
 * web_features.sql은 #120의 방문·시간대 테이블과 인덱스, 공개 역할의 주소·공개 페이지·수집 및 접수 설정 조회, 신청·예약·알림과 기존 운영자 세션을 추가한다. 정책 변경과 권한 설정은 한 트랜잭션에서 처리한다. 앱 역할에 테이블 생성 권한을 부여하지 않는다.
 * web_images.sql은 기존 web_features.sql까지 적용한 대상에도 별도로 적용할 수 있다. 마이그레이션 소유자가 뷰를 만든다. 공개 역할은 현재 공개본에서 실제로 쓰는 업로드 사진의 사이트·자산 ID·해시만 읽는다. 편집 목록·원본 이름·초안 전용 사진은 읽을 수 없다. 게시를 중지하면 해당 사이트의 행은 보이지 않는다. 이관 검사에 실패하면 쓰기 중단을 유지한다. 이전 API로 되돌릴 때는 뷰를 남겨도 된다. 전환 뒤 신규 쓰기가 있으면 별도의 대조와 복구 없이 이전 DB로 돌아가지 않는다.
 * Snoopykid는 합성 사이트에서 대표 이미지와 추가 페이지 사진을 공개한 뒤 양쪽 200, 같은 ETag 재조회 304, 선택하지 않은 사진 404를 확인한다. 공개 중지 뒤 모두 404다. JSZeroDev는 방문자 화면과 기존 버전 복원을 대조한다. 담당자는 `tests/test_rds_features.py`에서 쓰기 중에도 게시 사진 목록이 조회되는지 함께 확인한다.
 * `inspect_web.sql`은 DB 기본 정렬과 `records` 및 각 파티션의 `id_collation`을 구분해 출력한다. `web_features.sql`은 이전 빈 스키마의 ID 정렬을 정책 변경 전에 보정한다. 적용 후 ID 열 중 하나라도 `"C"`가 아니면 이관을 중지한다. 이미 구버전 기능 마이그레이션까지 적용한 대상은 전체 스크립트를 다시 실행하지 말고 별도 증분 작업을 준비한다.
 * 두 경로 모두 이관 전 운영자 기록의 관리 전용 접근, 수집 중지 설정의 공개 역할 조회와 쓰기 차단을 검증한다. 위 검사를 다시 실행해 전환 전후 건수를 비교한다. SQL이 준비되지 않았거나 대상에 예상 밖의 데이터가 있으면 기존 서비스를 유지한다.
+
+
+## 2027-01-02 · #107 방문자 역할의 사이트별 행 제한
+
+방문자 API의 쿼리에서 사이트 조건이 빠져도 다른 사이트의 신청·예약·주문·후기·방문·회원·로그인 기록이 나가거나 바뀌지 않게 DB에서도 막는다. `web_sites.sql`이 정책을 만들고, `packages/rds.py`가 요청마다 트랜잭션 안에서만 유효한 `grigo.tenant_id`에 사이트 ID를 넣는다.
+
+* 값이 없으면 아래 예외를 뺀 방문자 데이터는 한 건도 보이지 않고 쓰기는 거절된다. 연결을 다시 쓸 때 이전 값은 남지 않는다.
+* 예외는 둘이다. 주소·공개 페이지·공개 상품과 접수 설정(`runtime_public`, 공개 사진 뷰)은 원래 공개 정보이며 주소로 사이트를 찾아야 하므로 제한하지 않는다. 만료된 로그인 기록은 어느 사이트의 방문자가 로그인하든 함께 지우도록 조회·삭제만 허용한다. 지우기 전까지 만료된 행의 해시와 회원 ID는 다른 사이트 요청에서도 읽을 수 있지만 로그인에는 쓸 수 없다.
+* 관리 역할은 그대로 모든 사이트를 읽는다. 운영자 현황과 AI 작업 복구가 여러 사이트를 다루므로 별도로 설계한다. 이 제한은 #107의 관리·체험·공개 DB 분리를 대신하지 않는다.
+* 이관은 여러 사이트를 한 트랜잭션에서 쓰고 대조하므로 정책을 켠 뒤에는 실패한다. 정책을 먼저 켰다면 트래픽을 열지 말고 빈 대상에서 다시 시작한다.
+* 쓰기를 열기 전에 `inspect_web.sql`에서 `site_scope` 정책 12개를 확인한다. 적용을 빠뜨리면 사이트를 지정한 방문자 요청은 모두 실패한다. 제한 없이 열리지는 않는다.
+* 사이트 값을 넣지 않는 이전 릴리스는 정책이 켜진 DB에서 방문자 기능이 동작하지 않는다. 전환 전에 두 포트 모두 이 변경을 포함한 릴리스인지 확인한다.
+* 방문자 역할에 새 테이블을 열 때는 같은 형식의 정책을 함께 만든다. 빠뜨리면 `tests/test_rds_features.py`의 `test_every_visitor_table_is_limited_to_one_site`가 실패한다.

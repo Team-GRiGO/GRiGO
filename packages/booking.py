@@ -77,8 +77,8 @@ def set_open(conn, site, on):
 
 
 @contextmanager
-def booking_store(scope="control"):
-    with modules.store(scope) as conn:
+def booking_store(scope="control", site=None):
+    with modules.store(scope, site) as conn:
         create_tables(conn)
         yield conn
 

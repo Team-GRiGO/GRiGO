@@ -156,9 +156,9 @@ def static_cors_headers(origin: str, *, preflight: bool = False) -> dict[str, st
 
 
 @contextmanager
-def form_store(scope="control"):
+def form_store(scope="control", site=None):
     # infra/postgres/prototype/runtime.sql has the same table with its permissions.
-    with modules.store(scope) as conn:
+    with modules.store(scope, site) as conn:
         if os.getenv("GRIGO_STORAGE") == "rds":
             yield conn
             return

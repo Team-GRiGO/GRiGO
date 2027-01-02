@@ -49,8 +49,8 @@ def digest(value):
 
 
 @contextmanager
-def login_store(scope="control"):
-    with db(scope) as conn:
+def login_store(scope="control", site=None):
+    with db(scope, site=site) as conn:
         if getenv("GRIGO_STORAGE") != "rds":
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS logins (
@@ -138,7 +138,7 @@ def member_session(request: Request, site) -> Member | None:
     if not sid:
         return None
     key = digest(("oauth:" if oauth.real_login() else "mock:") + sid)
-    with login_store("runtime") as conn:
+    with login_store("runtime", site) as conn:
         row = conn.execute(
             "SELECT provider, value FROM logins WHERE site=? AND kind='session' AND id=?",
             (site, key),
@@ -241,7 +241,7 @@ def login_router(*, founder: bool):
             url = oauth.authorize(provider, state, founder)
         else:
             url = f"{prefix}/{provider}/callback?state={state}&deny={int(deny)}"
-        with login_store("control" if founder else "runtime") as conn:
+        with login_store("control" if founder else "runtime", site) as conn:
             if not founder:
                 try:  # a page opened before the founder closed it still has the button
                     customers.admit(conn, site, booking.ahead(conn, site))
@@ -300,7 +300,7 @@ def login_router(*, founder: bool):
             site = state.partition(".")[0]
             if not re.fullmatch(SITE, site):
                 site = customers.DEMO
-        with login_store("control" if founder else "runtime") as conn:
+        with login_store("control" if founder else "runtime", site) as conn:
             row = conn.execute(
                 "SELECT value FROM logins WHERE site=? AND kind='state' AND id=? AND provider=?",
                 (site, login_key(state), provider),
@@ -347,7 +347,7 @@ def login_router(*, founder: bool):
         else:
             name, photo = "Demo Founder", None
         sid = token_urlsafe()
-        with login_store("control" if founder else "runtime") as conn:
+        with login_store("control" if founder else "runtime", site) as conn:
             member = "mock-" + provider
             new = not real
             if real:
@@ -409,7 +409,7 @@ def login_router(*, founder: bool):
 
     @router.post("/logout", response_model=dict[str, bool])
     def logout(request: Request, response: Response, site: Site):
-        with login_store("control" if founder else "runtime") as conn:
+        with login_store("control" if founder else "runtime", site) as conn:
             conn.execute(
                 "DELETE FROM logins WHERE site=? AND kind='session' AND id=?",
                 (site, login_key(request.cookies.get(session_cookie(site), ""))),

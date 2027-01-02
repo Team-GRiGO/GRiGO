@@ -14,7 +14,7 @@ from fastapi import HTTPException, Request
 from jobs import discard_input, release_lease
 from releases import edge_switch
 from test_rds_oauth import cluster as cluster
-from test_rds_oauth import install
+from test_rds_oauth import SITES, install
 from test_rds_oauth import pytestmark as pytestmark
 
 from infra.postgres.migrate_web import migrate
@@ -31,7 +31,7 @@ from packages import (
 )
 from packages.admin_cognito import RECOVERY
 from packages.local import PostgresConnection, db, get, put
-from packages.login import login_store
+from packages.login import login_store, resolve_identity
 from packages.sitespec import A
 
 SITE = "founder-a"
@@ -42,11 +42,18 @@ FORM = booking.CONTACT | {
 
 
 @pytest.fixture
-def web(cluster, monkeypatch):
+def importing(cluster, monkeypatch):
+    """Ready for migrate_web. Each test turns the site policies on after its import."""
     open_db, connect = cluster
     install(open_db)
     monkeypatch.setattr(modules, "RECENT", {})
     return connect
+
+
+@pytest.fixture
+def web(cluster, importing):
+    install(cluster[0], SITES)
+    return importing
 
 
 def test_admin_snapshot_is_read_only_and_does_not_wait_for_writer(web):
@@ -139,10 +146,10 @@ def test_origin_burst_and_pool_session_cleanup(web):
         assert list(pool.map(read, range(12))) == [True] * 8 + [False] * 4
     assert not forms._ORIGIN_CHECKS
     assert rds._POOLS["origin"][1].get_stats()["pool_size"] <= 4
-    with db("runtime") as conn:
+    with db("runtime", site=SITE) as conn:
         conn.execute("SET application_name='must_not_escape'")
         conn.execute("SET lock_timeout='7ms'")
-    with db("runtime") as conn:
+    with db("runtime", site=SITE) as conn:
         assert conn.execute("SHOW application_name").fetchone() != ("must_not_escape",)
         assert conn.execute("SHOW lock_timeout").fetchone() == ("6s",)
         assert conn.execute("SELECT current_user").fetchone() == ("grigo_web_runtime",)
@@ -369,13 +376,13 @@ def test_existing_operator_flow_keeps_login_boundary(web):
             conn.execute("INSERT INTO logins VALUES ('admin', ?, 'k', '', 'test', 4102444800)", (kind,))
         conn.execute("INSERT INTO logins VALUES ('studio', 'session', 's', 'google', 'test', 4102444800)")
         assert conn.execute("UPDATE logins SET value='touch' RETURNING kind").fetchall() == [("cognito-session",)]
-    with login_store("runtime") as conn:
+    with login_store("runtime", SITE) as conn:
         assert conn.execute("SELECT site FROM logins").fetchall() == []
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        with login_store("runtime") as conn:
+        with login_store("runtime", SITE) as conn:
             conn.execute("INSERT INTO logins VALUES ('other', 'cognito-session', 'k', '', 'test', 4102444800)")
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        with db("runtime") as conn:
+        with db("runtime", site=SITE) as conn:
             put(conn, "admin", "member", "k", "not-a-member")
 
 
@@ -407,7 +414,7 @@ def setup_site():
 
 def take_requests():
     submission = forms.Submission(formVersion=forms.form_version(FORM), answers=ANSWER, consent=True)
-    with forms.form_store("runtime") as conn:
+    with forms.form_store("runtime", SITE) as conn:
         first = forms.receive(conn, SITE, "req", submission, "test")
         assert first == forms.receive(conn, SITE, "req", submission, "test")
     with booking.booking_store() as conn:
@@ -415,7 +422,7 @@ def take_requests():
         session = booking.save(conn, SITE, booking.SessionInput(
             title="Open day", startsAt=tomorrow, endsAt=tomorrow + timedelta(hours=2), capacity=1
         ))
-    with booking.booking_store("runtime") as conn:
+    with booking.booking_store("runtime", SITE) as conn:
         request = booking.Reservation(
             sessionId=session["sessionId"], sessionVersion=session["sessionVersion"], answers=ANSWER, consent=True,
         )
@@ -456,7 +463,7 @@ def test_public_role_reads_only_released_image_digests(web, tmp_path, monkeypatc
     directory.mkdir(parents=True)
     for asset in (first, extra, private):
         (directory / asset.removeprefix("asset_upload_")).write_bytes(data)
-    with db("runtime", read_only=True) as conn:
+    with db("runtime", read_only=True, site=SITE) as conn:
         assert get(conn, SITE, "files", "editor") is None
         assert get(conn, SITE, "files", "current") is None
         assert section_images.image_digest(conn, SITE, first) == sha256(data).hexdigest()
@@ -477,7 +484,7 @@ def test_public_role_reads_only_released_image_digests(web, tmp_path, monkeypatc
         assert photos
         put(writer, SITE, "publication", "reopenUntil", 4102444800)
     assert client.get(url + first).status_code == 404
-    with db("runtime", read_only=True) as conn:
+    with db("runtime", read_only=True, site=SITE) as conn:
         assert conn.execute("SELECT * FROM grigo.published_image_digests").fetchall() == []
 
 
@@ -499,7 +506,7 @@ def test_public_role_reads_only_shown_catalog_items_and_their_photos(web, tmp_pa
     with sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True) as source:
         for apply in (False, True, False):
             migrate(source, web, apply=apply)
-    with db("runtime", read_only=True) as conn:
+    with db("runtime", read_only=True, site=SITE) as conn:
         assert [key for key, _ in section_images.catalog_rows(conn, SITE)] == ["item_a"]
         assert [i["name"] for i in catalog.search(conn, SITE)["items"]] == ["Shown"]
         assert catalog.showing(conn, SITE) and page_links.catalog_item(conn, SITE, "item_b") is None
@@ -509,23 +516,24 @@ def test_public_role_reads_only_shown_catalog_items_and_their_photos(web, tmp_pa
         put(conn, SITE, catalog.KIND, "item_a", rows["item_a"] | {"visible": False})
         catalog.remove(conn, SITE, "item_b")
         assert get(conn, SITE, catalog.KIND, "item_b") is None
-    with db("runtime", read_only=True) as conn:
+    with db("runtime", read_only=True, site=SITE) as conn:
         assert [i["name"] for i in catalog.search(conn, SITE)["items"]] == ["New"]
         assert set(conn.execute("SELECT asset FROM grigo.published_image_digests")) == {(first,), (extra,)}
-    with pytest.raises(psycopg.errors.InsufficientPrivilege), db("runtime") as conn:
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), db("runtime", site=SITE) as conn:
         put(conn, SITE, catalog.KIND, "item_x", rows["item_a"])
 
 
-def test_photo_migration_matches_the_public_projection(web, tmp_path, monkeypatch):
+def test_photo_migration_matches_the_public_projection(cluster, importing, tmp_path, monkeypatch):
     with monkeypatch.context() as source_env:
         source_env.setenv("GRIGO_STORAGE", "sqlite")
         source_env.setenv("GRIGO_DATA", str(tmp_path))
         first, extra, _, _ = store_image_fixture()
     with sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True) as source:
-        migrate(source, web)
-        migrate(source, web, apply=True)
-        migrate(source, web)
-    with db("runtime", read_only=True) as conn:
+        migrate(source, importing)
+        migrate(source, importing, apply=True)
+        migrate(source, importing)
+    install(cluster[0], SITES)
+    with db("runtime", read_only=True, site=SITE) as conn:
         assert set(conn.execute("SELECT asset FROM grigo.published_image_digests")) == {(first,), (extra,)}
 
 
@@ -540,7 +548,7 @@ def test_visitor_events_host_and_module_permissions(web):
         assert domains.resolve(records, "sample") == SITE
         assert get(records, SITE, "draft", "current") is None
     visit = visits.Event(eventId="v", visitorId="reader", releaseId="r1", type="visit")
-    with visits.visit_store("runtime") as conn:
+    with visits.visit_store("runtime", SITE) as conn:
         assert get(conn, SITE, "draft", "current") is None
         assert get(conn, SITE, "forms", "private") is None
         assert domains.resolve(conn, "sample") == SITE
@@ -550,7 +558,7 @@ def test_visitor_events_host_and_module_permissions(web):
             visits.record(conn, SITE, visit)
     with db() as conn:
         visits.set_collecting(conn, SITE, True)
-    with visits.visit_store("runtime") as conn:
+    with visits.visit_store("runtime", SITE) as conn:
         for _ in range(2):
             visits.record(conn, SITE, visit)
             visits.record(conn, SITE, visits.Event(
@@ -568,7 +576,7 @@ def test_visitor_events_host_and_module_permissions(web):
         assert first_sub["answers"][0]["value"] == "Test"
         assert forms.mark(conn, SITE, first_sub["submissionId"], "done")["status"] == "done"
         assert conn.execute("SELECT count(*) FROM module_notices").fetchone() == (2,)
-    with booking.booking_store("runtime") as conn:
+    with booking.booking_store("runtime", SITE) as conn:
         assert booking.ahead(conn, SITE)
         assert booking.cancel(conn, SITE, "member1", booking_id)["status"] == "cancelled"
         assert booking.offered(conn, SITE)["sessions"][0]["left"] == 1
@@ -600,7 +608,7 @@ def test_founder_booking_cancel_and_conversions_on_rds(web, monkeypatch):
         cancelled = booking.cancel(conn, SITE, None, booking_id)
         assert cancelled["status"] == "cancelled"
         assert cancelled["cancelledBy"] == "founder"
-    with booking.booking_store("runtime") as conn:
+    with booking.booking_store("runtime", SITE) as conn:
         assert booking.mine(conn, SITE, "member1", booking_id)["cancelledBy"] == "founder"
 
     founder = Founder(userId="u-conv", provider="google", name="Conv", profileImageUrl=None, siteId=SITE)
@@ -610,7 +618,7 @@ def test_founder_booking_cancel_and_conversions_on_rds(web, monkeypatch):
         conversions.login_started(conn, "attempt-rds-1", now_ts + 600, request)
         conversions.login_succeeded(conn, "attempt-rds-1", founder, new=True, real=False)
         conversions.generation_accepted(conn, founder)
-    with db("runtime") as conn:
+    with db("runtime", site=SITE) as conn:
         assert conn.execute("SELECT * FROM logins WHERE kind='landing'").fetchall() == []
     now_dt = datetime.now(UTC)
     _, logins_summary, accounts = conversions.period(
@@ -674,7 +682,7 @@ def test_job_finish_preserves_recovery_input_on_database_busy(web, monkeypatch):
         assert get(conn, SITE, "job-input", job_id) is not None
 
 
-def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, monkeypatch):
+def test_feature_migration_matches_original_and_detects_drift(cluster, importing, tmp_path, monkeypatch):
     with monkeypatch.context() as original:
         original.setenv("GRIGO_STORAGE", "sqlite")
         original.setenv("GRIGO_DATA", str(tmp_path))
@@ -684,13 +692,13 @@ def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, mon
         booking_id = take_requests()
         with booking.booking_store() as conn:
             booking.cancel(conn, SITE, None, booking_id)
-        with visits.visit_store("runtime") as conn:
+        with visits.visit_store("runtime", SITE) as conn:
             conn.execute("INSERT INTO visits VALUES ('s','v','2026-12-30','r','sample','visit',NULL)")
             conn.execute("INSERT INTO visit_hours VALUES ('s','v',14)")
     source = sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True)
     try:
-        migrate(source, web)
-        with web("control") as conn:
+        migrate(source, importing)
+        with importing("control") as conn:
             for table in (
                 "booking_sessions", "booking_founder_cancels", "visits", "visit_hours",
                 "submissions", "bookings", "module_notices",
@@ -699,15 +707,26 @@ def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, mon
         def interrupt_runtime(scope):
             if scope == "runtime":
                 raise RuntimeError("simulated interruption")
-            return web(scope)
+            return importing(scope)
 
         with pytest.raises(RuntimeError, match="simulated interruption"):
             migrate(source, interrupt_runtime, apply=True)
-        migrate(source, web)
-        migrate(source, web, apply=True)
-        migrate(source, web, apply=True)
-        migrate(source, web)
-        with db("runtime") as conn:
+        migrate(source, importing)
+        migrate(source, importing, apply=True)
+        migrate(source, importing, apply=True)
+        migrate(source, importing)
+        with db() as conn:
+            conn.execute("UPDATE module_notices SET attempt=2")
+        with pytest.raises(ValueError, match="Target differs: module_notices"):
+            migrate(source, importing)
+        with db() as conn:
+            conn.execute("UPDATE module_notices SET attempt=0")
+        install(cluster[0], SITES)
+        # Turned on too early or run again later, the import stops instead of reporting a match.
+        for apply in (False, True):
+            with pytest.raises((ValueError, psycopg.errors.InsufficientPrivilege)):
+                migrate(source, importing, apply)
+        with db("runtime", site=SITE) as conn:
             assert not visits.collecting(conn, SITE)
             assert forms.accepting(conn, SITE)
             assert booking.accepting(conn, SITE)
@@ -716,9 +735,6 @@ def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, mon
             assert conn.execute("SELECT COUNT(*) FROM module_notices").fetchone() == (2,)
             assert len(forms.listing(conn, SITE)["items"]) == 1
             assert len(booking.listing(conn, SITE)["items"]) == 1
-            conn.execute("UPDATE module_notices SET attempt=2")
-        with pytest.raises(ValueError, match="Target differs: module_notices"):
-            migrate(source, web)
     finally:
         source.close()
 
@@ -735,7 +751,7 @@ def test_voice_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
     with db() as conn:
         saved = voice.save_config(conn, SITE, cfg)
         voice.set_open(conn, SITE, True)
-    with db("runtime", read_only=True) as conn:
+    with db("runtime", read_only=True, site=SITE) as conn:
         assert voice.offered(conn, SITE)["open"] is True
     sub = voice.VoiceSubmission(
         kind="review",
@@ -745,7 +761,7 @@ def test_voice_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
         tags=["친절"],
         consent=True,
     )
-    with voice.voice_store("runtime") as conn:
+    with voice.voice_store("runtime", SITE) as conn:
         first = voice.receive(conn, SITE, "k-rds-1", sub, "127.0.0.1")
         again = voice.receive(conn, SITE, "k-rds-1", sub, "127.0.0.1")
         assert again["entryId"] == first["entryId"]
@@ -765,7 +781,7 @@ def test_voice_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
                 conn.execute(query)
 
 
-def test_voice_migration_on_rds(web, tmp_path, monkeypatch):
+def test_voice_migration_on_rds(cluster, importing, tmp_path, monkeypatch):
     from packages import voice
 
     cfg = voice.VoiceConfig(
@@ -782,7 +798,7 @@ def test_voice_migration_on_rds(web, tmp_path, monkeypatch):
         with db() as conn:
             src_saved = voice.save_config(conn, SITE, cfg)
             voice.set_open(conn, SITE, True)
-        with voice.voice_store("runtime") as conn:
+        with voice.voice_store("runtime", SITE) as conn:
             voice.receive(
                 conn,
                 SITE,
@@ -798,17 +814,18 @@ def test_voice_migration_on_rds(web, tmp_path, monkeypatch):
                 "127.0.0.1",
             )
     with sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True) as source:
-        migrate(source, web)
-        migrate(source, web, apply=True)
-        migrate(source, web)
-    with db("runtime", read_only=True) as conn:
+        migrate(source, importing)
+        migrate(source, importing, apply=True)
+        migrate(source, importing)
+    install(cluster[0], SITES)
+    with db("runtime", read_only=True, site=SITE) as conn:
         assert voice.offered(conn, SITE)["open"] is True
     with voice.voice_store() as conn:
         items = voice.listing(conn, SITE)["items"]
         assert len(items) == 1 and items[0]["refinement"]["piiMasked"] is True
 
 
-def test_orders_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
+def test_orders_permissions_and_migration_on_rds(cluster, importing, tmp_path, monkeypatch):
     from packages import catalog, orders
 
     def sell_and_order():
@@ -820,7 +837,7 @@ def test_orders_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
         body = orders.OrderInput(
             items=[{"itemId": item, "quantity": 2, "price": catalog.MAX_PRICE}], answers=ANSWER, consent=True
         )
-        with orders.order_store("runtime") as conn:
+        with orders.order_store("runtime", SITE) as conn:
             return item, body, orders.place(conn, SITE, "member1", "order", body)
 
     with monkeypatch.context() as original:
@@ -831,10 +848,11 @@ def test_orders_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
             pass
         item, body, placed = sell_and_order()
     with sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True) as source:
-        migrate(source, web)
-        migrate(source, web, apply=True)
-        migrate(source, web)
-    with db("runtime", read_only=True) as conn:
+        migrate(source, importing)
+        migrate(source, importing, apply=True)
+        migrate(source, importing)
+    install(cluster[0], SITES)
+    with db("runtime", read_only=True, site=SITE) as conn:
         assert orders.offered(conn, SITE) == {"open": True, "items": [{"itemId": item, "left": 1}]}
 
     modules.RECENT.clear()
@@ -842,7 +860,7 @@ def test_orders_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
     def last(member):
         one = body.model_copy(update={"items": [body.items[0].model_copy(update={"quantity": 1})]})
         try:
-            with orders.order_store("runtime") as conn:
+            with orders.order_store("runtime", SITE) as conn:
                 return orders.place(conn, SITE, member, "last", one)["status"]
         except HTTPException as error:
             return error.detail
@@ -850,13 +868,13 @@ def test_orders_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
     with ThreadPoolExecutor(max_workers=6) as pool:
         assert sorted(pool.map(last, [f"m{n}" for n in range(6)])) == ["OUT_OF_STOCK"] * 5 + ["waiting"]
     monkeypatch.setattr(orders, "PAGE_SIZE", 1)
-    with orders.order_store("runtime") as conn:
+    with orders.order_store("runtime", SITE) as conn:
         assert orders.listing(conn, SITE, "nobody") == {"items": [], "next": None}
         assert orders.place(conn, SITE, "member1", "order", body) == placed
         assert placed["total"] == 2 * catalog.MAX_PRICE
         for _ in range(2):
             assert orders.cancel(conn, SITE, "member1", placed["orderId"])["status"] == "cancelled"
-    with orders.order_store("runtime") as conn:
+    with orders.order_store("runtime", SITE) as conn:
         newer = orders.place(conn, SITE, "member1", "newer", body)
         assert orders.listing(conn, SITE, "member1") == {"items": [newer], "next": newer["orderId"]}
         older = orders.listing(conn, SITE, "member1", newer["orderId"])
@@ -875,7 +893,7 @@ def test_orders_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
         ("control", "DELETE FROM orders"),
     ):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            with web(scope) as conn:
+            with importing(scope) as conn:
                 conn.execute(query)
 
 
@@ -896,11 +914,11 @@ def test_orders_survive_failures_and_expire_on_rds(cluster, web, monkeypatch):
     )
 
     def place(member="member1"):
-        with orders.order_store("runtime") as conn:
+        with orders.order_store("runtime", SITE) as conn:
             return orders.place(conn, SITE, member, "order", body)
 
     def state():
-        with db("runtime", read_only=True) as conn:
+        with db("runtime", read_only=True, site=SITE) as conn:
             left = {i["itemId"]: i["left"] for i in orders.offered(conn, SITE)["items"]}
             return left[cup], left[haircut], len(orders.listing(conn, SITE, "member1")["items"])
 
@@ -927,10 +945,232 @@ def test_orders_survive_failures_and_expire_on_rds(cluster, web, monkeypatch):
     real = orders.now
     monkeypatch.setattr(orders, "now", lambda: forms.stamp(datetime.now(UTC) + orders.HOLD + timedelta(minutes=1)))
     assert state() == (1, 1, 1)
-    with orders.order_store("runtime") as conn:
+    with orders.order_store("runtime", SITE) as conn:
         for _ in range(2):
             assert orders.cancel(conn, SITE, "member1", placed["orderId"])["status"] == "expired"
     assert state() == (1, 1, 1)
     monkeypatch.setattr(orders, "now", real)
     with pytest.raises(HTTPException, match="OUT_OF_STOCK"):
         place("member2")
+
+
+OTHER = "founder-b"
+LATER = 4102444800
+# One visitor row per table and site. Parents come before the rows that point at them.
+ROWS = {
+    "visits": "('{0}','v','2026-12-30','r','reader','visit',NULL)",
+    "visit_hours": "('{0}','v',14)",
+    "submissions": "('{0}','s','k','d','2026-12-30','r','{{}}','{{}}',NULL,'new')",
+    "module_notices": "('{0}','forms','s','2026-12-30','waiting',0)",
+    "booking_sessions": "('{0}','b','Open','2030','2030','2030','2030',5,1)",
+    "bookings": "('{0}','b','k','d','2026-12-30','b','m','{{}}','{{}}','confirmed',NULL)",
+    "booking_founder_cancels": "('{0}','b')",
+    "voice_entries": "('{0}','e','k','d','2026-12-30','r','review',NULL,'v',NULL,'{{}}','{{}}','pending')",
+    "voice_refinements": "('{0}','e','ready','',5,'[]',0,'2026-12-30')",
+    "order_stock": "('{0}','i',1)",
+    "orders": "('{0}','o','k','d','2026-12-30','2030','m',1,'{{}}','waiting',NULL)",
+    "order_items": "('{0}','o',0,'i','Cup',1,1)",
+    "accounts": "('{0}','m')",
+    "oauth_links": "('{0}',repeat('a',64),'m','google')",
+    "records": "('{0}','member',repeat('a',64),'\"m\"')",
+    "logins": f"('{{0}}','session','s','google','m',{LATER})",
+}
+# Written by the founder side, or a table whose rows the public role may only add.
+READ_ONLY = {"booking_sessions", "booking_founder_cancels", "order_stock"}
+WRITE_ONLY = {"module_notices"}
+
+
+def fill(open_db, *sites):
+    with open_db() as owner:
+        for table, row in ROWS.items():
+            for site in sites:
+                owner.execute(f"INSERT INTO grigo.{table} VALUES {row.format(site)}")
+
+
+def test_every_visitor_table_is_limited_to_one_site(cluster, web):
+    with cluster[0]() as owner:
+        granted = {name for name, in owner.execute("""
+            SELECT DISTINCT table_name FROM information_schema.column_privileges
+            WHERE table_schema='grigo' AND grantee='grigo_web_runtime'
+        """)}
+        unprotected = [name for name, in owner.execute("""
+            SELECT tablename FROM pg_policies WHERE schemaname='grigo' AND 'grigo_web_runtime' = ANY(roles)
+            AND policyname <> 'runtime_public' AND qual NOT LIKE '%grigo.tenant_id%'
+        """) if name in granted]
+    # A new visitor table needs a policy in web_sites.sql and a row above. The view has only public photos.
+    assert granted == set(ROWS) | {"published_image_digests"}
+    assert unprotected == []
+
+
+def test_public_role_reaches_only_the_site_it_serves(cluster, web):
+    fill(cluster[0], SITE, OTHER)
+    for table in ROWS.keys() - WRITE_ONLY:
+        for site, visible in ((SITE, [(SITE,)]), (OTHER, [(OTHER,)]), (None, []), ("", []), ("*", [])):
+            with db("runtime", site=site) as conn:
+                assert conn.execute(f"SELECT site FROM {table}").fetchall() == visible, (table, site)
+    for site in (SITE, None):
+        with db("runtime", site=site) as conn:
+            for change in (
+                "UPDATE bookings SET status='cancelled' WHERE site=? RETURNING site",
+                "UPDATE orders SET status='cancelled' WHERE site=? RETURNING site",
+                "UPDATE oauth_links SET provider='kakao' WHERE site=? RETURNING site",
+                "UPDATE records SET data='1' WHERE site=? AND kind='member' RETURNING site",
+                "DELETE FROM logins WHERE site=? RETURNING site",
+            ):
+                assert conn.execute(change, (OTHER,)).fetchall() == []
+    # The founder side still reads every site.
+    with db() as conn:
+        for table in ROWS.keys() - {"accounts", "oauth_links", "records", "logins"}:
+            assert len(conn.execute(f"SELECT site FROM {table}").fetchall()) == 2
+
+
+def test_public_role_writes_only_the_site_it_serves(cluster, web):
+    with cluster[0]() as owner:  # parents of the rows below
+        for site in (SITE, OTHER):
+            owner.execute("INSERT INTO grigo.booking_sessions VALUES " + ROWS["booking_sessions"].format(site))
+    for table in ROWS.keys() - READ_ONLY:
+        for site in (SITE, None):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege, match="row-level security"):
+                with db("runtime", site=site) as conn:
+                    conn.execute(f"INSERT INTO {table} VALUES {ROWS[table].format(OTHER)}")
+    with db("runtime", site=OTHER) as conn:
+        for table, row in ROWS.items():
+            if table not in READ_ONLY:
+                conn.execute(f"INSERT INTO {table} VALUES {row.format(OTHER)}")
+
+
+def test_site_does_not_stay_on_a_reused_connection(cluster, web):
+    fill(cluster[0], SITE)
+    rds.close_pools()
+    for read_only, lane in ((False, "runtime"), (True, "runtime-reader")):
+        seen = set()
+        for site in (SITE, None, OTHER, SITE, None):
+            with db("runtime", read_only=read_only, site=site) as conn:
+                rds._POOLS[lane][1].resize(0, 1)
+                seen.add(conn.execute("SELECT pg_backend_pid()").fetchone())
+                assert len(conn.execute("SELECT id FROM submissions").fetchall()) == (site == SITE)
+        with pytest.raises(ZeroDivisionError), db("runtime", read_only=read_only, site=SITE):
+            raise ZeroDivisionError
+        with db("runtime", read_only=read_only) as conn:
+            assert conn.execute("SELECT id FROM submissions").fetchall() == []
+        assert len(seen) == 1
+
+
+def test_visitor_login_clears_expired_rows_of_every_site(cluster, web):
+    with cluster[0]() as owner:
+        for site in (SITE, OTHER, "studio"):
+            owner.execute("INSERT INTO logins VALUES (%s,'session','old','google','m',1)", (site,))
+            owner.execute("INSERT INTO logins VALUES (%s,'session','live','google','m',%s)", (site, LATER))
+    with login_store("runtime", SITE) as conn:
+        assert conn.execute("SELECT site,id FROM logins").fetchall() == [(SITE, "live")]
+    with cluster[0]() as owner:
+        assert set(owner.execute("SELECT site,id FROM logins")) == {
+            (SITE, "live"), (OTHER, "live"), ("studio", "old"), ("studio", "live")
+        }
+
+
+def test_other_sites_login_is_readable_only_after_it_expires(cluster, web):
+    with cluster[0]() as owner:
+        owner.execute("INSERT INTO logins VALUES (%s,'session','old','google','m',1)", (OTHER,))
+        owner.execute("INSERT INTO logins VALUES (%s,'session','live','google','m',%s)", (OTHER, LATER))
+        owner.execute("INSERT INTO logins VALUES ('studio','session','old','google','m',1)")
+    for site in (SITE, None):
+        with db("runtime", site=site) as conn:
+            assert conn.execute("SELECT site,id FROM logins").fetchall() == [(OTHER, "old")]
+
+
+def test_visitors_are_refused_until_the_site_policies_are_on(cluster, importing):
+    for read_only in (False, True):
+        with pytest.raises(RuntimeError, match="web_sites.sql"), db("runtime", read_only=read_only, site=SITE):
+            pytest.fail("served without the site limit")
+    install(cluster[0], SITES)
+    with db("runtime", site=SITE) as conn:
+        assert conn.execute("SELECT id FROM submissions").fetchall() == []
+
+
+def test_same_social_account_is_a_separate_member_on_each_site(web):
+    key = "a" * 64
+    members = []
+    for site in (SITE, OTHER):
+        for _ in range(2):
+            with login_store("runtime", site) as conn:
+                members.append(resolve_identity(conn, site, "google", key))
+    assert members[0] == members[1] != members[2] == members[3]
+
+
+def test_second_run_of_the_site_policies_changes_nothing(cluster, web):
+    def policies():
+        with cluster[0]() as owner:
+            return owner.execute("SELECT * FROM pg_policies WHERE schemaname='grigo' ORDER BY 2,3").fetchall()
+
+    before = policies()
+    with pytest.raises(psycopg.errors.DuplicateObject):
+        install(cluster[0], SITES)
+    assert policies() == before
+
+
+def test_visitor_api_works_for_two_sites_with_the_policies_on(cluster, web):
+    from fastapi.testclient import TestClient
+    from runtime import app
+
+    from packages import catalog, orders, voice
+
+    tomorrow = datetime.now(UTC) + timedelta(days=1)
+    config = voice.VoiceConfig(
+        review=voice.ReviewConfig(enabled=True, prompt="Review", tags=[], requireComment=False),
+        survey=voice.SurveyConfig(enabled=False), consentPurpose="Improve",
+    )
+    made = {}
+    for site, host in ((SITE, "first"), (OTHER, "second")):
+        with orders.order_store() as conn:
+            put(conn, site, "active", "current", {"siteId": site, "releaseId": "r1", "spec": A["spec"] | {"form": FORM}})
+            domains.bind(conn, site, [host])
+            visits.set_collecting(conn, site, True)
+            for module in (customers, forms, booking, orders):
+                module.set_open(conn, site, True)
+            item = catalog.save(conn, site, catalog.ItemInput(name="Cup", price=1000))["itemId"]
+            orders.set_stock(conn, site, item, orders.StockInput(left=5, was=None))
+            session = booking.save(conn, site, booking.SessionInput(
+                title="Open day", startsAt=tomorrow, endsAt=tomorrow + timedelta(hours=2), capacity=5
+            ))
+            version = voice.save_config(conn, site, config)["voiceVersion"]
+            voice.set_open(conn, site, True)
+        # Each site gets its own browser. The mock login gives both the same member ID.
+        browser = TestClient(app, base_url="http://127.0.0.1:8001", follow_redirects=False)
+        start = browser.get(f"/auth/google/start?site={site}")
+        assert start.status_code == 307
+        assert browser.get(start.headers["location"]).status_code == 307
+        assert browser.get(f"/auth/me?site={site}").json()["siteId"] == site
+        url, asked = f"/sites/{site}", {"answers": ANSWER, "consent": True}
+
+        def send(path, body, browser=browser, url=url):
+            first, again = (browser.post(url + path, json=body, headers={"Idempotency-Key": "same"}) for _ in range(2))
+            assert first.status_code == 201, first.text
+            assert again.json() == first.json()
+            return first.json()
+
+        assert browser.post(url + "/events", json={
+            "eventId": "v", "visitorId": "reader", "releaseId": "r1", "type": "visit"
+        }).status_code == 204
+        send("/submissions", asked | {"formVersion": forms.form_version(FORM)})
+        booked = send("/bookings", asked | {"sessionId": session["sessionId"], "sessionVersion": session["sessionVersion"]})
+        ordered = send("/orders", asked | {"items": [{"itemId": item, "quantity": 2, "price": 1000}]})
+        send("/voice/entries", {"kind": "review", "voiceVersion": version, "rating": 5, "consent": True})
+        made[site] = browser, booked["bookingId"], ordered["orderId"], host
+
+    for site, other in ((SITE, OTHER), (OTHER, SITE)):
+        browser, booked, ordered, host = made[site]
+        url = f"/sites/{site}"
+        assert browser.get(url).status_code == browser.get("/hosts/" + host).status_code == 200
+        assert browser.get(url + "/booking").json()["sessions"][0]["left"] == 4
+        assert browser.get(url + "/ordering").json()["items"][0]["left"] == 3
+        assert browser.get(url + "/voice").json()["open"] and browser.get(url + "/catalog").status_code == 200
+        assert [b["bookingId"] for b in browser.get(url + "/bookings").json()["items"]] == [booked]
+        assert [o["orderId"] for o in browser.get(url + "/orders").json()["items"]] == [ordered]
+        assert browser.post(f"{url}/bookings/{made[other][1]}/cancel").status_code == 404
+        assert browser.post(f"{url}/orders/{made[other][2]}/cancel").status_code == 404
+    for site, (browser, booked, ordered, _) in made.items():
+        assert browser.post(f"/sites/{site}/bookings/{booked}/cancel").json()["status"] == "cancelled"
+        assert browser.post(f"/sites/{site}/orders/{ordered}/cancel").json()["status"] == "cancelled"
+        assert browser.post(f"/auth/logout?site={site}").status_code == 200
+        assert browser.get(f"/auth/me?site={site}").json() == {}

@@ -48,8 +48,8 @@ def split():
 
 
 @contextmanager
-def visit_store(scope="control"):
-    with db(scope) as conn:
+def visit_store(scope="control", site=None):
+    with db(scope, site=site) as conn:
         if os.getenv("GRIGO_STORAGE") == "rds":
             yield conn
             return

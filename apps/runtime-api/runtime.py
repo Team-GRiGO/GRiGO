@@ -185,7 +185,7 @@ def published_image(siteId: str, assetId: str, if_none_match: str = Header(defau
 
     if split():
         raise HTTPException(501, "Image delivery requires shared storage")
-    with db("runtime", read_only=True) as conn:
+    with db("runtime", read_only=True, site=siteId) as conn:
         active = live_page(conn, siteId)
         if not active:
             raise HTTPException(404)
@@ -205,7 +205,7 @@ def published_image(siteId: str, assetId: str, if_none_match: str = Header(defau
 )
 def public(siteId: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
-    with db("runtime", read_only=True) as c:
+    with db("runtime", read_only=True, site=siteId) as c:
         if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
             target = os.getenv("GRIGO_RUNTIME_TARGET", "live")
             configured = c.execute("SELECT target FROM grigo_delivery.environment WHERE singleton=true").fetchone()
@@ -258,7 +258,7 @@ def events(siteId: str, event: Event):
     """Store one visit, seen block or button click. The server sets the time."""
     if split():
         raise HTTPException(501, "Events are unavailable in split DB test mode")
-    with visit_store("runtime") as c:
+    with visit_store("runtime", siteId) as c:
         record(c, siteId, event)
 
 
@@ -284,7 +284,7 @@ def submit(
     """Store one application. Sending the same key and answers again returns the first result."""
     if split():
         raise HTTPException(501, "Forms are unavailable in split DB test mode")
-    with form_store("runtime") as c:
+    with form_store("runtime", siteId) as c:
         return receive(c, siteId, idempotency_key, body, sender_of(request))
 
 
@@ -353,7 +353,7 @@ booking_router = APIRouter(
 def offered(siteId: str, response: Response):
     """The sessions a visitor can choose from, with the seats left."""
     response.headers["Cache-Control"] = "no-store"
-    with db("runtime", read_only=True) as c:
+    with db("runtime", read_only=True, site=siteId) as c:
         return booking.offered(c, siteId)
 
 
@@ -378,7 +378,7 @@ def reserve(
     idempotency_key: str = Header(min_length=1, max_length=100),
 ):
     """Take one seat. Sending the same key and answers again returns the first booking."""
-    with booking.booking_store("runtime") as c:
+    with booking.booking_store("runtime", siteId) as c:
         return booking.reserve(c, siteId, member, idempotency_key, body)
 
 
@@ -387,7 +387,7 @@ def reserve(
 )
 def my_bookings(siteId: str, member: MemberId, before: str | None = None):
     """The member's own bookings, the newest first. Its name and phone can fill in the next one."""
-    with booking.booking_store("runtime") as c:
+    with booking.booking_store("runtime", siteId) as c:
         return booking.listing(c, siteId, before, member)
 
 
@@ -402,7 +402,7 @@ def my_bookings(siteId: str, member: MemberId, before: str | None = None):
 )
 def cancel(siteId: str, bookingId: str, member: MemberId):
     """Give the seat back. Repeating it returns the same cancelled booking."""
-    with booking.booking_store("runtime") as c:
+    with booking.booking_store("runtime", siteId) as c:
         return booking.cancel(c, siteId, member, bookingId)
 
 
@@ -458,7 +458,7 @@ def search_catalog(
 ):
     """The shown items that meet every condition. Hidden items are never counted or returned."""
     response.headers["Cache-Control"] = "no-store"
-    with db("runtime", read_only=True) as c:
+    with db("runtime", read_only=True, site=siteId) as c:
         found = catalog.search(c, siteId, q=q, category=category, low=minPrice, high=maxPrice,
                                order=sort, offset=offset)
     return {**found, "items": [public_item(i) for i in found["items"]]}
@@ -470,7 +470,7 @@ def search_catalog(
 )
 def catalog_item(siteId: str, itemId: catalog.ItemID, response: Response):
     response.headers["Cache-Control"] = "no-store"
-    with db("runtime", read_only=True) as c:
+    with db("runtime", read_only=True, site=siteId) as c:
         return public_item(catalog.detail(c, siteId, itemId))
 
 
@@ -532,7 +532,7 @@ ordering_router = APIRouter(
 def ordering(siteId: str, response: Response):
     """The items a visitor can order, with what is left of each."""
     response.headers["Cache-Control"] = "no-store"
-    with db("runtime", read_only=True) as c:
+    with db("runtime", read_only=True, site=siteId) as c:
         return orders.offered(c, siteId)
 
 
@@ -556,7 +556,7 @@ def place_order(
     idempotency_key: str = Header(min_length=1, max_length=100),
 ):
     """Hold the stock for 30 minutes. Sending the same key and order again returns the first one. Takes no payment."""
-    with orders.order_store("runtime") as c:
+    with orders.order_store("runtime", siteId) as c:
         return orders.place(c, siteId, member, idempotency_key, body)
 
 
@@ -565,7 +565,7 @@ def place_order(
 )
 def my_orders(siteId: str, member: MemberId, before: str | None = None):
     """The member's own orders, the newest first."""
-    with orders.order_store("runtime") as c:
+    with orders.order_store("runtime", siteId) as c:
         return orders.listing(c, siteId, member, before)
 
 
@@ -576,7 +576,7 @@ def my_orders(siteId: str, member: MemberId, before: str | None = None):
 )
 def cancel_order(siteId: str, orderId: str, member: MemberId):
     """Give the stock back. An order already cancelled or expired is returned as it is."""
-    with orders.order_store("runtime") as c:
+    with orders.order_store("runtime", siteId) as c:
         return orders.cancel(c, siteId, member, orderId)
 
 
@@ -613,7 +613,7 @@ voice_router = APIRouter(
 def voice_offered(siteId: str, response: Response):
     """Active survey/review settings for visitors."""
     response.headers["Cache-Control"] = "no-store"
-    with db("runtime", read_only=True) as c:
+    with db("runtime", read_only=True, site=siteId) as c:
         return voice.offered(c, siteId)
 
 
@@ -637,7 +637,7 @@ def submit_voice(
 ):
     """Submit a survey response or review. Anonymous allowed; attaches memberId when signed in."""
     member = member_session(request, siteId)
-    with voice.voice_store("runtime") as c:
+    with voice.voice_store("runtime", siteId) as c:
         return voice.receive(
             c,
             siteId,

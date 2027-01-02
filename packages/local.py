@@ -86,7 +86,8 @@ def app_for(name):
 
 
 @contextmanager
-def db(scope="control", wait=None, *, read_only=False, publish_lane=None):
+def db(scope="control", wait=None, *, read_only=False, publish_lane=None, site=None):
+    """The public role needs the site it serves. RDS hides visitor data of every other site."""
     storage = storage_mode()
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and storage != "postgres-test":
         raise RuntimeError("Split test mode requires local PostgreSQL")
@@ -100,6 +101,8 @@ def db(scope="control", wait=None, *, read_only=False, publish_lane=None):
         from packages.rds import InitialLockTimeout, transaction
 
         options = {"publish_lane": publish_lane} if publish_lane else {}
+        if site is not None:
+            options["site"] = site
         try:
             with transaction(scope, wait, read_only=read_only, **options) as raw:
                 yield PostgresConnection(raw)

@@ -26,9 +26,9 @@ SELECT format('SELECT %L AS relation, count(*) AS rows FROM grigo.%I', relname, 
  FROM pg_class WHERE relnamespace = 'grigo'::regnamespace
  AND relkind IN ('r','p') AND NOT relispartition ORDER BY relname
 \gexec
-SELECT policyname, permissive, cmd, qual FROM pg_policies WHERE schemaname='grigo'
+SELECT tablename, policyname, permissive, cmd, qual FROM pg_policies WHERE schemaname='grigo'
  AND policyname IN ('runtime_public','runtime_members','control_delete','operator_activity',
-                    'studio_login','visitor_login','visitor_users','visitor_links') ORDER BY policyname;
+                    'studio_login','visitor_login','visitor_users','visitor_links','site_scope') ORDER BY policyname, tablename;
 SELECT grantee,table_name,string_agg(privilege_type,',' ORDER BY privilege_type) AS grants
  FROM information_schema.role_table_grants
  WHERE table_schema='grigo' AND grantee IN ('grigo_web_control','grigo_web_runtime')
