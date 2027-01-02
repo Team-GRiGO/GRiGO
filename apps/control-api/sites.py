@@ -10,6 +10,7 @@ from packages import domains, workspaces, oauth, section_images
 from packages.local import db, get, once, owner, put
 from packages.login import Founder, founder_session
 from packages.sitespec import Page, SiteName, Strict
+from packages.stock_photos import check_page_changes, page_photo_errors
 
 router = APIRouter(prefix="/v1/sites")
 owned = APIRouter(prefix="/{siteId}", dependencies=[Depends(owner)])
@@ -159,22 +160,37 @@ def store_pages(conn, site, pages):
     section_images.free_unused_pins(conn, site)
 
 
-def checked_pages(conn, site, pages, *, keep=()):
+def checked_pages(conn, site, pages, *, keep=(), draft_version=None):
     # Section properties may include destinations and image sources. Only
     # permit supported edits of sections generated for this specific workspace.
-    draft = get(conn, site, "draft", "current") or {}
-    originals = {item["path"]: item["spec"] for item in current_pages(conn, site)}
-    originals.update(get(conn, site, "page-originals", "current") or {})
-    result = []
+    previous = current_pages(conn, site)
     items = [page.model_dump(exclude_none=True) for page in pages]
+    private = draft_version is not None
+    replay = private and items == previous
+    # A lost response can be retried with the exact last write. No other
+    # stale version can carry a photo from a previous batch into this one.
+    if private and not (replay and draft_version + 1 == page_version(conn, site)):
+        check_version(conn, site, draft_version)
+    draft = get(conn, site, "draft", "current") or {}
+    current = {item["path"]: item["spec"] for item in previous}
+    originals = dict(current)
+    originals.update(get(conn, site, "page-originals", "current") or {})
     protected = section_images.selected(*(item["spec"] for item in items)).union(keep)
-    for page, item in zip(pages, items, strict=True):
+    for item in items:
         spec = item["spec"]
-        original = originals.get(page.path) or draft.get("spec")
-        if spec["schemaVersion"] == 2 and (not original or not section_images.editable(conn, site, original, spec, keep=protected)):
-            raise HTTPException(422, "unexpected section edit")
-        result.append(item)
-    return result
+        original = originals.get(item["path"]) or draft.get("spec")
+        saved = current.get(item["path"]) if private else None
+        with page_photo_errors(item):
+            check_page_changes(saved, spec)
+            if replay:  # Verify approval even on a retry, without changing upload pins.
+                continue
+            if spec["schemaVersion"] == 2 and (
+                not original or not section_images.editable(
+                    conn, site, original, spec, keep=protected, saved_draft=saved,
+                )
+            ):
+                raise HTTPException(422, "unexpected section edit")
+    return items
 
 
 @owned.get("/pages", response_model=DraftPages, response_model_exclude_none=True)
@@ -191,10 +207,8 @@ def load_pages(siteId: str):
 @owned.post("/pages", response_model=DraftPages, response_model_exclude_none=True)
 def save_pages(siteId: str, body: PageSave):
     with db() as conn:
-        pages = [page.model_dump(exclude_none=True) for page in body.pages]
+        pages = checked_pages(conn, siteId, body.pages, draft_version=body.version)
         if pages != current_pages(conn, siteId):
-            check_version(conn, siteId, body.version)
-            pages = checked_pages(conn, siteId, body.pages)
             store_pages(conn, siteId, pages)
         return {
             "pages": pages,
