@@ -2853,6 +2853,13 @@
             "title": "Price",
             "type": "integer"
           },
+          "requirements": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleState"
+            },
+            "title": "Requirements",
+            "type": "array"
+          },
           "spec": {
             "anyOf": [
               {
@@ -2897,6 +2904,7 @@
           "license",
           "price",
           "modules",
+          "requirements",
           "likes",
           "liked"
         ],
@@ -2940,6 +2948,42 @@
           "used"
         ],
         "title": "MarketReceipt",
+        "type": "object"
+      },
+      "ModuleState": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "enum": [
+                "form",
+                "open"
+              ],
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "setup",
+              "unsupported"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "missing"
+        ],
+        "title": "ModuleState",
         "type": "object"
       },
       "NewSite": {
@@ -8857,6 +8901,55 @@
           }
         ],
         "summary": "Edit"
+      }
+    },
+    "/v1/sites/{siteId}/modules": {
+      "get": {
+        "description": "What the draft's template needs before publishing. Empty for a page without such a template.",
+        "operationId": "modules_v1_sites__siteId__modules_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ModuleState"
+                  },
+                  "title": "Response Modules V1 Sites  Siteid  Modules Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Modules"
       }
     },
     "/v1/sites/{siteId}/pages": {
