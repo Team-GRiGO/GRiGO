@@ -1,15 +1,15 @@
 """Owner-scoped management for sites and their drafts and public addresses."""
 
 from os import getenv
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import Field, model_validator
 
-from packages import domains, workspaces, oauth, section_images
+from packages import domains, oauth, page_links, section_images, workspaces
 from packages.local import db, get, once, owner, put
 from packages.login import Founder, founder_session
-from packages.sitespec import Page, SiteName, Strict
+from packages.sitespec import PHOTO_WORDS, WORDS, Page, SiteName, Strict
 from packages.stock_photos import check_page_changes, page_photo_errors
 
 router = APIRouter(prefix="/v1/sites")
@@ -36,6 +36,15 @@ class Availability(Strict):
 
 
 class AdditionalPage(Strict):
+    pageId: page_links.LinkID | None = Field(default=None, exclude_if=lambda v: v is None)
+    kind: page_links.Kind | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def identity(self):
+        if (self.pageId is None) != (self.kind is None) or self.pageId == "home":
+            raise ValueError("Set a non-home page id and kind together")
+        return self
+
     path: str = Field(pattern=domains.LABEL)
     title: str = Field(min_length=1, max_length=80, pattern=r"^[^<>\x00-\x1f\x7f]+$")
     spec: Page
@@ -47,6 +56,9 @@ class Pages(Strict):
     @model_validator(mode="after")
     def unique_paths(self):
         used = {"assets", "sections", "api", "static", "sites", "v1", "auth"}
+        ids = [p.pageId for p in self.pages if p.pageId]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Duplicate page id")
         for page in self.pages:
             if page.path in used:
                 raise ValueError("Reserved or duplicate page path")
@@ -60,6 +72,7 @@ class PageSave(Pages):
 
 class DraftPages(PageSave):
     changed: bool
+    linksEnabled: Literal[True] | None = None
 
 
 def account(request: Request):
@@ -147,13 +160,46 @@ def check_version(conn, site, version):
         raise HTTPException(409, "PAGES_CHANGED")
 
 
-def store_pages(conn, site, pages):
-    current = {item["path"]: item["spec"] for item in current_pages(conn, site)}
-    originals = get(conn, site, "page-originals", "current") or {}
+def _keep_photo_text(old, accepted, key=""):
+    """Freeze only text fields which become read-only outside a photo set."""
+    if isinstance(old, dict) and isinstance(accepted, dict):
+        return {k: _keep_photo_text(v, accepted.get(k), k) for k, v in old.items()}
+    if isinstance(old, list) and isinstance(accepted, list) and len(old) == len(accepted):
+        return [_keep_photo_text(a, b, key) for a, b in zip(old, accepted)]
+    if key in PHOTO_WORDS - WORDS and isinstance(old, str) and isinstance(accepted, str):
+        return accepted
+    return old
+
+
+def store_pages(conn, site, pages, *, published_home=None):
+    trusted = page_links.originals(
+        get(conn, site, "page-originals", "current") or {}, current_pages(conn, site),
+    )
     originals = {
-        item["path"]: originals.get(item["path"], current.get(item["path"], item["spec"]))
+        page_links.key(item): page_links.original_for(item, trusted, item["spec"])
         for item in pages
     }
+    if published_home is not None:
+        # Rebase only the trusted frame. User-edited body fields never become
+        # the baseline for the next edit merely because they were published.
+        for item in pages:
+            key = page_links.key(item)
+            baseline = {**item, "spec": originals[key]}
+            packed = page_links.compact(published_home, baseline)
+            if packed.get("inheritsHome"):
+                # Deleted body IDs must not force a different frame ID in the
+                # trusted baseline. Preserve the original props of survivors.
+                remaining = {b["id"]: b for b in item["spec"]["blocks"] if not page_links.framing(b)}
+                blocks = [b for b in packed["spec"]["blocks"] if b["id"] in remaining]
+                if originals[key].get("set") == "photo" and published_home.get("set") != "photo":
+                    # These particular edits passed validation under the prior
+                    # set. Do not grant future edits or trust new photo IDs.
+                    blocks = [
+                        {**b, "props": _keep_photo_text(b["props"], remaining[b["id"]]["props"])}
+                        for b in blocks
+                    ]
+                packed["spec"]["blocks"] = blocks
+            originals[key] = page_links.expand(published_home, packed)["spec"]
     put(conn, site, "page-originals", "current", originals)
     put(conn, site, "page-drafts", "current", pages)
     put(conn, site, "page-version", "current", page_version(conn, site) + 1)
@@ -172,14 +218,17 @@ def checked_pages(conn, site, pages, *, keep=(), draft_version=None):
     if private and not (replay and draft_version + 1 == page_version(conn, site)):
         check_version(conn, site, draft_version)
     draft = get(conn, site, "draft", "current") or {}
-    current = {item["path"]: item["spec"] for item in previous}
-    originals = dict(current)
-    originals.update(get(conn, site, "page-originals", "current") or {})
+    current = previous
+    # A legacy client must not clear or downgrade managed drafts during rollback.
+    page_links.guard_write({}, current)
+    originals = page_links.originals(get(conn, site, "page-originals", "current") or {}, current)
+    previous = {page_links.key(p): p["spec"] for p in current}
+    legacy = {p["path"]: p["spec"] for p in current if not p.get("pageId")}
     protected = section_images.selected(*(item["spec"] for item in items)).union(keep)
     for item in items:
         spec = item["spec"]
-        original = originals.get(item["path"]) or draft.get("spec")
-        saved = current.get(item["path"]) if private else None
+        original = page_links.original_for(item, originals, draft.get("spec"))
+        saved = previous.get(page_links.key(item), legacy.get(item["path"])) if private else None
         with page_photo_errors(item):
             check_page_changes(saved, spec)
             if replay:  # Verify approval even on a retry, without changing upload pins.
@@ -190,7 +239,14 @@ def checked_pages(conn, site, pages, *, keep=(), draft_version=None):
                 )
             ):
                 raise HTTPException(422, "unexpected section edit")
+    page_links.guard_write({}, items)
+    page_links.check_identity(current, items)
     return items
+
+
+def released_pages(conn, site):
+    active = get(conn, site, "active", "current") or {}
+    return page_links.visible_pages(active.get("spec", {}), domains.published_pages(conn, site))
 
 
 @owned.get("/pages", response_model=DraftPages, response_model_exclude_none=True)
@@ -200,7 +256,8 @@ def load_pages(siteId: str):
         return {
             "pages": pages,
             "version": page_version(conn, siteId),
-            "changed": pages != domains.published_pages(conn, siteId),
+            "changed": pages != released_pages(conn, siteId),
+            "linksEnabled": page_links.enabled() or None,
         }
 
 
@@ -213,7 +270,8 @@ def save_pages(siteId: str, body: PageSave):
         return {
             "pages": pages,
             "version": page_version(conn, siteId),
-            "changed": pages != domains.published_pages(conn, siteId),
+            "changed": pages != released_pages(conn, siteId),
+            "linksEnabled": page_links.enabled() or None,
         }
 
 

@@ -454,19 +454,21 @@ def stage(site_id, release_id, spec, pages, slugs, *, form_version=None, forms_a
         ).startswith("https://"):
             raise PublishError("Static runtime directory required")
         return
+    from packages.page_links import visible_items, visible_pages
+
+    items = visible_items(pages)
+    pages = visible_pages(spec, pages)
     build, photos = _stage(directory, [spec, *(p["spec"] for p in pages)], site_id)
     if not os.getenv("GRIGO_PUBLISH_STACK"):
         if os.getenv("GRIGO_PUBLISH_LOCAL") != "1":
             raise PublishError("CloudFront target not configured")
         return
     config, _, s3 = _aws()
-    snapshot = {
-        "siteId": site_id,
-        "releaseId": release_id,
-        "spec": spec,
-        "pages": pages,
-        "collect": False,
-    }
+    snapshot = dict(
+        siteId=site_id, releaseId=release_id, spec=spec, pages=pages, collect=False
+    )
+    if items:
+        snapshot["items"] = items
     if form_version:
         endpoint = _forms_api(forms_api)
         if not endpoint:

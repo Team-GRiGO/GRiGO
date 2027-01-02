@@ -47,7 +47,8 @@ export function Sections({
   // 공개 화면처럼 창 전체에 그린다. 아니면 내용 높이에 맞춘다.
   full?: boolean;
   onApply?: () => void;
-  onReady?: (page: Document) => void;
+  // null은 섹션 파일을 받지 못한 경우다. 준비 중에는 호출하지 않는다.
+  onReady?: (page: Document | null) => void;
   focusBlock?: string;
   photoSource?: PhotoLoader;
 }) {
@@ -68,6 +69,8 @@ export function Sections({
   }, []);
   useEffect(() => {
     if (state !== "ready") return;
+    const shared = new Set(editor?.sharedFrame ? spec.blocks
+      .filter((b) => /^(SiteHeader|SiteFooter)/.test(b.type)).map((b) => b.id) : []);
     (frame.current!.contentWindow as Frame).show!(
       spec,
       {
@@ -78,16 +81,22 @@ export function Sections({
         fixing: fixing && (fixing.id ?? ""),
       },
       {
-        pick: (id) => now.current.editor?.onPick(id),
-        text: (id, text, path) => now.current.editor?.onText(id, text, path),
-        move: (id, to) => now.current.editor?.onMove(id, to),
+        pick: (id) => { if (!shared.has(id)) now.current.editor?.onPick(id); },
+        text: (id, text, path) => { if (!shared.has(id)) now.current.editor?.onText(id, text, path); },
+        move: (id, to) => {
+          if (!shared.has(id) && !shared.has(to)) now.current.editor?.onMove(id, to);
+        },
         // 편집 막대의 단축키는 바깥 문서에서 듣는다.
         key: (e) =>
           document.body.dispatchEvent(new KeyboardEvent("keydown", e)),
         apply: () => now.current.onApply?.(),
       },
     );
-  }, [state, spec, editor?.selected, editor?.tool, !!editor, fixing, full, focusBlock]);
+    if (shared.size) {
+      const blocks = frame.current!.contentDocument!.querySelectorAll<HTMLElement>("[data-block]");
+      for (const block of blocks) if (shared.has(block.dataset.block!)) block.inert = true;
+    }
+  }, [state, spec, editor?.selected, editor?.tool, editor?.sharedFrame, !!editor, fixing, full, focusBlock]);
   useEffect(() => {
     if (state !== "ready") return;
     const doc = frame.current!.contentDocument!;
@@ -130,6 +139,7 @@ export function Sections({
     if (at) doc.defaultView?.scrollBy(0, at.getBoundingClientRect().top);
   }, [state, spec, focusBlock]);
   useEffect(() => {
+    if (state === "missing") return onReady?.(null);
     if (state !== "ready") return;
     const page = frame.current!.contentDocument!;
     onReady?.(page);
