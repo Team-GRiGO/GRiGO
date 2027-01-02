@@ -72,6 +72,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_MARKET_TRIAL_CREDITS", "5")
     monkeypatch.setenv("GRIGO_AI_CREDIT_PRICE", "0")
     monkeypatch.delenv("GRIGO_TEAM_USER_IDS", raising=False)
+    monkeypatch.delenv("GRIGO_ADMIN_FOUNDER_LINKS", raising=False)
 
     def _test_operator(
         x_test_admin_user: str | None = Header(None),
@@ -135,12 +136,51 @@ def test_script_blocking_and_source_license_validation():
         == 422
     )
 
+    # Unvalidated schemaVersion 2 section specs and site-scoped upload image references are rejected.
+    section_spec = {
+        "schemaVersion": 2,
+        "pageType": "landing",
+        "siteName": "섹션 템플릿",
+        "theme": "clean-blue",
+        "blocks": [
+            {
+                "id": "hero",
+                "type": "HeroBanner",
+                "variant": "center",
+                "props": {"image": "asset_upload_0123456789abcdef0123456789abcdef"},
+            }
+        ],
+    }
+    assert (
+        creator.post(
+            "/v1/marketplace/creator/submissions",
+            headers={"Idempotency-Key": "bad-section-spec"},
+            json={**CRAFT_SUBMISSION, "spec": section_spec},
+        ).status_code
+        == 422
+    )
+    assert (
+        creator.post(
+            "/v1/marketplace/creator/submissions",
+            headers={"Idempotency-Key": "bad-upload-ref"},
+            json={
+                **FITNESS_PROMPT,
+                "content": "이미지 asset_upload_0123456789abcdef0123456789abcdef 를 사용해 주세요.",
+            },
+        ).status_code
+        == 422
+    )
 
-def test_self_approval_blocked_version_rereview_and_catalog_publish():
+
+def test_self_approval_blocked_version_rereview_and_catalog_publish(monkeypatch):
+    monkeypatch.setenv("GRIGO_ADMIN_FOUNDER_LINKS", "ops-cognito-sub=creator-1")
     creator = founder_client("creator-1")
     buyer = founder_client("buyer-1")
-    # Operator with same userId as creator must be blocked from self-approving.
-    self_admin = admin_client("creator-1", role="admin")
+    # Operator linked to creator via GRIGO_ADMIN_FOUNDER_LINKS (distinct ID namespace) must be blocked.
+    linked_self_admin = admin_client("ops-cognito-sub", role="admin")
+    # Operator sharing the creator's browser founder cookie must also be blocked.
+    cookie_self_admin = admin_client("ops-separate-id", role="admin")
+    cookie_self_admin.cookies.set("grigo_founder", "creator-1")
     viewer = admin_client("ops-viewer", role="viewer")
     reviewer = admin_client("ops-reviewer", role="admin")
 
@@ -150,6 +190,7 @@ def test_self_approval_blocked_version_rereview_and_catalog_publish():
         json=CRAFT_SUBMISSION,
     )
     assert created.status_code == 201
+    assert "reports" not in created.json()
     item_id = created.json()["id"]
     assert created.json()["status"] == "pending"
     assert created.json()["source"] == CRAFT_SUBMISSION["source"]
@@ -167,7 +208,7 @@ def test_self_approval_blocked_version_rereview_and_catalog_publish():
     catalog_ids = [i["id"] for i in buyer.get("/v1/marketplace").json()["items"]]
     assert item_id not in catalog_ids
 
-    # Viewer cannot review; creator cannot self-approve.
+    # Viewer cannot review; linked or same-session creator cannot self-approve.
     assert (
         viewer.post(
             f"/v1/admin/marketplace/submissions/{item_id}/versions/1/review",
@@ -175,12 +216,13 @@ def test_self_approval_blocked_version_rereview_and_catalog_publish():
         ).status_code
         == 403
     )
-    self_res = self_admin.post(
-        f"/v1/admin/marketplace/submissions/{item_id}/versions/1/review",
-        json={"decision": "approved"},
-    )
-    assert self_res.status_code == 403
-    assert self_res.json()["detail"] == "SELF_REVIEW_FORBIDDEN"
+    for self_op in (linked_self_admin, cookie_self_admin):
+        self_res = self_op.post(
+            f"/v1/admin/marketplace/submissions/{item_id}/versions/1/review",
+            json={"decision": "approved"},
+        )
+        assert self_res.status_code == 403
+        assert self_res.json()["detail"] == "SELF_REVIEW_FORBIDDEN"
 
     # Independent admin approves v1 -> appears in marketplace catalog with source & license.
     approved = reviewer.post(
@@ -210,31 +252,57 @@ def test_self_approval_blocked_version_rereview_and_catalog_publish():
         },
     )
     assert v2_res.status_code == 201
+    assert "reports" not in v2_res.json()
     assert v2_res.json()["currentVersion"] == 2
     assert v2_res.json()["publishedVersion"] == 1
     assert v2_res.json()["versions"][1]["status"] == "pending"
+
+    # Pending queue includes already-approved items that have a newer pending version.
+    pending_ids = [i["id"] for i in reviewer.get("/v1/admin/marketplace/submissions?status=pending").json()["items"]]
+    assert item_id in pending_ids
 
     # Still v1 in catalog while v2 is pending.
     assert {i["id"]: i for i in buyer.get("/v1/marketplace").json()["items"]}[item_id]["version"] == 1
 
     # Self-approval of v2 is still blocked.
     assert (
-        self_admin.post(
+        linked_self_admin.post(
             f"/v1/admin/marketplace/submissions/{item_id}/versions/2/review",
             json={"decision": "approved"},
         ).status_code
         == 403
     )
 
-    # Reviewer approves v2 -> catalog switches to v2.
+    # Submit v3, approve v3 first, then late approval of older v2 must be blocked (no downgrade).
+    v3_res = creator.post(
+        f"/v1/marketplace/creator/submissions/{item_id}/versions",
+        headers={"Idempotency-Key": "sub-craft-v3"},
+        json={
+            "title": "도예 공방 소개 템플릿 v3",
+            "description": "오시는 길과 주차 안내를 추가한 버전입니다.",
+            "source": CRAFT_SUBMISSION["source"],
+            "license": "CC-BY-4.0",
+            "price": 0,
+            "spec": CRAFT_SPEC,
+        },
+    )
+    assert v3_res.status_code == 201
     assert (
         reviewer.post(
-            f"/v1/admin/marketplace/submissions/{item_id}/versions/2/review",
+            f"/v1/admin/marketplace/submissions/{item_id}/versions/3/review",
             json={"decision": "approved"},
         ).status_code
         == 200
     )
-    assert {i["id"]: i for i in buyer.get("/v1/marketplace").json()["items"]}[item_id]["version"] == 2
+    assert {i["id"]: i for i in buyer.get("/v1/marketplace").json()["items"]}[item_id]["version"] == 3
+
+    downgrade = reviewer.post(
+        f"/v1/admin/marketplace/submissions/{item_id}/versions/2/review",
+        json={"decision": "approved"},
+    )
+    assert downgrade.status_code == 409
+    assert downgrade.json()["detail"] == "VERSION_SUPERSEDED"
+    assert {i["id"]: i for i in buyer.get("/v1/marketplace").json()["items"]}[item_id]["version"] == 3
 
 
 def test_report_suspension_blocks_new_downloads_and_appeal_restores():
@@ -281,6 +349,16 @@ def test_report_suspension_blocks_new_downloads_and_appeal_restores():
     )
     assert rep.status_code == 201
     report_id = rep.json()["id"]
+
+    # Creator listing must NEVER expose reporterId or report details.
+    mine = creator.get("/v1/marketplace/creator/submissions").json()["items"]
+    assert len(mine) == 1
+    assert "reports" not in mine[0]
+    assert "buyer-new" not in str(mine[0])
+
+    # Operator listing still sees full reports.
+    admin_items = {i["id"]: i for i in reviewer.get("/v1/admin/marketplace/submissions").json()["items"]}
+    assert any(r["id"] == report_id and r["reporterId"] == "buyer-new" for r in admin_items[item_id]["reports"])
 
     reports = reviewer.get("/v1/admin/marketplace/reports?status=open").json()["items"]
     assert any(r["id"] == report_id for r in reports)
@@ -347,3 +425,54 @@ def test_report_suspension_blocks_new_downloads_and_appeal_restores():
         json={"version": 1},
     )
     assert resumed.status_code == 200
+
+
+def test_rejected_item_upheld_appeal_reopens_version_for_approval(monkeypatch):
+    monkeypatch.setenv("GRIGO_ADMIN_FOUNDER_LINKS", "ops-creator-sub=creator-rej")
+    creator = founder_client("creator-rej")
+    buyer = founder_client("buyer-rej")
+    linked_self = admin_client("ops-creator-sub", role="admin")
+    reviewer = admin_client("ops-reviewer", role="admin")
+
+    item_id = creator.post(
+        "/v1/marketplace/creator/submissions",
+        headers={"Idempotency-Key": "sub-rej-1"},
+        json=CRAFT_SUBMISSION,
+    ).json()["id"]
+
+    # Reject v1.
+    rejected = reviewer.post(
+        f"/v1/admin/marketplace/submissions/{item_id}/versions/1/review",
+        json={"decision": "rejected", "note": "출처 링크 증빙이 부족합니다."},
+    )
+    assert rejected.status_code == 200
+    assert rejected.json()["status"] == "rejected"
+
+    # Creator appeals; linked self-admin cannot uphold own appeal.
+    appeal_id = creator.post(
+        f"/v1/marketplace/creator/submissions/{item_id}/appeals",
+        json={"reason": "직접 촬영·작성한 원본 증빙을 첨부했습니다."},
+    ).json()["id"]
+    assert (
+        linked_self.post(
+            f"/v1/admin/marketplace/appeals/{item_id}/{appeal_id}",
+            json={"decision": "upheld", "note": "셀프 인용 시도"},
+        ).status_code
+        == 403
+    )
+
+    # Independent reviewer upholds -> item AND v1 reopen to pending, so v1 can now be approved.
+    upheld = reviewer.post(
+        f"/v1/admin/marketplace/appeals/{item_id}/{appeal_id}",
+        json={"decision": "upheld", "note": "증빙 확인 완료, 재심사 승인 가능"},
+    )
+    assert upheld.status_code == 200 and upheld.json()["status"] == "upheld"
+
+    approved = reviewer.post(
+        f"/v1/admin/marketplace/submissions/{item_id}/versions/1/review",
+        json={"decision": "approved", "note": "재심사 승인"},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "approved"
+    assert approved.json()["publishedVersion"] == 1
+    assert item_id in [i["id"] for i in buyer.get("/v1/marketplace").json()["items"]]

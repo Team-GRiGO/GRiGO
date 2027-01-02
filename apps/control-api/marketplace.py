@@ -275,9 +275,9 @@ def create_submission_version(
 
 @router.get("/creator/submissions")
 def my_submissions(user: Caller):
-    """List the caller's own creator submissions, versions, reports, and appeals."""
+    """List the caller's own creator submissions, versions, and appeals."""
     with db(read_only=True) as c:
-        return {"items": creator.list_submissions(c, creator_id=user.userId)}
+        return {"items": creator.list_submissions(c, creator_id=user.userId, include_reports=False)}
 
 
 @router.post("/items/{item_id}/report", status_code=201)

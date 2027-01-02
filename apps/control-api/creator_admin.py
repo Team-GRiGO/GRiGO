@@ -2,11 +2,12 @@
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from packages import creator
 from packages.admin_login import Operator, operator
 from packages.local import db
+from packages.login import founder_session
 
 AdminCaller = Annotated[Operator, Depends(operator)]
 router = APIRouter(prefix="/v1/admin/marketplace", dependencies=[Depends(operator)])
@@ -24,11 +25,25 @@ def list_submissions(status: Literal["pending", "approved", "rejected", "suspend
 
 
 @router.post("/submissions/{item_id}/versions/{version}/review")
-def review_version(item_id: str, version: int, body: creator.ReviewDecision, op: AdminCaller):
+def review_version(
+    item_id: str,
+    version: int,
+    body: creator.ReviewDecision,
+    op: AdminCaller,
+    request: Request,
+):
     """Approve or reject a pending creator version. Self-approval is forbidden."""
     _require_admin(op)
+    founder = founder_session(request)
     with db() as c:
-        return creator.review_version(c, op.userId, item_id, version, body)
+        return creator.review_version(
+            c,
+            op.userId,
+            item_id,
+            version,
+            body,
+            request_founder_id=founder.userId if founder else None,
+        )
 
 
 @router.post("/submissions/{item_id}/suspend")
@@ -60,8 +75,22 @@ def list_appeals(status: Literal["open", "upheld", "denied"] | None = None):
 
 
 @router.post("/appeals/{item_id}/{appeal_id}")
-def decide_appeal(item_id: str, appeal_id: str, body: creator.AppealDecision, op: AdminCaller):
+def decide_appeal(
+    item_id: str,
+    appeal_id: str,
+    body: creator.AppealDecision,
+    op: AdminCaller,
+    request: Request,
+):
     """Uphold or deny a creator appeal. Self-review is forbidden."""
     _require_admin(op)
+    founder = founder_session(request)
     with db() as c:
-        return creator.decide_appeal(c, op.userId, item_id, appeal_id, body)
+        return creator.decide_appeal(
+            c,
+            op.userId,
+            item_id,
+            appeal_id,
+            body,
+            request_founder_id=founder.userId if founder else None,
+        )

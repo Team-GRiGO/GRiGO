@@ -7,6 +7,7 @@ under grigo_web_control without requiring extra DDL.
 import json
 import re
 from datetime import UTC, datetime
+from os import getenv
 from typing import Literal
 from uuid import uuid4
 
@@ -14,7 +15,7 @@ from fastapi import HTTPException
 from pydantic import Field, model_validator
 
 from packages.local import get, once, put
-from packages.sitespec import Page, Strict
+from packages.sitespec import Landing, Strict
 
 SITE = "marketplace"
 ALLOWED_LICENSES = (
@@ -42,6 +43,24 @@ _SCRIPT_PATTERNS = (
     re.compile(r"\b(?:document\.cookie|window\.location|localStorage|sessionStorage)\b", re.IGNORECASE),
 )
 _RESERVED_AUTHOR = "grigo팀"
+_UPLOAD_REF = re.compile(r"\basset_upload_[a-f0-9]+\b", re.IGNORECASE)
+
+
+def linked_founder_ids(reviewer_id: str, request_founder_id: str | None = None) -> set[str]:
+    """Return founder IDs owned by this operator (direct ID, current founder cookie, or GRIGO_ADMIN_FOUNDER_LINKS)."""
+    ids = {reviewer_id}
+    if request_founder_id:
+        ids.add(request_founder_id)
+    raw = getenv("GRIGO_ADMIN_FOUNDER_LINKS", "")
+    for entry in raw.split(","):
+        op_id, sep, founders = entry.partition("=")
+        if not sep or op_id.strip() != reviewer_id:
+            continue
+        for fid in founders.split("|"):
+            fid = fid.strip()
+            if fid:
+                ids.add(fid)
+    return ids
 
 
 def _now() -> str:
@@ -53,6 +72,8 @@ def assert_safe_text(value: str, *, allow_angle: bool = False) -> str:
         raise ValueError("control characters are not allowed")
     if not allow_angle and ("<" in value or ">" in value):
         raise ValueError("HTML angle brackets are not allowed")
+    if _UPLOAD_REF.search(value):
+        raise ValueError("site-scoped upload image references are not allowed")
     for pattern in _SCRIPT_PATTERNS:
         if pattern.search(value):
             raise ValueError("arbitrary scripts or active HTML are not allowed")
@@ -80,7 +101,7 @@ class CreatorSubmissionInput(Strict):
     source: str = Field(min_length=2, max_length=200)
     license: LicenseType
     price: int = Field(default=0, ge=0, le=100)
-    spec: Page | None = None
+    spec: Landing | None = None
     content: str | None = Field(default=None, max_length=5000)
 
     @model_validator(mode="after")
@@ -108,7 +129,7 @@ class CreatorVersionInput(Strict):
     source: str = Field(min_length=2, max_length=200)
     license: LicenseType
     price: int = Field(default=0, ge=0, le=100)
-    spec: Page | None = None
+    spec: Landing | None = None
     content: str | None = Field(default=None, max_length=5000)
 
     @model_validator(mode="after")
@@ -216,12 +237,14 @@ def _save_version(c, item_id: str, record: dict) -> None:
     put(c, SITE, "creator-version", f"{item_id}:v{record['version']:06d}", record)
 
 
-def item_detail(c, item: dict) -> dict:
+def item_detail(c, item: dict, *, include_reports: bool = True, versions: list[dict] | None = None) -> dict:
     item_id = item["id"]
-    versions = _versions_of(c, item_id)
-    reports = [r for r in _all(c, "creator-report") if r["itemId"] == item_id]
+    ver_list = versions if versions is not None else _versions_of(c, item_id)
     appeals = [a for a in _all(c, "creator-appeal") if a["itemId"] == item_id]
-    return {**item, "versions": versions, "reports": reports, "appeals": appeals}
+    detail = {**item, "versions": ver_list, "appeals": appeals}
+    if include_reports:
+        detail["reports"] = [r for r in _all(c, "creator-report") if r["itemId"] == item_id]
+    return detail
 
 
 def published_item(c, item_id: str) -> dict:
@@ -308,7 +331,7 @@ def submit_new(c, creator_id: str, body: CreatorSubmissionInput, idempotency_key
         return item_id
 
     item_id = once(c, creator_id, "creator-submit", idempotency_key, payload, create)
-    return item_detail(c, get_item(c, item_id))
+    return item_detail(c, get_item(c, item_id), include_reports=False)
 
 
 def submit_version(
@@ -357,31 +380,57 @@ def submit_version(
         return next_ver
 
     once(c, creator_id, "creator-version", idempotency_key, payload, create)
-    return item_detail(c, get_item(c, item_id))
+    return item_detail(c, get_item(c, item_id), include_reports=False)
 
 
-def list_submissions(c, *, creator_id: str | None = None, status: str | None = None) -> list[dict]:
+def list_submissions(
+    c,
+    *,
+    creator_id: str | None = None,
+    status: str | None = None,
+    include_reports: bool = True,
+) -> list[dict]:
     items = _all(c, "creator-item")
     if creator_id is not None:
         items = [i for i in items if i["creatorId"] == creator_id]
-    if status is not None:
-        items = [i for i in items if i["status"] == status]
-    return [item_detail(c, i) for i in items]
+    results = []
+    for item in items:
+        versions = _versions_of(c, item["id"])
+        if status is not None:
+            if status == "pending":
+                has_pending_ver = any(v["status"] == "pending" for v in versions)
+                if item["status"] == "suspended" or (item["status"] != "pending" and not has_pending_ver):
+                    continue
+            elif item["status"] != status:
+                continue
+        results.append(item_detail(c, item, include_reports=include_reports, versions=versions))
+    return results
 
 
-def review_version(c, reviewer_id: str, item_id: str, version: int, body: ReviewDecision) -> dict:
+def review_version(
+    c,
+    reviewer_id: str,
+    item_id: str,
+    version: int,
+    body: ReviewDecision,
+    *,
+    request_founder_id: str | None = None,
+) -> dict:
     item = get_item(c, item_id)
     if item is None:
         raise HTTPException(404, "CREATOR_ITEM_NOT_FOUND")
     ver = get_version(c, item_id, version)
     if ver is None:
         raise HTTPException(404, "CREATOR_VERSION_NOT_FOUND")
-    if reviewer_id in {item["creatorId"], ver["submittedBy"]}:
+    if linked_founder_ids(reviewer_id, request_founder_id) & {item["creatorId"], ver["submittedBy"]}:
         raise HTTPException(403, "SELF_REVIEW_FORBIDDEN")
     if item["status"] == "suspended":
         raise HTTPException(409, "CREATOR_ITEM_SUSPENDED")
     if ver["status"] != "pending":
         raise HTTPException(409, "VERSION_ALREADY_REVIEWED")
+    pub_ver = item.get("publishedVersion") or 0
+    if body.decision == "approved" and version <= pub_ver:
+        raise HTTPException(409, "VERSION_SUPERSEDED")
 
     at = _now()
     ver["status"] = body.decision
@@ -508,7 +557,15 @@ def list_appeals(c, *, status: str | None = None) -> list[dict]:
     return items
 
 
-def decide_appeal(c, reviewer_id: str, item_id: str, appeal_id: str, body: AppealDecision) -> dict:
+def decide_appeal(
+    c,
+    reviewer_id: str,
+    item_id: str,
+    appeal_id: str,
+    body: AppealDecision,
+    *,
+    request_founder_id: str | None = None,
+) -> dict:
     key = f"{item_id}:{appeal_id}"
     record = get(c, SITE, "creator-appeal", key)
     if record is None:
@@ -516,7 +573,7 @@ def decide_appeal(c, reviewer_id: str, item_id: str, appeal_id: str, body: Appea
     item = get_item(c, item_id)
     if item is None:
         raise HTTPException(404, "CREATOR_ITEM_NOT_FOUND")
-    if reviewer_id == item["creatorId"]:
+    if item["creatorId"] in linked_founder_ids(reviewer_id, request_founder_id):
         raise HTTPException(403, "SELF_REVIEW_FORBIDDEN")
     if record["status"] != "open":
         raise HTTPException(409, "APPEAL_ALREADY_CLOSED")
@@ -528,7 +585,14 @@ def decide_appeal(c, reviewer_id: str, item_id: str, appeal_id: str, body: Appea
     put(c, SITE, "creator-appeal", key, record)
     if body.decision == "upheld":
         item["suspendReason"] = None
-        item["status"] = "approved" if item.get("publishedVersion") else "pending"
+        if item.get("publishedVersion"):
+            item["status"] = "approved"
+        else:
+            item["status"] = "pending"
+            ver = get_version(c, item_id, item["currentVersion"])
+            if ver is not None and ver["status"] == "rejected":
+                ver["status"] = "pending"
+                _save_version(c, item_id, ver)
         item["updatedAt"] = at
         put(c, SITE, "creator-item", item_id, item)
     return record

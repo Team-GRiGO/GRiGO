@@ -1037,27 +1037,12 @@
           "spec": {
             "anyOf": [
               {
-                "discriminator": {
-                  "mapping": {
-                    "1": "#/components/schemas/Landing",
-                    "2": "#/components/schemas/Sections"
-                  },
-                  "propertyName": "schemaVersion"
-                },
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/Landing"
-                  },
-                  {
-                    "$ref": "#/components/schemas/Sections"
-                  }
-                ]
+                "$ref": "#/components/schemas/Landing"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Spec"
+            ]
           },
           "title": {
             "maxLength": 80,
@@ -1124,27 +1109,12 @@
           "spec": {
             "anyOf": [
               {
-                "discriminator": {
-                  "mapping": {
-                    "1": "#/components/schemas/Landing",
-                    "2": "#/components/schemas/Sections"
-                  },
-                  "propertyName": "schemaVersion"
-                },
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/Landing"
-                  },
-                  {
-                    "$ref": "#/components/schemas/Sections"
-                  }
-                ]
+                "$ref": "#/components/schemas/Landing"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Spec"
+            ]
           },
           "title": {
             "maxLength": 80,
@@ -7737,7 +7707,7 @@
     },
     "/v1/marketplace/creator/submissions": {
       "get": {
-        "description": "List the caller's own creator submissions, versions, reports, and appeals.",
+        "description": "List the caller's own creator submissions, versions, and appeals.",
         "operationId": "my_submissions_v1_marketplace_creator_submissions_get",
         "responses": {
           "200": {
