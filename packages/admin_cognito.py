@@ -7,7 +7,7 @@ import logging
 from hashlib import sha256
 from os import getenv
 from secrets import token_urlsafe
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from time import monotonic, time
 from urllib.parse import urlencode
 
@@ -17,7 +17,10 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse
+from starlette.background import BackgroundTask
 
+from packages import operator_audit
+from packages.local import db, get, put
 from packages.login import SESSION_TTL, digest, login_store
 from packages.oauth import origin
 
@@ -33,8 +36,14 @@ SESSION_KIND = "cognito-session"
 # Kept apart from the session, whose value older code must still read.
 MFA_KIND = "cognito-mfa"
 MFA_TTL = 300
+# The last authenticator reset: {"at", "requestId"}, where requestId is None once re-registered.
+RECOVERY = ("admin", "mfa-recovery", "current")
+RECOVERY_EVENT = "operator-mfa-recovery"
 LOG = logging.getLogger(__name__)
 _policy_lock = Lock()
+_recovery_lock = Lock()
+# Anyone can cause failures, so a slow audit of them must not use up the server's threads.
+_failure_audits = BoundedSemaphore(4)
 _policy_cache = None
 
 
@@ -153,8 +162,7 @@ def finish(request: Request, cookie, cookie_path):
     })
     response.delete_cookie(FLOW_COOKIE, path=FLOW_PATH, secure=True, httponly=True, samesite="lax")
     if not state or not browser or len(state) > 128 or len(browser) > 128:
-        LOG.warning("ADMIN_COGNITO result=failed request_id=%s", request_id)
-        return response
+        return record(response, "failed", request_id)
     with login_store() as conn:
         row = conn.execute(
             """DELETE FROM logins WHERE site='admin' AND kind='cognito-flow'
@@ -162,8 +170,7 @@ def finish(request: Request, cookie, cookie_path):
             (digest(state), digest(browser)),
         ).fetchone()
     if not row or not code or len(code) > 4096:
-        LOG.warning("ADMIN_COGNITO result=failed request_id=%s", request_id)
-        return response
+        return record(response, "failed", request_id)
     try:
         pool, client, subject = config()
         callback = origin("GRIGO_CONTROL_ORIGIN") + FLOW_PATH + "/callback"
@@ -202,15 +209,17 @@ def finish(request: Request, cookie, cookie_path):
         profile.raise_for_status()
         verified = profile.json().get("sub")
     except (HTTPException, httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError, IndexError, binascii.Error):
-        LOG.warning("ADMIN_COGNITO result=failed request_id=%s", request_id)
-        return response
+        return record(response, "failed", request_id)
     if claims.get("sub") != subject or verified != subject:
-        LOG.warning("ADMIN_COGNITO result=denied request_id=%s", request_id)
         response.headers["Location"] = studio + "/admin?login=denied"
-        return response
+        return record(response, "denied", request_id)
     sid = token_urlsafe()
     now = int(time())
+    started = row[1] - FLOW_TTL
     with login_store() as conn:
+        # It may have used the authenticator that was deleted meanwhile.
+        if started <= (get(conn, *RECOVERY) or {}).get("at", 0):
+            return record(response, "failed", request_id)
         conn.execute(
             "INSERT INTO logins VALUES ('admin', ?, ?, ?, ?, ?)",
             (SESSION_KIND, digest(sid), session_generation(pool, client),
@@ -220,11 +229,52 @@ def finish(request: Request, cookie, cookie_path):
             "INSERT INTO logins VALUES ('admin', ?, ?, '', ?, ?)",
             (MFA_KIND, digest(sid), str(authenticated), authenticated + MFA_TTL),
         )
-    LOG.warning("ADMIN_COGNITO result=ok request_id=%s subject=%s", request_id, subject)
     response.headers["Location"] = studio + "/admin"
     response.set_cookie(cookie, sid, max_age=SESSION_TTL, path=cookie_path,
                         secure=True, httponly=True, samesite="strict")
+    return record(response, "ok", request_id, subject, started)
+
+
+def record(response, result, request_id, subject=None, started=0):
+    """Log the outcome now and audit it after the response, so the audit cannot hold up a login."""
+    LOG.warning("ADMIN_COGNITO result=%s request_id=%s%s", result, request_id,
+                f" subject={subject}" if subject else "")
+    if operator_audit.enabled():
+        response.background = BackgroundTask(audit_login, result, request_id, subject, started)
     return response
+
+
+def audit_login(result, request_id, subject, started):
+    limited = result != "ok"
+    if limited and not _failure_audits.acquire(blocking=False):
+        LOG.error("ADMIN_AUDIT result=skipped request_id=%s", request_id)
+        return
+    try:
+        operator_audit.write("operator-login", result, request_id,
+                             **({"operator": subject} if subject else {}))
+    except Exception as exc:  # noqa: BLE001 - the login is already answered
+        LOG.error("ADMIN_AUDIT result=failed request_id=%s error=%s", request_id, type(exc).__name__)
+    finally:
+        if limited:
+            _failure_audits.release()
+    if result == "ok":
+        try:
+            audit_registration(subject, started)
+        except Exception as exc:  # noqa: BLE001 - the next login tries again
+            LOG.error("ADMIN_AUDIT result=failed request_id=%s error=%s", request_id, type(exc).__name__)
+
+
+def audit_registration(subject, started):
+    """A login begun after a reset proves that a new authenticator was registered."""
+    with _recovery_lock:
+        with db() as conn:
+            recovery = get(conn, *RECOVERY)
+        if not recovery or not recovery["requestId"] or started <= recovery["at"]:
+            return
+        operator_audit.write(RECOVERY_EVENT, "re-registered", recovery["requestId"], operator=subject)
+        with db() as conn:
+            if get(conn, *RECOVERY) == recovery:
+                put(conn, *RECOVERY, recovery | {"requestId": None})
 
 
 def mfa_expiry(sid):

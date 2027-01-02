@@ -34,6 +34,7 @@ FILES = (
     "packages/generation.py",
     "packages/job_runs.py",
     "packages/admin_cognito.py",
+    "packages/operator_audit.py",
     "packages/admin_login.py",
     "packages/login.py",
     "packages/workspaces.py",
