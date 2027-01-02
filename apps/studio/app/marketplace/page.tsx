@@ -282,7 +282,7 @@ export default function Marketplace() {
               onClick={() => {
                 setSection("browse");
                 setSelected(undefined);
-                if (section !== "browse") void run(load);
+                if (founder && section !== "browse") void run(load);
               }}
             >
               탐색
