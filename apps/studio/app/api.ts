@@ -81,6 +81,7 @@ export type Job = {
   errorCode?: string;
 };
 type Edit = {
+  version?: number;
   baseRelease?: string;
   revision: number;
   spec: Spec;
@@ -146,7 +147,7 @@ export function login(provider: Provider) {
     location.replace("#");
     return;
   }
-  location.href = control() + "/v1/auth/" + provider + "/start";
+  location.href = control() + "/v1/auth/" + provider + "/start?entry=landing";
 }
 // 이 계정의 비공개 작업공간을 연다. 없으면 만들고, 다시 불러도 같은 것을 돌려준다.
 export async function openSite(): Promise<Founder> {
@@ -249,13 +250,12 @@ const patience = () => AbortSignal.timeout(10_000);
 async function request(
   site: string | null,
   path: string,
-  body?: unknown,
+  body?: string | Blob,
   key?: string,
   signal?: AbortSignal,
-  keep = false,
+  keepalive = false,
 ) {
   const binary = body instanceof Blob;
-  const json = body && !binary ? JSON.stringify(body) : undefined;
   const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
   return fetch(
     control() + "/v1/sites" + (site ? "/founder-" + site + "/" + path : ""),
@@ -272,15 +272,35 @@ async function request(
             }
           : {}),
       },
-      body: binary ? body : json,
+      body,
       signal,
-      // 탭을 닫아도 보내던 저장은 끝까지 보낸다. 브라우저가 64KB까지만 받아 큰 페이지는 평소처럼 보낸다.
-      keepalive: keep && !!json && new Blob([json]).size < 60_000,
+      keepalive,
     },
   );
 }
-async function call(...args: Parameters<typeof request>) {
-  const res = await request(...args);
+// 한 탭의 메인·추가 페이지 저장은 keepalive 용량을 공유한다.
+// 합계가 64KiB 한도에 가까워지면 새 저장은 일반 요청으로 바로 보낸다.
+let keepaliveBytes = 0;
+async function call(
+  site: string | null,
+  path: string,
+  body?: unknown,
+  key?: string,
+  signal?: AbortSignal,
+  keep = false,
+) {
+  const payload = body instanceof Blob ? body : body ? JSON.stringify(body) : undefined;
+  const bytes = keep && typeof payload === "string" ? new Blob([payload]).size : 0;
+  const reserved = keepaliveBytes + bytes < 60_000 ? bytes : 0;
+  keepaliveBytes += reserved;
+  try {
+    const res = await request(site, path, payload, key, signal, reserved > 0);
+    return await readJson(res);
+  } finally {
+    keepaliveBytes -= reserved;
+  }
+}
+async function readJson(res: Response) {
   if (!res.ok)
     throw new ApiError(
       res.status,
@@ -412,7 +432,7 @@ export async function uploadFile(
 export const start = (
   site: string,
   // asked는 만들기 전에 물어봤다는 표시다. 만든 뒤에 다시 묻지 않는다.
-  body: { prompt: string; asked?: true; fileIds?: string[] },
+  body: { prompt: string; asked?: true; fileIds?: string[]; version?: number },
   key: string,
 ): Promise<Job> =>
   offline
@@ -679,6 +699,7 @@ export type SessionInput = Omit<BookingSession, "sessionId" | "booked" | "closes
 export type BookingRecord = {
   bookingId: string;
   status: "confirmed" | "cancelled";
+  cancelledBy: "member" | "founder" | null;
   title: string;
   startsAt: string;
   endsAt: string;
@@ -702,11 +723,30 @@ export const saveSession = (
   key: string,
   id?: string,
 ): Promise<BookingSession> => live(site, "booking/sessions" + (id ? "/" + id : ""), session, key);
+// 말에서 읽은 회차. 저장하지 않으므로 창업자가 확인하고 넣는다. 말하지 않은 값은 비어 있다.
+export type ProposedSession = {
+  title: string;
+  startsAt: string;
+  endsAt: string | null;
+  capacity: number | null;
+  closesAt: string | null;
+  cancelUntil: string | null;
+};
+export const proposeSessions = (
+  site: string,
+  request: string,
+): Promise<{ sessions: ProposedSession[]; reason: string | null }> =>
+  offline
+    ? Promise.resolve({ sessions: [], reason: "모의 실행에서는 AI가 시간을 만들지 않아요. 직접 더해 주세요." })
+    : call(site, "booking/proposal", { request }, undefined, AbortSignal.timeout(35_000));
 export const bookingRecords = async (
   site: string,
   before?: string,
 ): Promise<{ items: BookingRecord[]; next: string | null }> =>
   offline ? { items: [], next: null } : live(site, "bookings" + (before ? "?before=" + before : ""));
+// 되돌릴 수 없다. 다시 보내도 처음 취소한 결과가 온다.
+export const cancelBooking = (site: string, id: string): Promise<BookingRecord> =>
+  live(site, "bookings/" + id + "/cancel", {});
 // AI가 쓴 폼. 저장하지 않으므로 창업자가 확인하고 페이지에 넣는다. 서버는 AI의 답을 25초까지 기다린다.
 export const proposeForm = (
   site: string,
@@ -723,7 +763,7 @@ export const tryForm = (
 ): Promise<Response> =>
   offline
     ? Promise.resolve(new Response(null, { status: 200 }))
-    : request(site, "forms/trial", body, undefined, patience());
+    : request(site, "forms/trial", JSON.stringify(body), undefined, patience());
 export type Publication = {
   latestRequestId?: string | null;
   status: "never" | "live" | "unpublished";
@@ -836,4 +876,4 @@ export const domains = (site: string): Promise<{ primary: string | null; primary
 export const checkDomain = (site: string, slug: string): Promise<{available: boolean; reason?: string}> =>
   call(site, "domains/" + encodeURIComponent(slug), undefined, undefined, AbortSignal.timeout(60_000));
 export const sitePages = (site: string, pages?: ExtraPage[], version?: number): Promise<PageList> =>
-  call(site, "pages", pages ? { pages, version } : undefined, undefined, patience());
+  call(site, "pages", pages ? { pages, version } : undefined, undefined, patience(), !!pages);

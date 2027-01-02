@@ -13,6 +13,7 @@ from uuid import uuid4
 from pydantic import model_validator
 
 from packages import edge_recovery, incidents
+from packages.cutover import maintenance_lock, storage_mode
 from packages.local import db
 from packages.sitespec import APPLY, ROOT, Strict
 from packages.visits import has_button
@@ -128,13 +129,15 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
-        while args.loop:
-            try:
-                run_once()
-            except Exception as exc:  # noqa: BLE001 - keep polling through a short storage failure
-                LOG.error("CHECK_LOOP_FAILED error_type=%s", type(exc).__name__)
-            time.sleep(2)
-        run_once()
+        with maintenance_lock():
+            while args.loop:
+                storage_mode()  # A stale worker must exit, not retry on SQLite.
+                try:
+                    run_once()
+                except Exception as exc:  # noqa: BLE001 - keep polling through a short storage failure
+                    LOG.error("CHECK_LOOP_FAILED error_type=%s", type(exc).__name__)
+                time.sleep(2)
+            run_once()
     except KeyboardInterrupt:
         pass
 

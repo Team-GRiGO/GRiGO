@@ -108,10 +108,10 @@ it.each(["PAGE_LINKS_NOT_ENABLED", "FEATURE_UNAVAILABLE", "ITEM_NOT_FOUND"])(
 );
 
 it("구형 페이지는 기존 경로에서 ID 저장 성공을 확인한 뒤 새 경로와 버전을 보낸다", async () => {
-  let accept!: () => void;
+  let accept!: () => void, move!: () => void;
   api.mockResolvedValueOnce(batch(4, [old]))
     .mockImplementationOnce(() => new Promise((resolve) => { accept = () => resolve(batch(5, [identified], true)); }))
-    .mockResolvedValueOnce(batch(6, [moved], true));
+    .mockImplementationOnce(() => new Promise((resolve) => { move = () => resolve(batch(6, [moved], true)); }));
   const { result } = view();
   await waitFor(() => expect(result.current.ready).toBe(true));
   act(() => {
@@ -122,7 +122,13 @@ it("구형 페이지는 기존 경로에서 ID 저장 성공을 확인한 뒤 �
   expect(api).toHaveBeenNthCalledWith(2, "a", [identified], 4);
   expect(result.current.ready).toBe(false);
   expect(result.current.readOnly).toBe(true);
-  await act(async () => { accept(); expect(await result.current.saved()).toBe(true); });
+  expect(result.current.hasUnsavedPages()).toBe(true);
+  await act(async () => { accept(); });
+  // ID만 저장된 동안 닫으면 새 주소를 잃으므로 계속 경고한다.
+  await waitFor(() => expect(api).toHaveBeenCalledTimes(3));
+  expect(result.current.hasUnsavedPages()).toBe(true);
+  await act(async () => { move(); expect(await result.current.saved()).toBe(true); });
+  expect(result.current.hasUnsavedPages()).toBe(false);
   expect(api).toHaveBeenNthCalledWith(3, "a", [moved], 5);
   expect(result.current.fieldsForPublish()).toEqual({ pages: [moved], pagesVersion: 6 });
 });
@@ -142,6 +148,18 @@ it("ID 저장 실패 시 새 경로를 보내지 않고 명시적인 재시도�
   expect(api).toHaveBeenNthCalledWith(3, "a", [identified], 4);
   expect(api).toHaveBeenNthCalledWith(4, "a", [moved], 5);
   expect(result.current.ready).toBe(true);
+});
+
+it("연결 기능이 꺼져 마지막 페이지 삭제를 저장하지 못하면 닫기 전에 경고한다", async () => {
+  const real = await vi.importActual<typeof import("./api")>("./api");
+  vi.stubGlobal("fetch", vi.fn(async () =>
+    Response.json({ detail: "PAGE_LINKS_NOT_ENABLED" }, { status: 409 })));
+  api.mockResolvedValueOnce(batch(1, [identified])).mockImplementationOnce(real.sitePages);
+  const { result } = view();
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  await act(async () => { result.current.save([]); await result.current.saved(); });
+  expect(result.current.enabled).toBe(false);
+  expect(result.current.hasUnsavedPages()).toBe(true);
 });
 
 it("게시 후 홈의 최신 공통 설정과 머리말을 다시 읽고 이전 테마의 기록을 비운다", async () => {

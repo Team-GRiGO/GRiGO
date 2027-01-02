@@ -19,6 +19,7 @@ from pydantic import Field, ValidationError
 from releases import current_generation, pending_request, proposal_pages, spec_hash
 
 from packages import section_images
+from packages.conversions import generation_accepted
 from packages.generation import Notes
 from packages.generation import checked as checked_notes
 from packages.job_runs import active as execution_active
@@ -234,6 +235,10 @@ def heartbeat(site, job, stopped, token=None):
             logging.getLogger(__name__).exception("job lease renewal failed")
 
 
+def _database_busy(error):
+    return isinstance(error, HTTPException) and error.status_code == 503 and error.detail == "DATABASE_BUSY"
+
+
 def run_job(site, job, *args):
     stopped = Event()
     run = execution.get()
@@ -246,8 +251,13 @@ def run_job(site, job, *args):
         stopped.set()
         if pulse.ident is not None:
             pulse.join()
-        with db() as c:
-            release_lease(c, site, job, token)
+        try:
+            with db() as c:
+                release_lease(c, site, job, token)
+        except HTTPException as error:
+            if not _database_busy(error):
+                raise
+            logging.getLogger(__name__).warning("job lease release deferred: DATABASE_BUSY")
 
 
 def run_owned(token, site, job, *args):
@@ -539,11 +549,13 @@ class Prompt(Strict):
 
 
 class Generate(Prompt):
+    version: int | None = Field(default=None, ge=0)
     # The questions were asked before this request, so the result asks nothing more.
     asked: bool = False
 
 
 class Edit(Strict):
+    version: int | None = Field(default=None, ge=0)
     baseRelease: str | None = Field(default=None, min_length=1)
     revision: int = Field(ge=1)
     spec: Page
@@ -593,8 +605,11 @@ def view(c, site, result):
     return result
 
 
-def draft_version(c, site):
-    return (get(c, site, "draft", "current") or dict(version=0))["version"]
+def draft_version(c, site, expected=None):
+    version = (get(c, site, "draft", "current") or dict(version=0))["version"]
+    if expected is not None and expected != version:
+        raise HTTPException(409, "draft changed elsewhere")
+    return version
 
 
 def saved_draft(c, site):
@@ -641,11 +656,19 @@ def save_draft(c, site, job, spec, *, submitted=None, original=None):
 
 def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), asked=False):
     def stopped():
+        with db(read_only=True) as c:
+            if not execution_active(c):
+                return True
+            result = current(c, site, job)
+            if result["status"] != "running":
+                return True
+            if not blocked(c, site, "ai"):
+                return False
+        # A job accepted before the block must not start another model call.
         with db() as c:
             if not execution_active(c):
                 return True
             result = current(c, site, job)
-            # A job accepted before the block must not start another model call.
             if result["status"] == "running" and blocked(c, site, "ai"):
                 result = dict(jobId=job, status="failed", errorCode="CANCELLED")
                 put(c, site, "job", job, result)
@@ -712,6 +735,9 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
         if asks:
             result["questions"] = asks
     except HTTPException as error:
+        if _database_busy(error):
+            logging.getLogger(__name__).warning("job paused on temporary database contention: %s", job)
+            return
         # Keep the job contract closed. Never expose unrelated HTTP details.
         code = "GENERATION_FAILED"
         if error.detail in ("STOCK_PHOTO_UNAVAILABLE", "STOCK_PHOTO_CHECK_FAILED"):
@@ -725,23 +751,33 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
         result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
     except Exception:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
-    with db() as c:
-        # Abandoned or cancelled jobs must not accept late results.
-        if execution_active(c) and current(c, site, job)["status"] == "running":
-            put(c, site, "job", job, {**result, "baseRelease": base_release})
-            discard_input(c, site, job)
-            if result["status"] == "succeeded" and notices:
-                meta = get(c, site, "job-meta", job) or {}
-                put(c, site, "job-meta", job, {**meta, "notes": [note.model_dump() for note in notices]})
-            active = get(c, site, "active", "current")
-            # After another publish this result can no longer be published or saved.
-            # A draft saved while the job ran is newer, so it stays (#103).
-            if (
-                result["status"] == "succeeded"
-                and base_release == (active["releaseId"] if active else None)
-                and draft_base == draft_version(c, site)
-            ):
-                save_draft(c, site, job, result["spec"])
+    for attempt in range(3):
+        try:
+            with db() as c:
+                # Abandoned or cancelled jobs must not accept late results.
+                if execution_active(c) and current(c, site, job)["status"] == "running":
+                    put(c, site, "job", job, {**result, "baseRelease": base_release})
+                    discard_input(c, site, job)
+                    if result["status"] == "succeeded" and notices:
+                        meta = get(c, site, "job-meta", job) or {}
+                        put(c, site, "job-meta", job, {**meta, "notes": [note.model_dump() for note in notices]})
+                    active = get(c, site, "active", "current")
+                    # After another publish this result can no longer be published or saved.
+                    # A draft saved while the job ran is newer, so it stays (#103).
+                    if (
+                        result["status"] == "succeeded"
+                        and base_release == (active["releaseId"] if active else None)
+                        and draft_base == draft_version(c, site)
+                    ):
+                        save_draft(c, site, job, result["spec"])
+            return
+        except HTTPException as error:
+            if not _database_busy(error):
+                raise
+            if attempt == 2:
+                logging.getLogger(__name__).warning("job completion deferred on DATABASE_BUSY: %s", job)
+                return
+            time.sleep(0.5)
 
 
 async def wait(job):
@@ -809,6 +845,7 @@ def generate(
         raise HTTPException(403)
 
     def create(job):
+        draft_base = draft_version(c, siteId, body.version)
         files = attached(c, siteId, body.fileIds or [])
         if os.getenv("GRIGO_SECTIONS") == "1":
             require_receipt()
@@ -820,9 +857,9 @@ def generate(
         # Edits need the first request. Kept apart: job rows are API responses.
         put(c, siteId, "job-prompt", job, body.prompt)
         put(c, siteId, "job-meta", job, dict(type="generate", createdAt=time.time()))
+        generation_accepted(c, caller)
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
-        draft_base = draft_version(c, siteId)
         start(siteId, job, body.prompt, base_release, draft_base, None, files, body.asked)
         return result
 
@@ -859,6 +896,9 @@ def edit(
             or (body.baseRelease or source.get("baseRelease")) != base_release
         ):
             raise HTTPException(409, "invalid job or revision")
+        # Publication conflicts must use the publication-choice flow.
+        # Check the draft version before claiming a slot or charging usage.
+        draft_base = draft_version(c, siteId, body.version)
         if not section_images.editable(c, siteId, source["spec"], page):
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
@@ -880,7 +920,6 @@ def edit(
         put(c, siteId, "job-prompt", new, prompt)
         put(c, siteId, "job-meta", new, dict(type="edit", createdAt=time.time()))
         change = dict(spec=page, request=body.request, selected=body.selected)
-        draft_base = draft_version(c, siteId)
         start(siteId, new, prompt, base_release, draft_base, change, files)
         return result
 
@@ -891,6 +930,8 @@ def edit(
             fields.pop("baseRelease")
         if body.fileIds is None:
             fields.pop("fileIds")
+        if body.version is None:
+            fields.pop("version")
         key_body = {"jobId": jobId, **fields}
         return once(c, siteId, "job", idempotency_key, key_body, create)
 

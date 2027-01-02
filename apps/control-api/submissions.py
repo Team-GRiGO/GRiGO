@@ -8,8 +8,8 @@ from jobs import Caller, asking
 from pydantic import Field
 
 from packages import domains, publish_assets
-from packages.forms import accepting, checked, enabled, form_store, form_version, listing, set_open
-from packages.local import db, get, owner, put
+from packages.forms import accepting, checked, enabled, form_store, form_version, listing, mark, set_open
+from packages.local import db, get, owner, publication_db, put
 from packages.sitespec import B, FormConfig, Page, Strict
 from packages.visits import live_page, split
 from releases import _reconcile_static_forms, edge_switch, forms_sync_lock, pending_request, reconcile
@@ -53,11 +53,16 @@ class Answer(Strict):
     value: str
 
 
+# done: the founder dealt with it. It can go back to received.
+class Progress(Strict):
+    status: Literal["received", "done"]
+
+
 class Received(Strict):
     submissionId: str
     receivedAt: datetime
     releaseId: str
-    status: Literal["received"]
+    status: Literal["received", "done"]
     answers: list[Answer]
 
 
@@ -69,7 +74,7 @@ class ReceivedList(Strict):
 
 @router.get("/forms", response_model=FormSwitch)
 def forms(siteId: str, background: BackgroundTasks):
-    with db() as conn:
+    with db(read_only=True) as conn:
         is_open = accepting(conn, siteId)
         needs_sync = bool(get(conn, siteId, "forms-static-sync", "pending"))
     if needs_sync:
@@ -96,7 +101,7 @@ def update_forms(siteId: str, body: FormSwitch):
         if not body.open:
             # Stop accepting submissions immediately in DB and durably mark static sync
             # pending until the edge snapshot is confirmed updated.
-            with db() as conn:
+            with publication_db() as conn:
                 set_open(conn, siteId, False)
                 active = live_page(conn, siteId)
                 slugs = domains.addresses(conn, siteId) if active else []
@@ -105,7 +110,7 @@ def update_forms(siteId: str, body: FormSwitch):
                 if active and slugs and form:
                     put(conn, siteId, "forms-static-sync", "pending", True)
             reconcile(siteId)
-            with db() as conn:
+            with publication_db() as conn:
                 busy = bool(pending_request(conn, siteId) or get(conn, siteId, "edge-switch", "current"))
             if active and slugs and form and not busy:
                 try:
@@ -113,7 +118,7 @@ def update_forms(siteId: str, body: FormSwitch):
                         siteId, active["releaseId"], active["spec"], pages, slugs
                     )
                     if staged is not None:
-                        with db() as conn:
+                        with publication_db() as conn:
                             current_active = live_page(conn, siteId)
                             current_slugs = domains.addresses(conn, siteId) if current_active else []
                             if (
@@ -132,7 +137,7 @@ def update_forms(siteId: str, body: FormSwitch):
                                 )
                                 put(conn, siteId, "forms-static-sync", "pending", None)
                     else:
-                        with db() as conn:
+                        with publication_db() as conn:
                             put(conn, siteId, "forms-static-sync", "pending", None)
                 except HTTPException as exc:
                     if exc.detail == "EDGE_RECOVERY_REQUIRED":
@@ -144,7 +149,7 @@ def update_forms(siteId: str, body: FormSwitch):
             return body
 
         reconcile(siteId)
-        with db() as conn:
+        with publication_db() as conn:
             if pending_request(conn, siteId) or get(conn, siteId, "edge-switch", "current"):
                 raise HTTPException(409, "Publication in progress")
             active = live_page(conn, siteId)
@@ -160,7 +165,7 @@ def update_forms(siteId: str, body: FormSwitch):
                 )
             except publish_assets.PublishError as exc:
                 raise HTTPException(503, "FORMS_PUBLISH_FAILED") from exc
-        with db() as conn:
+        with publication_db() as conn:
             if pending_request(conn, siteId) or get(conn, siteId, "edge-switch", "current"):
                 raise HTTPException(409, "Publication in progress")
             if staged is not None:
@@ -236,3 +241,16 @@ def submissions(siteId: str, before: str | None = None):
         raise HTTPException(501, "Forms are unavailable in split DB test mode")
     with form_store() as conn:
         return listing(conn, siteId, before)
+
+
+@router.post(
+    "/submissions/{submissionId}",
+    response_model=Received,
+    responses={404: {"description": "Unknown submission"}, **SPLIT},
+)
+def mark_submission(siteId: str, submissionId: str, body: Progress):
+    """Mark it done, or received again. Repeating it changes nothing."""
+    if split():
+        raise HTTPException(501, "Forms are unavailable in split DB test mode")
+    with form_store() as conn:
+        return mark(conn, siteId, submissionId, body.status)

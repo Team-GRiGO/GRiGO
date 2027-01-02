@@ -95,6 +95,21 @@
             ],
             "title": "Cancelledat"
           },
+          "cancelledBy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "member",
+                  "founder"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelledby"
+          },
           "endsAt": {
             "format": "date-time",
             "title": "Endsat",
@@ -135,6 +150,7 @@
           "bookedAt",
           "status",
           "cancelledAt",
+          "cancelledBy",
           "sessionId",
           "title",
           "startsAt",
@@ -502,6 +518,18 @@
       "Maintenance": {
         "additionalProperties": false,
         "properties": {
+          "bookings": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bookings"
+          },
           "errorCode": {
             "const": "SITE_UNPUBLISHED",
             "default": "SITE_UNPUBLISHED",

@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from packages import usage
+from packages import costs, usage
 from packages.admin_login import operator
 from packages.sitespec import Strict
 
@@ -40,8 +40,44 @@ class Tokens(Strict):
     total: int
 
 
+class Cost(Strict):
+    usd: float
+    krw: float
+
+
+class CostTotals(Cost):
+    unpriced: int
+
+
+class Price(Strict):
+    model: str
+    date: date
+    input: float
+    cacheRead: float
+    cacheWrite: float
+    output: float
+    longOver: int
+    longInput: float
+    longOutput: float
+    source: str
+    url: str
+
+
+class Rate(Strict):
+    date: date
+    krw: float
+    source: str
+    url: str
+
+
+class Basis(Strict):
+    prices: list[Price]
+    rates: list[Rate]
+
+
 class Totals(Strict):
     tokens: Tokens
+    cost: CostTotals
     tasks: int
     calls: int
     unconfirmed: int
@@ -69,6 +105,7 @@ class Usage(Strict):
     kinds: list[Kind]
     days: list[DayTotals]
     sites: list[SiteTotals]
+    basis: Basis
 
 
 class Call(Strict):
@@ -85,11 +122,32 @@ class Call(Strict):
     cacheWrite: int | None
     output: int | None
     latencyMs: int | None
+    cost: Cost | None
 
 
 class Calls(Strict):
     since: datetime
+    cost: CostTotals
     calls: list[Call]
+    basis: Basis
+
+
+
+BASIS = {"prices": costs.PRICES, "rates": costs.RATES}
+
+
+def price(rows, at):
+    for row in rows:
+        row["status"] = usage.status(row, at)
+        row["cost"] = costs.cost(row)
+
+
+def cost_totals(rows):
+    priced = [row["cost"] for row in rows if row["cost"]]
+    return {
+        "usd": sum(cost["usd"] for cost in priced), "krw": sum(cost["krw"] for cost in priced),
+        "unpriced": sum(row["cost"] is None and row["status"] != "running" for row in rows),
+    }
 
 
 def totals(rows):
@@ -99,6 +157,7 @@ def totals(rows):
     )
     return {
         "tokens": dict(counts, total=counts["input"] + counts["output"]),
+        "cost": cost_totals(rows),
         "tasks": len({row["taskId"] for row in rows}),
         "calls": len(rows),
         "unconfirmed": sum(row["status"] in ("partial", "unknown") for row in rows),
@@ -137,12 +196,13 @@ def summary(period: Literal["today", "month", "custom"] = "today",
     start_at = datetime(first.year, first.month, first.day, tzinfo=KST)
     end_at = datetime(last.year, last.month, last.day, tzinfo=KST)
     counting, rows = usage.period(start_at, end_at)
+    price(rows, at)
     for row in rows:
-        row["status"] = usage.status(row, at)
         row["date"] = datetime.fromisoformat(row["startedAt"]).astimezone(KST).date()
     return {
         "asOf": at, "since": counting, "start": start_at, "end": end_at, "total": totals(rows),
         "kinds": groups(rows, "kind"), "days": groups(rows, "date"), "sites": groups(rows, "siteId"),
+        "basis": BASIS,
     }
 
 
@@ -150,8 +210,9 @@ def summary(period: Literal["today", "month", "custom"] = "today",
 def calls(taskId: Annotated[str, Query(pattern=r"^[0-9a-f]{32}$")]):
     at = usage.now()
     counting, rows = usage.task(taskId)
-    return {"since": counting, "calls": [
-        {**{name: row[name] for name in Call.model_fields if name != "status"},
-         "startedAt": datetime.fromisoformat(row["startedAt"]), "status": usage.status(row, at)}
+    price(rows, at)
+    return {"since": counting, "cost": cost_totals(rows), "basis": BASIS, "calls": [
+        {**{name: row[name] for name in Call.model_fields},
+         "startedAt": datetime.fromisoformat(row["startedAt"])}
         for row in rows
     ]}

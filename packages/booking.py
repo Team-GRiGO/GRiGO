@@ -6,8 +6,10 @@ never send them to logs, visits or AI.
 
 import hashlib
 import json
+import sqlite3
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from os import getenv
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -76,25 +78,33 @@ def set_open(conn, site, on):
 
 @contextmanager
 def booking_store(scope="control"):
-    # infra/postgres/prototype/runtime.sql has the same tables with their permissions.
     with modules.store(scope) as conn:
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS booking_sessions (
-                site TEXT, id TEXT, title TEXT, starts TEXT, ends TEXT, closes TEXT,
-                cancel_until TEXT, capacity INTEGER, open INTEGER,
-                PRIMARY KEY(site, id)
-            )"""
-        )
-        # session keeps the terms of that moment.
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS bookings (
-                site TEXT, id TEXT, request_key TEXT, digest TEXT, created TEXT, session_id TEXT,
-                member_id TEXT, session TEXT, answers TEXT, status TEXT, cancelled TEXT,
-                PRIMARY KEY(site, id), UNIQUE(site, request_key)
-            )"""
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS bookings_session ON bookings (site, session_id, status)")
+        create_tables(conn)
         yield conn
+
+
+def create_tables(conn):
+    if getenv("GRIGO_STORAGE") == "rds":
+        return
+    # infra/postgres/prototype/runtime.sql has the same tables with their permissions.
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS booking_sessions (
+            site TEXT, id TEXT, title TEXT, starts TEXT, ends TEXT, closes TEXT,
+            cancel_until TEXT, capacity INTEGER, open INTEGER,
+            PRIMARY KEY(site, id)
+        )"""
+    )
+    # session keeps the terms of that moment.
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS bookings (
+            site TEXT, id TEXT, request_key TEXT, digest TEXT, created TEXT, session_id TEXT,
+            member_id TEXT, session TEXT, answers TEXT, status TEXT, cancelled TEXT,
+            PRIMARY KEY(site, id), UNIQUE(site, request_key)
+        )"""
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS bookings_session ON bookings (site, session_id, status)")
+    # The bookings a founder cancelled. A new column would break the INSERT of the release before this one.
+    conn.execute("CREATE TABLE IF NOT EXISTS booking_founder_cancels (site TEXT, id TEXT, PRIMARY KEY(site, id))")
 
 
 def now():
@@ -112,10 +122,11 @@ def version_of(session):
     return hashlib.sha256(json.dumps(terms, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def read(conn, site, row):
+def read(conn, site, row, booked=None):
     names = ("sessionId", "title", "startsAt", "endsAt", "closesAt", "cancelUntil", "capacity", "open")
     session = dict(zip(names, row, strict=True))
-    booked = taken(conn, site, session["sessionId"])
+    if booked is None:
+        booked = taken(conn, site, session["sessionId"])
     return {**session, "open": bool(session["open"]), "sessionVersion": version_of(session), "booked": booked}
 
 
@@ -131,7 +142,11 @@ def sessions(conn, site):
     rows = conn.execute(
         f"SELECT {COLUMNS} FROM booking_sessions WHERE site=? AND starts>? ORDER BY starts, id", (site, now())
     ).fetchall()
-    return [read(conn, site, row) for row in rows]
+    counts = dict(conn.execute(
+        "SELECT session_id, COUNT(*) FROM bookings WHERE site=? AND status='confirmed' GROUP BY session_id",
+        (site,),
+    ).fetchall())
+    return [read(conn, site, row, counts.get(row[0], 0)) for row in rows]
 
 
 def save(conn, site, body, session=None):
@@ -168,6 +183,11 @@ def offered(conn, site):
         raise HTTPException(404, "no public page")
     if not accepting(conn, site):
         return {"open": False, "sessions": []}
+    # SQLite creates module tables on the first write, not on a visitor's read.
+    if isinstance(conn, sqlite3.Connection) and not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='booking_sessions'"
+    ).fetchone():
+        return {"open": True, "sessions": []}
     at = now()
     shown = ("sessionId", "sessionVersion", "title", "startsAt", "endsAt", "closesAt", "cancelUntil")
     return {"open": True, "sessions": [
@@ -227,19 +247,23 @@ def listing(conn, site, before=None, member=None, only=None):
         where += " AND (created, id) < (?, ?)"
         values += last
     rows = conn.execute(
-        f"SELECT id, created, session_id, status, cancelled, session, answers FROM bookings WHERE {where} "
+        "SELECT id, created, session_id, status, cancelled, session, answers, EXISTS(SELECT 1 FROM "
+        "booking_founder_cancels f WHERE f.site=bookings.site AND f.id=bookings.id) "
+        f"FROM bookings WHERE {where} "
         "ORDER BY created DESC, id DESC LIMIT ?",
         (*values, PAGE_SIZE + 1),
     ).fetchall()
     items = [
         {"bookingId": booking, "bookedAt": created, "sessionId": session, "status": status, "cancelledAt": cancelled,
+         "cancelledBy": ("founder" if founder else "member") if cancelled else None,
          **json.loads(terms), **json.loads(answers)}
-        for booking, created, session, status, cancelled, terms, answers in rows[:PAGE_SIZE]
+        for booking, created, session, status, cancelled, terms, answers, founder in rows[:PAGE_SIZE]
     ]
     return {"items": items, "next": items[-1]["bookingId"] if len(rows) > PAGE_SIZE else None}
 
 
 def mine(conn, site, member, booking):
+    """One booking of this member, or of anyone when member is None: only for the founder."""
     found = listing(conn, site, member=member, only=booking)["items"]
     if not found:
         raise HTTPException(404, "unknown booking")
@@ -247,20 +271,37 @@ def mine(conn, site, member, booking):
 
 
 def cancel(conn, site, member, booking):
-    """Give the seat back. Works after booking or the page closed, and repeating it changes nothing."""
+    """Give the seat back. Works after booking or the page closed, and repeating it changes nothing.
+
+    The founder (member None) may cancel any booking until it starts, a member their own until cancelUntil.
+    When both cancel, the first one stays and the other gets its result.
+    """
     found = mine(conn, site, member, booking)
     if found["status"] == "cancelled":
         return found
     at = now()
-    if found["cancelUntil"] <= at:
+    if member is not None and found["cancelUntil"] <= at:
         raise HTTPException(409, "CANCEL_CLOSED")
+    if found["startsAt"] <= at:
+        raise HTTPException(409, "SESSION_STARTED")
     conn.execute(
         "UPDATE bookings SET status='cancelled', cancelled=? WHERE site=? AND id=? AND status='confirmed'",
         (at, site, booking),
     )
+    if member is None:
+        conn.execute("INSERT INTO booking_founder_cancels VALUES (?,?)", (site, booking))
     return mine(conn, site, member, booking)
+
+
+def ahead(conn, site):
+    """Whether someone holds a seat in a session that has not started. Takes any open store."""
+    create_tables(conn)
+    return bool(conn.execute(
+        "SELECT 1 FROM booking_sessions s JOIN bookings b ON b.site=s.site AND b.session_id=s.id "
+        "WHERE s.site=? AND s.starts>? AND b.status='confirmed' LIMIT 1", (site, now())
+    ).fetchone())
 
 
 def needs_login(conn, site):
     """Whether visitors still have to sign in to book, or to see or cancel a booking ahead."""
-    return modules.accepting(conn, MODULE, site) or any(s["booked"] for s in sessions(conn, site))
+    return modules.accepting(conn, MODULE, site) or ahead(conn, site)

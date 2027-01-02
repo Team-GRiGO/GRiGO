@@ -1,20 +1,24 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { when } from "@grigo/renderer";
+import { moment, when } from "@grigo/renderer";
 import {
   bookingRecords,
   bookingSessions,
   addressOf,
+  cancelBooking,
   detailOf,
   domainPublishing,
   isOpen,
+  proposeSessions,
   saveSession,
   setOpen,
   statusOf,
   type BookingRecord,
   type BookingSession,
+  type ProposedSession,
   type SessionInput,
   type VisitorSwitch,
 } from "./api";
+import { Confirm } from "./confirm";
 import { plain } from "./forms";
 import { useTitle } from "./publish";
 
@@ -32,7 +36,24 @@ const BLANK = {
   capacity: "8",
   open: true,
 };
-type Draft = typeof BLANK & { sessionId?: string; booked?: number };
+// offer가 있으면 AI가 제안했고 아직 저장하지 않은 회차다. 다시 보내도 하나만 생기게 하는 번호로도 쓴다.
+type Draft = typeof BLANK & { sessionId?: string; booked?: number; offer?: string };
+// 제목과 시작 시각이 같으면 같은 회차로 본다.
+const keyOf = (d: Draft) => d.title.trim() + d.startsAt;
+const keysOf = (sessions: BookingSession[]) => new Set(sessions.map((s) => s.title + toInput(s.startsAt)));
+const offerOf = (s: ProposedSession): Draft => ({
+  title: s.title,
+  startsAt: toInput(s.startsAt),
+  endsAt: s.endsAt ? toInput(s.endsAt) : "",
+  closesAt: s.closesAt ? toInput(s.closesAt) : "",
+  cancelUntil: s.cancelUntil ? toInput(s.cancelUntil) : "",
+  capacity: s.capacity ? String(s.capacity) : "",
+  open: true,
+  offer: crypto.randomUUID(),
+});
+// 한 번에 채운 시각이 시작보다 늦지 않으면 비워 둔다. 다음 날로 넘기면 하루 가까운 회차가 모르게 생긴다.
+const endAt = (startsAt: string, time: string) =>
+  time > startsAt.slice(11, 16) ? startsAt.slice(0, 11) + time : "";
 const draftOf = (s: BookingSession): Draft => ({
   ...s,
   startsAt: toInput(s.startsAt),
@@ -61,6 +82,7 @@ const REASONS: Record<string, string> = {
     "예약을 받고 있거나 앞으로의 예약이 남아 있어 로그인을 끌 수 없어요. 방문자가 예약을 확인하고 취소할 때 필요해요.",
   CAPACITY_BELOW_BOOKED: "이미 예약한 사람보다 정원을 적게 줄일 수 없어요.",
   SESSION_BOOKED: "그사이 예약이 들어와 제목과 시간, 취소 기한은 바꿀 수 없어요.",
+  SESSION_STARTED: "이미 시작한 예약은 취소할 수 없어요.",
   SESSION_LIMIT: "앞으로의 회차는 200개까지 만들 수 있어요.",
 };
 const WRONG_TIMES =
@@ -96,6 +118,20 @@ export function BookingSetup({
     typed && old && fixed
       ? { ...draftOf(old), capacity: typed.capacity, closesAt: typed.closesAt, open: typed.open }
       : typed;
+  const [words, setWords] = useState(""),
+    [asking, wait] = useState(false),
+    [offers, setOffers] = useState<Draft[]>([]),
+    // AI에게 말하지 않아 비어 있는 값을 한꺼번에 채운다.
+    [rest, setRest] = useState({ title: "", end: "", capacity: "" });
+  const filled = offers.map((o) => ({
+    ...o,
+    title: o.title || rest.title.trim(),
+    endsAt: o.endsAt || (rest.end && endAt(o.startsAt, rest.end)),
+    capacity: o.capacity || rest.capacity,
+  }));
+  // 취소할지 묻고 있는 예약
+  const [leaving, ask] = useState<BookingRecord>(),
+    pop = useRef<HTMLDialogElement>(null);
   // 응답을 받지 못해 같은 내용을 다시 보내면 회차가 하나만 생기게 같은 번호를 쓴다.
   const last = useRef({ key: "", body: "" });
 
@@ -118,6 +154,7 @@ export function BookingSetup({
       setSessions(s);
       setRecords(r.items);
       setNext(r.next);
+      return s;
     } catch (e) {
       failed(e, "예약 정보를 불러오지 못했어요. 새로고침해 주세요.");
     }
@@ -129,7 +166,7 @@ export function BookingSetup({
   }, []);
   useEffect(() => {
     if (draft) form.current?.querySelector<HTMLElement>("input:enabled")?.focus();
-  }, [draft?.sessionId, !draft]);
+  }, [draft?.sessionId, draft?.offer, !draft]);
 
   async function toggle(what: VisitorSwitch, on: boolean) {
     lock(true);
@@ -175,6 +212,115 @@ export function BookingSetup({
     } finally {
       lock(false);
     }
+  }
+  async function propose() {
+    lock(true);
+    wait(true);
+    say("");
+    try {
+      const made = await proposeSessions(site, words.trim());
+      if (!here.current) return;
+      // 이미 있는 회차를 또 넣지 않게 한다.
+      const known = keysOf(sessions ?? []);
+      const fresh = made.sessions.map(offerOf).filter((o) => !known.has(keyOf(o)));
+      const twice = made.sessions.length - fresh.length;
+      // 만들지 못했으면 확인하던 목록을 지우지 않는다.
+      if (fresh.length) {
+        setOffers(fresh);
+        // 고치던 제안은 사라졌다.
+        setDraft((d) => (d?.offer ? undefined : d));
+        setRest({ title: "", end: "", capacity: "" });
+        setWords("");
+      }
+      say(
+        [
+          fresh.length && `시간 ${fresh.length}개를 만들었어요. 아래에서 확인하고 넣어 주세요.`,
+          twice && `이미 있는 시간 ${twice}개는 뺐어요.`,
+          made.reason,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      );
+    } catch (e) {
+      failed(
+        e,
+        statusOf(e) === 429
+          ? "지금은 요청이 많거나 오늘 쓸 수 있는 횟수를 다 썼어요. 아래에서 직접 더할 수 있어요."
+          : "시간을 만들지 못했어요. 다시 요청하거나 직접 더해 주세요.",
+      );
+    } finally {
+      wait(false);
+      lock(false);
+    }
+  }
+  async function add() {
+    if (filled.some((o) => !o.endsAt)) {
+      say("끝나는 시각이 시작보다 늦지 않은 시간이 있어요. 비어 있는 시간은 고치기에서 끝나는 날짜와 시각을 적어 주세요.");
+      return;
+    }
+    lock(true);
+    say("");
+    let fresh: typeof filled;
+    try {
+      // 제목을 채우거나 고친 뒤에야 이미 있는 회차와 같아질 수 있어, 넣기 직전에 서버의 목록과 견준다.
+      const known = keysOf(await bookingSessions(site));
+      fresh = filled.filter((o) => !known.has(keyOf(o)) && known.add(keyOf(o)));
+    } catch (e) {
+      failed(e, "이미 있는 시간을 확인하지 못해 아직 넣지 않았어요. 다시 눌러 주세요.");
+      lock(false);
+      return;
+    }
+    if (!here.current) return;
+    setOffers(fresh);
+    const total = fresh.length;
+    let error: unknown;
+    try {
+      for (const o of fresh) {
+        await saveSession(site, inputOf(o), o.offer!);
+        if (!here.current) return;
+        setOffers((now) => now.filter((n) => n.offer !== o.offer));
+        fresh = fresh.filter((n) => n !== o);
+      }
+    } catch (e) {
+      error = e;
+    }
+    // 저장된 뒤 응답만 끊긴 회차도 남은 제안에서 뺀다.
+    const saved = keysOf((statusOf(error) !== 401 && (await load())) || []);
+    if (!here.current) return;
+    const left = error ? fresh.filter((o) => !saved.has(keyOf(o))) : [];
+    setOffers(left);
+    lock(false);
+    if (!left.length) {
+      const twice = filled.length - total;
+      say([total && `시간 ${total}개를 넣었어요.`, twice && `이미 있는 시간 ${twice}개는 뺐어요.`].filter(Boolean).join("\n"));
+      return;
+    }
+    const so = `${total - left.length}개를 넣고 ${left.length}개가 남았어요.`;
+    failed(
+      error,
+      statusOf(error) === 422
+        ? `${so} 맨 위 시간의 시작과 끝, 마감을 고친 뒤 다시 눌러 주세요.`
+        : `${so} 다시 누르면 남은 것만 넣어요.`,
+    );
+  }
+  async function drop(b: BookingRecord) {
+    lock(true);
+    say("");
+    try {
+      const done = await cancelBooking(site, b.bookingId);
+      if (!here.current) return;
+      say(
+        done.cancelledBy === "founder"
+          ? `${b.name}님의 예약을 취소했어요. 예약한 사람에게 직접 알려 주세요.`
+          : `${b.name}님이 먼저 취소한 예약이에요.`,
+      );
+    } catch (e) {
+      failed(e, "취소됐는지 확인하지 못했어요. 아래 목록을 확인해 주세요.");
+    }
+    pop.current?.close();
+    // 정원에 남은 자리도 달라진다.
+    if (here.current) await load();
+    lock(false);
   }
   async function more() {
     lock(true);
@@ -250,6 +396,124 @@ export function BookingSetup({
       </p>
 
       <h2>예약할 수 있는 시간</h2>
+      <form
+        className="g-form-ask"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (words.trim() && !busy) void propose();
+        }}
+      >
+        <label className="g-form-line">
+          AI에게 시간을 말해 주세요
+          <textarea
+            rows={2}
+            maxLength={2000}
+            value={words}
+            disabled={asking}
+            placeholder="예: 1월 매주 토요일 오전 10시부터 2시간 도자기 수업, 정원 8명"
+            onChange={(e) => setWords(e.target.value)}
+          />
+        </label>
+        <button className="g-btn g-btn--md" disabled={busy || !sessions || !words.trim()}>
+          {asking ? "만드는 중…" : "AI로 만들기"}
+        </button>
+      </form>
+      {offers.length > 0 && (
+        <form
+          aria-label="AI가 만든 시간"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void add();
+          }}
+        >
+          <fieldset disabled={busy || !!draft}>
+            <h2>AI가 만든 시간</h2>
+            <p>아직 저장하지 않았어요. 넣은 시간은 지울 수 없고 예약만 멈출 수 있으니 확인해 주세요.</p>
+            <ul className="g-book-list">
+              {offers.map((o, i) => {
+                const at = when(fromInput(o.startsAt), fromInput(filled[i].endsAt || o.startsAt));
+                const time = filled[i].endsAt ? at : at.split("~")[0];
+                const name = filled[i].title || "제목 없음";
+                return (
+                  <li key={o.offer}>
+                    <div>
+                      <b>{name}</b>
+                      <span>{time}</span>
+                      <small>
+                        정원 {filled[i].capacity ? filled[i].capacity + "명" : "비어 있음"}
+                        {!filled[i].endsAt && " · 끝나는 시각 비어 있음"}
+                        {o.closesAt && ` · ${moment(fromInput(o.closesAt))} 예약 마감`}
+                        {o.cancelUntil && ` · ${moment(fromInput(o.cancelUntil))}까지 취소`}
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      className="g-btn g-btn--md"
+                      aria-label={`${name} ${time} 제안 고치기`}
+                      onClick={() => setDraft(filled[i])}
+                    >
+                      고치기
+                    </button>
+                    <button
+                      type="button"
+                      className="g-btn g-btn--md"
+                      aria-label={`${name} ${time} 제안 빼기`}
+                      onClick={() => setOffers(offers.filter((x) => x !== o))}
+                    >
+                      빼기
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {offers.some((o) => !o.title) && (
+              <label className="g-form-line">
+                비어 있는 제목
+                <input
+                  value={rest.title}
+                  required
+                  maxLength={60}
+                  placeholder="예: 도자기 원데이 클래스"
+                  onChange={(e) => setRest({ ...rest, title: plain(e.target.value) })}
+                />
+              </label>
+            )}
+            {offers.some((o) => !o.endsAt) && (
+              <label className="g-form-line">
+                비어 있는 끝나는 시각
+                <input
+                  type="time"
+                  value={rest.end}
+                  required
+                  onChange={(e) => setRest({ ...rest, end: e.target.value })}
+                />
+              </label>
+            )}
+            {offers.some((o) => !o.capacity) && (
+              <label className="g-form-line">
+                비어 있는 정원
+                <input
+                  type="number"
+                  value={rest.capacity}
+                  required
+                  min={1}
+                  max={1000}
+                  step={1}
+                  onChange={(e) => setRest({ ...rest, capacity: e.target.value })}
+                />
+              </label>
+            )}
+            <div className="g-pub-acts">
+              <button className="g-btn g-btn--xl g-btn--primary">
+                {busy && !asking ? "넣는 중…" : `${offers.length}개 넣기`}
+              </button>
+              <button type="button" className="g-btn g-btn--xl" onClick={() => setOffers([])}>
+                모두 지우기
+              </button>
+            </div>
+          </fieldset>
+        </form>
+      )}
       {sessions && !sessions.length && !draft && (
         <p>아직 만든 시간이 없어요. 첫 시간을 더해 주세요.</p>
       )}
@@ -280,11 +544,18 @@ export function BookingSetup({
           ref={form}
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
+            if (draft.offer) {
+              // 내용이 달라졌으니 번호도 바꾼다.
+              const next = { ...draft, offer: crypto.randomUUID() };
+              setOffers(offers.map((o) => (o.offer === draft.offer ? next : o)));
+              setDraft(undefined);
+              return;
+            }
             void save(draft, draft.sessionId ? "시간을 고쳤어요." : "시간을 더했어요.");
           }}
         >
           <fieldset disabled={busy}>
-            <h2>{draft.sessionId ? "시간 고치기" : "새 시간"}</h2>
+            <h2>{draft.offer ? "AI가 만든 시간 고치기" : draft.sessionId ? "시간 고치기" : "새 시간"}</h2>
             {fixed && <p>예약한 사람이 있어 제목과 시간, 취소 기한은 바꿀 수 없어요.</p>}
             {line("제목", "title", {
               required: true,
@@ -320,7 +591,7 @@ export function BookingSetup({
             </label>
             <div className="g-pub-acts">
               <button className="g-btn g-btn--xl g-btn--primary">
-                {busy ? "저장하는 중…" : "저장하기"}
+                {draft.offer ? "고치기 마치기" : busy ? "저장하는 중…" : "저장하기"}
               </button>
               <button
                 type="button"
@@ -354,13 +625,28 @@ export function BookingSetup({
             <div>
               <b>
                 {b.name}
-                {b.status === "cancelled" && " · 취소함"}
+                {b.status === "cancelled" &&
+                  (b.cancelledBy === "founder" ? " · 내가 취소함" : " · 예약자가 취소함")}
               </b>
               <span>{b.phone}</span>
               <small>
                 {b.title} · {when(b.startsAt, b.endsAt)}
               </small>
             </div>
+            {b.status === "confirmed" && Date.parse(b.startsAt) > Date.now() && (
+              <button
+                type="button"
+                className="g-btn g-btn--md"
+                disabled={busy}
+                aria-label={`${b.name} ${b.title} ${when(b.startsAt, b.endsAt)} 예약 취소`}
+                onClick={() => {
+                  ask(b);
+                  pop.current?.showModal();
+                }}
+              >
+                예약 취소
+              </button>
+            )}
           </li>
         ))}
       </ul>}
@@ -369,6 +655,22 @@ export function BookingSetup({
           더 보기
         </button>
       )}
+      <Confirm
+        pop={pop}
+        title="예약을 취소할까요?"
+        cancel="그대로 두기"
+        action={busy ? "취소하는 중…" : "예약 취소하기"}
+        onAction={() => leaving && void drop(leaving)}
+        busy={busy}
+      >
+        {leaving && (
+          <p>
+            {leaving.name}님 · {leaving.title} · {when(leaving.startsAt, leaving.endsAt)}
+            <br />
+            취소하면 되돌릴 수 없어요. 예약한 사람에게 알림이 가지 않으니 직접 알려 주세요.
+          </p>
+        )}
+      </Confirm>
       <div className="g-pub-acts">
         <button type="button" className="g-btn g-btn--xl" onClick={onBack}>
           편집 화면으로 가기

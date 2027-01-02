@@ -55,7 +55,7 @@ export type FormConfig = {
 export { Apply } from "./apply";
 export { actionColors, isHex, inkFor, backgroundOf } from "./appearance";
 export { SectionPhotos } from "./sections";
-export { when } from "./when";
+export { moment, when } from "./when";
 export { Sections };
 export const isSections = (spec: Spec) => spec.schemaVersion === 2;
 // 서버는 필드 순서가 다를 수 있어 값만 비교한다.

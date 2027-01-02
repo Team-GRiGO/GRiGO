@@ -411,7 +411,7 @@ export function FormSetup({
           <small id="g-form-why">
             공개한 페이지의 폼으로 받아요. 끄면 바로 멈추고 받은 신청은 남아요.
             <br />
-            받은 신청을 보는 화면은 준비하고 있어요.
+            받은 신청은 계정의 신청 목록에서 확인할 수 있어요.
           </small>
         </span>
         <input

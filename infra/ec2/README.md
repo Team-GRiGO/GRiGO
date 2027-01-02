@@ -127,8 +127,42 @@ limit; the limit of 300 a day per site stays.
 Answers are in the `submissions` table of the same SQLite file. Reverting the app keeps
 the table, but pages that carry a `form` do not load in the older version.
 
+## Login conversion records
+
+With real login nothing is recorded until both `GRIGO_CONVERSIONS=1` and `GRIGO_FORWARDED_HOPS`
+are set. At most 20 login starts per address in ten minutes and 2,000 a day (Korean time) are
+recorded. Logins over a limit still work but are missing from the numbers. The log says
+`daily login start limit reached` when the daily limit is reached.
+
 ## Offline pages on the application host
 
 See [nginx offline pages](nginx/README.md) for the local retry demo, optional
 server setup, deployment hook and rollback. Existing hosts keep their current
 nginx behavior until the operator explicitly installs the include.
+
+## Optional Naver login on grigo.site (#201)
+
+Production releases default to Google and Kakao. Staging stays unchanged.
+Before enabling Naver for **both** Studio and visitors, confirm the rollout
+decision, Naver review status, consent fields and both registered callbacks
+(`https://grigo.site/v1/auth/naver/callback` and `https://grigo.site/auth/naver/callback`).
+
+1. Preserve existing fields in the Secrets Manager JSON referenced by
+   `GRIGO_OAUTH_SECRET_ARN`. Add `NAVER_CLIENT_ID` and `NAVER_CLIENT_SECRET`
+   there only. Never pass credentials to the frontend build.
+2. On the production host, run `sudo touch /etc/grigo/enable-naver` and
+   deploy normally. The build records the public switch in the release's
+   `.naver-enabled` file. Restarting an older release keeps its original setting.
+   Missing credentials or incorrect start redirects block the traffic switch.
+3. Verify that both `/privacy` and `/terms` list the enabled providers.
+   During team-only access, each founder's Naver login has a separate user ID.
+   Follow the existing team approval procedure for approved testers only
+   (`GRIGO_TEAM_USER_IDS` and restart). A valid login alone does not grant
+   Studio access. Do not merge identities or remove the team restriction.
+4. Check sign-in, cancellation and independent logout for both roles with
+   an eligible account. Test Google and Kakao too. Redirect checks alone
+   cannot verify a provider's token exchange.
+
+To disable, remove `/etc/grigo/enable-naver` and redeploy, or switch back to
+a known disabled release for immediate recovery. Keep the secret fields as
+long as any active or rollback release needs them. No schema change is required.

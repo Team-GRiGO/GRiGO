@@ -187,6 +187,8 @@ export function usePages(
   const confirmed = useRef<ExtraPage[]>([]);
   const version = useRef(0);
   const queue = useRef(Promise.resolve(true));
+  // 닫기 직전 blur로 시작한 저장도 즉시 확인한다. changed는 공개본과의 차이다.
+  const unsavedSite = useRef("");
   const unconfirmed = useRef<ExtraPage[] | undefined>(undefined);
   const read = (domainPublishing || localPageLinks) && !!site && site !== "b";
   const editable = read && (domainPublishing || linksEnabled);
@@ -220,6 +222,7 @@ export function usePages(
       identifying.current = true;
       setMoving(true);
     }
+    unsavedSite.current = site;
     setPages(next);
     mark(true);
     setWriting(true);
@@ -267,6 +270,7 @@ export function usePages(
         const result = await send(next);
         interrupted.current = undefined;
         if (pending === queue.current) {
+          unsavedSite.current = "";
           fail("");
           enableLinks(result.linksEnabled === true);
           mark(result.changed);
@@ -346,6 +350,7 @@ export function usePages(
       return { ...(slug ? { slug } : {}), pages, pagesVersion: version.current };
     },
     get version() { return version.current; },
+    hasUnsavedPages: () => read && unsavedSite.current === site,
     saved: () => queue.current,
     async published() {
       if (!read || !(await queue.current)) return;

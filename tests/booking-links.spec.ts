@@ -27,19 +27,16 @@ async function setup(page: Page, form = true) {
   let answer!: (offer: { status: number; json: object }) => void;
   const first = new Promise<{ status: number; json: object }>((resolve) => { answer = resolve; });
   let checks = 0;
-  let reads = 0;
   await page.route("**/sites/founder-a/booking", async (route) => {
     const result = checks++ === 0 ? await first : { status: 200, json: { open: true, sessions: [] } };
     await route.fulfill({ headers, ...result });
   });
-  await page.route("**/sites/founder-a/bookings", (route) => {
-    reads++;
-    return route.fulfill({ headers, json: { items: [], next: null } });
-  });
+  await page.route("**/sites/founder-a/bookings", (route) =>
+    route.fulfill({ headers, json: { items: [], next: null } }));
   return {
     reply: (open: boolean) => answer({ status: 200, json: { open, sessions: [] } }),
     fail: () => answer({ status: 503, json: { detail: "temporary" } }),
-    reads: () => reads,
+    // 내 예약은 로그인 확인 때도 읽는다. 창을 열 때마다 한 번 더 읽는 회차 조회로 센다.
     checks: () => checks,
   };
 }
@@ -58,7 +55,7 @@ for (const fallback of [false, true]) {
     offer.reply(true);
     await expect(dialog(page)).toContainText("지금 예약할 수 있는 시간이 없어요.");
     await expect(page.getByText(waiting)).toHaveCount(0);
-    expect(offer.reads()).toBe(1);
+    expect(offer.checks()).toBe(2);
   });
 }
 
@@ -74,7 +71,7 @@ test("예약 경로 · 직접 들어온 주소에서 조회 실패 후 다시 �
   await expect(retry).toBeInViewport();
   await retry.press("Enter");
   await expect(dialog(page)).toContainText("지금 예약할 수 있는 시간이 없어요.");
-  expect(offer.reads()).toBe(1);
+  expect(offer.checks()).toBe(3);
   await expect(retry).toHaveCount(0);
 });
 
@@ -85,7 +82,7 @@ test("예약 경로 · 실제로 접수가 끝난 경우에만 종료를 안내�
   offer.reply(false);
   await expect(page.getByText(closed)).toBeVisible();
   await expect(dialog(page)).toHaveCount(0);
-  expect(offer.reads()).toBe(0);
+  expect(offer.checks()).toBe(1);
 });
 
 test("예약 경로 · 대기 중 신청을 선택하면 늦은 응답이 예약 창을 열지 않는다", async ({ page }) => {
@@ -99,7 +96,7 @@ test("예약 경로 · 대기 중 신청을 선택하면 늦은 응답이 예약
   offer.reply(true);
   await expect(page.getByRole("button", { name: "예약하기", exact: true })).toBeVisible();
   await expect(dialog(page)).toHaveCount(0);
-  expect(offer.reads()).toBe(0);
+  expect(offer.checks()).toBe(1);
 });
 
 test("예약 경로 · 주소를 바꾼 뒤에는 이전 링크의 응답으로 열지 않는다", async ({ page }) => {
@@ -110,7 +107,7 @@ test("예약 경로 · 주소를 바꾼 뒤에는 이전 링크의 응답으로 
   offer.reply(true);
   await expect(page.getByRole("button", { name: "예약하기", exact: true })).toBeVisible();
   await expect(dialog(page)).toHaveCount(0);
-  expect(offer.reads()).toBe(0);
+  expect(offer.checks()).toBe(1);
 });
 
 test("예약 경로 · 공개를 내린 사이트에서는 예약을 조회하지 않는다", async ({ page }) => {

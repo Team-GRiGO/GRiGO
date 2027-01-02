@@ -16,6 +16,23 @@ function html(view: React.ReactElement) {
   return new DOMParser().parseFromString(renderToStaticMarkup(view), "text/html");
 }
 
+it.each(["0", "1"])("네이버 로그인 설정(%s)에 맞춰 두 문서의 제공자를 표시한다", async (flag) => {
+  vi.stubEnv("NEXT_PUBLIC_ENABLE_NAVER", flag);
+  try {
+    vi.resetModules();
+    const policies = await import("./policy-text");
+    for (const policy of [policies.privacy, policies.terms]) {
+      const text = policy.sections.flatMap((section) => section.body).join(" ");
+      expect(text).toContain("Google");
+      expect(text).toContain("카카오");
+      expect(text.includes("네이버")).toBe(flag === "1");
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});
+
 it("비로그인 홈과 로그인 화면에서 개인 정보와 약관을 직접 연다", () => {
   const home = <Home session="ready" founder={null} busy={false} finding="" hasDraft={false}
     onRetry={vi.fn()} onLogin={vi.fn()} onLogout={vi.fn()} onMySite={vi.fn()}

@@ -85,6 +85,35 @@ def notices():
         return c.execute("SELECT COUNT(*) FROM module_notices WHERE module='booking'").fetchone()[0]
 
 
+def test_public_offer_before_first_session_does_not_create_booking_tables():
+    response = public.get(f"/sites/{SITE}/booking")
+    assert response.status_code == 200
+    assert response.json() == {"open": True, "sessions": []}
+    with db(read_only=True) as c:
+        assert not c.execute("SELECT 1 FROM sqlite_master WHERE name='booking_sessions'").fetchone()
+
+
+def test_public_offer_reads_while_another_writer_holds_the_lock():
+    session = add()
+    with db() as writer:
+        put(writer, SITE, "uncommitted", "current", {})
+        response = public.get(f"/sites/{SITE}/booking")
+        assert response.status_code == 200
+        assert response.json()["sessions"][0]["sessionId"] == session["sessionId"]
+
+
+def test_session_list_counts_confirmed_bookings_in_one_query():
+    first, second = add(), add(key="second")
+    assert book(first).status_code == 201
+    queries = []
+    with db(read_only=True) as c:
+        c.set_trace_callback(queries.append)
+        listed = {s["sessionId"]: s["booked"] for s in booking.sessions(c, SITE)}
+    assert listed == {first["sessionId"]: 1, second["sessionId"]: 0}
+    counts = [q for q in queries if "COUNT(*)" in q]
+    assert len(counts) == 1 and "GROUP BY session_id" in counts[0]
+
+
 def test_last_seat_goes_to_one_of_fifty_and_returns_once():
     session = add(capacity=1)
     body = booking.Reservation(sessionId=session["sessionId"], sessionVersion=session["sessionVersion"],
@@ -232,6 +261,74 @@ def test_closed_page_takes_no_booking_but_lets_members_cancel():
     assert cancel(booked).status_code == 200
 
 
+def unpublish():
+    with db() as c:
+        put(c, SITE, "publication", "reopenUntil", at(24))
+
+
+def start_login():
+    return public.get("/auth/google/start", params={"site": SITE}, follow_redirects=False)
+
+
+def test_closed_page_lets_members_sign_in_only_while_someone_booked_ahead():
+    session = add()
+    booked = book(session).json()
+    unpublish()
+    closed = public.get(f"/sites/{SITE}")
+    assert (closed.status_code, closed.json()) == (503, {"errorCode": "SITE_UNPUBLISHED", "bookings": True})
+    started = start_login()
+    assert started.status_code == 307
+    with TestClient(public_app, follow_redirects=False) as browser:
+        back = browser.get(browser.get("/auth/google/start", params={"site": SITE}).headers["location"])
+        assert back.status_code == 307 and browser.get(f"/sites/{SITE}/bookings").json()["items"] == []
+    assert cancel(booked).status_code == 200
+    assert public.get(f"/sites/{SITE}").json() == {"errorCode": "SITE_UNPUBLISHED"}
+    assert start_login().status_code == 404
+    # One that started, or login the founder closed, does not open it either.
+    book(session, member="m2")
+    with booking.booking_store() as c:
+        c.execute("UPDATE bookings SET status='confirmed'")
+        c.execute("UPDATE booking_sessions SET starts=?", (at(-1),))
+    assert start_login().status_code == 404
+    with booking.booking_store() as c:
+        c.execute("UPDATE booking_sessions SET starts=?", (at(1),))
+        put(c, SITE, "customers", "open", False)
+    assert start_login().status_code == 403
+    assert public.get(f"/sites/{SITE}").json() == {"errorCode": "SITE_UNPUBLISHED"}
+
+
+def test_founder_cancels_until_it_starts_and_the_first_cancel_stays(monkeypatch):
+    session = add(capacity=3, cancelUntil=at(1))
+    late, early, started = (book(session, member=m).json() for m in ("m1", "m2", "m3"))
+    assert late["cancelledBy"] is None
+    path = "bookings/{}/cancel".format
+    assert manage(path(late["bookingId"]), {}, owner="b").status_code == 403
+    assert manage(path(late["bookingId"]), {}, site="b").status_code == 404
+    mine = cancel(early, "m2").json()
+    assert mine["cancelledBy"] == "member" and manage(path(early["bookingId"]), {}).json() == mine
+    monkeypatch.setattr(booking, "now", lambda: booking.stamp(datetime.now(UTC) + timedelta(hours=2)))
+    assert cancel(late).json()["detail"] == "CANCEL_CLOSED"
+    with ThreadPoolExecutor(8) as pool:
+        replies = list(pool.map(lambda _: manage(path(late["bookingId"]), {}), range(8)))
+    assert {r.status_code for r in replies} == {200} and len({r.text for r in replies}) == 1
+    assert replies[0].json()["cancelledBy"] == "founder"
+    assert cancel(late).json() == replies[0].json() == own()[0]
+    assert left(session) == 2
+    monkeypatch.setattr(booking, "now", lambda: booking.stamp(datetime.now(UTC) + timedelta(hours=49)))
+    assert manage(path(started["bookingId"]), {}).json()["detail"] == "SESSION_STARTED"
+
+
+def test_founder_and_member_cancelling_together_get_one_result():
+    session = add(capacity=1)
+    for n in range(3):
+        booked = book(session, key=f"k{n}").json()
+        with ThreadPoolExecutor(8) as pool:
+            replies = list(pool.map(
+                lambda i, b=booked: cancel(b) if i % 2 else manage(f"bookings/{b['bookingId']}/cancel", {}), range(8)))
+        assert {r.status_code for r in replies} == {200} and len({r.text for r in replies}) == 1
+        assert left(session) == 1
+
+
 def test_only_the_owner_manages_and_reads_bookings(monkeypatch):
     monkeypatch.setattr(booking, "PAGE_SIZE", 2)
     session = add(capacity=5)
@@ -271,3 +368,95 @@ def test_split_databases_take_no_bookings(monkeypatch):
     monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "1")
     assert manage("bookings").status_code == manage("booking", {"open": True}).status_code == 501
     assert public.get(f"/sites/{SITE}/booking").status_code == 501
+
+
+def asked(monkeypatch, rules, request="토요일 10시 수업 8명 24시간 전", reason=None):
+    from workers.ai import sessions as reader
+
+    sent = []
+
+    def ask(system, message, check, stopped, kind, seconds):
+        sent.append(json.loads(message))
+        text = json.dumps({"rules": rules, "reason": reason}, ensure_ascii=False)
+        return check(json.dumps({"stopReason": "end_turn", "output": {"message": {"content": [{"text": text}]}}}).encode())
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 2, 11, 0, tzinfo=tz)  # a Saturday
+
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    monkeypatch.setattr(reader.provider, "ask", ask)
+    monkeypatch.setattr(reader, "datetime", Clock)
+    return manage("booking/proposal", {"request": request}), sent
+
+
+RULE = {"title": "수업", "from": "2027-01-02", "until": "2027-01-31", "weekdays": ["토"], "except": [],
+        "start": "10:00", "end": "12:00", "capacity": 8, "closeHours": None, "cancelHours": 24}
+
+
+def test_proposal_works_out_the_dates_and_stores_nothing(monkeypatch):
+    reply, sent = asked(monkeypatch, [RULE | {"except": ["2027-01-16"]}])
+    made = reply.json()["sessions"]
+    # Today at 10 has passed.
+    assert [s["startsAt"] for s in made] == [f"2027-01-{d}T10:00:00+09:00" for d in ("09", "23", "30")]
+    assert made[0] == {"title": "수업", "startsAt": "2027-01-09T10:00:00+09:00", "endsAt": "2027-01-09T12:00:00+09:00",
+                       "capacity": 8, "closesAt": None, "cancelUntil": "2027-01-08T10:00:00+09:00"}
+    assert reply.json()["reason"] is None
+    assert sent[0]["today"] == "2027-01-02 토요일" and sent[0]["calendar"][3] == "2027-01-05 화요일"
+    assert manage("booking/sessions").json() == []
+
+
+def test_proposal_skips_sessions_already_closed_for_booking(monkeypatch):
+    daily = RULE | {"weekdays": [], "until": "2027-01-05", "closeHours": 24}
+    reply, _ = asked(monkeypatch, [daily])
+    made, reason = reply.json()["sessions"], reply.json()["reason"]
+    assert [s["startsAt"][:10] for s in made] == ["2027-01-04", "2027-01-05"]
+    assert reason == "예약 마감이 이미 지난 시간 1개는 뺐어요."
+
+
+def test_proposal_leaves_unsaid_values_empty(monkeypatch):
+    unsaid = RULE | {"title": "", "end": None, "capacity": 20, "until": None, "cancelHours": None}
+    reply, _ = asked(monkeypatch, [unsaid])
+    made = reply.json()["sessions"]
+    assert len(made) == 3 and "4주" in reply.json()["reason"]
+    assert {(s["title"], s["endsAt"], s["capacity"], s["cancelUntil"]) for s in made} == {("", None, None, None)}
+
+
+@pytest.mark.parametrize("change, count, note", [
+    ({"from": "2027-01-05", "until": "2027-01-05", "weekdays": [], "start": "22:00", "end": "01:00"}, 1, None),
+    ({"weekdays": [], "until": "2027-03-31"}, 0, "60개"),
+    ({"until": "2028-12-31"}, 0, "60개"),
+    ({"from": "2026-01-01", "until": "2026-02-01"}, 0, "남은 시간이 없어요"),
+])
+def test_proposal_handles_nights_long_and_past_ranges(monkeypatch, change, count, note):
+    reply, _ = asked(monkeypatch, [RULE | change])
+    made, reason = reply.json()["sessions"], reply.json()["reason"]
+    assert len(made) == count and (note in reason if note else reason is None)
+    if made:
+        assert made[0]["endsAt"] == "2027-01-06T01:00:00+09:00"
+
+
+@pytest.mark.parametrize("change", [
+    {"title": "3기 수업"}, {"start": None}, {"weekdays": ["Sat"]}, {"until": "2027-01-01"}, {"extra": 1}, {"capacity": 0},
+])
+def test_unusable_proposals_are_refused(monkeypatch, change):
+    with pytest.raises(ValueError):
+        from workers.ai import sessions as reader
+
+        monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+
+        def ask(system, message, check, stopped, kind, seconds):
+            text = json.dumps({"rules": [RULE | change], "reason": None})
+            return check(json.dumps({"stopReason": "end_turn", "output": {"message": {"content": [{"text": text}]}}}).encode())
+
+        monkeypatch.setattr(reader.provider, "ask", ask)
+        reader.write_sessions("토요일 10시 수업 8명")
+
+
+def test_proposal_failures_and_limits(monkeypatch):
+    assert manage("booking/proposal", {"request": "mock:fail"}).status_code == 502
+    assert manage("booking/proposal", {"request": "x"}, owner="b").status_code == 403
+    assert manage("booking/proposal", {"request": "x"}, site="b").status_code == 403
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "1")
+    assert [manage("booking/proposal", {"request": "x"}).status_code for _ in range(2)] == [200, 429]

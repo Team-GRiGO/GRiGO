@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from packages.cutover import storage_mode
 from packages.sitespec import ROOT, B
 
 load_dotenv(ROOT / ".env")
@@ -85,13 +86,25 @@ def app_for(name):
 
 
 @contextmanager
-def db(scope="control", wait=None, *, read_only=False):
-    storage = os.getenv("GRIGO_STORAGE", "sqlite")
+def db(scope="control", wait=None, *, read_only=False, publish_lane=None):
+    storage = storage_mode()
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and storage != "postgres-test":
         raise RuntimeError("Split test mode requires local PostgreSQL")
     if storage == "postgres-test":
         with postgres_test_db(scope, wait, read_only=read_only) as conn:
             yield conn
+        return
+    if storage == "rds":
+        from psycopg_pool import PoolTimeout, TooManyRequests
+
+        from packages.rds import InitialLockTimeout, transaction
+
+        options = {"publish_lane": publish_lane} if publish_lane else {}
+        try:
+            with transaction(scope, wait, read_only=read_only, **options) as raw:
+                yield PostgresConnection(raw)
+        except (PoolTimeout, TooManyRequests, InitialLockTimeout):
+            raise HTTPException(503, "DATABASE_BUSY", headers={"Retry-After": "1"}) from None
         return
     if storage != "sqlite":
         raise RuntimeError("Invalid GRIGO_STORAGE")
@@ -121,14 +134,26 @@ def db(scope="control", wait=None, *, read_only=False):
         conn.close()
 
 
-class TestPostgresConnection:
-    """Translate this mock's simple positional queries for local testing only."""
+def publication_db(*, journal=False):
+    """Reserve separate capacity for the short, nested CloudFront journal writes."""
+    if os.getenv("GRIGO_STORAGE") == "rds" and os.getenv("GRIGO_PUBLISH_STACK"):
+        return db(wait=30, publish_lane="journal" if journal else "publisher")
+    return db()
+
+
+class PostgresConnection:
+    """Translate positional placeholders in the shared record queries."""
 
     def __init__(self, conn):
         self.conn = conn
 
     def execute(self, query, params=()):
         return self.conn.execute(query.replace("?", "%s"), params)
+
+
+# Keep the split database adapters compatible while they migrate to the
+# shared wrapper. Both names must select the same record/upsert behavior.
+TestPostgresConnection = PostgresConnection
 
 
 @contextmanager
@@ -193,7 +218,7 @@ def postgres_test_db(scope="control", wait=None, *, read_only=False):
             # first use. Start a separate read snapshot after initialization.
             raw.commit()
             raw.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        yield TestPostgresConnection(raw)
+        yield PostgresConnection(raw)
 
 
 def get(c, site, kind, key):
@@ -204,7 +229,7 @@ def get(c, site, kind, key):
 
 
 def put(c, site, kind, key, data):
-    if isinstance(c, TestPostgresConnection):
+    if isinstance(c, PostgresConnection):
         sql = ("INSERT INTO records VALUES(?,?,?,?) "
                "ON CONFLICT (site,kind,id) DO UPDATE SET data=EXCLUDED.data")
     else:
