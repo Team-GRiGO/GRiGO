@@ -123,8 +123,8 @@ class Operator:
         reply = self.browser.get("/v1/admin/cognito/start")
         return parse_qs(urlsplit(reply.headers["location"]).query)["state"][0]
 
-    def finish(self, state):
-        reply = self.browser.get("/v1/admin/cognito/callback", params={"state": state, "code": "secret-code"})
+    def finish(self, state, code="secret-code"):
+        reply = self.browser.get("/v1/admin/cognito/callback", params={"state": state, "code": code})
         return reply.headers["location"].partition("studio.example")[2]
 
     def sign_in(self):
@@ -372,7 +372,13 @@ def test_a_server_killed_while_auditing_leaves_it_to_a_later_login(aws, operator
 
 
 def test_login_outcomes_are_audited_without_private_data(aws, operator, caplog):
+    operator.start()
+    for forged in ("", "unknown", "x" * 129):
+        assert operator.finish(forged) == "/admin?login=failed"
+    operator.browser.cookies.clear()
     assert operator.finish("unknown") == "/admin?login=failed"
+    assert aws.events == [] and caplog.text.count("ADMIN_COGNITO result=failed") == 4
+    assert operator.finish(operator.start(), code="") == "/admin?login=failed"
     operator.verified = "other-user"
     assert operator.sign_in() == "/admin?login=denied"
     operator.verified = SUB
@@ -399,10 +405,13 @@ def test_many_failures_cannot_hold_up_the_server(aws, operator, caplog):
     for _ in range(4):
         assert admin_cognito._failure_audits.acquire(blocking=False)
     try:
-        assert operator.finish("unknown") == "/admin?login=failed"
+        assert operator.finish(operator.start(), code="") == "/admin?login=failed"
         assert results(aws) == [] and "ADMIN_AUDIT result=skipped" in caplog.text
+        operator.verified = "other-user"
+        assert operator.sign_in() == "/admin?login=denied"
+        operator.verified = SUB
         assert operator.sign_in() == "/admin"
-        assert results(aws) == ["ok"]
+        assert results(aws) == ["denied", "ok"]
     finally:
         for _ in range(4):
             admin_cognito._failure_audits.release()

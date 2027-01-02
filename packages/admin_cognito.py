@@ -161,15 +161,18 @@ def finish(request: Request, cookie, cookie_path):
         "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
     })
     response.delete_cookie(FLOW_COOKIE, path=FLOW_PATH, secure=True, httponly=True, samesite="lax")
+    # Anyone can send a callback for a login that never began here. It stays out of the audit.
     if not state or not browser or len(state) > 128 or len(browser) > 128:
-        return record(response, "failed", request_id)
+        return record(response, "failed", request_id, audit=False)
     with login_store() as conn:
         row = conn.execute(
             """DELETE FROM logins WHERE site='admin' AND kind='cognito-flow'
                AND id=? AND provider=? RETURNING value, expires""",
             (digest(state), digest(browser)),
         ).fetchone()
-    if not row or not code or len(code) > 4096:
+    if not row:
+        return record(response, "failed", request_id, audit=False)
+    if not code or len(code) > 4096:
         return record(response, "failed", request_id)
     try:
         pool, client, subject = config()
@@ -235,17 +238,17 @@ def finish(request: Request, cookie, cookie_path):
     return record(response, "ok", request_id, subject, started)
 
 
-def record(response, result, request_id, subject=None, started=0):
+def record(response, result, request_id, subject=None, started=0, audit=True):
     """Log the outcome now and audit it after the response, so the audit cannot hold up a login."""
     LOG.warning("ADMIN_COGNITO result=%s request_id=%s%s", result, request_id,
                 f" subject={subject}" if subject else "")
-    if operator_audit.enabled():
+    if audit and operator_audit.enabled():
         response.background = BackgroundTask(audit_login, result, request_id, subject, started)
     return response
 
 
 def audit_login(result, request_id, subject, started):
-    limited = result != "ok"
+    limited = result == "failed"  # the other results need a real Cognito login
     if limited and not _failure_audits.acquire(blocking=False):
         LOG.error("ADMIN_AUDIT result=skipped request_id=%s", request_id)
         return
