@@ -5,6 +5,7 @@ import { contentOf, type FormConfig, Landing, offline, Spec, textOf } from "@gri
 import { StudioPhotos } from "./editor-images";
 import {
   askFirst,
+  DRAFT_CHANGED,
   detailOf,
   domainPublishing,
   namedAddress,
@@ -281,8 +282,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     told = useRef(""),
     // 만들기를 보낸 뒤 화면을 떠나려 한 적이 있는지. 닫기를 취소했는지는 알 수 없어 다음에 보낼 때까지 둔다.
     leaving = useRef(false),
-    // 다른 창의 공개본을 고르지 않은 채 새로 만드는 중인지. 그 초안의 저장은 충돌하므로 기다리지 않는다.
-    unchosen = useRef(false),
     // 이전 초안의 내용을 고른 뒤에 되살릴 요청
     heldAsk = useRef<Asked>(undefined);
   // 되살린 요청을 첫 화면 입력창에도 돌려놓는다. 이전 초안이 없으면 첫 화면에서 제작 화면으로 가는 메뉴가 없다.
@@ -311,6 +310,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     site,
     checking: session !== "ready",
     draft: made,
+    hasUnsavedPages: extras.hasUnsavedPages,
     paused: working || waiting,
     onExpired: expire,
     canChoose,
@@ -369,6 +369,18 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       ? questions.now
       : undefined;
   const writes = useRef(new Map<string, string>());
+  // 접수 응답을 못 받은 요청은 같은 키와 최초 version으로 다시 보낸다.
+  const versions = useRef(new Map<string, number>());
+  // 공개본을 고르지 않고 새로 만드는 동안에만 쓴다. 이전 초안의 자동 저장에는 넘기지 않는다.
+  // 실패·중단 후에도 이 창에서 같은 초안을 저장하기 전까지는 처음 확인한 버전을 쓴다.
+  const generationBase = useRef<{ site: string; draft: Draft; shown: Draft[]; localVersion: number; version?: number }>(undefined);
+  // 지금 보낸 만들기가 쓰는 generationBase
+  const makingBase = useRef<typeof generationBase.current>(undefined);
+  useEffect(() => {
+    const base = generationBase.current;
+    if (base && (base.site !== site || base.draft !== made || saving.conflict))
+      generationBase.current = undefined;
+  }, [site, made, saving.conflict]);
   // 같은 내용을 다시 보내면 같은 키를 쓴다. 끝난 요청은 writes에서 지운다.
   function keyFor(hash: string) {
     const key = writes.current.get(hash) || crypto.randomUUID();
@@ -377,7 +389,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 늦은 응답이 그사이 새로 만든 키를 지우지 않게 자기 키일 때만 지운다.
   function dropKey(hash: string, key: string) {
-    if (writes.current.get(hash) === key) writes.current.delete(hash);
+    if (writes.current.get(hash) === key) {
+      writes.current.delete(hash);
+      versions.current.delete(hash);
+    }
   }
   // 만들기 요청의 본문과, 같은 요청인지 알아보는 값
   const bodyOf = (text: string, asked: boolean, fileIds: string[] = []) => ({
@@ -393,6 +408,42 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   ) => JSON.stringify({ site, ...bodyOf(text, asked, fileIds) });
   // 접수 응답을 기다리는 만들기나 수정 요청
   const sending = useRef("");
+  // 이 탭에서 접수한 작업은 초안 버전을 한 번 올린다. 이후 저장은 내 결과로 인정하지 않는다.
+  const acceptedVersions = useRef(new Map<string, number>());
+  async function requestAI(hash: string, turn: number, of: string, send: (version: number | undefined, key: string) => Promise<Job>, shownVersion?: number) {
+    const resending = versions.current.has(hash);
+    // version 없이 남은 옛 키는 그때 본문 그대로 version 없이 보내야 같은 요청이다.
+    const unversioned = !resending && writes.current.has(hash);
+    for (let attempt = 0; ; attempt++) {
+      // 재전송은 처음 보낸 version을 유지한다. 대기 중인 저장만 취소한다.
+      saving.cancelScheduled();
+      const key = keyFor(hash);
+      const version = unversioned
+        ? undefined
+        : versions.current.get(hash) ?? shownVersion ?? saving.currentVersion();
+      if (version !== undefined) versions.current.set(hash, version);
+      sending.current = hash;
+      try {
+        const job = await send(version, key);
+        if (version !== undefined) acceptedVersions.current.set(job.jobId, version + 1);
+        dropKey(hash, key);
+        return job;
+      } catch (e) {
+        const status = statusOf(e);
+        if (status && status < 500) dropKey(hash, key);
+        if (shownVersion !== undefined || attempt > 0 || status !== 409 || detailOf(e) !== DRAFT_CHANGED) throw e;
+        // 첫 저장 응답이 끊겼어도 같은 초안을 다시 저장하면 서버가 이미 반영한 버전을 돌려준다.
+        if (turn !== run.current) return;
+        if (resending || !saving.isSaved()) {
+          const elsewhere = await saving.flush();
+          if (turn !== run.current || elsewhere) return;
+          if (saving.currentVersion() !== version) continue;
+        }
+        const elsewhere = await saving.changed(of, (d) => acceptedVersions.current.get(d.jobId) === d.version);
+        if (turn !== run.current || elsewhere) return;
+      }
+    }
+  }
   function openView() {
     if (!narrow || pane === "view") return;
     opened.current = true;
@@ -513,13 +564,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       });
       return openForm(from.text);
     }
-    // 바뀐 내용이 없으면 되돌릴 것도 없으니 지금 초안을 그대로 쓴다.
-    if (!made || same(made.spec, next.spec))
+    // 내용은 같아도 새 작업과 version은 이어받는다. 되돌리기 항목은 늘리지 않는다.
+    if (!made || same(made.spec, next.spec)) {
+      setMade(next);
+      saving.sync(next);
       return add({
         who: "ai",
         text: "페이지는 그대로 두었어요.",
         reason,
       });
+    }
     editing.replace(next);
     saving.sync(next);
     setMessages(finish);
@@ -719,6 +773,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     setFinding("");
     if (!mustChoose) return revive(who, ask, previous);
     heldAsk.current = ask;
+    // 고르지 않고 첫 화면에서 같은 글을 보내도 같은 키로 간다.
+    keepKey(who, ask);
     asked.current = ask.text;
     setId(previous.jobId);
     wait(true);
@@ -735,6 +791,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     questions.close();
     revive(founder, ask, next);
   }
+  // 보냈던 요청은 키와 처음 보낸 version만 이어 둔다. 스스로 다시 보내지 않는다.
+  // 그대로 다시 보내면 같은 키와 본문으로 가서 작업이 하나다.
+  function keepKey(who: Founder, { text, asked, key, version }: Asked) {
+    if (!who.siteId || !key) return;
+    const hash = hashOf(who.siteId.replace(/^founder-/, ""), text, !!asked);
+    writes.current.set(hash, key);
+    if (version !== undefined) versions.current.set(hash, version);
+  }
   // 새로고침하거나 다시 로그인하기 전의 요청을 되살린다. previous는 그동안 보이던 이전 초안이다.
   function revive(who: Founder, ask: Asked, previous: Draft | null) {
     if (previous) setMade(previous);
@@ -746,13 +810,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       setPhase("asking");
       return questions.ask(ask.text, ask.list, ask);
     }
-    // 보냈던 요청은 키만 이어 둔다. 스스로 다시 보내지 않는다.
-    // 그대로 다시 보내면 같은 키로 가서 작업이 하나다.
-    if (who.siteId && ask.key)
-      writes.current.set(
-        hashOf(who.siteId.replace(/^founder-/, ""), ask.text, !!ask.asked),
-        ask.key,
-      );
+    keepKey(who, ask);
     // 물을 것을 다시 찾으면 하루 횟수를 또 쓴다. 멈춘 것처럼 요청을 입력창에 돌려놓는다.
     failed(ask.text, MAKE_STOPPED);
     // 이전 초안이 없으면 다시 보낼 때까지 남겨, 또 새로고침해도 돌려놓는다.
@@ -1037,7 +1095,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 보내기 전에 멈출 때 이전 요청의 키를 버리지 않게 한다.
     sending.current = "";
     leaving.current = false;
-    unchosen.current = !!choice;
     heldAsk.current = undefined;
     setHomeText("");
     asked.current = text;
@@ -1049,8 +1106,14 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       choose(undefined);
       publication.shipped();
       // 고른 것은 아니므로 다른 창의 공개본을 확인했다는 표시는 뺀다.
-      setMade({ ...choice.mine, baseRelease: undefined });
+      const previous = { ...choice.mine, baseRelease: undefined };
+      generationBase.current = {
+        site: target, draft: previous, shown: [choice.mine, choice.job], localVersion: saving.currentVersion(),
+      };
+      setMade(previous);
     }
+    // 답하는 동안 이전 초안의 자동 저장이 충돌해 generationBase가 비워져도 보낼 때의 값으로 만든다.
+    makingBase.current = generationBase.current;
     lock(true);
     settle();
     say("");
@@ -1183,29 +1246,60 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = hashOf(target, text, answered, fileIds);
     // 새로고침하면 첨부 파일은 남지 않아 본문이 달라진다. 첨부가 있던 요청의 키는 이어 쓰지 않는다.
-    const keep = (key?: string) =>
-      keepAsk({ text, asked: answered, key: fileIds.length ? undefined : key });
+    // 서버는 version까지 같은 본문이어야 같은 키를 받으므로 처음 보낸 version도 함께 남긴다.
+    const keep = (key?: string, version?: number) =>
+      keepAsk({ text, asked: answered, ...(!fileIds.length && { key, version }) });
     // 접수됐는지 모르는 요청은 보내기를 기다리는 중에 새로고침해도 같은 키를 남긴다.
-    keep(writes.current.get(hash));
-    let key = "";
+    keep(writes.current.get(hash), versions.current.get(hash));
+    let base = makingBase.current;
+    // version 없이 남은 옛 키. 서버가 다른 창의 저장을 가리지 못하므로 먼저 저장해 확인한다.
+    const unversioned = writes.current.has(hash) && !versions.current.has(hash);
     try {
+      // 실패한 뒤 이 창에서 자동 저장한 경우에만 공개 선택 당시의 번호를 내려놓는다.
+      // 접수 여부가 불확실한 요청은 requestAI에서 여전히 같은 키와 최초 버전으로 보낸다.
+      if (base && await saving.savedHereSince(base.draft, base.localVersion)) {
+        if (turn !== run.current) return;
+        generationBase.current = base = undefined;
+      }
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
-      const elsewhere = !unchosen.current && (await saving.flush());
+      const elsewhere = !versions.current.has(hash) && !base && (await saving.flush());
       // 저장은 실패를 안에서 처리해 끊겼는지 알 수 없다. 늘 거쳐 간다.
       await stillHere();
       if (turn !== run.current) return;
-      if (elsewhere) return failed(text, SAVED_ELSEWHERE, files);
+      if (elsewhere) return failed(text, SAVED_ELSEWHERE, files, leaving.current);
+      // Starting from the unanswered publication choice must not flush the old draft.
+      // Obtain a version only for the snapshot the user already saw. A later save
+      // still makes the server's atomic version check fail.
+      if (base && base.version === undefined && !versions.current.has(hash)) {
+        const shownVersion = await saving.versionOfShown(target, base.shown);
+        if (turn !== run.current) return;
+        if (shownVersion === undefined) {
+          await saving.changed(target);
+          if (turn === run.current) failed(text, SAVED_ELSEWHERE, files, leaving.current);
+          return;
+        }
+        base.version = shownVersion;
+      }
       // 떠나려 한 뒤 저장되지 않았으면 저장도 끊긴 것으로 보고 만들기를 보내지 않는다.
-      if (leaving.current && !unchosen.current && !saving.isSaved())
+      if ((leaving.current || (unversioned && !base)) && !saving.isSaved())
         return failed(text, MAKE_STOPPED, files, true);
       editing.reset();
-      // 보내지 않은 요청이 접수됐을지 모르는 요청으로 남지 않게 보내기 직전에 만든다.
-      key = keyFor(hash);
-      sending.current = hash;
-      keep(key);
-      const j = await start(target, body, key);
-      // 접수된 뒤에 다시 보내는 것은 새 요청이다.
-      dropKey(hash, key);
+      const j = await requestAI(
+        hash,
+        turn,
+        target,
+        (version, key) => {
+          keep(key, version);
+          return start(target, { ...body, version }, key);
+        },
+        base?.version,
+      );
+      if (!j) {
+        // 떠나면서 충돌 확인이 끊겼을 수도 있다.
+        await stillHere();
+        if (turn === run.current) failed(text, SAVED_ELSEWHERE, files, leaving.current);
+        return;
+      }
       // 접수되기 전에 멈췄으면 작업 번호를 받은 지금 취소한다.
       if (turn !== run.current) {
         cancel(target, j.jobId);
@@ -1219,7 +1313,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       sessionStorage.removeItem(TAB.ask);
     } catch (e) {
       const status = statusOf(e);
-      if (status && status < 500) dropKey(hash, key);
       if (status === 422 && detailOf(e) === "unknown file")
         dropUploadedCache(target, files);
       const left = await cutOff(e);
@@ -1229,6 +1322,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         // 거절된 요청의 키는 남기지 않는다. 요청 글은 다시 로그인하면 입력창에 돌려놓는다.
         keep();
         expire();
+      } else if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
+        await saving.changed(target);
+        if (turn === run.current) failed(text, SAVED_ELSEWHERE, files, leaving.current);
       } else if (photo) failed(text, photo, files);
       else
         failed(
@@ -1243,7 +1339,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           files,
           left,
         );
-
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -1285,16 +1380,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     };
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = JSON.stringify({ jobId, ...body });
-    const key = keyFor(hash);
-    sending.current = hash;
     try {
       // 화면을 먼저 잠가야 저장을 기다리는 동안 고친 내용이 빠지거나 두 번 보내지지 않는다.
-      const elsewhere = await saving.flush();
+      const elsewhere = !versions.current.has(hash) && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return unfixed(next, SAVED_ELSEWHERE);
-      const j = await edit(site, jobId, body, key);
-      // 접수된 뒤에 다시 보내는 것은 새 요청이다.
-      dropKey(hash, key);
+      const j = await requestAI(hash, turn, site, (version, key) => edit(site, jobId, { ...body, version }, key));
+      if (!j) {
+        if (turn === run.current) unfixed(next, SAVED_ELSEWHERE);
+        return;
+      }
       if (turn !== run.current) {
         cancel(site, j.jobId);
         return;
@@ -1307,11 +1402,15 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       );
     } catch (e) {
       const status = statusOf(e);
-      if (status && status < 500) dropKey(hash, key);
       if (status === 422 && detailOf(e) === "unknown file")
         dropUploadedCache(site, attachedFiles);
       if (turn !== run.current) return;
       if (status === 401) return expire();
+      if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
+        await saving.changed(site);
+        if (turn === run.current) unfixed(next, SAVED_ELSEWHERE);
+        return;
+      }
       const issue = editIssue(e) ?? siteImageIssue(e);
       if (issue) return unfixed(next, issue);
       const other = status === 409 && (await canChoose(from));
@@ -1340,6 +1439,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       lock(false);
       // 멈춘 요청은 접수되는 대로 취소한다. 같은 문장을 다시 보내면 새 작업이 되도록 키를 버린다.
       writes.current.delete(sending.current);
+      versions.current.delete(sending.current);
     }
     settle();
     if (phase === "asking") questions.close();

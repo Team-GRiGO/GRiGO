@@ -55,6 +55,8 @@ export type Asked = {
   asked?: boolean;
   // 접수됐는지 모르는 요청의 idempotency 키. 되살린 뒤 같은 글을 다시 보내면 이 키로 간다.
   key?: string;
+  // 그 키로 처음 보낸 초안 version. 다르게 보내면 서버가 다른 요청으로 보고 거절한다.
+  version?: number;
 };
 export const keepAsk = (ask: Asked) =>
   sessionStorage.setItem(TAB.ask, JSON.stringify(ask));
@@ -66,12 +68,13 @@ export function keptAsk(): Asked | null {
     );
     if (!kept || typeof kept.text !== "string" || !kept.text) return null;
     const { text, asked, key, list, at, answers } = kept;
+    const version = Number.isInteger(kept.version) ? kept.version : undefined;
     const whole =
       Array.isArray(list) &&
       Array.isArray(answers) &&
       list.length === answers.length &&
       !!list[at ?? -1]?.text;
-    return whole ? kept : { text, asked, key };
+    return whole ? kept : { text, asked, key, version };
   } catch {
     return null;
   }

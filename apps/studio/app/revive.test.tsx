@@ -111,7 +111,7 @@ it("첨부가 있던 요청은 새로고침 뒤 첨부 없는 본문에 이전 �
   fireEvent.change(box, { target: { value: "카페 사이트" } });
   fireEvent.keyDown(box, { key: "Enter" });
   await waitFor(() => expect(creations()).toHaveLength(1));
-  expect(creations()[0].body).toEqual({ prompt: "카페 사이트", fileIds: ["file-1"] });
+  expect(creations()[0].body).toEqual({ prompt: "카페 사이트", fileIds: ["file-1"], version: 0 });
   expect(keptAsk()).toEqual({ text: "카페 사이트", asked: false });
 
   unmount();
@@ -123,7 +123,7 @@ it("첨부가 있던 요청은 새로고침 뒤 첨부 없는 본문에 이전 �
   await waitFor(() => expect(creations()).toHaveLength(3));
   const last = creations()[2];
   expect(last.path).toMatch(/\/generations$/);
-  expect(last.body).toEqual({ prompt: "카페 사이트", asked: true });
+  expect(last.body).toEqual({ prompt: "카페 사이트", asked: true, version: 0 });
   expect(last.key).toBeTruthy();
   expect(last.key).not.toBe(creations()[0].key);
 });
@@ -259,7 +259,12 @@ for (const previous of [false, true]) {
     leave();
     starting.cut();
     await pause(200);
-    expect(keptAsk()).toEqual({ text: "카페 사이트", asked: true, key: generations()[0].key });
+    expect(keptAsk()).toEqual({
+      text: "카페 사이트",
+      asked: true,
+      key: generations()[0].key,
+      version: (generations()[0].body as { version: number }).version,
+    });
     expect(generations()).toHaveLength(1);
   });
 }
@@ -332,7 +337,7 @@ it("다시 로그인 · 이전 초안이 없으면 첫 화면 입력창에 요�
   fireEvent.keyDown(box, { key: "Enter" });
   await waitFor(() => expect(generations()).toHaveLength(1));
   expect(creations()).toHaveLength(1);
-  expect(generations()[0].body).toEqual({ prompt: "카페 사이트", asked: true });
+  expect(generations()[0].body).toEqual({ prompt: "카페 사이트", asked: true, version: 0 });
 });
 
 it("다시 로그인 · 확인하는 동안 첫 화면에 쓴 글은 덮지 않는다", async () => {
@@ -448,3 +453,179 @@ for (const key of ["key-1", undefined])
       expect(generations()[0]).toMatchObject({ key, body: { prompt: text, asked: true } });
     } else expect(generations()[0].body).toMatchObject({ prompt: "카페 사이트로 바꿔줘" });
   });
+
+// 서버의 접수와 저장. 같은 키는 본문이 같아야 같은 작업을 주고, 새 요청은 version이 다르면 거절한다.
+function server(draft: { version: number; spec: object }) {
+  const jobs = new Map<string, { digest: string; jobId: string }>();
+  const same = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b);
+  const changed = () => Response.json({ detail: "draft changed elsewhere" }, { status: 409 });
+  const last = () => sent[sent.length - 1];
+  return {
+    jobs,
+    draft,
+    accept(body: { version?: number }, key: string) {
+      const digest = JSON.stringify(body, Object.keys(body).sort());
+      const old = jobs.get(key);
+      if (old)
+        return old.digest === digest
+          ? Response.json({ jobId: old.jobId, status: "running" }, { status: 202 })
+          : Response.json({ detail: "key reused" }, { status: 409 });
+      if (body.version !== undefined && body.version !== draft.version) return changed();
+      const jobId = "job-" + (jobs.size + 1);
+      jobs.set(key, { digest, jobId });
+      return Response.json({ jobId, status: "running" }, { status: 202 });
+    },
+    reply(path: string, method: string) {
+      if (path.endsWith("/generations") && method === "POST")
+        return Promise.resolve(this.accept(last().body as object, last().key!));
+      if (path.endsWith("/draft")) {
+        if (method !== "POST") return Promise.resolve(Response.json({ ...ok, ...draft }));
+        const body = last().body as { version: number; spec: object };
+        if (body.version !== draft.version) return Promise.resolve(changed());
+        if (!same(body.spec, draft.spec)) Object.assign(draft, { spec: body.spec, version: draft.version + 1 });
+        return Promise.resolve(Response.json({ ...ok, ...draft }));
+      }
+      if (path.endsWith("/generations/old")) return Promise.resolve(oldJob());
+      if (/\/generations\/job-/.test(path))
+        return Promise.resolve(Response.json({ jobId: path.split("/").pop(), revision: 1, status: "running" }));
+    },
+  };
+}
+const resend = async () => {
+  const box = await input();
+  await waitFor(() => expect(box.value).toBe("카페 사이트"));
+  fireEvent.keyDown(box, { key: "Enter" });
+  confirmNew();
+};
+const conflict = () => screen.queryByText("다른 창에서 고친 내용이 있어요");
+
+for (const version of [4, undefined]) {
+  const name = version === undefined ? "version 없이 남은 옛 키" : "처음 보낸 version";
+  const ask = { text: "카페 사이트", asked: true, key: "key-1", version };
+  it(`접수된 뒤 새로고침하고 그대로 보내면 같은 작업을 받는다 (${name})`, async () => {
+    withDraft();
+    sessionStorage.setItem(TAB.ask, JSON.stringify(ask));
+    const host = server({ version: 4, spec: ok.spec });
+    host.accept({ prompt: ask.text, asked: true, ...(version !== undefined && { version }) } as object, "key-1");
+    // 접수된 뒤 이 탭의 저장으로 번호가 올랐다.
+    host.draft.version = 5;
+    sessionStorage.setItem(TAB.version, "5");
+    reply = (path, method) => host.reply(path, method);
+    render(<Page />);
+    await resend();
+    await waitFor(() => expect(sessionStorage.getItem(TAB.job)).toBe("job-1"));
+    expect(host.jobs.size).toBe(1);
+    expect(generations()).toHaveLength(1);
+    expect(generations()[0].key).toBe("key-1");
+    expect((generations()[0].body as { version?: number }).version).toBe(version);
+    expect(keptAsk()).toBeNull();
+  });
+  it(`접수되지 않은 요청을 새로고침 뒤 그대로 보내도 다른 창의 저장을 덮지 않고 묻는다 (${name})`, async () => {
+    withDraft();
+    sessionStorage.setItem(TAB.version, "4");
+    sessionStorage.setItem(TAB.ask, JSON.stringify(ask));
+    const host = server({ version: 5, spec: other });
+    reply = (path, method) => host.reply(path, method);
+    render(<Page />);
+    await resend();
+    await waitFor(() => expect(conflict()).not.toBeNull());
+    await waitFor(async () => expect((await input()).value).toBe("카페 사이트"));
+    await pause(1200);
+    expect(host.jobs.size).toBe(0);
+    expect(host.draft).toEqual({ version: 5, spec: other });
+  });
+  it(`접수되지 않은 요청은 이 탭이 저장한 뒤에도 막히지 않고 하나만 만든다 (${name})`, async () => {
+    withDraft({ ...ok, spec: other });
+    sessionStorage.setItem(TAB.version, "4");
+    sessionStorage.setItem(TAB.ask, JSON.stringify(ask));
+    const host = server({ version: 4, spec: ok.spec });
+    reply = (path, method) => host.reply(path, method);
+    render(<Page />);
+    await input();
+    await waitFor(() => expect(host.draft.version).toBe(5), { timeout: 3000 });
+    await resend();
+    await waitFor(() => expect(sessionStorage.getItem(TAB.job)).toBe("job-1"));
+    expect(host.jobs.size).toBe(1);
+    expect(conflict()).toBeNull();
+  });
+}
+
+it("고르지 않고 새로 만든 요청은 본 version으로 보내고, 새로고침한 뒤 또 고르지 않고 보내도 같은 요청이다", async () => {
+  withDraft();
+  const live = { jobId: "live", revision: 1, spec: other };
+  let cut = true;
+  reply = (path, method) =>
+    path.endsWith("/generations/old")
+      ? Promise.resolve(oldJob({ conflict: { releaseId: "r2", jobId: "live" } }))
+      : path.endsWith("/generations/live")
+        ? Promise.resolve(Response.json({ ...live, status: "succeeded" }))
+        : path.endsWith("/draft")
+          ? Promise.resolve(
+              method === "POST"
+                ? Response.json({ detail: "invalid job or revision" }, { status: 409 })
+                : Response.json({ ...live, version: 41 }),
+            )
+          : path.endsWith("/generations") && cut
+            ? (leave(), Promise.reject(new TypeError("NetworkError")))
+            : undefined;
+  const { unmount } = render(<Page />);
+  await screen.findByText(/어떤 내용으로 이어서 고칠지/);
+  await sendNew("카페 사이트", true);
+  await waitFor(() => expect(generations()).toHaveLength(1));
+  expect(generations()[0].body).toEqual({ prompt: "카페 사이트", asked: true, version: 41 });
+  await pause(100);
+  expect(keptAsk()).toMatchObject({ key: generations()[0].key, version: 41 });
+  unmount();
+  cut = false;
+  render(<Page />);
+  await screen.findByText(/어떤 내용으로 이어서 고칠지/);
+  await sendNew("카페 사이트", true);
+  await waitFor(() => expect(generations()).toHaveLength(2));
+  expect(generations()[1]).toEqual(generations()[0]);
+});
+
+it("떠나는 중 · 초안 번호가 달라 거절된 뒤의 확인이 끊겨도 다시 보내지 않고 요청을 남긴다", async () => {
+  const checking = answerLater();
+  reply = (path, method) =>
+    path.endsWith("/generations")
+      ? Promise.resolve(Response.json({ detail: "draft changed elsewhere" }, { status: 409 }))
+      : path.endsWith("/draft") && method === "GET" && generations().length
+        ? checking.wait
+        : undefined;
+  render(<Page />);
+  const box = await input();
+  fireEvent.change(box, { target: { value: "카페 사이트" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await waitFor(() => expect(generations()).toHaveLength(1));
+  await pause(50);
+  leave();
+  checking.cut();
+  await pause(200);
+  expect(generations()).toHaveLength(1);
+  expect(keptAsk()).toMatchObject({ text: "카페 사이트", asked: true });
+});
+
+it("고르지 않고 새로 만들며 답하는 동안 이전 초안의 저장이 충돌해도, 보낼 때 본 version으로 한 번 만든다", async () => {
+  withDraft({ ...ok, spec: other });
+  reply = (path, method) =>
+    path.endsWith("/generations/old")
+      ? Promise.resolve(oldJob({ revision: 2 }))
+      : path.endsWith("/questions")
+        ? Promise.resolve(Response.json({ questions: [QUESTION] }))
+        : path.endsWith("/draft")
+          ? Promise.resolve(
+              method === "POST"
+                ? Response.json({ detail: "draft changed elsewhere" }, { status: 409 })
+                : Response.json({ ...ok, revision: 2, version: 41 }),
+            )
+          : undefined;
+  render(<Page />);
+  await screen.findByText(/어떤 내용으로 이어서 고칠지/);
+  await sendNew("카페 사이트", true);
+  await screen.findByText("누가 오나요?");
+  await waitFor(() => expect(conflict()).not.toBeNull(), { timeout: 3000 });
+  fireEvent.click(screen.getByRole("button", { name: "바로 만들기" }));
+  await waitFor(() => expect(generations()).toHaveLength(1));
+  expect(generations()[0].body).toMatchObject({ version: 41 });
+  expect(saves()).toHaveLength(1);
+});
