@@ -93,9 +93,12 @@ try {
   // Nothing may be submitted, and the check must not count as a visit.
   await context.route("**/*", (route) =>
     SAFE.has(route.request().method()) ? route.continue() : route.abort());
-  const reasons = await inspect(await context.newPage(), job);
-  // A browser that died is not a broken page.
-  if (!browser.isConnected()) throw new Error("browser closed");
+  const page = await context.newPage();
+  let crashed = false;
+  page.on("crash", () => { crashed = true; });
+  const reasons = await inspect(page, job);
+  // A browser or page process that died, for example without memory, is not a broken page.
+  if (crashed || !browser.isConnected()) throw new Error("browser closed");
   console.log(JSON.stringify({ ok: !reasons.length, reasons }));
 } finally {
   await browser.close();
