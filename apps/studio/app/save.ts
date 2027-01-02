@@ -183,7 +183,7 @@ export function useDraftSave({
     halt("conflict");
     const current = latest.current;
     const server = await loadDraft(of).catch(() => undefined);
-    if (server && (
+    if (server && known && (
       (current && latest.current === current && current.revision === server.revision && same(markOf(current), server)) ||
       known?.(server)
     )) {

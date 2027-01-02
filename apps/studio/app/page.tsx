@@ -377,7 +377,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         if (shownVersion !== undefined || attempt > 0 || status !== 409 || detailOf(e) !== DRAFT_CHANGED) throw e;
         // 첫 저장 응답이 끊겼어도 같은 초안을 다시 저장하면 서버가 이미 반영한 버전을 돌려준다.
         if (turn !== run.current) return;
-        if (resending) {
+        if (resending || !saving.isSaved()) {
           const elsewhere = await saving.flush();
           if (turn !== run.current || elsewhere) return;
           if (saving.currentVersion() !== version) continue;

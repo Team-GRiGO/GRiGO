@@ -21,7 +21,7 @@ it("AI 요청이 거절돼도 이 탭과 같은 작업·내용이면 버전만 �
     site: "a", checking: false, draft, paused: true, onExpired: vi.fn(), canChoose: vi.fn(),
   }));
   let conflict: boolean | undefined;
-  await act(async () => { conflict = await result.current.changed("a"); });
+  await act(async () => { conflict = await result.current.changed("a", () => false); });
   expect(conflict).toBe(false);
   expect(result.current.version).toBe(2);
   expect(result.current.conflict).toBeUndefined();
@@ -719,4 +719,15 @@ it("사이트 이동은 응답을 잃은 자기 저장을 식별하고 최신 �
   expect(result.current.version).toBe(3);
   expect(result.current.conflict).toBeUndefined();
   expect(result.current.isSaved()).toBe(true);
+});
+
+it("기존 충돌 호출은 같은 내용이어도 선택 팝업을 유지한다", async () => {
+  const draft = photoDraft("asset_stock_ready");
+  vi.spyOn(api, "loadDraft").mockResolvedValue({ ...draft, version: 2 });
+  const { result } = renderHook(() => useDraftSave({
+    site: "a", checking: false, draft, paused: true, onExpired: vi.fn(), canChoose: vi.fn(),
+  }));
+  await act(async () => { await result.current.changed("a"); });
+  expect(result.current.version).toBe(0);
+  expect(result.current.conflict?.server?.version).toBe(2);
 });
