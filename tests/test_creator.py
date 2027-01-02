@@ -763,6 +763,7 @@ def test_creator_item_limit_and_pagination(monkeypatch):
 
 def test_receipt_source_rollback_safe_and_catalog_pagination():
     from packages.local import db, get
+    from packages.marketplace import CATALOG
 
     creator = founder_client("creator-cat")
     buyer = founder_client("buyer-cat")
@@ -791,13 +792,19 @@ def test_receipt_source_rollback_safe_and_catalog_pagination():
     assert buyer.post(f"/v1/marketplace/items/{ext_ids[0]}/like", json={"liked": True}).status_code == 200
     assert buyer.post("/v1/marketplace/items/portfolio/like", json={"liked": True}).status_code == 200
 
-    # Paginate across team (4) + external (2) = 6 catalog items.
-    p1 = buyer.get("/v1/marketplace?limit=3&offset=0").json()["items"]
-    p2 = buyer.get("/v1/marketplace?limit=3&offset=3").json()["items"]
-    p3 = buyer.get("/v1/marketplace?limit=3&offset=6").json()["items"]
-    assert len(p1) == 3 and len(p2) == 3 and p3 == []
-    all_items = {i["id"]: i for i in p1 + p2}
-    assert len(all_items) == 6
+    # Paginate across team + external (2) catalog items.
+    expected_total = len(CATALOG) + 2
+    collected = []
+    offset = 0
+    while True:
+        page = buyer.get(f"/v1/marketplace?limit=3&offset={offset}").json()["items"]
+        if not page:
+            break
+        assert len(page) <= 3
+        collected.extend(page)
+        offset += 3
+    all_items = {i["id"]: i for i in collected}
+    assert len(collected) == expected_total and len(all_items) == expected_total
     assert all_items["portfolio"]["liked"] is True and all_items["portfolio"]["likes"] == 1
     assert all_items[ext_ids[0]]["liked"] is True and all_items[ext_ids[0]]["likes"] == 1
     assert all_items[ext_ids[1]]["liked"] is False and all_items[ext_ids[1]]["likes"] == 0
