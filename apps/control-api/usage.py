@@ -172,7 +172,8 @@ def groups(rows, field):
     return [{field: key, **totals(grouped[key])} for key in sorted(grouped, key=lambda key: key or "")]
 
 
-def period_range(period, start, end, at):
+def dates(period, start, end, at):
+    """First day and excluded last day of the requested period in Korean dates."""
     today = at.astimezone(KST).date()
     try:
         if period == "custom":
@@ -190,9 +191,12 @@ def period_range(period, start, end, at):
             )
     except (ValueError, OverflowError):
         raise HTTPException(422, "Invalid usage period") from None
-    start_at = datetime(first.year, first.month, first.day, tzinfo=KST)
-    end_at = datetime(last.year, last.month, last.day, tzinfo=KST)
-    return start_at, end_at
+    return first, last
+
+
+def period_range(period, start, end, at):
+    """The same period as Korean midnights."""
+    return tuple(datetime(day.year, day.month, day.day, tzinfo=KST) for day in dates(period, start, end, at))
 
 
 @router.get("", response_model=Usage)

@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 KNOWN = (
-    "ai-call", "ai-call-since", "ai-task-call",
+    "ai-call", "ai-call-since", "ai-task-call", "aws-cost", "aws-cost-status",
     "active", "booking", "booking-session-key", "catalog-item", "catalog-item-key",
     "collect", "control", "control-key", "control-log",
     "conversion-account", "conversion-since", "creator-appeal", "creator-item",
