@@ -135,7 +135,7 @@ def voice_entries(
     before: str | None = None,
 ):
     _require_not_split()
-    with voice.voice_store() as conn:
+    with db(read_only=True) as conn:
         return voice.listing(
             conn,
             siteId,
@@ -162,7 +162,7 @@ def moderate_voice_entry(siteId: str, entryId: str, body: VoiceModerationUpdate)
 def voice_summary(siteId: str, releaseId: str | None = None, voiceVersion: str | None = None):
     """Approved, de-identified aggregates for proposals (B12)."""
     _require_not_split()
-    with voice.voice_store() as conn:
+    with db(read_only=True) as conn:
         return voice.summary(
             conn,
             siteId,

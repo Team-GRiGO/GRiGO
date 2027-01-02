@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -218,7 +219,17 @@ def offered(conn, site) -> dict:
     cfg = get_config(conn, site)
     if not cfg or not accepting(conn, site):
         return {"open": False, "voiceVersion": None, "config": None}
-    return {"open": True, "voiceVersion": voice_version(cfg), "config": cfg}
+    # Hide draft prompts/tags/questions for disabled kinds while keeping voiceVersion over full config.
+    public_cfg = {
+        "review": cfg["review"]
+        if (cfg.get("review") or {}).get("enabled")
+        else {"enabled": False, "prompt": "", "tags": [], "requireComment": False},
+        "survey": cfg["survey"]
+        if (cfg.get("survey") or {}).get("enabled")
+        else {"enabled": False, "title": "", "questions": []},
+        "consentPurpose": cfg["consentPurpose"],
+    }
+    return {"open": True, "voiceVersion": voice_version(cfg), "config": public_cfg}
 
 
 def _check_text(value: str, limit: int) -> str | None:
@@ -467,6 +478,16 @@ def receive(
     }
 
 
+def _has_tables(conn) -> bool:
+    if not isinstance(conn, sqlite3.Connection):
+        return True
+    return bool(
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='voice_entries'"
+        ).fetchone()
+    )
+
+
 def listing(
     conn,
     site: str,
@@ -477,6 +498,10 @@ def listing(
     before: str | None = None,
     only: str | None = None,
 ) -> dict:
+    if not _has_tables(conn):
+        if before:
+            raise HTTPException(404, "unknown entry")
+        return {"items": [], "next": None}
     where, values = "e.site=?", [site]
     for col, val in (
         ("e.kind", kind),
@@ -584,6 +609,27 @@ def summary(
     target_survey_version = (
         None if voice_version_filter else (survey_version(current_cfg) if current_cfg else None)
     )
+    if not _has_tables(conn):
+        return {
+            "releaseId": release_id,
+            "voiceVersion": voice_version_filter,
+            "surveyVersion": target_survey_version,
+            "approvedCount": 0,
+            "pendingCount": 0,
+            "hiddenCount": 0,
+            "reviews": {
+                "count": 0,
+                "averageRating": None,
+                "ratingDistribution": {str(i): 0 for i in range(1, 6)},
+                "tagCounts": {},
+                "redactedHighlights": [],
+            },
+            "surveys": {
+                "count": 0,
+                "questionCounts": {},
+                "redactedHighlights": [],
+            },
+        }
     where, values = "e.site=?", [site]
     if release_id is not None:
         where += " AND e.release_id=?"
@@ -635,10 +681,8 @@ def summary(
             if redacted and len(review_highlights) < 10:
                 review_highlights.append(redacted)
         else:
-            if (
-                not voice_version_filter
-                and target_survey_version is not None
-                and survey_version(entry_cfg) != target_survey_version
+            if not voice_version_filter and (
+                target_survey_version is None or survey_version(entry_cfg) != target_survey_version
             ):
                 continue
             survey_count += 1

@@ -459,3 +459,23 @@ def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
     assert old_sum["approvedCount"] == 6  # 5 reviews + 1 survey in v1 only (v2 excluded)
     assert old_sum["surveys"]["count"] == 1
     assert old_sum["surveys"]["questionCounts"] == {"overall": {"2": 1}, "channel": {"검색": 1}}
+
+    # Disabling survey with empty questions must NOT merge v1+v2 survey counts and must hide draft questions from visitors.
+    draft_hidden_cfg = {
+        **CONFIG_FITNESS,
+        "survey": {
+            "enabled": False,
+            "title": "작성 중인 비공개 설문",
+            "questions": [{"id": "secret_q", "type": "text", "label": "비공개 초안 문항", "required": False}],
+        },
+    }
+    control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=draft_hidden_cfg)
+    offered = runtime.get(f"/sites/{SITE_A}/voice").json()
+    assert offered["open"] is True
+    assert offered["config"]["survey"] == {"enabled": False, "title": "", "questions": []}
+
+    control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=CONFIG_FITNESS)
+    no_survey_sum = control.get(f"/v1/sites/{SITE_A}/voice/summary", headers=AUTH_A).json()
+    assert no_survey_sum["surveyVersion"] is None
+    assert no_survey_sum["surveys"]["count"] == 0
+    assert no_survey_sum["surveys"]["questionCounts"] == {}
