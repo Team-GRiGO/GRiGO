@@ -1081,6 +1081,286 @@ def test_photo_protection_does_not_guess_people_or_restore_withheld_photos():
     assert retain_photos(strip[::-1], strip.copy(), approved, "images") == strip
 
 
+OWNED = ["asset_upload_" + key * 32 for key in "abcd"]
+
+
+@pytest.fixture(params=[
+    ("골목 카페", ["핸드드립", "라떼 아트", "원두 볶기"]),
+    ("숲 요가", ["빈야사", "필라테스", "호흡 명상"]),
+], ids=["cafe", "yoga"])
+def owned(reply, request, monkeypatch):
+    """run(request, change) edits the page and allows one rewrite, like provider.ask."""
+    from test_photo_sets import full_photo_page
+
+    from workers.ai.sections.edit import edit
+
+    page = full_photo_page()
+    page["siteName"], titles = request.param
+    blocks = {b["type"]: b for b in page["blocks"]}
+    for card, title, image in zip(blocks["ItemCards"]["props"]["cards"], titles, OWNED):
+        card.update(title=title, visual={"kind": "photo", "image": image})
+    blocks["ContactBand"]["props"]["image"] = OWNED[3]
+    once = provider.ask
+
+    def ask(*args):
+        try:
+            return once(*args)
+        except ValueError as error:
+            run.errors.append(str(error))
+            return once(*args)
+
+    monkeypatch.setattr(provider, "ask", ask)
+
+    def run(prompt, change):
+        after = {b["type"]: b for b in deepcopy(page["blocks"])}
+        change(after)
+        reply["answer"] = {"changes": [
+            {"op": "replace", "id": old["id"], "section": {k: v for k, v in new.items() if k != "id"}}
+            for old, new in zip(page["blocks"], after.values()) if new != old
+        ]}
+        run.errors = []
+        result = edit(deepcopy(page), prompt)
+        return {b["type"]: b for b in result["spec"]["blocks"]}, result["reason"]
+
+    run.page, run.blocks = page, blocks
+    return run
+
+
+def card_photos(blocks):
+    return [card["visual"].get("image") for card in blocks["ItemCards"]["props"]["cards"]]
+
+
+OTHER, NONE = {"kind": "photo", "image": "asset_banner-art"}, {"kind": "none"}
+
+
+def rewrite(visual, band=None, title=None):
+    def change(blocks):
+        cards = blocks["ItemCards"]["props"]["cards"]
+        card = cards[0]
+        card["description"] = "편하게 배워요"
+        for item in cards if visual == NONE else cards[:1]:  # cards must share one kind
+            item["visual"] = visual
+        if title:
+            card["title"] = title
+        if band:
+            blocks["ContactBand"]["props"]["image"] = band
+    return change
+
+
+@components
+@pytest.mark.parametrize(("prompt", "change"), [
+    ("이 섹션을 더 친근하게 고쳐줘", rewrite(NONE)),
+    ("이 섹션을 더 친근하게 고쳐줘", rewrite(OTHER)),
+    ("후기를 하나 더 넣어줘", rewrite(NONE, "asset_avatar")),
+    ("사진은 그대로 두고 문구만 바꿔줘", rewrite(OTHER, "asset_avatar")),
+    ("카드 문구를 쉽게 바꿔줘", rewrite(NONE)),
+])
+def test_unrequested_photo_change_is_put_back(owned, prompt, change):
+    blocks, reason = owned(prompt, change)
+    assert card_photos(blocks) == OWNED[:3]
+    assert blocks["ContactBand"]["props"]["image"] == OWNED[3]
+    assert blocks["ItemCards"]["props"]["cards"][0]["description"] == "편하게 배워요"
+    assert (reason, owned.errors) == (None, [])
+
+
+@components
+def test_photo_of_renamed_card_is_asked_back_once_then_reported(owned, monkeypatch):
+    prompt, change = "첫 번째 카드 문구를 쉽게 바꿔줘", rewrite(OTHER, title="처음 만나는 시간")
+    blocks, reason = owned(prompt, change)
+    assert card_photos(blocks) == ["asset_banner-art", *OWNED[1:3]]
+    assert len(owned.errors) == 1
+    assert blocks["ItemCards"]["id"] in owned.errors[0] and OWNED[0] in owned.errors[0]
+    assert "사진 1장" in reason
+
+    # A broken rewrite must not cost the owner the first, otherwise valid, edit.
+    retry = provider.ask
+
+    def ask(rules, message, check, *args):
+        def once(raw):
+            try:
+                return check(raw)
+            except ValueError:
+                raise provider.InvalidOutput("rewrite failed") from None
+        return retry(rules, message, once, *args)
+
+    monkeypatch.setattr(provider, "ask", ask)
+    assert owned(prompt, change) == (blocks, reason)
+
+
+@components
+def test_layout_without_photo_room_is_reported_not_rejected(owned):
+    def change(blocks):
+        blocks["ContactBand"]["variant"] = "plain"
+        del blocks["ContactBand"]["props"]["image"]
+
+    blocks, reason = owned("이 섹션을 더 간단하게 고쳐줘", change)
+    assert "image" not in blocks["ContactBand"]["props"]
+    assert len(owned.errors) == 1 and "사진 1장" in reason
+
+
+@components
+@pytest.mark.parametrize("prompt", ["카드 사진을 바꿔줘", "배경은 그대로 두고 사진만 바꿔줘"])
+def test_requested_photo_change_is_kept(owned, prompt):
+    blocks, reason = owned(prompt, rewrite(OTHER))
+    assert card_photos(blocks) == ["asset_banner-art", *OWNED[1:3]]
+    assert (reason, owned.errors) == (None, [])
+
+
+@components
+def test_deleted_card_takes_only_its_own_photo(owned):
+    def change(blocks):
+        cards = blocks["ItemCards"]["props"]["cards"]
+        del cards[1]
+        cards[1]["visual"] = OTHER
+
+    blocks, reason = owned("두 번째 카드를 삭제해줘", change)
+    assert card_photos(blocks) == [OWNED[0], OWNED[2]]
+    assert (reason, owned.errors) == (None, [])
+
+
+@components
+def test_new_person_does_not_get_the_old_photo(owned):
+    owned.blocks["ReviewCards"]["props"]["cards"][0].update(name="김하나", avatar="asset_upload_" + "e" * 32)
+
+    def change(blocks):
+        card = blocks["ReviewCards"]["props"]["cards"][0]
+        card["name"] = "이두리"
+        del card["avatar"]
+
+    blocks, reason = owned("첫 후기를 이두리 님으로 고쳐줘", change)
+    assert "avatar" not in blocks["ReviewCards"]["props"]["cards"][0]
+    assert owned.errors == [] and "사진 1장" in reason  # asking for it back would put it on the new person
+
+    def both(blocks):
+        change(blocks)
+        rewrite(OTHER, title="처음 만나는 시간")(blocks)
+
+    _, reason = owned("첫 후기를 이두리 님으로 고쳐줘", both)
+    assert OWNED[0] in owned.errors[0] and "e" * 32 not in owned.errors[0]
+    assert "사진 2장" in reason
+
+
+@components
+@pytest.mark.parametrize("prompt", ["첫 번째 카드를 삭제해줘", "수업 문구를 쉽게 바꿔줘"])
+def test_renumbered_course_keeps_its_own_photo(owned, reply, prompt):
+    del owned.page["set"]  # a photo set has no class cards
+    owned.page["blocks"] = reply["blocks"]
+    classes = reply["blocks"][3]["props"]
+    classes["cards"] = classes["cards"][:3]
+    for i, card in enumerate(classes["cards"]):
+        card.update(courseId=f"course_{i + 1:03}", photo=OWNED[i])
+
+    def change(blocks):
+        cards = blocks["ClassCards"]["props"]["cards"]
+        del cards[0]
+        for card in cards:
+            del card["courseId"]  # the model never sees this server field as required
+
+    blocks, reason = owned(prompt, change)
+    assert [card["photo"] for card in blocks["ClassCards"]["props"]["cards"]] == OWNED[1:3]
+    assert (reason, owned.errors) == (None, [])
+
+
+@components
+def test_photos_swapped_between_cards_are_asked_back(owned):
+    owned.blocks["ItemCards"]["props"]["cards"][1]["visual"]["image"] = "asset_banner-art"
+
+    def change(blocks):
+        cards = blocks["ItemCards"]["props"]["cards"]
+        cards[0]["visual"], cards[1]["visual"] = cards[1]["visual"], cards[0]["visual"]
+
+    _, reason = owned("이 섹션을 더 친근하게 고쳐줘", change)
+    assert len(owned.errors) == 1 and OWNED[0] in owned.errors[0] and "사진 1장" in reason
+
+
+@components
+@pytest.mark.parametrize("example", ["brand-hero", "plans"])
+def test_replaced_hero_outside_new_pages_has_no_notice(owned, example):
+    from test_photo_sets import catalog_example
+
+    del owned.page["set"]
+    owned.page["blocks"] = catalog_example(example)["blocks"]
+    hero = next(b for b in owned.page["blocks"] if b["type"] in ("HeroBrand", "SlideHero"))
+    visual = hero["props"]["visual"] if example == "brand-hero" else hero["props"]["slides"][0]["media"]
+    visual.clear()
+    visual.update(kind="photo", image=OWNED[0])
+    center = catalog_example("center-hero")["blocks"][0]
+    blocks, reason = owned("첫 화면을 바꿔줘", lambda blocks: blocks.update({hero["type"]: {**center, "id": hero["id"]}}))
+    assert "HeroCenter" in blocks and (reason, owned.errors) == (None, [])
+
+
+@components
+def test_plural_photo_request_removes_photos(owned):
+    blocks, reason = owned("Update the title and remove the photos from the cards", rewrite(NONE))
+    assert card_photos(blocks) == [None] * 3
+    assert (reason, owned.errors) == (None, [])
+
+
+@components
+def test_replaced_section_photos(owned, reply):
+    from test_photo_sets import catalog_example
+
+    center, band = catalog_example("center-hero")["blocks"][0], deepcopy(owned.blocks["ContactBand"])
+    del owned.page["set"]  # a photo set allows one hero only
+    owned.page["blocks"] = reply["blocks"]
+    _, hero, _, _, banner, _ = reply["blocks"]
+    hero["props"]["backgroundImage"], banner["props"]["image"] = OWNED[:2]
+    band["variant"] = "plain"
+    del band["props"]["image"]
+
+    def swap(kind, new):
+        return lambda blocks: blocks.update({kind: {**new, "id": blocks[kind]["id"]}})
+
+    blocks, reason = owned("첫 화면을 바꿔줘", swap("HeroFull", center))
+    assert center["type"] in blocks and (reason, owned.errors) == (None, [])
+    blocks, reason = owned("마지막 안내를 더 짧게 고쳐줘", swap("CtaBanner", band))
+    assert "ContactBand" in blocks and owned.errors == [] and "사진 1장" in reason
+
+
+@components
+def test_withheld_photo_is_not_put_back(owned):
+    owned.blocks["ItemCards"]["props"]["cards"][0]["visual"]["image"] = "asset_stock_withheld"
+    blocks, reason = owned("이 섹션을 더 친근하게 고쳐줘", rewrite(OTHER))
+    assert card_photos(blocks) == ["asset_banner-art", *OWNED[1:3]]
+    assert (reason, owned.errors) == (None, [])
+
+
+def test_lost_photos_of_items_without_a_title():
+    from workers.ai.sections.appearance import lost_photos
+
+    logos = [{"image": image} for image in OWNED[:3]]
+    assert not list(lost_photos(logos, logos[1:]))  # one was deleted
+    assert list(lost_photos(logos, [*logos[1:], {"image": "asset_new"}])) == [(OWNED[0], False)]
+    assert list(lost_photos(OWNED[:3], OWNED[1:3])) == [(OWNED[0], False)]  # a bare photo list has no items to delete
+    covers = [{"card": "quote", "image": OWNED[0]}, {"card": "accent", "image": OWNED[1]}]
+    swapped = [{"card": "quote", "image": OWNED[1]}, {"card": "accent", "image": OWNED[0]}]
+    assert len(list(lost_photos(covers, swapped))) == 2
+
+
+def test_photo_returns_with_its_alt_text():
+    from workers.ai.sections.appearance import retain_photos
+
+    old = [{"title": "A", "image": OWNED[0], "alt": "before"}, {"title": "B", "image": OWNED[1], "alt": "before"}]
+    new = [{"title": "A", "alt": "after", "image": "asset_new"}, {"title": "B", "image": OWNED[1], "alt": "after"}]
+    assert retain_photos(old, new, OWNED) == [old[0], new[1]]
+    assert new[0]["alt"] == "before" and new[1]["alt"] == "after"
+
+
+@pytest.mark.parametrize(("prompt", "asks"), [
+    ("사진을 바꿔줘", True), ("로고 바꿔줘", True), ("Change the photos", True), ("photo를 바꿔줘", True), ("카드를 아이콘으로 바꿔줘", True),
+    ("배경은 그대로 두고 사진만 바꿔줘", True), ("사진을 그대로 두지 말고 바꿔줘", True),
+    ("이 섹션을 더 친근하게 고쳐줘", False), ("제목을 ‘사진 수업’으로 바꿔줘", False),
+    ("사진은 그대로 두고 문구만 바꿔줘", False), ("배경은 유지하고 더 친근하게", False),
+    ("사진 바꾸지 말고 친근하게", False), ("배경 사진과 로고는 그대로 두고 친근하게", False),
+    ("Keep the photo and make it friendlier", False),
+    ("Don't change the layout, remove the photo, and don't touch the button.", True),
+])
+def test_asks_about_photos(prompt, asks):
+    from workers.ai.sections.appearance import asks_about_photos
+
+    assert asks_about_photos(prompt) is asks
+
+
 @pytest.mark.parametrize("prompt", [
     "초록으로 바꿔줘", "전체 톤을 파랗게 해줘", "더 따뜻한 느낌으로", "한 단계 밝게 해줘",
     "첫 화면 배경을 바꿔줘", "그림 바꿔줘", "제목과 배경을 함께 바꿔줘", "제목을 고치고 사진도 바꿔줘",
