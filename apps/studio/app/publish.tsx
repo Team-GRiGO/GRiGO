@@ -162,7 +162,12 @@ export function PublishCheck({
   useEffect(() => {
     siteModules(site).then(setModules, () => {});
   }, [site]);
-  const needs = reopening ? [] : modules;
+  // 방금 넣은 폼은 아직 저장 중일 수 있어 서버의 초안 대신 지금 화면을 따른다.
+  const needs = reopening ? [] : modules.map((m): ModuleState => {
+    if (!spec?.form || m.state !== "setup") return m;
+    const missing = m.missing.filter((what) => what !== "form");
+    return { ...m, missing, state: missing.length ? "setup" : "ready" };
+  });
   const unmet = needs.some((m) => m.state !== "ready");
   const formless =
     !needs.some((m) => m.id === "forms") &&
