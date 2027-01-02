@@ -621,6 +621,19 @@ def test_ai_setup_is_checked_and_asked_again_once(clients, model, caplog, label,
     assert propose(control).json() == {"config": CONFIG_CRAFT}
 
 
+@pytest.mark.parametrize("request_text, options", [
+    ("연령대도 물어봐줘", ["10대", "20대", "30대 이상"]),
+    ("몇 번 왔는지도 물어봐줘", ["1회", "2~3회", "4회 이상"]),
+])
+def test_ai_setup_may_offer_ranges_to_choose_from(clients, model, request_text, options):
+    control, _ = clients
+    replies, _ = model
+    config = copy.deepcopy(CONFIG_CRAFT)
+    config["survey"]["questions"][1]["options"] = options
+    replies.append({"config": config, "reason": None})
+    assert propose(control, request_text).json() == {"config": config}
+
+
 def test_ai_setup_may_be_refused_with_a_reason_and_numbers_come_from_the_request(clients, model):
     control, _ = clients
     replies, _ = model

@@ -177,7 +177,7 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET booking, POST booking | 예약을 받을지. 처음에는 false다. 방문자 로그인이 꺼져 있으면 켤 때 409(LOGIN_CLOSED)다. 예약이 켜져 있거나 앞으로의 회차에 예약이 있으면 거꾸로 POST customers로 로그인을 끌 수 없다(409 BOOKING_NEEDS_LOGIN). 실제 로그인을 쓰는 서버는 GRIGO_BOOKING=1과 GRIGO_FORWARDED_HOPS가 모두 없으면 켤 때 503이다 |
 | GET booking/sessions, POST booking/sessions, POST booking/sessions/{sessionId} | 시작 전인 회차 목록, 만들기, 고치기. 본문은 {title, startsAt, endsAt, capacity}이고 closesAt(예약 마감), cancelUntil(취소 기한), open은 선택이다. 시각에는 시간대가 있어야 한다. 만들 때만 Idempotency-Key를 보낸다. 고칠 때는 모든 값을 보낸다. 예약자가 있으면 정원을 예약 수보다 줄이거나 제목·시각·취소 기한을 바꿀 수 없다(409) |
 | POST booking/proposal | {request}에 적은 말에서 AI가 반복 조건을 읽고 서버가 날짜를 계산해 회차를 제안한다. 저장하지 않는다. 말하지 않은 제목은 빈 글자, 끝과 정원은 null이다. 한 번에 60개까지다. 하루 횟수는 폼 제안과 함께 센다. AI 응답을 쓸 수 없으면 502 |
-| POST voice/proposal | {request, spec, config}에 적은 말로 AI가 설문·리뷰 설정을 제안한다. spec은 화면의 페이지, config는 화면의 설정이고 없으면 뺀다. 저장하거나 공개하지 않고, 받은 답변과 리뷰는 AI에 보내지 않는다. 답은 {config, reason}이고 값이 없는 쪽은 빠진다. reason은 만들 수 없는 것이 있을 때의 이유다. 하루 횟수는 폼 제안과 함께 센다. AI 응답을 쓸 수 없으면 502 |
+| POST voice/proposal | {request, spec, config}에 적은 말로 AI가 설문·리뷰 설정을 제안한다. spec은 화면의 페이지, config는 화면의 설정이고, 없거나 리뷰와 설문이 둘 다 꺼져 있으면 뺀다(둘 다 끈 채 보내면 422). 저장하거나 공개하지 않고, 받은 답변과 리뷰는 AI에 보내지 않는다. 답은 {config, reason}이고 값이 없는 쪽은 빠진다. reason은 만들 수 없는 것이 있을 때의 이유다. 하루 횟수는 폼 제안과 함께 센다. AI 응답을 쓸 수 없으면 502 |
 | GET bookings | 받은 예약을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 회차 내용은 예약할 때 그대로다. cancelledBy는 취소한 쪽(member, founder)이고 취소하지 않았으면 null이다 |
 | POST bookings/{bookingId}/cancel | 창업자의 예약 취소. 방문자의 취소 기한과 상관없이 시작 전까지 되고, 시작했으면 409(SESSION_STARTED)다. 되돌릴 수 없다. 이미 취소한 예약이면 먼저 취소한 결과를 200으로 준다. 예약자에게 알림은 가지 않는다 |
 | POST submissions/{submissionId} | 신청의 상태를 {status}로 바꾼다. received(접수됨)와 done(처리함)을 오갈 수 있다 |
