@@ -222,6 +222,48 @@ def test_apply_button_needs_a_form():
         PAGE.validate_python(page)
 
 
+def sections(*buttons):
+    return {"schemaVersion": 2, "pageType": "landing", "siteName": "가게", "theme": "clean-blue", "blocks": [
+        {"id": "el_001", "type": "HeroFull", "variant": "basic", "props": {
+            "title": "open-apply", "menu": [{"label": "수업", "target": "ClassCards"}, {"label": "맨 위", "target": "none"}],
+            "cards": [{"button": b} for b in buttons]}},
+        {"id": "el_002", "type": "ClassCards", "variant": "basic", "props": {}},
+        {"id": "el_003", "type": "SiteFooter", "variant": "basic", "props": {"links": ["terms"]}},
+    ]}
+
+
+@pytest.mark.parametrize("button,unknown", [
+    ({"label": "신청", "action": "open-apply"}, False),
+    ({"label": "신청", "target": "open-apply"}, False),
+    ({"label": "", "action": ""}, False),
+    ({"label": "결제", "target": "open-payment"}, True),
+    ({"label": "결제", "action": "pay"}, True),
+])
+def test_publish_refuses_buttons_to_unknown_features(monkeypatch, button, unknown):
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    live()
+    before = public.get("/sites/founder-a").json()
+    page = sections(button)
+    with db() as conn:
+        put(conn, "founder-a", "job", "j", {
+            "jobId": "j", "revision": 1, "status": "succeeded", "spec": page, "baseRelease": "r1"})
+    sent = control.post("/v1/sites/founder-a/releases", json={"jobId": "j", "revision": 1, "spec": page},
+                        headers={"Authorization": "Bearer dev-a", "Idempotency-Key": "one"})
+    if unknown:
+        assert (sent.status_code, sent.json()["detail"]) == (422, "UNKNOWN_FEATURE")
+        assert public.get("/sites/founder-a").json() == before
+    else:  # no form here: that alone does not stop a page
+        assert sent.status_code == 202
+        assert public.get("/sites/founder-a").json()["spec"]["blocks"] == page["blocks"]
+
+
+def test_extra_pages_are_checked_too():
+    from packages.sitespec import has_unknown_feature
+
+    page = lambda target: {"path": "more", "spec": sections({"label": "이동", "target": target})}
+    assert has_unknown_feature([page("open-payment")]) and not has_unknown_feature([page("ClassCards")])
+
+
 def test_founder_edits_and_words_keep_the_form():
     from workers.ai.edit import edit
 
@@ -415,3 +457,144 @@ def test_asking_for_a_form_in_an_edit_opens_the_form_step(model, monkeypatch):
     assert done["form"] is True and done["spec"]["blocks"] == A["spec"]["blocks"]
     replies.append({"changes": [{"op": "text", "id": A["spec"]["blocks"][0]["id"], "text": "새 제목"}], "reason": None})
     assert "form" not in edit(A["spec"], "제목 바꿔줘")
+
+
+def test_forms_switch_and_publish_sync_static_host_snapshot(monkeypatch):
+    from packages import domains, publish_assets
+
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    staged_calls = []
+    switched_calls = []
+
+    def fake_stage(site_id, release_id, spec, pages, slugs, *, form_version=None, forms_api=None):
+        staged_calls.append((site_id, release_id, slugs, form_version))
+        return ("etag", [{"Key": s, "Value": "{}"} for s in slugs], {})
+
+    def fake_switch(site_id, slugs, payload):
+        switched_calls.append((site_id, slugs, payload is not None))
+
+    monkeypatch.setattr(publish_assets, "stage", fake_stage)
+    monkeypatch.setattr(publish_assets, "switch", fake_switch)
+
+    live(QUOTE, on=False)
+    with db() as conn:
+        domains.bind(conn, "founder-a", ["my-shop"])
+
+    # Turning forms ON stages and switches the static host with formVersion.
+    assert manage("forms", json={"open": True}).status_code == 200
+    assert staged_calls[-1] == ("founder-a", "r1", ["my-shop"], forms.form_version(QUOTE))
+    assert switched_calls[-1] == ("founder-a", ["my-shop"], True)
+    assert manage("forms").json() == {"open": True}
+
+    # Turning forms OFF stages with form_version=None and switches the static host.
+    assert manage("forms", json={"open": False}).status_code == 200
+    assert staged_calls[-1] == ("founder-a", "r1", ["my-shop"], None)
+    assert switched_calls[-1] == ("founder-a", ["my-shop"], True)
+    assert manage("forms").json() == {"open": False}
+
+    # A staging failure on open returns 503 and leaves the DB switch unchanged.
+    def fail_stage(*args, **kwargs):
+        raise publish_assets.PublishError("edge down")
+
+    monkeypatch.setattr(publish_assets, "stage", fail_stage)
+    assert manage("forms", json={"open": True}).status_code == 503
+    assert manage("forms").json() == {"open": False}
+
+    # Closing succeeds in DB immediately even when CDN staging fails, blocking new submissions.
+    monkeypatch.setattr(publish_assets, "stage", fake_stage)
+    assert manage("forms", json={"open": True}).status_code == 200
+    monkeypatch.setattr(publish_assets, "stage", fail_stage)
+    assert manage("forms", json={"open": False}).status_code == 200
+    assert manage("forms").json() == {"open": False}
+    assert send("k-after-close").status_code == 403
+
+    # Opening while a publish is pending is rejected with 409.
+    monkeypatch.setattr(publish_assets, "stage", fake_stage)
+    with db() as conn:
+        put(conn, "founder-a", "release", "req-pending", {"status": "pending"})
+        put(conn, "founder-a", "release-pending", "current", "req-pending")
+        put(conn, "founder-a", "release-input", "req-pending", {"deadline": 1e18})
+    assert manage("forms", json={"open": True}).status_code == 409
+    with db() as conn:
+        put(conn, "founder-a", "release-pending", "current", None)
+
+    # Opening during reopen (reopenUntil set + edge-switch active) is also rejected with 409.
+    with db() as conn:
+        put(conn, "founder-a", "publication", "reopenUntil", 1e18)
+        put(conn, "founder-a", "edge-switch", "current", {"nonce": "n1", "operation": "reopen", "slugs": ["my-shop"]})
+    assert manage("forms", json={"open": True}).status_code == 409
+    with db() as conn:
+        put(conn, "founder-a", "publication", "reopenUntil", None)
+        put(conn, "founder-a", "edge-switch", "current", None)
+
+    # Closing when edge_switch hits EDGE_RECOVERY_REQUIRED still closes DB first and returns 503.
+    assert manage("forms", json={"open": True}).status_code == 200
+
+    def fail_switch_with_journal(site_id, slugs, payload):
+        from packages.local import get
+
+        with db() as conn:
+            marker = get(conn, site_id, "edge-switch", "current")
+            marker["originals"] = {"my-shop": "{}"}
+            put(conn, site_id, "edge-switch", "current", marker)
+        raise publish_assets.PublishError("timeout")
+
+    monkeypatch.setattr(publish_assets, "switch", fail_switch_with_journal)
+    recovery = manage("forms", json={"open": False})
+    assert recovery.status_code == 503
+    assert recovery.json()["detail"] == "EDGE_RECOVERY_REQUIRED"
+    assert manage("forms").json() == {"open": False}
+    assert send("k-after-recovery").status_code == 403
+    with db() as conn:
+        put(conn, "founder-a", "edge-switch", "current", None)
+    monkeypatch.setattr(publish_assets, "switch", fake_switch)
+
+    # Publishing a new form (second industry: JOIN) while open passes its formVersion.
+    assert manage("forms", json={"open": True}).status_code == 200
+    headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "make-static"}
+    assert control.post("/v1/sites/founder-a/generations", headers=headers, json={"prompt": A["prompt"]}).status_code == 202
+    draft = manage("draft").json()
+    pub_headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": "pub-static"}
+    assert control.post(
+        "/v1/sites/founder-a/releases",
+        headers=pub_headers,
+        json={"jobId": draft["jobId"], "revision": draft["revision"], "spec": draft["spec"] | {"form": JOIN}},
+    ).status_code == 202
+    assert staged_calls[-1][2] == ["my-shop"]
+    assert staged_calls[-1][3] == forms.form_version(JOIN)
+
+
+@pytest.mark.parametrize("data_dir", ["plain", "project #1", "reports%23 2"])
+def test_runtime_static_host_submissions_cors(tmp_path, monkeypatch, data_dir):
+    from packages import domains
+
+    # SQLite parses the file name as a URI for the read-only origin check.
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / data_dir))
+    live(QUOTE, on=True)
+    with db() as conn:
+        domains.bind(conn, "founder-a", ["my-shop"])
+
+    origin = "https://my-shop.grigo.site"
+    pre = public.options(
+        "/sites/founder-a/submissions",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type, idempotency-key",
+        },
+    )
+    assert pre.status_code == 204
+    assert pre.headers["access-control-allow-origin"] == origin
+    assert "access-control-allow-credentials" not in pre.headers
+
+    posted = send("cors-k1", Origin=origin)
+    assert posted.status_code == 201
+    assert posted.headers["access-control-allow-origin"] == origin
+    assert "access-control-allow-credentials" not in posted.headers
+
+    unregistered = public.options(
+        "/sites/founder-a/submissions",
+        headers={"Origin": "https://other-shop.grigo.site", "Access-Control-Request-Method": "POST"},
+    )
+    assert unregistered.headers.get("access-control-allow-origin") != "https://other-shop.grigo.site"

@@ -6,8 +6,9 @@ import { Confirm } from "./confirm";
 import { DOWN, Icon } from "./icons";
 import { usePopup } from "./popup";
 import { PromptBox } from "./prompt";
+import { PolicyLinks } from "./policy-links";
 import { lines } from "./questions";
-import { RetryButton } from "./studio";
+import { FINDING, RetryButton } from "./studio";
 
 const EXAMPLE = "온라인으로 옷을 파는 쇼핑몰을 만들어줘";
 const CHIPS = [
@@ -144,7 +145,9 @@ export function Home({
   busy,
   founder,
   session,
+  finding,
   hasDraft,
+  restored = "",
   onRetry,
   onLogin,
   onLogout,
@@ -156,13 +159,17 @@ export function Home({
   founder: Founder | null;
   // ready가 아닐 때 founder의 null은 비로그인이 아니라 아직 모르는 것이다.
   session: "checking" | "failed" | "ready";
+  // 비어 있지 않으면 서버에 만들던 초안이 있는지 아직 모르는 것이라 보내지 않는다.
+  finding: "" | "checking" | "failed";
   hasDraft: boolean;
+  // 다시 로그인하기 전에 보낸 요청. 입력창이 비어 있을 때만 돌려놓는다.
+  restored?: string;
   onRetry: () => Promise<void>;
   onLogin: () => void;
   onLogout: () => Promise<void>;
   onMySite: () => void;
   onAccount: () => void;
-  onStart: (prompt: string, attached: number) => void;
+  onStart: (prompt: string, files: File[]) => void;
 }) {
   const [value, setValue] = useState(""),
     [focused, setFocused] = useState(false),
@@ -172,7 +179,7 @@ export function Home({
   const input = useRef<HTMLTextAreaElement>(null),
     // 새로 만들기 전에 묻는 팝업과, 그동안 기다리는 요청 문장
     ask = useRef<HTMLDialogElement>(null),
-    pending = useRef({ text: "", attached: 0 });
+    pending = useRef({ text: "", files: [] as File[] });
   useEffect(() => {
     const calm = matchMedia("(prefers-reduced-motion: reduce)");
     const sync = () => setMotion(!calm.matches);
@@ -180,6 +187,9 @@ export function Home({
     calm.addEventListener("change", sync);
     return () => calm.removeEventListener("change", sync);
   }, []);
+  useEffect(() => {
+    if (restored) setValue((now) => (now.trim() ? now : restored));
+  }, [restored]);
   const known = !!founder || session === "ready";
   const trouble = stuck
     ? LOGOUT_FAILED
@@ -187,6 +197,10 @@ export function Home({
       ? "로그인 상태를 확인하지 못했어요. 잠시 후 다시 시도해 주세요."
       : "";
   const auto = motion && !focused && !value;
+  const again = () => {
+    retry(true);
+    onRetry().finally(() => retry(false));
+  };
   return (
     <div className="g-home g-hero-bg">
       <header className="g-nav">
@@ -204,13 +218,7 @@ export function Home({
               }}
             />
           ) : session === "failed" ? (
-            <RetryButton
-              checking={retrying}
-              onClick={() => {
-                retry(true);
-                onRetry().finally(() => retry(false));
-              }}
-            />
+            <RetryButton checking={retrying} onClick={again} />
           ) : session === "ready" ? (
             <button
               className="g-btn g-btn--live"
@@ -239,19 +247,19 @@ export function Home({
         placeholder="어떤 홈페이지를 만들고 싶으세요?"
         value={value}
         onChange={setValue}
-        onSend={(attached) => {
+        onSend={(files) => {
           const text = value.trim() || EXAMPLE;
           // 만들던 초안이 있으면 덮어쓰기 전에 한 번 묻는다. 입력한 문장은 그대로 둔다.
           if (hasDraft) {
-            pending.current = { text, attached };
+            pending.current = { text, files };
             ask.current?.showModal();
             return false;
           }
-          onStart(text, attached);
+          onStart(text, files);
           return true;
         }}
         // 로그인 상태를 알기 전에는 글만 쓸 수 있고 보내지 않는다.
-        busy={busy || !known}
+        busy={busy || !known || !!finding}
         onBlocked={known && !founder ? onLogin : undefined}
         attachable={known}
         typer={auto && <Typer />}
@@ -272,11 +280,29 @@ export function Home({
           </button>
         ))}
       </PromptBox>
-      {trouble && (
-        <p className="g-home-error g-lines" role="alert">
-          {lines(trouble)}
-        </p>
-      )}
+      <div className="g-home-info g-home-note">
+        {trouble && (
+          <p className="g-home-error g-lines" role="alert">
+            {lines(trouble)}
+          </p>
+        )}
+        {finding === "checking" && (
+          <p className="g-wait" role="status">
+            {FINDING}
+          </p>
+        )}
+        {finding === "failed" && (
+          <>
+            <p className="g-home-error g-lines" role="alert">
+              {lines(
+                "만들던 사이트가 있는지 확인하지 못했어요. 다시 시도한 뒤 만들어 주세요.",
+              )}
+            </p>
+            <RetryButton plain checking={retrying} onClick={again} />
+          </>
+        )}
+        <PolicyLinks />
+      </div>
       <Confirm
         pop={ask}
         title="새로 만들까요?"
@@ -286,7 +312,7 @@ export function Home({
         onAction={() => {
           ask.current?.close();
           setValue("");
-          onStart(pending.current.text, pending.current.attached);
+          onStart(pending.current.text, pending.current.files);
         }}
       >
         <p>

@@ -1,22 +1,44 @@
 import json
 import logging
 import os
+import threading
 import time
 from datetime import UTC, datetime
 from typing import Literal
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, model_validator
-from sites import check_version, store_pages, AdditionalPage, Pages, checked_pages, current_pages, router as sites
+from sites import (
+    AdditionalPage,
+    Pages,
+    check_version,
+    checked_pages,
+    current_pages,
+    store_pages,
+)
+from sites import router as sites
 
-from packages import domains
+from packages import domains, section_images
 from packages.incidents import queue_check, settle
 from packages.local import blocked, db, get, once, owner, put
-from packages.sitespec import ROOT, A, B, Page, Strict, release_hash, spec_hash, within_edits
+from packages.stock_photos import require_available, require_publishable
+from packages.sitespec import (
+    ROOT,
+    A,
+    B,
+    ExistingPage,
+    Page,
+    Strict,
+    has_unknown_feature,
+    release_hash,
+    spec_hash,
+)
 
 site_releases = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 RELEASE_TTL = 30
+LOCAL_PUBLISHER = uuid4().hex
 
 
 class Pending(Strict):
@@ -63,10 +85,17 @@ class Approved(Strict):
     baseRelease: str
 
 
+class DraftReference(Strict):
+    jobId: str = Field(min_length=1)
+    revision: int = Field(strict=True, ge=1)
+    version: int = Field(strict=True, ge=1)
+
+
 class Restore(Strict):
     expectedGeneration: int = Field(strict=True, ge=1)
     targetGeneration: int = Field(strict=True, ge=1)
     targetHash: str = Field(pattern="^[0-9a-f]{64}$")
+    draft: DraftReference | None = None
 
 
 class HistoryEntry(Strict):
@@ -127,10 +156,15 @@ def archive(
         restoredFrom=restored_from,
         jobId=job_id,
     )
+    # Older history readers omit only "spec" and reject unknown keys. Keep
+    # single-page entries readable after rolling back to a pre-multipage build.
+    stored = {**entry.model_dump(exclude_unset=True), "spec": spec}
+    if pages:
+        stored["pages"] = pages
     # INSERT only: never replace an earlier generation, even on a retry.
     conn.execute(
         "INSERT INTO records(site,kind,id,data) VALUES (?, 'release-history', ?, ?)",
-        (site, str(generation), json.dumps({**entry.model_dump(exclude_unset=True), "spec": spec, "pages": pages or []})),
+        (site, str(generation), json.dumps(stored)),
     )
     put(conn, site, "release-generation", "current", generation)
 
@@ -170,7 +204,7 @@ def proposal_pages(conn) -> dict:
     if first and first["spec"] != B["current"]:
         legacy = legacy_b()
         if first["spec"] == legacy["v1"] and first["specHash"] == spec_hash(legacy["v1"]):
-            return dict(proposalId="legacy-b-01", current=legacy["v1"], candidate=legacy["v2"])
+            return {"proposalId": "legacy-b-01", "current": legacy["v1"], "candidate": legacy["v2"]}
     return B
 
 
@@ -198,6 +232,8 @@ def proposal_base(conn, generation: int, baseline: dict) -> str | None:
 @site_releases.get("/releases", response_model=list[HistoryEntry], response_model_exclude_unset=True)
 def history(siteId: str):
     with db() as conn:
+        if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+            pending_request(conn, siteId)
         current_generation(conn, siteId)
         rows = conn.execute(
             "SELECT data FROM records WHERE site=? AND kind='release-history' "
@@ -229,6 +265,84 @@ def reconcile(site):
     recover(site, automatic=True)
 
 
+def _static_form_version(conn, site, spec):
+    from packages.forms import accepting, form_version
+
+    form = spec.get("form") if isinstance(spec, dict) else None
+    return form_version(form) if form and accepting(conn, site) else None
+
+
+_FORMS_SYNC_GUARD = threading.Lock()
+_FORMS_SYNC_LOCKS: dict[str, threading.Lock] = {}
+
+
+def forms_sync_lock(site_id: str) -> threading.Lock:
+    with _FORMS_SYNC_GUARD:
+        return _FORMS_SYNC_LOCKS.setdefault(site_id, threading.Lock())
+
+
+def _reconcile_static_forms(site, staged_release=None, staged_fv=None):
+    """Sync the currently live release's static snapshot if forms changed mid-publish/reopen."""
+    with forms_sync_lock(site):
+        with db() as conn:
+            active = get(conn, site, "active", "current")
+            if (
+                not active
+                or get(conn, site, "publication", "reopenUntil") is not None
+                or get(conn, site, "edge-switch", "current")
+                or pending_request(conn, site)
+            ):
+                return
+            spec = active["spec"]
+            slugs = domains.addresses(conn, site)
+            pages = domains.published_pages(conn, site) if slugs else []
+            pending_sync = bool(get(conn, site, "forms-static-sync", "pending"))
+            if not slugs or not isinstance(spec, dict) or not spec.get("form"):
+                if pending_sync:
+                    put(conn, site, "forms-static-sync", "pending", None)
+                return
+            latest_fv = _static_form_version(conn, site, spec)
+            needs_sync = pending_sync or (
+                staged_release == active["releaseId"] and latest_fv != staged_fv
+            )
+            release_id = active["releaseId"]
+            if needs_sync and not pending_sync:
+                put(conn, site, "forms-static-sync", "pending", True)
+        if not needs_sync:
+            return
+        from packages import publish_assets
+
+        extra = {"form_version": latest_fv} if latest_fv else {}
+        try:
+            followup = publish_assets.stage(site, release_id, spec, pages, slugs, **extra)
+            if followup is None:
+                with db() as conn:
+                    put(conn, site, "forms-static-sync", "pending", None)
+                return
+            with db() as conn:
+                active = get(conn, site, "active", "current")
+                if (
+                    active
+                    and active["releaseId"] == release_id
+                    and domains.addresses(conn, site) == slugs
+                    and _static_form_version(conn, site, spec) == latest_fv
+                    and not pending_request(conn, site)
+                    and not get(conn, site, "edge-switch", "current")
+                ):
+                    edge_switch(
+                        conn,
+                        site,
+                        slugs,
+                        "forms-reconcile",
+                        lambda: publish_assets.switch(site, slugs, followup),
+                    )
+                    put(conn, site, "forms-static-sync", "pending", None)
+        except (publish_assets.PublishError, HTTPException) as exc:
+            logging.getLogger(__name__).warning(
+                "Deferred static forms sync failed for %s: %s", site, exc
+            )
+
+
 def ensure_idle(conn, site):
     if get(conn, site, "edge-switch", "current"):
         raise HTTPException(409, "Edge switch in progress")
@@ -238,7 +352,6 @@ def edge_switch(conn, site, slugs, operation, send):
     # Reserve the site and aliases durably, then release the global writer lock.
     # A crash after CDN acknowledgement leaves a fence for reconciliation.
     ensure_idle(conn, site)
-    from uuid import uuid4
     from packages.publish_assets import reservation
 
     nonce = uuid4().hex
@@ -289,7 +402,13 @@ def pending_request(conn, site):
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
         queued = conn.execute("SELECT delivered FROM grigo_delivery.outbox WHERE request_id=?", (request_id,)).fetchone()
         if queued:
-            return request_id
+            if not queued[0]:
+                return request_id
+            # The worker already switched the visitor copy. Record its receipt
+            # even if the originating tab stopped polling. Never enqueue it again.
+            snapshot = get(conn, site, "release-input", request_id)
+            activate(conn, site, request_id, snapshot, delivered=True)
+            return None
     snapshot = get(conn, site, "release-input", request_id)
     if get(conn, site, "edge-switch", "current"):
         return request_id
@@ -315,10 +434,21 @@ def publication_state(conn, site):
     )
 
 
-@site_releases.get("/publication", response_model=Publication)
-def publication(siteId: str):
+class PublicationDetails(Publication):
+    latestRequestId: str | None = None
+
+
+@site_releases.get("/publication", response_model=PublicationDetails, response_model_exclude_unset=True)
+def publication(siteId: str, includeRequest: bool = False):
     with db() as conn:
-        return publication_state(conn, siteId)
+        state = publication_state(conn, siteId)
+        if not includeRequest:
+            return state.model_dump()
+        # The last accepted request stays here even after it finishes or fails.
+        return PublicationDetails(
+            **state.model_dump(),
+            latestRequestId=get(conn, siteId, "release-pending", "current"),
+        )
 
 
 def go_live(conn, site):
@@ -349,8 +479,12 @@ def change_visibility(site, key, action, slug=None):
     def check_reopen(conn, state):
         if state.reopenUntil is None or time.time() >= state.reopenUntil.timestamp():
             raise HTTPException(409, "publish required")
+        active = get(conn, site, "active", "current")
+        if active:
+            section_images.require_uploads(conn, site, active["spec"], domains.published_pages(conn, site))
         if pending_request(conn, site):
             raise HTTPException(409, "release in progress")
+        require_publishable(get(conn, site, "active", "current"), domains.published_pages(conn, site))
         return domains.requested(conn, site, slug)
 
     def change(_):
@@ -393,11 +527,15 @@ def change_visibility(site, key, action, slug=None):
         generation = current_generation(conn, site)
         active = get(conn, site, "active", "current")
         pages = domains.published_pages(conn, site)
+        fv = _static_form_version(conn, site, active["spec"])
 
     from packages import publish_assets
 
     try:
-        staged = publish_assets.stage(site, active["releaseId"], active["spec"], pages, slugs)
+        extra = {"form_version": fv} if fv else {}
+        staged = publish_assets.stage(
+            site, active["releaseId"], active["spec"], pages, slugs, **extra
+        )
     except publish_assets.PublishError as exc:
         raise HTTPException(503, "REOPEN_FAILED") from exc
 
@@ -408,6 +546,8 @@ def change_visibility(site, key, action, slug=None):
             raise HTTPException(409, "Publication changed during reopen")
         if check_reopen(conn, state) != slugs:
             raise HTTPException(409, "Addresses changed during reopen")
+        if _static_form_version(conn, site, active["spec"]) != fv:
+            raise HTTPException(409, "Forms changed during reopen")
         try:
             edge_switch(conn, site, slugs, action, lambda: publish_assets.switch(site, slugs, staged))
         except publish_assets.PublishError as exc:
@@ -418,7 +558,9 @@ def change_visibility(site, key, action, slug=None):
 
     # A competing request may have consumed the same key while we staged.
     with db() as conn:
-        return once(conn, site, "publication", key, payload, resume)
+        result = once(conn, site, "publication", key, payload, resume)
+    _reconcile_static_forms(site, active["releaseId"], fv)
+    return result
 
 
 VISIBILITY_ERRORS = {501: {"description": "Visibility changes unavailable in split DB test mode"}}
@@ -442,9 +584,14 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     spec = snapshot["spec"]
     version = snapshot["releaseId"]
     pages = snapshot.get("pages", [])
+    # A split-DB receipt only records the worker's completed public switch.
+    # A newer photo policy must not prevent that history from catching up.
+    if not delivered:
+        require_publishable(spec, pages)
     if release_hash(spec, pages) != snapshot["specHash"]:
         fail(conn, site, request_id, "HASH_MISMATCH")
         return
+    section_images.require_uploads(conn, site, spec, pages)
     generation = current_generation(conn, site)
     if active_version(conn, site) != snapshot[
         "baseRelease"
@@ -463,6 +610,14 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
                              release_id=version, spec=spec)
         enqueue(conn.conn, event)
         return
+    # Only the draft confirmed by this founder can continue from the new base.
+    # A later save must keep its content and its own conflict checks.
+    draft = snapshot["source"].get("draft")
+    if draft:
+        draft_job = confirmed_draft(conn, site, draft)
+        if not draft_job:
+            fail(conn, site, request_id, "STALE_BASE")
+            return
     # The address is checked again under the same writer lock as activation.
     # A competing publication can claim it between acceptance and activation.
     slug = snapshot["source"].get("slug")
@@ -477,9 +632,8 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     domains.bind(conn, site, slugs)
     put(conn, site, "published-pages", "current", pages)
     # Do not roll back a newer tab's edits when publishing an explicit page set.
-    if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)):
-        if pages != current_pages(conn, site):
-            store_pages(conn, site, pages)
+    if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)) and pages != current_pages(conn, site):
+        store_pages(conn, site, pages)
     archive(
         conn,
         site,
@@ -510,6 +664,11 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     # that saw this result: other tabs still hold the old revision.
     job_id = snapshot["source"].get("jobId")
     job = get(conn, site, "job", job_id) if job_id else None
+    if draft:
+        put(conn, site, "job", draft["jobId"], {
+            **draft_job, "baseRelease": version, "revision": draft_job["revision"] + 1,
+        })
+        put(conn, site, "restore-revision", draft["jobId"], draft_job["revision"] + 1)
     if job:
         put(
             conn,
@@ -549,9 +708,13 @@ def finish_publish(site, request_id):
                 return
             snapshot = get(conn, site, "release-input", request_id)
             slugs = domains.requested(conn, site, snapshot["source"].get("slug"))
+            if slugs:
+                section_images.require_uploads(conn, site, snapshot["spec"], snapshot.get("pages", []))
             if not slugs:
                 activate(conn, site, request_id, snapshot)
                 return
+            require_available(snapshot["spec"], snapshot.get("pages", []))
+            fv = _static_form_version(conn, site, snapshot["spec"])
 
         # Upload and validate the immutable generation outside SQLite's writer
         # lock. Readers continue to see the previous release while staging.
@@ -563,16 +726,41 @@ def finish_publish(site, request_id):
                 if pending_request(conn, site) == request_id:
                     fail(conn, site, request_id, "HASH_MISMATCH")
             return
+        extra = {"form_version": fv} if fv else {}
         staged = publish_assets.stage(
-            site, snapshot["releaseId"], snapshot["spec"], pages, slugs,
+            site, snapshot["releaseId"], snapshot["spec"], pages, slugs, **extra
         )
+        committed_fv = fv
         with db() as conn:
             if pending_request(conn, site) != request_id:
                 return
             if blocked(conn, site, "publish"):
                 fail(conn, site, request_id, "PUBLISH_CANCELLED")
                 return
-            activate(conn, site, request_id, snapshot, staged)
+            latest_fv = _static_form_version(conn, site, snapshot["spec"])
+            if latest_fv == fv:
+                activate(conn, site, request_id, snapshot, staged)
+                committed_fv = fv
+            else:
+                committed_fv = None
+        if committed_fv is None:
+            # Forms switch changed while staging; re-stage once with the latest state.
+            extra = {"form_version": latest_fv} if latest_fv else {}
+            staged = publish_assets.stage(
+                site, snapshot["releaseId"], snapshot["spec"], pages, slugs, **extra
+            )
+            with db() as conn:
+                if pending_request(conn, site) != request_id:
+                    return
+                if blocked(conn, site, "publish"):
+                    fail(conn, site, request_id, "PUBLISH_CANCELLED")
+                    return
+                if _static_form_version(conn, site, snapshot["spec"]) != latest_fv:
+                    fail(conn, site, request_id, "PUBLISH_FAILED")
+                    return
+                activate(conn, site, request_id, snapshot, staged)
+                committed_fv = latest_fv
+        _reconcile_static_forms(site, snapshot["releaseId"], committed_fv)
     except Exception as exc:  # noqa: BLE001 - background task boundary, record unexpected failures too
         logging.getLogger(__name__).error(
             "PUBLISH_FAILED request_id=%s error_type=%s", request_id, type(exc).__name__
@@ -582,6 +770,7 @@ def finish_publish(site, request_id):
             if not get(conn, site, "edge-switch", "current") and pending_request(conn, site) == request_id:
                 taken = isinstance(exc, HTTPException) and exc.detail == "DOMAIN_TAKEN"
                 fail(conn, site, request_id, "DOMAIN_TAKEN" if taken else "PUBLISH_FAILED")
+        _reconcile_static_forms(site)
 
 
 def publish_base(conn, site):
@@ -595,28 +784,65 @@ def publish_base(conn, site):
     return active_version(conn, site), current_generation(conn, site)
 
 
-def restore_page(conn, site, body: Restore, generation, request_id):
-    """The stored page and additional pages to restore, and their new release ID."""
-    if body.expectedGeneration != generation or body.targetGeneration >= generation:
-        raise HTTPException(409, "stale generation or invalid target")
-    target = get(conn, site, "release-history", str(body.targetGeneration))
+def verified_snapshot(conn, site, generation, expected_hash):
+    target = get(conn, site, "release-history", str(generation))
     if not target:
         raise HTTPException(404, "unknown generation")
     if (
-        target["specHash"] != body.targetHash
-        or release_hash(target["spec"], target.get("pages")) != body.targetHash
+        target["specHash"] != expected_hash
+        or release_hash(target["spec"], target.get("pages")) != expected_hash
     ):
         raise HTTPException(409, "restore hash mismatch")
+    return target["spec"], target.get("pages", [])
+
+
+class ReleasePreview(Pages):
+    spec: Page | ExistingPage
+
+
+@site_releases.get("/releases/{generation}/preview", response_model=ReleasePreview,
+                   response_model_exclude_none=True)
+def preview(siteId: str, generation: int, targetHash: str):
+    """Read the approved snapshot without starting a release or changing the draft."""
+    with db() as conn:
+        spec, pages = verified_snapshot(conn, siteId, generation, targetHash)
+        return ReleasePreview(spec=spec, pages=pages)
+
+
+def confirmed_draft(conn, site, draft):
+    saved = get(conn, site, "draft", "current")
+    job = get(conn, site, "job", draft["jobId"])
+    if (
+        saved and saved["jobId"] == draft["jobId"]
+        and saved["version"] == draft["version"]
+        and job and job["status"] == "succeeded"
+        and job["revision"] == draft["revision"]
+    ):
+        return job
+
+
+def restore_page(conn, site, body: Restore, generation, request_id):
+    """The stored page and additional pages to restore, and their new release ID."""
+    if publication_state(conn, site).status != "live":
+        raise HTTPException(409, "site is unpublished")
+    if body.expectedGeneration != generation or body.targetGeneration >= generation:
+        raise HTTPException(409, "stale generation or invalid target")
+    if body.draft and not confirmed_draft(conn, site, body.draft.model_dump()):
+        raise HTTPException(409, "draft changed elsewhere")
+    spec, pages = verified_snapshot(conn, site, body.targetGeneration, body.targetHash)
     version = f"v{generation + 1}" if site == B["siteId"] else "a-" + request_id
-    return target["spec"], target.get("pages", []), version
+    return spec, pages, version
 
 
 def accept(conn, site, request_id, background, *, spec, pages, source, **fields):
     """Store an approved release and publish it after this transaction."""
+    # This includes owner and incident restores. Never rewrite archived specs or hashes.
+    require_publishable(spec, pages)
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and (
         pages or source.get("slug") or domains.addresses(conn, site)
     ):
         raise HTTPException(501, "Split DB test delivery only supports single pages")
+    section_images.require_uploads(conn, site, spec, pages)
     snapshot = {
         "spec": spec,
         "pages": pages,
@@ -634,6 +860,30 @@ def accept(conn, site, request_id, background, *, spec, pages, source, **fields)
     return result
 
 
+def local_publication():
+    """Only the single-store path has an in-process task with no external worker or edge."""
+    return (
+        os.getenv("GRIGO_STORAGE", "sqlite") == "sqlite"
+        and not os.getenv("GRIGO_PUBLISH_STACK")
+        and not os.getenv("GRIGO_PUBLISH_DIR")
+        and not os.getenv("GRIGO_CONTROL_ORIGIN", "").startswith("https://")
+    )
+
+
+def retry_local_publication(conn, site, request_id, background):
+    # Called only after owner and idempotency checks, inside the same writer
+    # transaction. A restarted server may have lost the post-response task.
+    if not local_publication() or get(conn, site, "release-pending", "current") != request_id:
+        return
+    snapshot = get(conn, site, "release-input", request_id)
+    if not snapshot or snapshot.get("localPublisher") in (None, LOCAL_PUBLISHER):
+        return
+    if get(conn, site, "edge-switch", "current") or pending_request(conn, site) != request_id:
+        return
+    put(conn, site, "release-input", request_id, {**snapshot, "localPublisher": LOCAL_PUBLISHER})
+    background.add_task(finish_publish, site, request_id)
+
+
 @site_releases.post("/releases", status_code=202, response_model=Pending)
 def publish(
     siteId: str,
@@ -647,6 +897,8 @@ def publish(
         base, generation = publish_base(c, siteId)
         extra_pages = []
         if isinstance(body, Restore):
+            if body.draft and os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
+                raise HTTPException(501, "Draft-aware restore is unavailable in split DB test mode")
             spec, extra_pages, version = restore_page(c, siteId, body, generation, request_id)
         elif isinstance(body, Edited):
             if siteId == B["siteId"]:
@@ -656,7 +908,9 @@ def publish(
                 check_version(c, siteId, body.pagesVersion)
             extra_pages = (
                 current_pages(c, siteId) if body.pages is None
-                else checked_pages(c, siteId, body.pages)
+                else checked_pages(
+                    c, siteId, body.pages, keep=section_images.selected(body.spec.model_dump(exclude_none=True)),
+                )
             )
             job = get(c, siteId, "job", body.jobId)
             if (
@@ -680,11 +934,15 @@ def publish(
             ):
                 raise HTTPException(409, "invalid job or revision")
             spec = body.spec.model_dump(exclude_none=True)
-            if not within_edits(job["spec"], spec):
+            keep = section_images.selected(*(page["spec"] for page in extra_pages))
+            if not section_images.editable(c, siteId, job["spec"], spec, keep=keep):
                 raise HTTPException(422, "unexpected edit")
             if spec.get("siteName"):
                 for page in extra_pages:
                     page["spec"]["siteName"] = spec["siteName"]
+            # An apply button without a form is allowed: Studio tells the founder before publishing.
+            if has_unknown_feature([spec["blocks"], *(page["spec"]["blocks"] for page in extra_pages)]):
+                raise HTTPException(422, "UNKNOWN_FEATURE")
             version = "a-" + request_id
         else:
             if siteId != B["siteId"]:
@@ -704,24 +962,30 @@ def publish(
             ):
                 raise HTTPException(409, "stale or unapproved proposal")
             version = f"v{generation + 1}"
-        drafts = (
+        metadata = (
             {"draftPagesHash": spec_hash(current_pages(c, siteId))}
             if isinstance(body, Edited) and body.pages is not None
             else {}
         )
+        if local_publication():
+            metadata["localPublisher"] = LOCAL_PUBLISHER
         return accept(
             c, siteId, request_id, background,
             spec=spec, pages=extra_pages, source=body.model_dump(exclude={"spec", "pages"}),
-            baseRelease=base, baseGeneration=generation, releaseId=version, **drafts,
+            baseRelease=base, baseGeneration=generation, releaseId=version, **metadata,
         )
 
     with db() as c:
         fields = body.model_dump()
+        if isinstance(body, Restore) and body.draft is None:
+            fields.pop("draft")
         if isinstance(body, Edited):
             for field in ("baseRelease", "slug", "pages", "pagesVersion"):
                 if fields[field] is None:
                     fields.pop(field)
-        return once(c, siteId, "release", idempotency_key, fields, create)
+        result = once(c, siteId, "release", idempotency_key, fields, create)
+        retry_local_publication(c, siteId, result["requestId"], background)
+        return result
 
 
 @site_releases.get("/releases/{requestId}", response_model=Pending | Live | Failed)
@@ -730,12 +994,6 @@ def status(siteId: str, requestId: str):
     with db() as c:
         pending_request(c, siteId)
         result = get(c, siteId, "release", requestId)
-        if result and result["status"] == "pending" and os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
-            receipt = c.execute("SELECT delivered FROM grigo_delivery.outbox WHERE request_id=?", (requestId,)).fetchone()
-            if receipt and receipt[0]:
-                snapshot = get(c, siteId, "release-input", requestId)
-                activate(c, siteId, requestId, snapshot, delivered=True)
-                result = get(c, siteId, "release", requestId)
         slugs = domains.addresses(c, siteId)
     if not result:
         raise HTTPException(404)

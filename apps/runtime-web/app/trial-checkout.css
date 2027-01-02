@@ -1,0 +1,116 @@
+.g-trial-checkout {
+  --apply: #17181c;
+  --on-apply: white;
+  width: 92%;
+  max-width: 480px;
+  box-sizing: border-box;
+  margin: 24px auto;
+  padding: clamp(16px, 5vw, 24px);
+  text-align: left;
+  background: white;
+  border-radius: 12px;
+  border: 1px solid #dde3dc;
+  color: #17181c;
+  overflow-wrap: anywhere;
+}
+/* The section renderer normally takes over the viewport. Only when the trial
+   checkout is present, keep that iframe in flow after the order controls. */
+.g-trial-checkout ~ .section-page--full {
+  position: static;
+  height: 100svh;
+}
+.g-trial-heading,
+.g-trial-buttons {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.g-trial-heading span {
+  background: #f3f4f6;
+  color: inherit;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  padding: 0 8px;
+}
+.g-trial-checkout h2 {
+  margin: 0;
+  font-size: 20px;
+  color: inherit;
+}
+.g-trial-checkout p {
+  font-size: 14px;
+  color: #555a64;
+  margin: 8px 0 16px;
+}
+.g-trial-checkout label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.g-trial-checkout select {
+  font: inherit;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid #8b909b;
+  border-radius: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  color: inherit;
+  background: white;
+}
+.g-trial-checkout .g-trial-confirm {
+  justify-content: start;
+  flex-wrap: nowrap;
+  min-height: 44px;
+  cursor: pointer;
+}
+.g-trial-confirm input {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--apply);
+}
+.g-trial-checkout button {
+  background: var(--apply);
+  color: var(--on-apply);
+  cursor: pointer;
+  min-height: 44px;
+  max-width: 100%;
+  border-radius: 12px;
+  border: 1px solid #8b909b;
+  font: inherit;
+  font-weight: 600;
+  padding: 8px 16px;
+}
+.g-trial-checkout button + button {
+  background: white;
+  color: inherit;
+}
+.g-trial-checkout > button {
+  width: 100%;
+  margin: 8px 0 0;
+}
+.g-trial-checkout button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.g-trial-checkout :focus-visible {
+  outline: 3px solid #17181c;
+  outline-offset: 2px;
+}
+.g-trial-receipt {
+  background: #f3f4f6;
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+  padding: 16px;
+  margin: 12px 0;
+}
+.g-trial-checkout [role="alert"] {
+  color: #c62828;
+}

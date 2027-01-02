@@ -1,5 +1,6 @@
 import dynamic from "next/dynamic";
 import { HomeLink } from "./logo";
+import { PolicyLinks } from "./policy-links";
 import { naverEnabled, type Provider } from "./api";
 
 // 이미지가 들어 있어 무겁다. 첫 화면이 느려지지 않게 로그인 화면에서만 불러온다.
@@ -87,6 +88,7 @@ export function Login({ onLogin, failed }: { failed: boolean; onLogin: (provider
               </button>
             )}
           </div>
+          <PolicyLinks />
         </main>
       </div>
       <div className="g-login-intro">
