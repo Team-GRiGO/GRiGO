@@ -223,6 +223,136 @@
         "title": "Availability",
         "type": "object"
       },
+      "AwsCosts": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "title": "Asof",
+            "type": "string"
+          },
+          "covered": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Covered"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "boolean"
+          },
+          "lastSuccess": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastsuccess"
+          },
+          "pendingDays": {
+            "title": "Pendingdays",
+            "type": "integer"
+          },
+          "queried": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Queried"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "totals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AwsTotals"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "uncollectedDays": {
+            "title": "Uncollecteddays",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "asOf",
+          "enabled",
+          "failed",
+          "lastSuccess",
+          "queried",
+          "start",
+          "end",
+          "covered",
+          "pendingDays",
+          "uncollectedDays",
+          "totals"
+        ],
+        "title": "AwsCosts",
+        "type": "object"
+      },
+      "AwsTotals": {
+        "additionalProperties": false,
+        "properties": {
+          "direct": {
+            "title": "Direct",
+            "type": "number"
+          },
+          "estimated": {
+            "title": "Estimated",
+            "type": "boolean"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/Service"
+            },
+            "title": "Services",
+            "type": "array"
+          },
+          "shared": {
+            "title": "Shared",
+            "type": "number"
+          },
+          "untagged": {
+            "title": "Untagged",
+            "type": "number"
+          }
+        },
+        "required": [
+          "direct",
+          "services",
+          "shared",
+          "untagged",
+          "estimated"
+        ],
+        "title": "AwsTotals",
+        "type": "object"
+      },
       "Basis": {
         "additionalProperties": false,
         "properties": {
@@ -903,6 +1033,32 @@
           "unpriced"
         ],
         "title": "CostTotals",
+        "type": "object"
+      },
+      "Covered": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "first": {
+            "format": "date",
+            "title": "First",
+            "type": "string"
+          },
+          "last": {
+            "format": "date",
+            "title": "Last",
+            "type": "string"
+          }
+        },
+        "required": [
+          "first",
+          "last",
+          "days"
+        ],
+        "title": "Covered",
         "type": "object"
       },
       "Credentials": {
@@ -3100,6 +3256,27 @@
         "title": "PublishedDraft",
         "type": "object"
       },
+      "Queried": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "Queried",
+        "type": "object"
+      },
       "Question": {
         "additionalProperties": false,
         "properties": {
@@ -3863,6 +4040,25 @@
           "blocks"
         ],
         "title": "Sections",
+        "type": "object"
+      },
+      "Service": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "usd": {
+            "title": "Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "service",
+          "usd"
+        ],
+        "title": "Service",
         "type": "object"
       },
       "Session": {
@@ -4892,6 +5088,85 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/v1/admin/aws-costs": {
+      "get": {
+        "operationId": "summary_v1_admin_aws_costs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "today",
+              "enum": [
+                "today",
+                "month",
+                "custom"
+              ],
+              "title": "Period",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwsCosts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Summary"
       }
     },
     "/v1/admin/cognito/callback": {

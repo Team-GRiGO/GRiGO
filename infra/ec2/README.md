@@ -134,6 +134,30 @@ are set. At most 20 login starts per address in ten minutes and 2,000 a day (Kor
 recorded. Logins over a limit still work but are missing from the numbers. The log says
 `daily login start limit reached` when the daily limit is reached.
 
+## Actual AWS cost (operator screen)
+
+Off until `GRIGO_AWS_COSTS=1`. The server then reads Cost Explorer once a day at 09:00 Korean
+time (00:00 UTC), and about hourly after a failure. AWS charges for every request and page.
+
+1. Tag the resources: `Project=GRiGO` for GRiGO only, `Project=Shared` for shared ones. Upper and
+   lower case matter. Any other value is treated as another project and left out.
+2. In Billing, open Cost allocation tags and activate `Project`. The tag can take up to 24 hours to
+   appear there and another 24 hours to take effect. Earlier days stay untagged unless the
+   billing administrator requests a backfill, and a backfill cannot add tags a resource did not have then.
+3. As an AWS admin, run `infra/ec2/aws-costs.sh <instance id>`. It adds only
+   `ce:GetCostAndUsage` to the instance role. This is not limited to one project: the
+   server can read the cost of the whole account. The app does not store or return the
+   cost of other projects. Cost Explorer must be enabled in the account.
+4. Set `GRIGO_AWS_COSTS=1` in `/etc/grigo/alpha.env` on the production server only and restart.
+   If the log says `AWS costs not collected: AccessDeniedException`, check step 3.
+
+Amounts are `UnblendedCost` in USD per UTC day. Credits and refunds are part of it, so totals can
+look lower than the usage, or negative. Recent days are estimates and are replaced on the next run.
+
+To switch off, remove the setting and restart. Collected days stay on the screen. To remove the
+permission too, run `aws iam delete-role-policy --role-name <role> --policy-name read-costs`.
+An older release ignores the stored `aws-cost` and `aws-cost-status` records.
+
 ## Offline pages on the application host
 
 See [nginx offline pages](nginx/README.md) for the local retry demo, optional

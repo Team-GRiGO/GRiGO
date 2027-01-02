@@ -149,6 +149,10 @@ const conversions = {
   login: { started: 1200, succeeded: 800, pending: 0, rate: 2 / 3, status: "final" },
   firstGenerationAccepted: { accounts: 8, accepted: 4, observing: 3, expired: 1, unknown: 2, rate: 0.5, status: "observing" },
 };
+const noAws = {
+  asOf: time, enabled: false, failed: false, lastSuccess: null, queried: null, start: "2026-12-31", end: "2027-01-01",
+  covered: null, pendingDays: 0, uncollectedDays: 1, totals: null,
+};
 const json = (body: unknown) => ({ ok: true, json: async () => body });
 
 function mockOperations(
@@ -166,6 +170,7 @@ function mockOperations(
     if (path === "incidents") return json({ asOf: time, mfaUntil: null, checkedAt: time, uncheckedSites: 0, incidents: [] });
     if (path === "usage?period=today") return json(usage);
     if (path === "conversions?period=today") return json(conversions);
+    if (path.startsWith("aws-costs?")) return json(noAws);
     throw new Error("Unexpected request: " + path);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -818,6 +823,71 @@ it.each([
     await screen.findByRole("alert");
     expect(screen.queryByText("확인분")).toBeNull();
   }
+});
+
+const aws = {
+  ...noAws, enabled: true, lastSuccess: "2026-12-31T00:00:10Z", queried: { start: "2026-11-01", end: "2026-12-31" },
+  covered: { first: "2026-12-01", last: "2026-12-30", days: 30 }, uncollectedDays: 0,
+  totals: {
+    direct: 10, services: [{ service: "Amazon Elastic Compute Cloud - Compute", usd: 12 }, { service: "Amazon CloudFront", usd: -2 }],
+    shared: 6, untagged: 1.5, estimated: true,
+  },
+};
+const awsPairs = () => ["직접 귀속", "공유 전체", "태그 누락"]
+  .map((name) => screen.getByText(name, { selector: "span" }).parentElement?.textContent?.slice(name.length));
+const openAws = async (response: unknown) => {
+  mockOperations("viewer", (path) => path === "aws-costs?period=today" ? response : undefined);
+  await openCost();
+  await screen.findByText("태그 누락");
+};
+
+it("AWS 비용은 직접, 공유, 태그 누락을 나누고 AI 추정 비용과 더하지 않는다", async () => {
+  await openAws(json(aws));
+  expect(awsPairs()).toEqual(["$10.00", "$6.00 · GRiGO 몫 미산정", "$1.50 · 귀속 확인 필요"]);
+  expect(cells("서비스별 직접 귀속 비용")).toEqual([
+    ["Amazon Elastic Compute Cloud - Compute", "$12.00"], ["Amazon CloudFront", "-$2.00"],
+  ]);
+  expect(pair("포함 기간(UTC)")).toBe("포함 기간(UTC)2026-12-01 ~ 2026-12-30 · 30일");
+  expect(pair("AWS 집계 상태")).toBe("AWS 집계 상태잠정");
+  expect(pair("마지막 수집")).toContain("KST");
+  expect(screen.getByText(/조회 범위 2026-11-01 ~ 2026-12-30/).textContent).toContain("KST가 아닌 UTC 기준");
+  expect(screen.queryByText("갱신 실패")).toBeNull();
+  await screen.findByText("확인분");
+  expect(pair("확인분")).toBe("확인분20원 $0.01495");
+});
+
+const zeroAws = { direct: 0, services: [], shared: 0, untagged: 0, estimated: false };
+const same = (value: string) => [value, value, value];
+it.each([
+  ["꺼짐", noAws, same("수집 전"), [/수집을 꺼 두었어요/]],
+  ["첫 수집 전", { ...noAws, enabled: true }, same("수집 전"), []],
+  ["첫 조회 실패", { ...noAws, enabled: true, failed: true }, same("조회 불가"), [/아직 불러오지 못했어요/]],
+  ["실제 0", { ...aws, totals: zeroAws }, ["$0.00", "$0.00 · GRiGO 몫 미산정", "$0.00"], []],
+  ["미반영", { ...aws, covered: null, totals: null, pendingDays: 1 }, same("미반영"), [/1일은 비용이 아직/]],
+  ["수집 범위 전", { ...aws, covered: null, totals: null, uncollectedDays: 2 }, same("수집 전"), [/2일은 수집한 적이/]],
+  ["갱신 실패", { ...aws, failed: true }, ["$10.00", "$6.00 · GRiGO 몫 미산정", "$1.50 · 귀속 확인 필요"], [/마지막으로 모은 값/]],
+  ["모은 뒤 꺼짐", { ...aws, enabled: false, failed: true }, ["$10.00", "$6.00 · GRiGO 몫 미산정", "$1.50 · 귀속 확인 필요"], [/끄기 전에 모은 값/]],
+])("AWS 비용은 %s을 구분한다", async (name, body, values, notes) => {
+  await openAws(json(body));
+  expect(awsPairs()).toEqual(values);
+  expect(screen.queryAllByText(/꺼 두었어요|불러오지 못했어요|합계에 없어요|마지막으로 모은/)).toHaveLength(notes.length);
+  for (const note of notes) expect(screen.getByText(note)).toBeTruthy();
+  expect(screen.queryAllByText("갱신 실패")).toHaveLength(name === "갱신 실패" ? 1 : 0);
+});
+
+it("AWS 비용 조회가 실패해도 AI 사용량은 보이고 이 카드만 다시 조회한다", async () => {
+  let failing = true;
+  const fetchMock = mockOperations("viewer", (path) => path === "aws-costs?period=month" || path === "usage?period=month"
+    ? path.startsWith("usage") ? json(usage) : failing ? { ok: false, status: 503 } : json(aws) : undefined);
+  fireEvent.change(await openCost(), { target: { value: "month" } });
+  expect((await screen.findByRole("alert")).textContent).toBe("AWS 비용을 불러오지 못했어요.");
+  expect(await screen.findByRole("heading", { name: "종류별 사용량" })).toBeTruthy();
+  expect(screen.queryByText("직접 귀속")).toBeNull();
+  failing = false;
+  fetchMock.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "AWS 비용 다시 조회" }));
+  await screen.findByText("태그 누락");
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/v1/admin/aws-costs?period=month"]);
 });
 
 it("집계를 시작한 달은 날마다 수집 전, 0건, 사용량을 나누고 오지 않은 날은 뺀다", async () => {

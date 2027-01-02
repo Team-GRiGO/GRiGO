@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
+from aws_costs import router as aws_costs
 from conversions import router as conversions
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from incidents import router as incidents
@@ -279,3 +280,4 @@ router.include_router(incidents)
 router.include_router(support_requests)
 router.include_router(usage)
 router.include_router(conversions)
+router.include_router(aws_costs)

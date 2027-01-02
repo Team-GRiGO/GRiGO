@@ -36,6 +36,19 @@ export type Usage = {
   sites: (Totals & { siteId: string | null })[];
   basis: Basis;
 };
+// 날짜는 모두 AWS가 집계하는 UTC 날짜다. 포함된 날이 없으면 totals는 0이 아니라 null이다.
+type AwsCosts = {
+  enabled: boolean;
+  failed: boolean;
+  lastSuccess: string | null;
+  queried: { start: string; end: string } | null;
+  covered: { first: string; last: string; days: number } | null;
+  pendingDays: number;
+  uncollectedDays: number;
+  totals: {
+    direct: number; services: { service: string; usd: number }[]; shared: number; untagged: number; estimated: boolean;
+  } | null;
+};
 type Call = {
   attemptId: string;
   order: number;
@@ -81,8 +94,8 @@ function amount(value: number, { calls, unconfirmed, running }: Pick<Totals, "ca
 }
 
 const won = (krw: number) => krw > 0 && krw < 1 ? "1원 미만" : count(Math.round(krw)) + "원";
-const dollars = (usd: number) =>
-  "$" + usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: usd < 1 ? 6 : 2 });
+const dollars = (usd: number) => usd && Math.abs(usd) < 0.000001 ? (usd < 0 ? "-" : "") + "$0.000001 미만" :
+  (usd < 0 ? "-$" : "$") + Math.abs(usd).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: Math.abs(usd) < 1 ? 6 : 2 });
 type Costed = Pick<Totals, "cost" | "calls" | "running">;
 const unpriced = ({ cost }: Costed) => `미산정 ${count(cost.unpriced)}건`;
 // 호출은 있는데 금액을 계산한 호출이 없으면 0원이 아니다.
@@ -288,25 +301,12 @@ export type PeriodProps = {
   onAccessError: () => void;
 };
 
-// 기간을 골라 집계를 조회하는 화면의 공통 틀. children은 조회 결과와 관계없이 늘 보인다.
-export function PeriodView<T extends { asOf: string; start: string; end: string }>({
-  title, path, subject, state, detail, children, canEdit, period, onPeriod, onRefresh, onAccessError,
-}: PeriodProps & {
-  title: string;
-  path: string;
-  // 조사까지 붙인 조회 대상
-  subject: string;
-  state?: (found: T) => ReactNode;
-  detail: (found: T) => ReactNode;
-  children: ReactNode;
-}) {
+function usePeriodQuery<T>(path: string, period: Period, onAccessError: () => void) {
   const query = period.name !== "custom" ? "period=" + period.name
     : period.start && period.end ? `period=custom&start=${period.start}&end=${period.end}` : null;
   // 어느 기간의 결과인지 함께 두어 기간을 바꾼 직후 이전 합계가 보이지 않게 한다.
   const [result, setResult] = useState<{ query: string; found: T | null } | null>(null);
   const [retry, setRetry] = useState(0);
-  const current = result && result.query === query ? result : null;
-  const found = current?.found;
 
   useEffect(() => {
     setResult(null);
@@ -323,6 +323,27 @@ export function PeriodView<T extends { asOf: string; start: string; end: string 
     // period는 조회를 누를 때마다 새 객체다. 같은 날짜로 눌러도 다시 불러온다.
   }, [path, period, query, retry, onAccessError]);
 
+  return {
+    query,
+    current: result && result.query === query ? result : null,
+    onRetry: () => setRetry((value) => value + 1),
+  };
+}
+
+// 기간을 골라 집계를 조회하는 화면의 공통 틀. children은 조회 결과와 관계없이 늘 보인다.
+export function PeriodView<T extends { asOf: string; start: string; end: string }>({
+  title, path, subject, state, detail, children, canEdit, period, onPeriod, onRefresh, onAccessError,
+}: PeriodProps & {
+  title: string;
+  path: string;
+  // 조사까지 붙인 조회 대상
+  subject: string;
+  state?: (found: T) => ReactNode;
+  detail: (found: T) => ReactNode;
+  children: ReactNode;
+}) {
+  const { query, current, onRetry } = usePeriodQuery<T>(path, period, onAccessError);
+  const found = current?.found;
   const first = found && kstDay(found.start);
   const last = found && kstDay(Date.parse(found.end) - 1);
   return (
@@ -339,7 +360,7 @@ export function PeriodView<T extends { asOf: string; start: string; end: string 
         : current ? (
           <>
             <p role="alert" className={styles.error}>{subject} 불러오지 못했어요.</p>
-            <div className={styles.row}><button type="button" className={styles.btn} onClick={() => setRetry((value) => value + 1)}>다시 시도</button></div>
+            <div className={styles.row}><button type="button" className={styles.btn} onClick={onRetry}>다시 시도</button></div>
           </>
         ) : <p role="status" className={styles.notice}>{query ? subject + " 불러오고 있어요." : "시작일과 종료일을 정하고 조회해 주세요."}</p>}
       {children}
@@ -347,15 +368,61 @@ export function PeriodView<T extends { asOf: string; start: string; end: string 
   );
 }
 
+function AwsCostDetail({ costs }: { costs: AwsCosts }) {
+  const { enabled, failed, lastSuccess, queried, covered, pendingDays, uncollectedDays, totals } = costs;
+  const missing = !lastSuccess ? (enabled && failed ? <Pill kind="bad">조회 불가</Pill> : <NoData />)
+    : uncollectedDays > 0 && !pendingDays ? <NoData /> : <Pill kind="wait">미반영</Pill>;
+  return (
+    <>
+      <Pair name="직접 귀속">{totals ? dollars(totals.direct) : missing}</Pair>
+      <Pair name="공유 전체">{totals ? dollars(totals.shared) + " · GRiGO 몫 미산정" : missing}</Pair>
+      <Pair name="태그 누락">{totals ? dollars(totals.untagged) + (totals.untagged ? " · 귀속 확인 필요" : "") : missing}</Pair>
+      {covered && <Pair name="포함 기간(UTC)">{covered.first} ~ {covered.last} · {count(covered.days)}일</Pair>}
+      {totals && <Pair name="AWS 집계 상태">{totals.estimated ? <Pill kind="wait">잠정</Pill> : <Pill kind="ok">확정</Pill>}</Pair>}
+      {lastSuccess && (
+        <Pair name="마지막 수집">{localTime(lastSuccess)} KST{enabled && failed && <> <Pill kind="bad">갱신 실패</Pill></>}</Pair>
+      )}
+      {totals && totals.services.length > 0 && (
+        <Table label="서비스별 직접 귀속 비용" columns={["서비스", "직접 귀속"]}>
+          {totals.services.map(({ service, usd }) => <tr key={service}><td>{service}</td><td>{dollars(usd)}</td></tr>)}
+        </Table>
+      )}
+      {!enabled && <Note>서버에서 AWS 비용 수집을 꺼 두었어요.{lastSuccess && " 끄기 전에 모은 값만 보여요."}</Note>}
+      {enabled && failed && (
+        <Note>{lastSuccess ? "최근 갱신에 실패해 마지막으로 모은 값을 보여 드려요." : "AWS 비용을 아직 불러오지 못했어요."} 약 1시간마다 다시 시도해요.</Note>
+      )}
+      {lastSuccess && pendingDays > 0 && <Note>{count(pendingDays)}일은 비용이 아직 반영되지 않아 합계에 없어요.</Note>}
+      {lastSuccess && uncollectedDays > 0 && <Note>{count(uncollectedDays)}일은 수집한 적이 없어 합계에 없어요.</Note>}
+      <Note>
+        출처: AWS Cost Explorer의 UnblendedCost(USD){queried && `, 조회 범위 ${queried.start} ~ ${dayAfter(queried.end, -1)}`}.
+        {" "}매일 09:00 KST에 전날까지의 비용을 다시 모아요. 날짜는 KST가 아닌 UTC 기준이에요.
+        {" "}크레딧과 환불이 포함되며 AI 추정 비용과는 더하지 않아요.
+      </Note>
+    </>
+  );
+}
+
+// 이 조회가 실패해도 AI 사용량은 그대로 보인다.
+function AwsCostCard({ period, onAccessError }: Pick<PeriodProps, "period" | "onAccessError">) {
+  const { query, current, onRetry } = usePeriodQuery<AwsCosts>("aws-costs", period, onAccessError);
+  return (
+    <Card title="AWS 귀속 비용" note="Project 태그 기준">
+      {current?.found ? <AwsCostDetail costs={current.found} />
+        : current ? (
+          <>
+            <p role="alert" className={styles.error}>AWS 비용을 불러오지 못했어요.</p>
+            <div className={styles.row}><button type="button" className={styles.btn} onClick={onRetry}>AWS 비용 다시 조회</button></div>
+          </>
+        ) : <p role="status" className={styles.note}>{query ? "AWS 비용을 불러오고 있어요." : "조회 기간을 정하면 보여 드려요."}</p>}
+    </Card>
+  );
+}
+
 export function CostView(props: PeriodProps) {
   return (
     <PeriodView<Usage> {...props} title="사용량과 비용" path="usage" subject="AI 사용량을" detail={(usage) => <UsageDetail usage={usage} />}>
       <Grid>
-        <Card title="AWS 귀속 비용" note="GRiGO 태그 기준">
-          <Pair name="직접 귀속"><NoData /></Pair>
-          <Pair name="공유 전체"><NoData /></Pair>
-          <Pair name="태그 누락"><NoData /></Pair>
-        </Card>
+        <AwsCostCard period={props.period} onAccessError={props.onAccessError} />
       </Grid>
     </PeriodView>
   );
