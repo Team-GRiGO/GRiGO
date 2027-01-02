@@ -10,15 +10,43 @@ CREATE TABLE grigo_delivery.active (
     release_id text,
     spec jsonb,
     digest text,
+    reopen_until double precision,
+    images jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(images) = 'object'),
     CHECK ((generation = 0 AND release_id IS NULL AND spec IS NULL AND digest IS NULL)
         OR (generation > 0 AND release_id IS NOT NULL AND spec IS NOT NULL AND digest IS NOT NULL))
 );
+-- Feature-specific roles may only see their current tenant. The worker and
+-- legacy read role have their own explicit policies in runtime-grants.sql.
+ALTER TABLE grigo_delivery.active ENABLE ROW LEVEL SECURITY;
+CREATE POLICY site_scope ON grigo_delivery.active
+    USING (site_id = NULLIF(current_setting('grigo.tenant_id', true), ''))
+    WITH CHECK (site_id = NULLIF(current_setting('grigo.tenant_id', true), ''));
+-- A stop and its pending request are fenced in the same target transaction.
+-- No customer data or content is needed to prevent a late worker from reopening.
+CREATE TABLE grigo_delivery.withdrawals (
+    site_id text NOT NULL,
+    request_id text NOT NULL,
+    PRIMARY KEY(site_id, request_id)
+);
+ALTER TABLE grigo_delivery.withdrawals ENABLE ROW LEVEL SECURITY;
+CREATE POLICY site_scope ON grigo_delivery.withdrawals
+    USING (site_id = NULLIF(current_setting('grigo.tenant_id', true), ''))
+    WITH CHECK (site_id = NULLIF(current_setting('grigo.tenant_id', true), ''));
 CREATE TABLE grigo_delivery.receipts (
     request_id text PRIMARY KEY,
     digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$')
 );
 -- packages/forms.py. Rows of other sites stay hidden even from a direct query.
 CREATE SCHEMA grigo_forms;
+-- Independent of publication history. No row means closed.
+CREATE TABLE grigo_forms.settings (
+    site text PRIMARY KEY,
+    is_open boolean NOT NULL
+);
+ALTER TABLE grigo_forms.settings ENABLE ROW LEVEL SECURITY;
+CREATE POLICY site_scope ON grigo_forms.settings
+    USING (site = NULLIF(current_setting('grigo.tenant_id', true), ''))
+    WITH CHECK (site = NULLIF(current_setting('grigo.tenant_id', true), ''));
 CREATE TABLE grigo_forms.submissions (
     site text NOT NULL,
     id text NOT NULL,

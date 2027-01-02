@@ -15,8 +15,9 @@ from pydantic import AwareDatetime, Field, model_validator
 
 from packages import customers, forms, modules
 from packages.forms import stamp
+from packages.local import once
 from packages.sitespec import Strict, plain
-from packages.visits import live_page
+from packages.visits import live_page, split
 
 MODULE = "booking"  # also its settings key and, in capitals, its GRIGO_ setting
 PAGE_SIZE = 50
@@ -64,18 +65,46 @@ def enabled():
     return modules.enabled(MODULE)
 
 
+def ready(*, owner):
+    if not split():
+        return
+    from packages import split_runtime
+
+    if not split_runtime.configured(MODULE, owner=owner):
+        raise HTTPException(501, "Booking is unavailable in split DB test mode")
+
+
+def _split_connection(conn):
+    # Ordinary bundles do not ship the disposable PostgreSQL adapter.
+    if not split():
+        return False
+    from packages.split_booking import Connection
+
+    return isinstance(conn, Connection)
+
+
 def accepting(conn, site):
+    if _split_connection(conn):
+        return enabled() and conn.accepting(site)
     return modules.accepting(conn, MODULE, site) and customers.accepting(conn, site)
 
 
 def set_open(conn, site, on):
+    if _split_connection(conn):
+        return conn.set_open(site, on)
     if on and not customers.accepting(conn, site):
         raise HTTPException(409, "LOGIN_CLOSED")
     modules.set_open(conn, MODULE, site, on)
 
 
 @contextmanager
-def booking_store(scope="control"):
+def booking_store(scope="control", *, site=None, member=None):
+    if split():
+        from packages import split_booking
+
+        with split_booking.store(site, scope, member) as conn:
+            yield conn
+        return
     # infra/postgres/prototype/runtime.sql has the same tables with their permissions.
     with modules.store(scope) as conn:
         conn.execute(
@@ -102,6 +131,8 @@ def now():
 
 
 def taken(conn, site, session):
+    if _split_connection(conn):
+        return conn.taken(site, session)
     return conn.execute(
         "SELECT COUNT(*) FROM bookings WHERE site=? AND session_id=? AND status='confirmed'", (site, session)
     ).fetchone()[0]
@@ -134,6 +165,13 @@ def sessions(conn, site):
     return [read(conn, site, row) for row in rows]
 
 
+def create(conn, site, body, key):
+    fields = body.model_dump(mode="json")
+    if _split_connection(conn):
+        return conn.create_once(site, key, fields, lambda: save(conn, site, body))
+    return once(conn, site, "booking-session", key, fields, lambda _: save(conn, site, body))
+
+
 def save(conn, site, body, session=None):
     """Create a session, or change the one named."""
     start = stamp(body.startsAt)
@@ -162,9 +200,15 @@ def save(conn, site, body, session=None):
     return new
 
 
+def live(conn, site):
+    if _split_connection(conn):
+        return conn.live(site)
+    return live_page(conn, site)
+
+
 def offered(conn, site):
     """What visitors can choose from now."""
-    if not live_page(conn, site):
+    if not live(conn, site):
         raise HTTPException(404, "no public page")
     if not accepting(conn, site):
         return {"open": False, "sessions": []}
@@ -183,7 +227,7 @@ def reserve(conn, site, member, key, body):
     # A retry gets its first booking, even after booking closed or the seat was given back.
     if old := modules.earlier(conn, "bookings", site, key, digest):
         return mine(conn, site, member, old[0])
-    if not live_page(conn, site):
+    if not live(conn, site):
         raise HTTPException(404, "no public page")
     if not accepting(conn, site):
         raise HTTPException(403, "booking is closed")

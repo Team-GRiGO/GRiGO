@@ -149,16 +149,16 @@ def checked(form, body):
     return answers
 
 
-def receive(conn, site, key, body, sender):
+def receive(conn, site, key, body, sender, *, page_for=live_page, open_for=accepting, limit_site=None):
     digest = modules.digest_of(body)
     # A retry gets its first result, even after the founder closed or changed the form.
     if old := modules.earlier(conn, "submissions", site, key, digest):
         return {"submissionId": old[0], "receivedAt": old[1]}
-    page = live_page(conn, site)
+    page = page_for(conn, site)
     form = page and page["spec"].get("form")
     if not form:
         raise HTTPException(404, "no public form")
-    if not accepting(conn, site):
+    if not open_for(conn, site):
         raise HTTPException(403, "form is closed")
     if body.formVersion != form_version(form):
         raise HTTPException(409, "form changed")
@@ -171,7 +171,7 @@ def receive(conn, site, key, body, sender):
     ).fetchone()[0]
     if stored >= DAILY_SUBMISSIONS:
         raise HTTPException(429, "Daily submission limit reached")
-    modules.limit(MODULE, site, sender)
+    modules.limit(MODULE, limit_site or site, sender)
     result = {"submissionId": uuid4().hex, "receivedAt": stamp(now)}
     conn.execute(
         "INSERT INTO submissions VALUES (?,?,?,?,?,?,?,?,?,?)",

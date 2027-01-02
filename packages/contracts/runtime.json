@@ -1488,7 +1488,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           }
         },
         "summary": "Offered"
@@ -1553,7 +1553,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           }
         },
         "summary": "My Bookings"
@@ -1623,7 +1623,7 @@
             "description": "Too many bookings from this member"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           }
         },
         "summary": "Reserve"
@@ -1684,7 +1684,7 @@
             "description": "Validation Error"
           },
           "501": {
-            "description": "Booking unavailable in split DB test mode"
+            "description": "Booking storage not configured in split DB test mode"
           }
         },
         "summary": "Cancel"
@@ -1742,7 +1742,10 @@
             "description": "Daily event limit reached"
           },
           "501": {
-            "description": "Events unavailable in split DB test mode"
+            "description": "Split visit storage is not configured"
+          },
+          "503": {
+            "description": "Visit storage unavailable"
           }
         },
         "summary": "Events"
@@ -1830,6 +1833,105 @@
         "summary": "Published Image"
       }
     },
+    "/sites/{siteId}/pages": {
+      "get": {
+        "description": "Read the delivered public generation even before choosing a host name.",
+        "operationId": "split_page_sites__siteId__pages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Split Page"
+      }
+    },
+    "/sites/{siteId}/pages/{path}": {
+      "get": {
+        "description": "Read the delivered public generation even before choosing a host name.",
+        "operationId": "split_page_sites__siteId__pages__path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Split Page"
+      }
+    },
     "/sites/{siteId}/submissions": {
       "post": {
         "description": "Store one application. Sending the same key and answers again returns the first result.",
@@ -1893,7 +1995,10 @@
             "description": "Too many submissions from this visitor or on this site today"
           },
           "501": {
-            "description": "Forms unavailable in split DB test mode"
+            "description": "Dedicated forms connection not configured in split DB test mode"
+          },
+          "503": {
+            "description": "Forms unavailable or split database configuration mismatch"
           }
         },
         "summary": "Submit"

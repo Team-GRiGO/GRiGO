@@ -15,6 +15,10 @@ class LoginSwitch(Strict):
 
 @router.get("/customers", response_model=LoginSwitch)
 def customers(siteId: str):
+    if split() and siteId != DEMO:
+        from packages import split_customers
+
+        return {"open": enabled() and split_customers.accepting(siteId, owner=True)}
     with db() as conn:
         return {"open": accepting(conn, siteId)}
 
@@ -25,18 +29,26 @@ def customers(siteId: str):
     responses={
         403: {"description": "Not your site, or the demo site, which stays open"},
         409: {"description": "BOOKING_NEEDS_LOGIN: booking is open or someone holds a seat in a later session"},
-        501: {"description": "Visitor login cannot be switched in split DB test mode"},
+        501: {"description": "Split customer settings are not configured"},
         503: {"description": "This server may not take visitor logins yet"},
     },
 )
 def update_customers(siteId: str, body: LoginSwitch):
     """Open or close visitor login at once. Closed visitors count as signed out; members are kept."""
     if split():
-        raise HTTPException(501, "Visitor login cannot be switched in split DB test mode")
+        from packages.split_runtime import configured
+
+        if not configured("customers", owner=True):
+            raise HTTPException(501, "Split customer settings are not configured")
     if siteId == DEMO:
         raise HTTPException(403, "The demo site stays open")
     if body.open and not enabled():
         raise HTTPException(503, "Visitor login is not ready on this server")
+    if split():
+        from packages import split_customers
+
+        split_customers.update(siteId, body.open)
+        return body
     with booking_store() as conn:
         # Without login nobody could see or cancel what they booked.
         if not body.open and needs_login(conn, siteId):

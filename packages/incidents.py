@@ -5,6 +5,7 @@ import os
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
@@ -165,6 +166,7 @@ def queue_check(conn, site, generation, release_id, digest, incident_id=None):
             "dueAt": now() + (FIRST_CHECK if static else 0),
             "settlesAt": now() + SETTLE if static else 0,
             "runs": [],
+            **({"cycle": uuid4().hex} if split() else {}),
             "failures": 0,
             "incidentId": incident_id,
         },
@@ -184,8 +186,57 @@ def queue_check(conn, site, generation, release_id, digest, incident_id=None):
         )
 
 
-def moved(conn, site, check):
-    """Why the page visitors see is no longer the checked one, or None."""
+def sync_visibility(conn, site, generation, deadline, changed):
+    """Mirror a committed runtime switch, never a historic retry response."""
+    previous = get(conn, site, "publication", "reopenUntil")
+    if not changed and previous == deadline:
+        return
+    put(conn, site, "publication", "reopenUntil", deadline)
+    key = str(generation)
+    check = get(conn, site, CHECK, key)
+    if check and check["status"] == "pending":
+        put(conn, site, CHECK, key, {**check, "status": "void"})
+    incident = open_incident(conn, site)
+    if incident and (incident["restoredGeneration"] or incident["generation"]) == generation:
+        close(conn, incident, "unpublished", "UNPUBLISHED")
+    if deadline is None:
+        entry = get(conn, site, "release-history", key)
+        if entry:
+            queue_check(conn, site, generation, entry["releaseId"], entry["specHash"])
+
+
+def moved(conn, site, check, *, restoring_to=None):
+    """Only incident settlement may accept an approved switch awaiting its receipt."""
+    if split():
+        from packages.split_runtime import configured
+
+        if configured("visibility", owner=True):
+            from packages.split_visibility import current
+
+            # A target commit can outlive a failed control transaction.
+            # Check before probing and again before recording a probe result.
+            actual = current(site)
+            if not actual or actual[2] is not None:
+                return "UNPUBLISHED"
+            if actual[:2] not in ((check["generation"], check["releaseId"]), restoring_to):
+                return "VERSION_CHANGED"
+        elif configured("delivery", owner=False):
+            # A checker can have only the same read-only role as visitors.
+            from fastapi import HTTPException
+
+            from packages.split_delivery import page as public_page
+
+            try:
+                delivered = public_page(site=site)
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+                return "UNPUBLISHED"
+            if not delivered:
+                return "UNPUBLISHED"
+            version = delivered[0]["releaseId"]
+            if version != check["releaseId"] and (not restoring_to or version != restoring_to[1]):
+                return "VERSION_CHANGED"
     page = live_page(conn, site)
     if not page:
         return "UNPUBLISHED"
@@ -253,12 +304,31 @@ def views(conn, site):
     ]
 
 
-def release_failed(conn, site, request_id):
-    release = get(conn, site, "release", request_id)
-    if release["status"] == "pending" and not split() and not switching(conn, site):
+def _restore_state(conn, site, incident):
+    """Return the approved switch awaiting its receipt, and whether the request failed."""
+    request_id = incident["restoreRequestId"]
+    status = get(conn, site, "release", request_id)["status"]
+    if status != "pending":
+        return None, status == "failed"
+    if not split():
         # A stopped server leaves it pending. No release goes live after its deadline.
-        return now() >= get(conn, site, "release-input", request_id)["deadline"]
-    return release["status"] == "failed"
+        return None, not switching(conn, site) and now() >= get(conn, site, "release-input", request_id)["deadline"]
+    if get(conn, site, "release-pending", "current") != request_id:
+        return None, False
+    snapshot = get(conn, site, "release-input", request_id)
+    if (
+        snapshot.get("incidentId") == incident["id"]
+        and snapshot["baseGeneration"] == incident["generation"]
+        and snapshot["baseRelease"] == incident["releaseId"]
+    ):
+        from packages.release_delivery import pending_outcome
+
+        # The operator can see a terminal rejection without waiting for an
+        # owner to poll. Incident restores never reserve a new address.
+        if pending_outcome(conn, site, request_id) == "failed":
+            return None, True
+        return (incident["generation"] + 1, snapshot["releaseId"]), False
+    return None, False
 
 
 def settle(conn):
@@ -273,14 +343,14 @@ def settle(conn):
                 )
             continue
         generation = incident["restoredGeneration"] or incident["generation"]
-        reason = moved(conn, site, get(conn, site, CHECK, str(generation)))
+        waiting = incident["status"] == "restoring" and incident["restoredGeneration"] is None
+        # Keep only this approved handoff open for queue_check(). Old probes
+        # still see VERSION_CHANGED and cannot influence the restored page.
+        target, failed = _restore_state(conn, site, incident) if waiting else (None, False)
+        reason = moved(conn, site, get(conn, site, CHECK, str(generation)), restoring_to=target)
         if reason:
             close(conn, incident, reason.lower(), reason)
-        elif (
-            incident["status"] == "restoring"
-            and incident["restoredGeneration"] is None
-            and release_failed(conn, site, incident["restoreRequestId"])
-        ):
+        elif failed:
             change(conn, incident, "restore_failed", status="manual", reason="RESTORE_FAILED")
 
 
@@ -431,10 +501,11 @@ def record(conn, site, seen, run_id, reasons, comparison_ok=None):
     """
     key = str(seen["generation"])
     check = get(conn, site, CHECK, key)
-    # A changed dueAt means another result, or a reopened page, came first.
+    # A split site may reopen the same generation in the same clock tick.
     if (
         check["status"] != "pending"
         or run_id in check["runs"]
+        or check.get("cycle") != seen.get("cycle")
         or check["dueAt"] != seen["dueAt"]
         or switching(conn, site)
     ):

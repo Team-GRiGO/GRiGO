@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from pydantic import StringConstraints, model_validator
 
 from packages.local import db, get, put
-from packages.sitespec import B, ID, Strict
+from packages.sitespec import ID, B, Strict
 
 KST = timezone(timedelta(hours=9))
 # shortcut: anyone can post events, so one site stores at most this many a day.
@@ -43,12 +43,29 @@ class Event(Strict):
 
 
 def split():
-    """Split test mode has no path between the two databases for events or the switch."""
+    """Only disposable PostgreSQL databases support split operations."""
     return os.getenv("GRIGO_SPLIT_DB_TEST") == "1"
 
 
+class _RuntimeVisits:
+    """Reuse the reporting queries on one RLS-scoped, pre-provisioned schema."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def execute(self, query, params=()):
+        return self.conn.execute(query.replace("?", "%s"), params)
+
+
 @contextmanager
-def visit_store(scope="control"):
+def visit_store(scope="control", *, site=None):
+    if split() and site is not None:
+        from packages.split_runtime import session
+
+        with session(site, "visits", owner=scope == "control") as raw:
+            raw.execute("SET LOCAL search_path = pg_catalog, grigo_visits")
+            yield _RuntimeVisits(raw)
+        return
     with db(scope) as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS visits (
@@ -71,6 +88,10 @@ def visit_store(scope="control"):
 
 def live_page(conn, site):
     """The page visitors see now, or None."""
+    if isinstance(conn, _RuntimeVisits):
+        from packages.split_runtime import active_page
+
+        return active_page(conn.conn, site)
     if get(conn, site, "publication", "reopenUntil") is not None:
         return None
     active = get(conn, site, "active", "current")
@@ -80,10 +101,20 @@ def live_page(conn, site):
 
 
 def collecting(conn, site):
+    if isinstance(conn, _RuntimeVisits):
+        row = conn.execute("SELECT is_open FROM grigo_visits.settings WHERE site=?", (site,)).fetchone()
+        return True if row is None else row[0]
     return get(conn, site, "collect", "current") is not False
 
 
 def set_collecting(conn, site, on):
+    if isinstance(conn, _RuntimeVisits):
+        conn.execute(
+            "INSERT INTO grigo_visits.settings (site,is_open) VALUES (?,?) "
+            "ON CONFLICT (site) DO UPDATE SET is_open=EXCLUDED.is_open",
+            (site, on),
+        )
+        return
     put(conn, site, "collect", "current", on)
 
 

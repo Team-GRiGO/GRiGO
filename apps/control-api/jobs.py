@@ -586,6 +586,13 @@ def draft_version(c, site):
     return (get(c, site, "draft", "current") or dict(version=0))["version"]
 
 
+def restoring_draft(c, site):
+    """Finalize delivered history or protect just the approved draft until receipt."""
+    if split() and (request := pending_request(c, site)):
+        return bool(get(c, site, "release-input", request)["source"].get("draft"))
+    return False
+
+
 def saved_draft(c, site):
     draft = get(c, site, "draft", "current")
     if not draft:
@@ -719,11 +726,13 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
             if result["status"] == "succeeded" and notices:
                 meta = get(c, site, "job-meta", job) or {}
                 put(c, site, "job-meta", job, {**meta, "notes": [note.model_dump() for note in notices]})
+            restoring = restoring_draft(c, site)
             active = get(c, site, "active", "current")
             # After another publish this result can no longer be published or saved.
             # A draft saved while the job ran is newer, so it stays (#103).
             if (
                 result["status"] == "succeeded"
+                and not restoring
                 and base_release == (active["releaseId"] if active else None)
                 and draft_base == draft_version(c, site)
             ):
@@ -954,6 +963,8 @@ def draft(siteId: str):
     if siteId == B["siteId"]:
         raise HTTPException(403)
     with db() as c:
+        if split():
+            pending_request(c, siteId)
         saved = saved_draft(c, siteId)
         if not saved:
             raise HTTPException(404)
@@ -967,6 +978,8 @@ def update_draft(siteId: str, body: DraftSave):
         raise HTTPException(403)
     page = body.spec.model_dump(exclude_none=True)
     with db() as c:
+        if restoring_draft(c, siteId):
+            raise HTTPException(409, "draft restore in progress")
         source = current(c, siteId, body.jobId)
         if not source:
             raise HTTPException(404)
@@ -986,20 +999,24 @@ def update_draft(siteId: str, body: DraftSave):
 
 @router.get("/collect", response_model=Collect)
 def collect(siteId: str):
-    with db() as c:
+    if split():
+        from packages.split_runtime import configured
+
+        if not configured("visits", owner=True):
+            return {"collect": False}
+    with visit_store(site=siteId) if split() else db() as c:
         return {"collect": collecting(c, siteId)}
 
 
 @router.post(
     "/collect",
     response_model=Collect,
-    responses={501: {"description": "Collection unavailable in split DB test mode"}},
+    responses={501: {"description": "Split visit storage is not configured"},
+               503: {"description": "Visit storage unavailable"}},
 )
 def update_collect(siteId: str, body: Collect):
     """Turn visit collection on or off at once. Events already stored are kept."""
-    if split():
-        raise HTTPException(501, "Collection is unavailable in split DB test mode")
-    with db() as c:
+    with visit_store(site=siteId) if split() else db() as c:
         set_collecting(c, siteId, body.collect)
         return body
 
@@ -1007,7 +1024,7 @@ def update_collect(siteId: str, body: Collect):
 @router.get("/report", response_model=Report, response_model_exclude_none=True)
 def report(siteId: str):
     if siteId != B["siteId"]:
-        with visit_store() as c:
+        with visit_store(site=siteId) as c:
             result = visit_report(c, siteId)
         if not result:
             raise HTTPException(404, "no public page")
@@ -1035,7 +1052,7 @@ def report(siteId: str):
 def report_detail(siteId: str, days: int = 7):
     if days not in (7, 30):
         raise HTTPException(422, "days must be 7 or 30")
-    with visit_store() as c:
+    with visit_store(site=siteId) as c:
         result = visit_detail(c, siteId, days)
     if not result:
         raise HTTPException(404, "no public page")

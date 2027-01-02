@@ -4,12 +4,13 @@ from os import getenv
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from pydantic import Field, model_validator
+from pydantic import Field
 
-from packages import domains, workspaces, oauth, section_images
+from packages import domains, oauth, section_images, workspaces
+from packages.domains import AdditionalPage, Pages
 from packages.local import db, get, once, owner, put
 from packages.login import Founder, founder_session
-from packages.sitespec import Page, SiteName, Strict
+from packages.sitespec import SiteName, Strict
 from packages.stock_photos import check_page_changes, page_photo_errors
 
 router = APIRouter(prefix="/v1/sites")
@@ -33,25 +34,6 @@ class Addresses(Strict):
 class Availability(Strict):
     available: bool
     reason: str | None = None
-
-
-class AdditionalPage(Strict):
-    path: str = Field(pattern=domains.LABEL)
-    title: str = Field(min_length=1, max_length=80, pattern=r"^[^<>\x00-\x1f\x7f]+$")
-    spec: Page
-
-
-class Pages(Strict):
-    pages: list[AdditionalPage] = Field(max_length=12)
-
-    @model_validator(mode="after")
-    def unique_paths(self):
-        used = {"assets", "sections", "api", "static", "sites", "v1", "auth"}
-        for page in self.pages:
-            if page.path in used:
-                raise ValueError("Reserved or duplicate page path")
-            used.add(page.path)
-        return self
 
 
 class PageSave(Pages):
@@ -109,9 +91,19 @@ def create_site(
         return create(None)
 
 
+def _sync_delivery(conn, site):
+    if getenv("GRIGO_SPLIT_DB_TEST") == "1":
+        # A founder may return directly to domains or pages without ever
+        # polling the publication request in the tab that submitted it.
+        from releases import pending_request
+
+        pending_request(conn, site)
+
+
 @owned.get("/domains", response_model=Addresses)
 def domains_for_site(siteId: str):
     with db() as conn:
+        _sync_delivery(conn, siteId)
         slugs = domains.addresses(conn, siteId)
         primary = slugs[0] if slugs else None
         return Addresses(slugs=slugs, primary=primary, primaryUrl=domains.url(primary) if primary else None)
@@ -122,8 +114,9 @@ def domains_for_site(siteId: str):
 )
 def available(siteId: str, slug: str):
     with db() as conn:
+        _sync_delivery(conn, siteId)
         reason = domains.unavailable(conn, siteId, slug)
-    if not reason and getenv("GRIGO_PUBLISH_STACK"):
+    if not reason and getenv("GRIGO_SPLIT_DB_TEST") != "1" and getenv("GRIGO_PUBLISH_STACK"):
         from packages import publish_assets
 
         try:
@@ -160,7 +153,7 @@ def store_pages(conn, site, pages):
     section_images.free_unused_pins(conn, site)
 
 
-def checked_pages(conn, site, pages, *, keep=(), draft_version=None):
+def checked_pages(conn, site, pages: list[AdditionalPage], *, keep=(), draft_version=None):
     # Section properties may include destinations and image sources. Only
     # permit supported edits of sections generated for this specific workspace.
     previous = current_pages(conn, site)
@@ -196,6 +189,7 @@ def checked_pages(conn, site, pages, *, keep=(), draft_version=None):
 @owned.get("/pages", response_model=DraftPages, response_model_exclude_none=True)
 def load_pages(siteId: str):
     with db() as conn:
+        _sync_delivery(conn, siteId)
         pages = current_pages(conn, siteId)
         return {
             "pages": pages,
@@ -207,6 +201,7 @@ def load_pages(siteId: str):
 @owned.post("/pages", response_model=DraftPages, response_model_exclude_none=True)
 def save_pages(siteId: str, body: PageSave):
     with db() as conn:
+        _sync_delivery(conn, siteId)
         pages = checked_pages(conn, siteId, body.pages, draft_version=body.version)
         if pages != current_pages(conn, siteId):
             store_pages(conn, siteId, pages)

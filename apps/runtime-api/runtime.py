@@ -77,6 +77,56 @@ class PublishedPage(Public):
 host_router = APIRouter()
 
 
+def _split_flags(active, *, home=True):
+    """Read feature switches after closing the delivery transaction and its site lock."""
+    from packages.split_runtime import configured
+
+    site = active["siteId"]
+    if home and configured("visits", owner=False):
+        with visit_store("runtime", site=site) as visits:
+            active["collect"] = collecting(visits, site)
+    if home and active["spec"].get("form"):
+        from packages.split_forms import public_version
+
+        active["formVersion"] = public_version(site, active)
+    active["login"] = customers.accepting(None, site) or None
+    return active
+
+
+def _maintenance():
+    return JSONResponse(
+        Maintenance().model_dump(), status_code=503, headers={"Cache-Control": "no-store"},
+    )
+
+
+def _split_page(path, **address):
+    from packages.split_delivery import page
+
+    result = page(**address)
+    if result is None:
+        return _maintenance()
+    active, pages = result
+    if path:
+        spec = next((p["spec"] for p in pages if p["path"] == path), None)
+        if spec is None:
+            raise HTTPException(404)
+        active["spec"] = spec
+    return PublishedPage(
+        **_split_flags(active, home=not path),
+        pages=[PageLink(path=p["path"], title=p["title"]) for p in pages],
+    )
+
+
+@host_router.get("/sites/{siteId}/pages", response_model=PublishedPage, response_model_exclude_none=True)
+@host_router.get("/sites/{siteId}/pages/{path}", response_model=PublishedPage, response_model_exclude_none=True)
+def split_page(siteId: str, response: Response, path: str = ""):
+    """Read the delivered public generation even before choosing a host name."""
+    if not split():
+        raise HTTPException(404)
+    response.headers["Cache-Control"] = "private, no-store"
+    return _split_page(path, site=siteId)
+
+
 @host_router.get("/hosts/{slug}", response_model=PublishedPage, response_model_exclude_none=True)
 @host_router.get("/hosts/{slug}/{path}", response_model=PublishedPage, response_model_exclude_none=True)
 def published_page(slug: str, response: Response, path: str = ""):
@@ -85,7 +135,7 @@ def published_page(slug: str, response: Response, path: str = ""):
 
     response.headers["Cache-Control"] = "private, no-store"
     if split():
-        raise HTTPException(503, "Host routing unavailable in split database test mode")
+        return _split_page(path, slug=slug)
     with db("runtime") as conn:
         site = resolve(conn, slug)
         if not site:
@@ -142,7 +192,9 @@ def published_image(siteId: str, assetId: str, if_none_match: str = Header(defau
     from packages.domains import published_pages
 
     if split():
-        raise HTTPException(501, "Image delivery requires shared storage")
+        from packages.split_images import serve
+
+        return serve(siteId, assetId, if_none_match)
     with db("runtime", read_only=True) as conn:
         active = live_page(conn, siteId)
         if not active:
@@ -162,14 +214,30 @@ def published_image(siteId: str, assetId: str, if_none_match: str = Header(defau
 )
 def public(siteId: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
+    if split():
+        from packages import split_delivery
+
+        if split_delivery.enabled():
+            delivered = split_delivery.page(site=siteId)
+            return _split_flags(delivered[0]) if delivered else _maintenance()
     with db("runtime") as c:
         if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
             target = os.getenv("GRIGO_RUNTIME_TARGET", "live")
             configured = c.execute("SELECT target FROM grigo_delivery.environment WHERE singleton=true").fetchone()
             if not configured or configured[0] != target:
                 raise HTTPException(503, "Runtime environment mismatch")
-            row = c.execute("SELECT release_id,spec FROM grigo_delivery.active WHERE site_id=? AND generation>0", (siteId,)).fetchone()
+            row = c.execute(
+                "SELECT release_id,spec,reopen_until FROM grigo_delivery.active "
+                "WHERE site_id=? AND (generation>0 OR reopen_until IS NOT NULL)",
+                (siteId,),
+            ).fetchone()
+            if row and row[2] is not None:
+                return JSONResponse(
+                    Maintenance().model_dump(), status_code=503, headers={"Cache-Control": "no-store"}
+                )
             active = {"siteId": siteId, "releaseId": row[0], "spec": row[1]} if row else None
+            if active:
+                return _split_flags(active)
         else:
             if get(c, siteId, "publication", "reopenUntil") is not None:
                 return JSONResponse(
@@ -200,14 +268,13 @@ def public(siteId: str, response: Response):
         404: {"description": "No public release"},
         409: {"description": "The page changed after this visitor opened it"},
         429: {"description": "Daily event limit reached"},
-        501: {"description": "Events unavailable in split DB test mode"},
+        501: {"description": "Split visit storage is not configured"},
+        503: {"description": "Visit storage unavailable"},
     },
 )
 def events(siteId: str, event: Event):
     """Store one visit, seen block or button click. The server sets the time."""
-    if split():
-        raise HTTPException(501, "Events are unavailable in split DB test mode")
-    with visit_store("runtime") as c:
+    with visit_store("runtime", site=siteId) as c:
         record(c, siteId, event)
 
 
@@ -221,7 +288,8 @@ def events(siteId: str, event: Event):
         409: {"description": "The form changed, or the key was used for other answers"},
         422: {"description": "Invalid request, or detail.fields with a message for each wrong answer"},
         429: {"description": "Too many submissions from this visitor or on this site today"},
-        501: {"description": "Forms unavailable in split DB test mode"},
+        501: {"description": "Dedicated forms connection not configured in split DB test mode"},
+        503: {"description": "Forms unavailable or split database configuration mismatch"},
     },
 )
 def submit(
@@ -232,7 +300,9 @@ def submit(
 ):
     """Store one application. Sending the same key and answers again returns the first result."""
     if split():
-        raise HTTPException(501, "Forms are unavailable in split DB test mode")
+        from packages import split_forms
+
+        return split_forms.submit(siteId, idempotency_key, body, sender_of(request))
     with form_store("runtime") as c:
         return receive(c, siteId, idempotency_key, body, sender_of(request))
 
@@ -275,8 +345,7 @@ class BookedList(Strict):
 
 
 def booking_ready():
-    if split():
-        raise HTTPException(501, "Booking is unavailable in split DB test mode")
+    booking.ready(owner=False)
 
 
 def signed_in(siteId: str, request: Request, response: Response):
@@ -292,7 +361,7 @@ LOGIN = {401: {"description": "Not signed in to this site"}}
 booking_router = APIRouter(
     prefix="/sites/{siteId}",
     dependencies=[Depends(booking_ready)],
-    responses={501: {"description": "Booking unavailable in split DB test mode"}},
+    responses={501: {"description": "Booking storage not configured in split DB test mode"}},
 )
 
 
@@ -300,7 +369,7 @@ booking_router = APIRouter(
 def offered(siteId: str, response: Response):
     """The sessions a visitor can choose from, with the seats left."""
     response.headers["Cache-Control"] = "no-store"
-    with booking.booking_store("runtime") as c:
+    with booking.booking_store("runtime", site=siteId) as c:
         return booking.offered(c, siteId)
 
 
@@ -325,7 +394,7 @@ def reserve(
     idempotency_key: str = Header(min_length=1, max_length=100),
 ):
     """Take one seat. Sending the same key and answers again returns the first booking."""
-    with booking.booking_store("runtime") as c:
+    with booking.booking_store("runtime", site=siteId, member=member) as c:
         return booking.reserve(c, siteId, member, idempotency_key, body)
 
 
@@ -334,7 +403,7 @@ def reserve(
 )
 def my_bookings(siteId: str, member: MemberId, before: str | None = None):
     """The member's own bookings, the newest first. Its name and phone can fill in the next one."""
-    with booking.booking_store("runtime") as c:
+    with booking.booking_store("runtime", site=siteId, member=member) as c:
         return booking.listing(c, siteId, before, member)
 
 
@@ -349,7 +418,7 @@ def my_bookings(siteId: str, member: MemberId, before: str | None = None):
 )
 def cancel(siteId: str, bookingId: str, member: MemberId):
     """Give the seat back. Repeating it returns the same cancelled booking."""
-    with booking.booking_store("runtime") as c:
+    with booking.booking_store("runtime", site=siteId, member=member) as c:
         return booking.cancel(c, siteId, member, bookingId)
 
 

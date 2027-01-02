@@ -16,7 +16,10 @@ from releases import _reconcile_static_forms, edge_switch, forms_sync_lock, pend
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
-SPLIT = {501: {"description": "Forms unavailable in split DB test mode"}}
+SPLIT = {
+    501: {"description": "Dedicated forms connection not configured in split DB test mode"},
+    503: {"description": "Forms unavailable or split database configuration mismatch"},
+}
 
 
 class FormSwitch(Strict):
@@ -67,8 +70,12 @@ class ReceivedList(Strict):
     next: str | None
 
 
-@router.get("/forms", response_model=FormSwitch)
+@router.get("/forms", response_model=FormSwitch, responses=SPLIT)
 def forms(siteId: str, background: BackgroundTasks):
+    if split():
+        from packages.split_forms import switch
+
+        return switch(siteId)
     with db() as conn:
         is_open = accepting(conn, siteId)
         needs_sync = bool(get(conn, siteId, "forms-static-sync", "pending"))
@@ -81,15 +88,28 @@ def forms(siteId: str, background: BackgroundTasks):
     "/forms",
     response_model=FormSwitch,
     responses={
-        409: {"description": "Publication in progress or changed while updating forms"},
-        503: {"description": "This server may not take submissions yet"},
+        409: {"description": "No published form, or publication in progress or changed"},
         **SPLIT,
     },
 )
 def update_forms(siteId: str, body: FormSwitch):
     """Open or close the form at once. Closing stops intake in DB first even if CDN fails."""
     if split():
-        raise HTTPException(501, "Forms are unavailable in split DB test mode")
+        from packages.split_forms import switch
+        from packages.split_runtime import configured
+
+        if body.open and configured("forms", owner=True):
+            import psycopg
+
+            # Never wait for delivery to close intake. Opening during a handoff is unsafe.
+            try:
+                with db() as conn:
+                    if pending_request(conn, siteId) or get(conn, siteId, "edge-switch", "current"):
+                        raise HTTPException(409, "Publication in progress")
+                    return switch(siteId, opened=True)
+            except (psycopg.Error, RuntimeError):
+                raise HTTPException(503, "Cannot confirm publication status") from None
+        return switch(siteId, opened=body.open)
     if body.open and not enabled():
         raise HTTPException(503, "Forms are not ready on this server")
     with forms_sync_lock(siteId):
@@ -233,6 +253,8 @@ def try_form(siteId: str, body: Trial):
 )
 def submissions(siteId: str, before: str | None = None):
     if split():
-        raise HTTPException(501, "Forms are unavailable in split DB test mode")
+        from packages import split_forms
+
+        return split_forms.listing(siteId, before)
     with form_store() as conn:
         return listing(conn, siteId, before)
