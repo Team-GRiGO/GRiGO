@@ -28,6 +28,7 @@ it.each([
       pageNames={[...PAGES, ...added]}
       onTab={vi.fn()}
       locked={false}
+      hasSite
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "도예 공방" }));

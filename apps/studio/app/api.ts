@@ -202,6 +202,8 @@ class ApiError extends Error {
     readonly status: number,
     // 서버가 오류 본문에 적은 이유. 같은 상태 코드의 경우를 나눌 때 쓴다.
     readonly detail = "",
+    // 형식이 틀린 요청(422)에서 서버가 짚은 첫 번째 칸의 자리
+    readonly loc: (string | number)[] = [],
   ) {
     super(status + " · 요청을 확인하세요.");
   }
@@ -209,6 +211,7 @@ class ApiError extends Error {
 export const statusOf = (e: unknown) =>
   e instanceof ApiError ? e.status : undefined;
 export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
+export const locOf = (e: unknown) => (e instanceof ApiError ? e.loc : []);
 
 export function heldPhotoPage(error: unknown) {
   if (statusOf(error) === 409) return heldLocation(detailOf(error));
@@ -301,14 +304,14 @@ async function call(
   }
 }
 async function readJson(res: Response) {
-  if (!res.ok)
+  if (!res.ok) {
+    const detail = await res.json().then((b) => b?.detail, () => "");
     throw new ApiError(
       res.status,
-      await res.json().then(
-        (b) => (typeof b?.detail === "string" ? b.detail : ""),
-        () => "",
-      ),
+      typeof detail === "string" ? detail : "",
+      Array.isArray(detail) ? detail[0]?.loc : undefined,
     );
+  }
   return res.json();
 }
 // 서버에 저장한 이 사이트의 초안 하나. version은 저장할 때마다 오르며, 저장할 때 마지막으로 받은 값을 보낸다.
@@ -652,6 +655,10 @@ export async function setCollects(site: string, on: boolean) {
 // 방문자의 신청을 받고 있는지. 처음에는 꺼져 있다. FE 모의 실행에는 이 API가 없어 늘 꺼져 있다.
 // 바꾸는 중에 화면을 나갔다 오면 바꾸기 전 값을 읽지 않게 끝날 때까지 기다린다.
 let turning: Promise<unknown> = Promise.resolve();
+// 끝났는지만 남긴다. 답을 남기면 앞의 답이 로그아웃한 뒤에도 메모리에 쌓인다.
+function hold(sent: Promise<unknown>) {
+  turning = Promise.allSettled([turning, sent]).then(() => undefined);
+}
 export type InboxPage = {
   items: {
     submissionId: string;
@@ -677,7 +684,7 @@ export async function setTakesForms(site: string, open: boolean): Promise<boolea
   if (offline) return open;
   const timeout = domainPublishing ? AbortSignal.timeout(240_000) : patience();
   const sent = call(site, "forms", { open }, undefined, timeout);
-  turning = Promise.allSettled([turning, sent]);
+  hold(sent);
   return (await sent).open;
 }
 // 방문자 로그인과 예약. 모의 실행에는 이 API가 없어 꺼져 있고, 바꾸려 하면 아직 켤 수 없는 서버처럼 답한다.
@@ -725,7 +732,7 @@ export const isOpen = async (site: string, what: VisitorSwitch): Promise<boolean
   !offline && (await live(site, what)).open;
 export async function setOpen(site: string, what: VisitorSwitch, open: boolean): Promise<boolean> {
   const sent = live(site, what, { open });
-  turning = Promise.allSettled([turning, sent]);
+  hold(sent);
   return (await sent).open;
 }
 export const bookingSessions = async (site: string): Promise<BookingSession[]> =>
@@ -761,6 +768,60 @@ export const bookingRecords = async (
 // 되돌릴 수 없다. 다시 보내도 처음 취소한 결과가 온다.
 export const cancelBooking = (site: string, id: string): Promise<BookingRecord> =>
   live(site, "bookings/" + id + "/cancel", {});
+// 방문자의 의견(리뷰와 설문). 모의 실행에는 이 API가 없어 예약처럼 비어 있고, 저장하거나 켤 수 없다.
+export type VoiceQuestion = {
+  id: string;
+  type: "rating" | "choice" | "text" | "long";
+  label: string;
+  required: boolean;
+  options?: string[] | null;
+};
+export type VoiceConfig = {
+  review: { enabled: boolean; prompt: string; tags: string[]; requireComment: boolean };
+  survey: { enabled: boolean; title: string; questions: VoiceQuestion[] };
+  consentPurpose: string;
+};
+// config가 null이면 아직 저장한 적이 없다.
+export type VoiceSettings = { open: boolean; voiceVersion: string | null; config: VoiceConfig | null };
+export type VoiceSummary = {
+  approvedCount: number;
+  pendingCount: number;
+  hiddenCount: number;
+  reviews: {
+    count: number;
+    averageRating: number | null;
+    ratingDistribution: Record<string, number>;
+    tagCounts: Record<string, number>;
+  };
+  surveys: { count: number; questionCounts: Record<string, Record<string, number>> };
+};
+// 바꾸는 중에 다시 읽으면 바꾸기 전 값이 온다. 신청 접수처럼 끝날 때까지 기다린다.
+// check는 보내기 전에 확인할 일이다. 그동안 다시 읽어도 기다리게 함께 묶는다.
+function change(site: string, path: string, body: unknown, check: () => Promise<void>) {
+  const sent = check().then(() => live(site, path, body));
+  hold(sent);
+  return sent;
+}
+export async function voiceSettings(site: string): Promise<VoiceSettings> {
+  if (offline) return { open: false, voiceVersion: null, config: null };
+  await turning;
+  return live(site, "voice");
+}
+export const saveVoice = (
+  site: string,
+  config: VoiceConfig,
+  check: () => Promise<void>,
+): Promise<VoiceSettings> => change(site, "voice", config, check);
+export const setVoiceOpen = async (
+  site: string,
+  open: boolean,
+  check: () => Promise<void>,
+): Promise<boolean> => (await change(site, "voice/open", { open }, check)).open;
+export async function voiceSummary(site: string): Promise<VoiceSummary | undefined> {
+  if (offline) return;
+  await turning;
+  return live(site, "voice/summary");
+}
 // AI가 쓴 폼. 저장하지 않으므로 창업자가 확인하고 페이지에 넣는다. 서버는 AI의 답을 25초까지 기다린다.
 export const proposeForm = (
   site: string,
