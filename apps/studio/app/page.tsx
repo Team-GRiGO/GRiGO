@@ -59,7 +59,14 @@ import { BookingSetup } from "./booking";
 import { FormSetup } from "./forms";
 import { Login } from "./login";
 import { nameOfSite, pitchOf, renameSite } from "./proposal";
-import { LATER, LIMIT, REVIEWS, useQuestions, withAnswers } from "./questions";
+import {
+  LATER,
+  LIMIT,
+  REVIEWS,
+  lines,
+  useQuestions,
+  withAnswers,
+} from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
 import { reopenExpired, useRelease } from "./release";
 import { ReleaseHistory } from "./release-history";
@@ -1547,7 +1554,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 }}
               >
                 {domainPublishing && <SitePicker founder={founder}
-                  flush={async () => !locked && !busy && !choice && !saving.trouble && !(await saving.flush()) && saving.isSaved() && await extras.saved()}/>}
+                  flush={async () => !locked && !busy && !choice && await saving.canLeave() && await extras.saved()}/>}
               </Account>
             ) : view === "check" ? (
               (spec || release === "closed") && (
@@ -1652,8 +1659,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             {(notice || saving.trouble) &&
               view !== "check" &&
               view !== "review" && (
-                <div className="notice" role="status">
-                  {notice || saving.trouble}
+                <div className="notice g-lines" role="status">
+                  {lines(notice || saving.trouble)}
                 </div>
               )}
           </main>
