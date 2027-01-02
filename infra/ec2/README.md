@@ -134,6 +134,32 @@ are set. At most 20 login starts per address in ten minutes and 2,000 a day (Kor
 recorded. Logins over a limit still work but are missing from the numbers. The log says
 `daily login start limit reached` when the daily limit is reached.
 
+## Landing view and API request counts
+
+Off by default. To turn on, an AWS admin runs `aws-traffic.sh <instance id>` once, then add
+`GRIGO_TRAFFIC_METRICS=1` to `/etc/grigo/alpha.env` and deploy. Every process that starts with the setting
+counts in memory and sends once a minute to the CloudWatch namespace `GRiGO/Traffic`. Staging never counts.
+To switch off, remove the setting and deploy. Stored counts stay until CloudWatch expires them (five-minute
+sums after 63 days, hourly sums after 455). Time switched off shows as missing data after turning it on again.
+
+Cost drivers: six custom metrics, about 43,000 `PutMetricData` calls a month, and six metrics per
+`GetMetricData` query, at most one query per period every two minutes while an operator looks. Expect a few
+US dollars a month and check the current CloudWatch prices for the region.
+
+Limits:
+
+- Bots that load the landing page count as views.
+- A killed process loses up to about a minute. A normal stop sends the rest.
+- If sending is refused or cannot connect, up to 24 hours of counts wait in memory and keep their original time.
+- If a call times out, CloudWatch may or may not have the counts. They are not sent again, because that could
+  count them twice. The lost minutes show as missing.
+- During a deploy both processes send and CloudWatch adds them up. Minutes lost by one of them then do not
+  show as missing.
+- `deploy.sh` asks the port directly, so its checks are not counted. For the page checker, add a random
+  `GRIGO_INTERNAL_TOKEN` to `alpha.env`, which the web and the checker both load, and restart both. Without it,
+  its requests count as public API requests.
+  Other visitors are counted even if they send the `X-GRIGO-Internal` header.
+
 ## Page checker (#181)
 
 `grigo-check@PORT.service` runs `python -m workers.checks.main --loop` next to the web

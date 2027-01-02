@@ -83,6 +83,7 @@ async function inspect(page, job) {
 }
 
 const job = JSON.parse(await read(process.stdin));
+const token = process.env.GRIGO_INTERNAL_TOKEN;
 const browser = await chromium.launch({
   channel: process.env.BROWSER_CHANNEL || undefined,
   headless: true,
@@ -92,7 +93,10 @@ try {
   const context = await browser.newContext({ serviceWorkers: "block", reducedMotion: "reduce" });
   // Nothing may be submitted, and the check must not count as a visit.
   await context.route("**/*", (route) =>
-    SAFE.has(route.request().method()) ? route.continue() : route.abort());
+    !SAFE.has(route.request().method()) ? route.abort()
+      // Keeps the check out of the traffic counts. Another origin could refuse the extra header.
+      : route.continue(token && new URL(route.request().url()).origin === new URL(job.url).origin
+        ? { headers: { ...route.request().headers(), "x-grigo-internal": token } } : {}));
   const page = await context.newPage();
   let crashed = false;
   page.on("crash", () => { crashed = true; });

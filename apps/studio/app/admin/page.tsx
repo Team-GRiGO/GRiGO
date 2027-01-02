@@ -11,6 +11,7 @@ import {
 } from "./operations";
 import styles from "./page.module.css";
 import { Card, Grid, Icon, Kpi, LookupFailed, More, NoData, Note, Pair, Pill, Shielded, Table, Top, type IconName, type PillKind } from "./ui";
+import { ApiRequests } from "./traffic";
 import { CostView, TaskCalls, TodayCalls, TodayCost, type Period, type Usage } from "./usage";
 
 const TODAY: Period = { name: "today", start: "", end: "" };
@@ -88,10 +89,8 @@ function StatusView({
         <Kpi icon="users" label="지원 요청" value={support ? support.filter((row) => row.status !== "resolved").length : null} unit="건"
           onClick={() => onOpen("고객지원")} sub={support ? "처리 대기 · 진행 중" : <LookupFailed />} />
       </Grid>
-      <Grid columns="21">
-        <Card title="API 요청" note="서버에 도달한 서비스별 요청">
-          <div className={styles.empty}><NoData /><p>요청 수를 아직 모으지 않아요.</p></div>
-        </Card>
+      <ApiRequests onAccessError={onAccessError} />
+      <Grid columns="11">
         <Card title="구성요소 상태" note={"이번 조회 응답 기준 · " + localTime(overview.asOf)}>
           <Pair name="관리 API"><Pill kind="ok">정상</Pill></Pair>
           <Pair name="공개 API"><NoData /></Pair>
@@ -106,13 +105,6 @@ function StatusView({
               <Pill kind={urgencyKinds.get(incident.status) ?? "bad"}>{incidentStatuses[incident.status]}</Pill>
             </Pair>
           ))}
-        </Card>
-      </Grid>
-      <Grid columns="11">
-        <Card title="서비스별 요청" note="요청 수를 아직 모으지 않아요.">
-          <Pair name="관리 API"><NoData /></Pair>
-          <Pair name="공개 API"><NoData /></Pair>
-          <Pair name="로그인"><NoData /></Pair>
         </Card>
         <Card title="최근 조치" note="최근 3건 · KST">
           {!changes ? <Pair name="조치 기록"><LookupFailed /></Pair>
