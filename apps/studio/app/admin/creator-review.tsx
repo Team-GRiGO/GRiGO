@@ -29,7 +29,7 @@ const sections = {
 };
 type Section = keyof typeof sections;
 type Row = CreatorItem | CreatorReport | CreatorAppeal;
-type Mutation = (path: string, body: object) => Promise<void>;
+type Mutation = (path: string, body: object) => Promise<boolean>;
 const filters: Record<Section, string[]> = {
   submissions: ["pending", "approved", "rejected", "suspended", "all"],
   reports: ["open", "resolved", "dismissed", "all"],
@@ -212,7 +212,7 @@ function SubmissionDetail({
             event.preventDefault();
             void mutate(`/submissions/${item.id}/suspend`, {
               reason: suspendReason,
-            });
+            }).then((saved) => { if (saved) setSuspendReason(""); });
           }}
         >
           <h3 className={formStyles.sectionTitle}>배포 중단</h3>
@@ -231,7 +231,7 @@ function SubmissionDetail({
               onChange={(event) => setSuspendReason(event.target.value)}
             />
           </label>
-          <button className={styles.btn} type="submit" disabled={busy}>
+          <button className={styles.btn} type="submit" disabled={busy || suspendReason.trim().length < 5}>
             {item.status === "suspended" ? "중단 사유 추가" : "배포 중단"}
           </button>
         </form>
@@ -354,6 +354,8 @@ function ReportDetail({
             처리 의견
             <textarea
               maxLength={500}
+              required={status === "resolved" && suspend}
+              minLength={status === "resolved" && suspend ? 5 : undefined}
               value={note}
               disabled={busy}
               onChange={(e) => setNote(e.target.value)}
@@ -370,10 +372,13 @@ function ReportDetail({
               신규 다운로드도 중단하기
             </label>
           )}
+          {status === "resolved" && suspend && (
+            <Note>이 처리 의견은 제작자에게 중단 사유로 전달돼요. 신고자의 개인정보나 내부 조사 내용은 입력하지 마세요.</Note>
+          )}
           <button
             type="submit"
             className={styles.primary}
-            disabled={busy || !status}
+            disabled={busy || !status || (status === "resolved" && suspend && note.trim().length < 5)}
           >
             신고 처리 저장
           </button>
@@ -442,7 +447,7 @@ function AppealDetail({
       {appeal.decisionNote && (
         <p className={formStyles.bodyText}>{appeal.decisionNote}</p>
       )}
-      {appeal.restored && <Note>배포가 복구됐어요.</Note>}
+      {appeal.restored && <Note>{appeal.target === "rejection" ? "반려된 버전이 재심사 대기로 돌아갔어요." : appeal.itemStatus === "approved" ? "배포가 복구됐어요." : "중단이 해제됐어요. 작품 상태를 확인해 주세요."}</Note>}
       {canEdit && appeal.status === "open" && (
         <form
           className={formStyles.form}
@@ -567,7 +572,7 @@ export function CreatorReview({
     }
   }
   const mutate: Mutation = async (path, body) => {
-    if (busy || !canEdit) return;
+    if (busy || !canEdit) return false;
     setBusy(true);
     setError("");
     setNotice("");
@@ -575,8 +580,10 @@ export function CreatorReview({
       setSelected(await marketRequest<Row>(path, body, undefined, true));
       setNotice("처리 결과를 저장했어요.");
       refresh((value) => value + 1);
+      return true;
     } catch (error) {
       fail(error);
+      return false;
     } finally {
       setBusy(false);
     }

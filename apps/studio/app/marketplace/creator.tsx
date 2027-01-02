@@ -48,6 +48,10 @@ export function VersionPreview({ version }: { version: SubmissionFields }) {
             신청 기능 · {version.spec.form.title}
           </h3>
           <p className={styles.muted}>{version.spec.form.purpose}</p>
+          <dl className={styles.facts}>
+            <dt>제출 버튼</dt><dd>{version.spec.form.submitLabel}</dd>
+            <dt>완료 안내</dt><dd>{version.spec.form.doneMessage}</dd>
+          </dl>
           {version.spec.form.fields.map((field) => (
             <div key={field.id}>
               <strong>
