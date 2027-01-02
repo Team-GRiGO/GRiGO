@@ -765,13 +765,24 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     setPhase("making");
   }
   // 다른 창이 그사이 공개했으면 이전 초안의 내용부터 고르게 하고, 고른 뒤에 요청을 되살린다.
+  // 고를 것이 없고 번호만 올랐으면 새 번호로 되살린다. 옛 번호로는 저장도 공개도 되지 않는다.
   async function reviveWith(who: Founder, ask: Asked, previous: Draft) {
     const turn = ++looking.current;
     setFinding("checking");
-    const mustChoose = await canChoose(previous, who.siteId?.replace(/^founder-/, ""));
+    const job = await builtOf(previous, who.siteId?.replace(/^founder-/, ""));
     if (turn !== looking.current) return;
     setFinding("");
-    if (!mustChoose) return revive(who, ask, previous);
+    if (!job || !differs(previous, job)) {
+      if (!job || job.revision === previous.revision) return revive(who, ask, previous);
+      if (whose(previous, job) === "shipped") publication.shipped();
+      const next: Draft = {
+        ...previous,
+        revision: job.revision,
+        baseRelease: job.restoredBase ?? job.conflict?.releaseId,
+      };
+      keepDraft({ ...next, prompt: keptDraft()?.prompt ?? "" });
+      return revive(who, ask, next);
+    }
     heldAsk.current = ask;
     // 고르지 않고 첫 화면에서 같은 글을 보내도 같은 키로 간다.
     keepKey(who, ask);
@@ -871,15 +882,19 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     land(next, job, shown);
   }
   // 같은 작업의 새 revision과 다른 작업의 새 공개본을 모두 확인한다.
-  async function canChoose(draft: Draft, at = site) {
-    try {
-      const j = await poll(at, draft.jobId);
-      if (j.restoredBase && j.restoredBase !== draft.baseRelease) return true;
-      if (j.conflict && j.conflict.releaseId !== draft.baseRelease) return true;
-      return !!j.spec && whose(draft, { ...j, spec: j.spec }) === "ask";
-    } catch {
-      return false;
-    }
+  async function canChoose(draft: Draft) {
+    const job = await builtOf(draft);
+    return !!job && differs(draft, job);
+  }
+  // 초안을 만든 작업의 지금 상태. 확인하지 못하면 undefined다.
+  async function builtOf(draft: Draft, at = site): Promise<Built | undefined> {
+    const job = await poll(at, draft.jobId).catch(() => undefined);
+    return job && { ...job, spec: job.spec ?? draft.spec };
+  }
+  function differs(draft: Draft, job: Built) {
+    if (job.restoredBase && job.restoredBase !== draft.baseRelease) return true;
+    if (job.conflict && job.conflict.releaseId !== draft.baseRelease) return true;
+    return whose(draft, job) === "ask";
   }
   // 새로고침하면 지금 초안을 직접 고친 내용까지 다시 연다. AI가 고치거나 되돌리면 작업이 바뀐다.
   useEffect(() => {
@@ -1354,6 +1369,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     setPage(0);
     setFix(next);
     setPhase("fixing");
+    // 떠나려다 머문 뒤 남아 있던 만들기 요청이 새로고침할 때 이 수정보다 먼저 되살아나지 않게 한다.
+    sessionStorage.removeItem(TAB.ask);
     editing.clear();
     add(...fixOpening(next));
     const { spec, jobId, revision } = from;

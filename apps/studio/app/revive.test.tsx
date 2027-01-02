@@ -396,6 +396,76 @@ for (const pick of ["이 창에서 고친 내용 쓰기", "공개된 내용 쓰�
     expect(creations()).toEqual([]);
   });
 
+// 공개하면 같은 작업의 번호(revision)만 오른다. 옛 번호로 저장하면 서버가 409로 거절한다.
+const edited = structuredClone(demo.a.spec);
+edited.blocks[0].text = "공개한 뒤 고친 제목";
+for (const [name, mine, shipped] of [
+  ["다른 창이 같은 내용을 공개했을 때", demo.a.spec, false],
+  ["이 탭의 공개가 끝났지만 답을 못 받았을 때", edited, true],
+] as const)
+  it(`답하는 중 새로고침하면 이전 초안을 공개된 번호로 이어 저장한다 (${name})`, async () => {
+    withDraft({ ...ok, spec: mine });
+    if (shipped) sessionStorage.setItem(TAB.sent, JSON.stringify([ok]));
+    sessionStorage.setItem(TAB.fresh, "1");
+    sessionStorage.setItem(TAB.ask, JSON.stringify(asked));
+    draftStatus = 200;
+    reply = (path, method) => {
+      if (path.endsWith("/generations/old")) return Promise.resolve(oldJob({ revision: 2 }));
+      if (path.endsWith("/draft") && method === "POST" && (saves().at(-1)!.body as { revision: number }).revision !== 2)
+        return Promise.resolve(Response.json({ detail: "invalid job or revision" }, { status: 409 }));
+    };
+    const { unmount } = render(<Page />);
+    for (let i = 0; i < 2; i++) {
+      const box = (await screen.findByLabelText("대상 답")) as HTMLTextAreaElement;
+      expect(box.value).toBe("퇴근한");
+      await waitFor(() => expect(saves()).toHaveLength(i + 1), { timeout: 3000 });
+      expect(saves()[i].body).toMatchObject({ jobId: "old", revision: 2, spec: mine });
+      await pause(100);
+      expect(screen.queryByText(/다른 창에서/)).toBeNull();
+      expect(keptAsk()).toEqual(asked);
+      expect(JSON.parse(sessionStorage.getItem(TAB.draft)!)).toMatchObject({
+        revision: 2, spec: mine, prompt: "이전 요청",
+      });
+      if (shipped) expect(sessionStorage.getItem(TAB.fresh)).toBeNull();
+      if (!i) {
+        unmount();
+        render(<Page />);
+      }
+    }
+    expect(creations()).toEqual([]);
+  });
+
+it("남겨 둔 요청은 그 뒤에 보낸 고치기보다 먼저 되살아나지 않는다", async () => {
+  withDraft();
+  const starting = answerLater();
+  reply = (path) => {
+    if (path.endsWith("/generations/old/edits"))
+      return Promise.resolve(Response.json({ jobId: "fix", revision: 1, status: "running" }));
+    if (path.endsWith("/generations/fix"))
+      return Promise.resolve(Response.json({ jobId: "fix", revision: 1, status: "running" }));
+    if (path.endsWith("/generations/old")) return Promise.resolve(oldJob());
+    return path.endsWith("/generations") ? starting.wait : undefined;
+  };
+  const { unmount } = render(<Page />);
+  await sendNew("카페 사이트", true);
+  await waitFor(() => expect(generations()).toHaveLength(1));
+  leave();
+  starting.cut();
+  const box = await input();
+  await waitFor(() => expect(box.value).toBe("카페 사이트"));
+  expect(keptAsk()).not.toBeNull();
+  fireEvent.change(box, { target: { value: "제목을 짧게 줄여줘" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  fireEvent.click(screen.getByRole("button", { name: "지금 사이트 고치기" }));
+  await waitFor(() => expect(sessionStorage.getItem(TAB.fix)).toBeTruthy());
+  unmount();
+  render(<Page />);
+  await screen.findByText("제목을 짧게 줄여줘");
+  await pause(300);
+  expect(screen.queryByDisplayValue("카페 사이트")).toBeNull();
+  expect(keptAsk()).toBeNull();
+});
+
 it("다른 창이 이전 버전을 복원했으면 저장된 초안을 불러온 뒤에도 질문과 답을 되살린다", async () => {
   withDraft();
   sessionStorage.setItem(TAB.ask, JSON.stringify(asked));
