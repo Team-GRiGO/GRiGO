@@ -92,9 +92,11 @@ export function VersionFacts({ version }: { version: SubmissionFields }) {
 function DraftPicker({
   spec,
   onChoose,
+  onLoading,
 }: {
   spec?: Spec | null;
   onChoose: (spec: Spec | null) => void;
+  onLoading: (loading: boolean) => void;
 }) {
   const [sites, setSites] = useState<Workspace[]>();
   const [selected, setSelected] = useState("");
@@ -116,6 +118,7 @@ function DraftPicker({
     setError("");
     if (!siteId) return;
     setBusy(true);
+    onLoading(true);
     try {
       const draft = await loadDraft(siteId.replace(/^founder-/, ""));
       if (draft.spec.schemaVersion !== 1 || draft.spec.links != null)
@@ -132,6 +135,7 @@ function DraftPicker({
       );
     } finally {
       setBusy(false);
+      onLoading(false);
     }
   }
   return (
@@ -211,6 +215,7 @@ function SubmissionForm({
     content: version?.content,
   });
   const [busy, setBusy] = useState(false);
+  const [draftLoading, setDraftLoading] = useState(false);
   const [error, setError] = useState("");
   const change = <K extends keyof SubmissionFields>(
     key: K,
@@ -218,7 +223,7 @@ function SubmissionForm({
   ) => setFields((before) => ({ ...before, [key]: value }));
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || draftLoading) return;
     const { spec, content, ...metadata } = fields;
     if (kind === "template" && !spec)
       return setError("제출할 사이트 초안을 선택해 주세요.");
@@ -260,7 +265,7 @@ function SubmissionForm({
       </div>
       <form className={styles.form} onSubmit={submit}>
         <fieldset
-          disabled={busy}
+          disabled={busy || draftLoading}
           className={`${styles.form} ${styles.fieldset}`}
         >
           <div className={styles.formPair}>
@@ -357,6 +362,7 @@ function SubmissionForm({
             <DraftPicker
               spec={fields.spec}
               onChoose={(spec) => change("spec", spec)}
+              onLoading={setDraftLoading}
             />
           ) : (
             <label>
