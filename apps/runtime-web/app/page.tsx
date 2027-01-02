@@ -422,6 +422,7 @@ export default function Runtime() {
       <>
         {menu}
         {login}
+        {message && <p className="section-say" role="status">{message}</p>}
         <Catalog api={api} site={site.siteId} name={site.spec.siteName} color={site.spec.brandColor} photo={publicPhoto} />
       </>
     );
