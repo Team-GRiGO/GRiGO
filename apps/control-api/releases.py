@@ -3,7 +3,7 @@ import logging
 import os
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -20,6 +20,7 @@ from sites import (
 )
 from sites import router as sites
 
+from packages.visits import visit_report
 from packages import domains, marketplace, page_links, section_images
 from packages.incidents import queue_check, settle
 from packages.local import blocked, db, get, once, owner, publication_db, put
@@ -591,6 +592,35 @@ def reopen(siteId: str, idempotency_key: str = Header(min_length=1), body: Addre
     return change_visibility(siteId, idempotency_key, "reopen", body.slug if body else None)
 
 
+def save_draft(c, site, job, spec):
+    """Replace the site's only draft. The same content keeps its version."""
+    draft = get(c, site, "draft", "current") or dict(version=0)
+    if (draft.get("jobId"), draft.get("spec")) != (job, spec):
+        now = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
+        draft = dict(jobId=job, spec=spec, version=draft["version"] + 1, savedAt=now)
+        put(c, site, "draft", "current", draft)
+    return draft
+
+
+def publish_improvement(conn, site, version, spec, generation):
+    # Give the approved page its own editable job. Older tabs can resolve conflicts
+    # via the same release history as two independent drafts.
+    previous = get(conn, site, "release-history", str(generation)) or {}
+    draft = get(conn, site, "draft", "current")
+    current = get(conn, site, "active", "current")
+    follows_live = not draft or draft["spec"] == current["spec"]
+    source = previous.get("jobId") or (draft["jobId"] if draft and follows_live else None)
+    if source:
+        prompt = get(conn, site, "job-prompt", source)
+        if prompt:
+            put(conn, site, "job-prompt", version, prompt)
+    put(conn, site, "job", version, dict(
+        jobId=version, status="succeeded", spec=spec, revision=1, baseRelease=version,
+    ))
+    if follows_live:
+        save_draft(conn, site, version, spec)
+
+
 def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     spec = snapshot["spec"]
     version = snapshot["releaseId"]
@@ -656,6 +686,10 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     draft_pages = page_links.visible_pages(spec, pages)
     if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)) and draft_pages != current_pages(conn, site):
         store_pages(conn, site, draft_pages, published_home=spec)
+    job_id = snapshot["source"].get("jobId")
+    if (snapshot["source"].get("proposalId") or "").startswith("reach-"):
+        publish_improvement(conn, site, version, spec, generation)
+        job_id = version
     archive(
         conn,
         site,
@@ -664,7 +698,7 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
         spec,
         request_id,
         snapshot["source"].get("targetGeneration"),
-        snapshot["source"].get("jobId"),
+        job_id,
         pages,
     )
     put(
@@ -684,7 +718,6 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     )
     # The published draft can be edited and published again, but only by a screen
     # that saw this result: other tabs still hold the old revision.
-    job_id = snapshot["source"].get("jobId")
     job = get(conn, site, "job", job_id) if job_id else None
     if draft:
         put(conn, site, "job", draft["jobId"], {
@@ -978,6 +1011,20 @@ def publish(
             if any(m["state"] != "ready" for m in marketplace.module_states(needed, spec, c, siteId)):
                 raise HTTPException(422, "MODULE_NOT_READY")
             version = "a-" + request_id
+        elif siteId != B["siteId"] and body.proposalId.startswith("reach-"):
+            offer = get(c,siteId,"reach-offer",base) if base else None
+            if (not offer or body.baseRelease!=base or offer["proposalId"]!=body.proposalId
+                    or body.candidateHash!=spec_hash(offer["candidate"])
+                    or get(c,siteId,"publication","reopenUntil") is not None):
+                raise HTTPException(409,"stale or unapproved proposal")
+            report = visit_report(c, siteId)
+            path = (report or {}).get("journey")
+            if not path or path["move"] != offer["block"]:
+                raise HTTPException(409, "refresh report")
+            extra_pages = domains.published_pages(c, siteId)
+            spec = offer["candidate"]
+            version = "a-" + request_id
+            put(c,siteId,"reach-baseline",version,{"release":base,"block":offer["block"]})
         else:
             if siteId != B["siteId"]:
                 raise HTTPException(403)

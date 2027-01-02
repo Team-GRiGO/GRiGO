@@ -225,3 +225,33 @@
   color: var(--g-icon-disabled);
   cursor: default;
 }
+
+.g-home-links {display:flex;gap:26px;margin:0 auto 0 42px;font-size:15px;font-weight:600}
+.g-home-links a {text-decoration:none;color:var(--g-ink);padding:10px 0}
+.g-home-links a:hover {text-decoration:underline;text-underline-offset:6px}
+.g-offer {padding:clamp(64px,8vw,120px) max(24px,calc(50% - 500px));font-family:var(--g-font);color:var(--g-ink);background:white}
+.g-offer h2 {font-size:clamp(26px,3vw,42px);line-height:1.27;letter-spacing:-.04em;text-align:center;margin:0 auto 20px}
+.g-offer ol,.g-plans {display:grid;grid-template-columns:repeat(3,1fr);gap:30px;list-style:none;padding:0;margin:48px 0 0}
+.g-offer ol li {border-top:2px solid var(--g-ink);padding-top:22px;color:var(--g-text-sub)}
+.g-offer strong {display:block;color:var(--g-ink);font-size:21px;margin-bottom:8px}
+.g-pricing {background:var(--g-fill-panel);min-height:100svh}
+.g-pricing>p {text-align:center;color:var(--g-mute)}
+.g-plans {grid-template-columns:1fr 1fr;gap:20px}
+.g-plans article {display:flex;flex-direction:column;align-items:flex-start;background:white;padding:clamp(24px,4vw,42px);border-radius:20px;border:1px solid var(--g-line)}
+.g-plans article:first-child {border:2px solid var(--g-ink)}
+.g-plans h3 {margin:0 0 24px;font-size:18px}
+.g-plans small {border-radius:99px;padding:5px 10px;background:var(--g-fill);font-size:12px;margin-left:6px}
+.g-plans article:first-child small {background:var(--g-lime-tint)}
+.g-plans strong {font-size:clamp(24px,2.6vw,32px);letter-spacing:-.04em}
+.g-plans ul {flex:1;padding-left:18px;margin:16px 0 32px;line-height:2}
+.g-plans p {font-size:14px;color:var(--g-mute);margin:0}
+.g-plans button {width:100%}
+.g-pricing details {margin-top:30px;border-top:1px solid var(--g-line-strong);padding:20px 0}
+.g-pricing summary {cursor:pointer;font-weight:600}
+@media(max-width:680px){
+ .g-home-links {margin-left:16px;font-size:14px}
+ .g-home-links a:first-child {display:none}
+ .g-home .g-nav {padding:12px 16px}
+ .g-offer ol,.g-plans {grid-template-columns:1fr}
+ .g-home:has(.g-credits[open]) {height:auto;min-height:100svh;padding-bottom:30px}
+}

@@ -11,7 +11,7 @@ import os
 import re
 from concurrent.futures import Future
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from threading import Lock
 from uuid import uuid4
 
@@ -239,6 +239,18 @@ def receive(conn, site, key, body, sender):
 def stamp(moment):
     """UTC text of one length, so that text order is time order."""
     return moment.astimezone(UTC).isoformat(timespec="microseconds")
+
+
+def received_count(site, release, start, end):
+    """Count saved submissions without reading any form answers or sender details."""
+    first = datetime.fromisoformat(start).replace(tzinfo=KST)
+    after = datetime.fromisoformat(end).replace(tzinfo=KST) + timedelta(days=1)
+    with form_store() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM submissions WHERE site=? AND release_id=? "
+            "AND created>=? AND created<?",
+            (site, release, stamp(first), stamp(after)),
+        ).fetchone()[0]
 
 
 def mark(conn, site, submission, status):

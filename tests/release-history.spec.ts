@@ -25,7 +25,7 @@ test("공개 이력 · 모바일 미리보기와 승인 후 같은 주소의 새
   await page.goto("http://127.0.0.1:8000/v1/auth/kakao/start");
   await expect(page.getByRole("button", { name: /계정 메뉴$/ })).toBeVisible();
   await page.goto("http://127.0.0.1:3000/#view");
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   await page.getByRole("button", { name: "공개 이력 보기" }).click();
   const preview = page.waitForResponse(response => response.url().includes("/1/preview?"));
   await page.getByRole("button", { name: "1번 버전 미리보기", exact: true }).click();
@@ -71,7 +71,7 @@ test("공개 이력 · 오래된 승인 거절 후 유실된 응답은 같은 �
   await page.route("**/releases/1/preview?*", route => route.fulfill({
     json: { spec: { schemaVersion: 1, blocks: [{id: "intro", type: "text", text: "이전 화면"}] }, pages: [] },
   }));
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   await page.getByRole("button", { name: "공개 이력 보기" }).click();
   const approve = async () => {
     await page.getByRole("button", { name: "1번 버전 미리보기", exact: true }).click();

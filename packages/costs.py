@@ -27,19 +27,34 @@ def dated(rows, day):
     return next((row for row in reversed(rows) if row["date"] <= day), rows[0])
 
 
+def token_cost(total, read, write, output, *, fresh_rate, read_rate, write_rate, output_rate,
+               input_multiplier=1, output_multiplier=1):
+    """Rates per million tokens in the caller's currency. Total includes both cache counts."""
+    fresh = total - read - write
+    if min(fresh, read, write, output) < 0:
+        return None
+    spent = fresh * fresh_rate + read * read_rate + write * write_rate
+    return (spent * input_multiplier + output * output_rate * output_multiplier) / 1_000_000
+
+
 def cost(call):
     """Exact USD and KRW, or None when the price or a token count is not known."""
     prices = [row for row in PRICES if row["model"] == call["model"]]
     total, read, write, output = counts = [
         call[name] for name in ("input", "cacheRead", "cacheWrite", "output")
     ]
-    if not prices or None in counts or read + write > total:
+    if not prices or None in counts:
         return None
     day = datetime.fromisoformat(call["startedAt"]).astimezone(KST).date().isoformat()
     price = dated(prices, day)
     long = total > price["longOver"]
-    fresh = total - read - write  # input already includes the cached tokens
-    spent = fresh * price["input"] + read * price["cacheRead"] + write * price["cacheWrite"]
-    usd = (spent * (price["longInput"] if long else 1)
-           + output * price["output"] * (price["longOutput"] if long else 1)) / 1_000_000
+    usd = token_cost(
+        total, read, write, output,
+        fresh_rate=price["input"], read_rate=price["cacheRead"],
+        write_rate=price["cacheWrite"], output_rate=price["output"],
+        input_multiplier=price["longInput"] if long else 1,
+        output_multiplier=price["longOutput"] if long else 1,
+    )
+    if usd is None:
+        return None
     return {"usd": usd, "krw": usd * dated(RATES, day)["krw"]}

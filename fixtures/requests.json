@@ -85,6 +85,7 @@
   },
   "event": {
     "blockId": "intro",
+    "consent": true,
     "eventId": "e-7f3a",
     "releaseId": "v1",
     "type": "seen",

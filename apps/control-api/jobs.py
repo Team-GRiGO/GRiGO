@@ -18,7 +18,7 @@ from files import attached
 from pydantic import Field, ValidationError
 from releases import current_generation, pending_request, proposal_pages, spec_hash
 
-from packages import marketplace, section_images
+from packages import credits, forms, marketplace, section_images
 from packages.conversions import generation_accepted
 from packages.generation import Notes
 from packages.generation import checked as checked_notes
@@ -29,6 +29,7 @@ from packages.login import Founder
 from packages.page_links import guard_write
 from packages.sitespec import (
     ID,
+    within_edits,
     PAGE,
     A,
     B,
@@ -37,7 +38,6 @@ from packages.sitespec import (
     InvalidOutput,
     NotPageRequest,
     Page,
-    Sections,
     Strict,
 )
 from packages.stock_photos import (
@@ -46,7 +46,14 @@ from packages.stock_photos import (
     require_available,
     require_receipt,
 )
+from packages.visit_summary import click_line, summarize
 from packages.visits import (
+    KST,
+    can_advise,
+    journey,
+    live_page,
+    move_target,
+    week_visitors,
     collecting,
     set_collecting,
     split,
@@ -105,6 +112,29 @@ QUESTIONS = 10  # questions all sites can write at once
 # shortcut: counted in this process only. Store it when the API runs in several.
 ASKING: list[str] = []
 ASKING_LOCK = Lock()
+
+
+class Preference(Strict):
+    unit: Literal["task", "month"]
+    reason: str = Field(min_length=1, max_length=200, pattern=r"\S")
+
+
+@router.get("/credits")
+def credit_summary(siteId: str, caller: Caller):
+    with db() as c:
+        for job in get(c, siteId, "running-jobs", "current") or []:
+            current(c, siteId, job)
+        credits.recover_recommendations(c, siteId)
+        return credits.summary(c, siteId, caller)
+
+
+@router.post("/credits/preference")
+def preference(siteId: str, body: Preference):
+    with db() as c:
+        put(c, siteId, "credits", "preference", body.model_dump())
+        return body
+
+
 
 
 def quota_sites(c, site, caller):
@@ -285,9 +315,9 @@ def discard_input(c, site, job):
 
 def fail_recovery(c, site, job, reason):
     put(c, site, "job", job, dict(jobId=job, status="failed", errorCode="GENERATION_FAILED"))
-    marketplace.settle_ai(c, site, job, "failed")
     meta = get(c, site, "job-meta", job) or {}
     put(c, site, "job-meta", job, {**meta, "recovery": reason})
+    credits.settle(c, site, job, False)
     discard_input(c, site, job)
     release_lease(c, site, job)
 
@@ -477,6 +507,7 @@ class Reaction(Strict):
 
 
 class Report(Reaction):
+    journey: dict | None = None
     synthetic: bool
     reportId: str
     asOf: str
@@ -536,8 +567,8 @@ class Proposal(Strict):
     candidateHash: str
     proposalId: str
     baseRelease: str
-    current: ExistingPage | Sections
-    candidate: ExistingPage | Sections
+    current: ExistingPage | Page
+    candidate: ExistingPage | Page
     # Only when the AI wrote it: what to do, the counted fact and a guess at the cause.
     title: str | None = None
     reason: str | None = None
@@ -584,7 +615,7 @@ def current(c, site, job):
         if expired(c, site, job, result):
             result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
             put(c, site, "job", job, result)
-            marketplace.settle_ai(c, site, job, result["status"])
+            credits.settle(c, site, job, False)
         result.pop("startedAt", None)
     until = get(c, site, "job-lease", job)
     if until is not None and until <= time.time():
@@ -657,6 +688,11 @@ def save_draft(c, site, job, spec, *, submitted=None, original=None):
 
 
 def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), asked=False):
+    with credits.measure() as calls:
+        finish_measured(site, job, prompt, base_release, draft_base, edit, files, asked, calls)
+
+
+def finish_measured(site, job, prompt, base_release, draft_base, edit, files, asked, calls):
     def stopped():
         with db(read_only=True) as c:
             if not execution_active(c):
@@ -674,7 +710,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
             if result["status"] == "running" and blocked(c, site, "ai"):
                 result = dict(jobId=job, status="failed", errorCode="CANCELLED")
                 put(c, site, "job", job, result)
-                marketplace.settle_ai(c, site, job, result["status"])
+                credits.settle(c, site, job, False)
             return result["status"] != "running"
 
     asks, notices, wants_form = [], [], False
@@ -682,6 +718,11 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
         time.sleep(float(os.getenv("GRIGO_DELAY", "2")))
         # Do not pay for a model call whose result would be discarded.
         if stopped():
+            with db() as c:
+                # Only enrich an existing refund. A replacement worker owns pending credit.
+                entry = get(c, site, "credit-job", job) or {}
+                if entry.get("saved") is False:
+                    credits.settle(c, site, job, False, calls)
             return
         if os.getenv("GRIGO_ROLE") == "be1":
             if (edit["request"] if edit else prompt) == "mock:fail":
@@ -757,23 +798,30 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
     for attempt in range(3):
         try:
             with db() as c:
-                # Abandoned or cancelled jobs must not accept late results.
-                if execution_active(c) and current(c, site, job)["status"] == "running":
-                    put(c, site, "job", job, {**result, "baseRelease": base_release})
-                    marketplace.settle_ai(c, site, job, result["status"])
-                    discard_input(c, site, job)
-                    if result["status"] == "succeeded" and notices:
-                        meta = get(c, site, "job-meta", job) or {}
-                        put(c, site, "job-meta", job, {**meta, "notes": [note.model_dump() for note in notices]})
-                    active = get(c, site, "active", "current")
-                    # After another publish this result can no longer be published or saved.
-                    # A draft saved while the job ran is newer, so it stays (#103).
-                    if (
-                        result["status"] == "succeeded"
-                        and base_release == (active["releaseId"] if active else None)
-                        and draft_base == draft_version(c, site)
-                    ):
-                        save_draft(c, site, job, result["spec"])
+                if not execution_active(c):
+                    return
+                # Late results must not replace a job that timed out or was cancelled.
+                if current(c, site, job)["status"] != "running":
+                    credits.settle(c, site, job, False, calls)
+                    return
+                put(c, site, "job", job, {**result, "baseRelease": base_release})
+                discard_input(c, site, job)
+                if result["status"] == "succeeded" and notices:
+                    meta = get(c, site, "job-meta", job) or {}
+                    put(c, site, "job-meta", job, {**meta, "notes": [note.model_dump() for note in notices]})
+                changed = result["status"] == "succeeded" and (
+                    edit is None or result["spec"] != edit["spec"]
+                )
+                credits.settle(c, site, job, changed, calls)
+                active = get(c, site, "active", "current")
+                # After another publish this result can no longer be published or saved.
+                # A draft saved while the job ran is newer, so it stays (#103).
+                if (
+                    result["status"] == "succeeded"
+                    and base_release == (active["releaseId"] if active else None)
+                    and draft_base == draft_version(c, site)
+                ):
+                    save_draft(c, site, job, result["spec"])
             return
         except HTTPException as error:
             if not _database_busy(error):
@@ -797,6 +845,9 @@ def asking(site, counter, caller):
             sites = quota_sites(c, site, caller)
             if len(ASKING) >= QUESTIONS or sum(active in sites for active in ASKING) >= SITE_JOBS:
                 raise HTTPException(429, "Too many running questions")
+            action = "generate" if counter == "-questions" else "recommend"
+            if not credits.can_assist(c, site, caller, action):
+                raise HTTPException(429, "Trial credits exhausted")
             # Counted apart across the same sites, so asking never uses up the pages left for today.
             consume_generation(c, site, counter, sites=sites)
         ASKING.append(site)
@@ -854,8 +905,8 @@ def generate(
         if os.getenv("GRIGO_SECTIONS") == "1":
             require_receipt()
         sites = quota_sites(c, siteId, caller)
-        marketplace.reserve_ai(c, caller, siteId, job)
         claim(c, siteId, job, sites)
+        credits.reserve(c, siteId, job, "generate", caller=caller)
         consume_generation(c, siteId, sites=sites)
         result = dict(jobId=job, status="running")
         put(c, siteId, "job", job, dict(result, startedAt=time.time()))
@@ -916,8 +967,8 @@ def edit(
         check_photo_edit(page, body.request, body.selected)
         files = attached(c, siteId, body.fileIds or [])
         sites = quota_sites(c, siteId, caller)
-        marketplace.reserve_ai(c, caller, siteId, new)
         claim(c, siteId, new, sites)
+        credits.reserve(c, siteId, new, "edit", caller=caller)
         consume_generation(c, siteId, sites=sites)
         result = dict(jobId=new, status="running")
         put(c, siteId, "job", new, dict(result, startedAt=time.time()))
@@ -993,7 +1044,7 @@ def cancel(siteId: str, jobId: str):
             # dropped. Abort it if real calls show that this lowers the cost.
             job = dict(jobId=jobId, status="failed", errorCode="CANCELLED")
             put(c, siteId, "job", jobId, job)
-            marketplace.settle_ai(c, siteId, jobId, job["status"])
+            credits.settle(c, siteId, jobId, False)
             discard_input(c, siteId, jobId)
         return view(c, siteId, job)
 
@@ -1082,13 +1133,41 @@ def update_collect(siteId: str, body: Collect):
         return body
 
 
+@router.get("/journey")
+def period(siteId: str, base: str, days: Literal["1","7","30"], yesterday: bool=False):
+    if yesterday and days!="1":
+        raise HTTPException(422,"invalid period")
+    with visit_store() as c:
+        page=live_page(c,siteId)
+        if not page or page["releaseId"]!=base:
+            raise HTTPException(409,"refresh report")
+        day = datetime.now(KST).date() - timedelta(days=int(yesterday))
+        eligible = can_advise(week_visitors(c, siteId, day))
+    result = journey(None, siteId, day.isoformat(), page, int(days), eligible=eligible)
+    if result and page["spec"].get("form") and not split():
+        result["receivedCount"] = forms.received_count(siteId, base, result["start"], result["end"])
+    with db(read_only=True) as c:
+        if (live_page(c, siteId) or {}).get("releaseId") != base:
+            raise HTTPException(409, "refresh report")
+    if result and yesterday:
+        result.update(move=None, comparison=None)
+    return result
+
+
 @router.get("/report", response_model=Report, response_model_exclude_none=True)
-def report(siteId: str):
+def report(siteId: str, caller: Caller):
     if siteId != B["siteId"]:
         with visit_store() as c:
             result = visit_report(c, siteId)
+            page = live_page(c, siteId)
         if not result:
             raise HTTPException(404, "no public page")
+        if page["spec"].get("form") and not split():
+            result["journey"]["receivedCount"] = forms.received_count(
+                siteId, result["baseRelease"], result["asOf"], result["asOf"]
+            )
+        if result.get("journey", {}) and result["journey"]["visits"]:
+            result["journey"]["summary"] = summarize(siteId, result, caller)
         return result
     with db() as c:
         base = comparison_base(c)
@@ -1125,7 +1204,35 @@ def report_detail(siteId: str, days: int = 7):
     response_model=Proposal,
     response_model_exclude_none=True,
 )
-def proposal(siteId: str, reportId: str, caller: Caller):
+def proposal(siteId: str, reportId: str, caller: Caller, base: str | None = None):
+    if siteId != B["siteId"] and reportId == f"visits-{siteId}":
+        with visit_store() as c:
+            report = visit_report(c, siteId)
+            path = (report or {}).get("journey")
+            if not path or not path["move"] or report["baseRelease"] != base:
+                raise HTTPException(409, "refresh report")
+            current_page = get(c, siteId, "active", "current")["spec"]
+            blocks = list(current_page["blocks"])
+            index = next(i for i, b in enumerate(blocks) if b["id"] == path["move"])
+            blocks.insert(move_target(current_page), blocks.pop(index))
+            candidate = {**current_page, "blocks": blocks}
+            if not within_edits(current_page,candidate):
+                raise HTTPException(409,"invalid move")
+            digest = spec_hash(candidate)
+            target = next(s for s in path["steps"] if s["id"] == path["move"] and s["action"] == "click")
+            offer = dict(
+                prepared=True,
+                proposalId="reach-" + digest[:16],
+                candidateHash=digest,
+                current=current_page,
+                candidate=candidate,
+                baseRelease=base,
+                title="버튼을 첫 내용 바로 아래로 옮겨 보세요",
+                reason=f"{report['asOf']} 방문 {path['visits']}회 중 " + click_line("버튼", target["seen"], target["clicked"]),
+                about="버튼을 위로 옮기면 더 많은 방문자가 볼 수 있어요.",
+            )
+            put(c, siteId, "reach-offer", base, {**offer,"block":path["move"]})
+            return offer
     if (siteId, reportId) != (B["siteId"], B["reportId"]):
         raise HTTPException(404)
     from workers.ai.provider import LIVE
@@ -1185,24 +1292,38 @@ def shown(c, site: str, report_id: str, ready: dict) -> dict | None:
 
 
 def choose(site: str, report_id: str, ready: dict, caller: Founder | None) -> dict:
-    with db() as c:
-        if found := shown(c, site, report_id, ready):
-            return found
-        try:
-            consume_generation(c, site, sites=quota_sites(c, site, caller))
-        except HTTPException:
-            return ready
+    job = uuid4().hex
     try:
-        made = propose(ready)
+        with db() as c:
+            if found := shown(c, site, report_id, ready):
+                return found
+            credits.recover_recommendations(c, site)
+            consume_generation(c, site, sites=quota_sites(c, site, caller))
+            credits.reserve(c, site, job, "recommend", caller=caller)
+    except HTTPException:
+        # Roll back both the daily quota and the reservation before falling back.
+        return ready
+    try:
+        with credits.measure() as calls:
+            made = propose(ready)
     except Exception as error:
+        with db() as c:
+            credits.settle(c, site, job, False, calls)
         # The founder still gets the prepared page, and the next open tries again.
         logging.getLogger(__name__).warning("proposal failed: %s", type(error).__name__)
         return ready
     with db() as c:
         # Another tab may have applied the prepared page while the AI worked.
         if found := shown(c, site, report_id, ready):
+            credits.settle(c, site, job, False, calls)
             return found
+        credits.recover_recommendations(c, site)
+        if job not in credits.pending_recommendations(c, site):
+            # A timeout already refunded this call. Keep late usage only.
+            credits.settle(c, site, job, False, calls)
+            return ready
         put(c, site, "proposal", report_id, made)
+        credits.settle(c, site, job, True, calls)
     return {**made, "baseRelease": ready["baseRelease"]}
 
 

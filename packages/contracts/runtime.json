@@ -316,6 +316,16 @@
       "Event": {
         "additionalProperties": false,
         "properties": {
+          "audience": {
+            "default": "unknown",
+            "enum": [
+              "new",
+              "returning",
+              "unknown"
+            ],
+            "title": "Audience",
+            "type": "string"
+          },
           "blockId": {
             "anyOf": [
               {
@@ -328,6 +338,20 @@
             ],
             "title": "Blockid"
           },
+          "consent": {
+            "title": "Consent",
+            "type": "boolean"
+          },
+          "device": {
+            "default": "unknown",
+            "enum": [
+              "mobile",
+              "desktop",
+              "unknown"
+            ],
+            "title": "Device",
+            "type": "string"
+          },
           "eventId": {
             "pattern": "^[a-zA-Z0-9-]{1,64}$",
             "title": "Eventid",
@@ -337,14 +361,52 @@
             "title": "Releaseid",
             "type": "string"
           },
+          "sequence": {
+            "default": 0,
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "source": {
+            "default": "unknown",
+            "enum": [
+              "direct",
+              "external",
+              "internal",
+              "unknown",
+              "google",
+              "naver",
+              "instagram",
+              "kakao",
+              "youtube",
+              "facebook"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
           "type": {
             "enum": [
               "visit",
               "seen",
-              "click"
+              "click",
+              "active",
+              "outbound"
             ],
             "title": "Type",
             "type": "string"
+          },
+          "visitId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visitid"
           },
           "visitorId": {
             "pattern": "^[a-zA-Z0-9-]{1,64}$",
@@ -353,6 +415,7 @@
           }
         },
         "required": [
+          "consent",
           "eventId",
           "visitorId",
           "releaseId",

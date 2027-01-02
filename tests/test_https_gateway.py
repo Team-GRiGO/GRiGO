@@ -154,7 +154,7 @@ def test_https_launch(fake_origin, monkeypatch):
         assert ask.status_code == 200
         assert c.post("/v1/sites/founder-a/generations", headers={"Origin":"https://bad.example"}).status_code == 403
         assert c.get("/sites/founder-b").status_code == 200
-        event = {"eventId": "e1", "visitorId": "v1", "releaseId": "v1", "type": "visit"}
+        event = dict(consent=True, eventId="e1", visitorId="v1", releaseId="v1", type="visit")
         assert c.post("/sites/founder-b/events", json=event, headers={"Origin": origin}).status_code == 204
         assert c.post("/sites/founder-b/events", json=event, headers={"Origin": "https://bad.example"}).status_code == 403
         assert c.get("/v1/sites/founder-a/collect").status_code == 401

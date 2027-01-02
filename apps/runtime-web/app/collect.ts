@@ -44,21 +44,55 @@ const isSeen = (e: IntersectionObserverEntry) =>
     e.intersectionRect.height >= (e.rootBounds?.height ?? Infinity) / 2);
 
 // 페이지를 한 번 여는 동안의 기록을 보낸다. 보내지 못해도 페이지에는 영향을 주지 않는다.
-function watch(
-  api: string,
-  site: string,
-  releaseId: string,
-  page: Document,
-) {
+function referrerGroup() {
+  if (!document.referrer) return "direct";
+  try {
+    const url = new URL(document.referrer);
+    if (url.origin === location.origin) return "internal";
+    const providers: Record<string,string[]> = {
+      google:["google.com","google.co.kr"],naver:["naver.com","naver.me"],
+      instagram:["instagram.com"],kakao:["kakao.com","daum.net"],
+      youtube:["youtube.com","youtu.be"],facebook:["facebook.com","fb.com"]
+    };
+    for (const [name,hosts] of Object.entries(providers)) {
+      if (hosts.some(host=>url.hostname===host || url.hostname.endsWith("."+host))) return name;
+    }
+    return "external";
+  } catch {return "unknown"}
+}
+
+// Keep only a site-local timestamp; daily visitor tokens still rotate.
+function audienceOf(site:string) {
+  try {
+    const key="grigo-last-open-"+site, now=Date.now(), prior=Number(localStorage.getItem(key));
+    localStorage.setItem(key,String(now));
+    return prior>0 && prior<=now && now-prior<30*86400000 ? "returning" : "new";
+  } catch {return "unknown"}
+}
+
+function watch(api: string, site: string, releaseId: string, page: Document) {
   const sent = new Set<string>();
+  let visitId = "",
+    sequence = 0;
+  const visible = new Set<Element>();
+  const timers = new Map<Element, number>();
+  const source = referrerGroup();
   let visitorId: string | undefined;
-  function send(type: "visit" | "seen" | "click", blockId?: string) {
+  function send(
+    type: "visit" | "seen" | "click" | "active" | "outbound",
+    blockId?: string,
+  ) {
     const now = visitorOf(site);
     if (!now) return;
     // 열어 둔 채 날짜가 바뀌면 새 번호로 새날의 방문부터 다시 센다.
     if (visitorId !== now) {
       visitorId = now;
+      visitId = crypto.randomUUID();
+      sequence = 0;
       sent.clear();
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
+      visible.clear();
       eye.disconnect(); // 다시 지켜봐야 지금 보이는 부분도 새날의 기록으로 온다.
       send("visit");
       page.querySelectorAll("[data-block]").forEach((e) => eye.observe(e));
@@ -74,6 +108,12 @@ function watch(
       body: JSON.stringify({
         eventId: crypto.randomUUID(),
         visitorId,
+        visitId,
+        consent: true,
+        sequence: sequence++,
+        source,
+        audience: type==="visit" ? audienceOf(site) : undefined,
+        device: innerWidth < 768 ? "mobile" : "desktop",
         releaseId,
         type,
         blockId,
@@ -82,17 +122,50 @@ function watch(
   }
   const blockOf = (e: Element) =>
     e.closest<HTMLElement>("[data-block]")?.dataset.block;
+  function track(element: Element) {
+    if (!visible.has(element) || document.hidden) {
+      window.clearTimeout(timers.get(element));
+      timers.delete(element);
+      return;
+    }
+    // Crossing another threshold while still visible continues the same interval.
+    if (timers.has(element)) return;
+    send("seen", blockOf(element));
+    timers.set(
+      element,
+      window.setTimeout(() => {
+        if (!document.hidden && visible.has(element))
+          send("active", blockOf(element));
+      }, 5000),
+    );
+  }
+  const visibility = () => visible.forEach(track);
   const eye = new IntersectionObserver(
     (list) => {
       send("visit"); // 새로 본 부분이 없어도 날짜가 바뀌었는지 확인한다. 같은 날이면 보내지 않는다.
       for (const e of list)
-        // 이미 본 부분도 계속 지켜봐야 자정 뒤에 스크롤만 한 사람도 센다. 같은 기록은 send가 거른다.
-        if (isSeen(e)) send("seen", blockOf(e.target));
+      // 이미 본 부분도 계속 지켜봐야 자정 뒤에 스크롤만 한 사람도 센다. 같은 기록은 send가 거른다.
+      {
+        if (isSeen(e)) visible.add(e.target);
+        else visible.delete(e.target);
+        track(e.target);
+      }
     },
     { threshold: [0, 0.25, 0.5, 0.75, 1] },
   );
   const onClick = (e: MouseEvent) => {
     // 섹션 페이지에서는 신청 버튼만 센다. 화살표와 탭은 버튼으로 세지 않고, 서버도 받지 않는다.
+    const link = (e.target as Element).closest?.<HTMLAnchorElement>(
+      "[data-block] a[href]",
+    );
+    if (
+      link &&
+      /^https?:/.test(link.getAttribute("href") ?? "") &&
+      link.origin !== location.origin
+    ) {
+      send("outbound", blockOf(link));
+      return;
+    }
     const button = (e.target as Element).closest?.(
       page === document ? "[data-block] button" : "[data-block] a[data-action]",
     );
@@ -100,9 +173,12 @@ function watch(
   };
   send("visit");
   // 버튼의 동작보다 먼저 기록한다.
+  document.addEventListener("visibilitychange", visibility);
   page.addEventListener("click", onClick, true);
   return () => {
     eye.disconnect();
+    timers.forEach((id) => window.clearTimeout(id));
+    document.removeEventListener("visibilitychange", visibility);
     page.removeEventListener("click", onClick, true);
   };
 }
@@ -115,7 +191,11 @@ export function useCollect(
   page?: Document,
 ) {
   useEffect(() => {
-    if (site?.collect && page)
+    if (
+      site?.collect &&
+      page &&
+      !new URL(location.href).searchParams.has("preview")
+    )
       return watch(api, site.siteId, site.releaseId, page);
   }, [api, site, page]);
 }

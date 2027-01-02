@@ -72,6 +72,8 @@ def test_recovery_keeps_id_inputs_and_quota(monkeypatch):
     monkeypatch.setenv("GRIGO_DAILY_TOTAL_JOB_LIMIT", "1")
     monkeypatch.setattr(BackgroundTasks, "add_task", lambda *a: None)
     client = TestClient(app, headers={"Authorization": "Bearer dev-a"})
+    with db() as c:
+        jobs.credits.grant(c, SITE, "trial", "generate", 2)
     first = client.post(PATH, json={"prompt": A["prompt"], "asked": True},
                         headers={"Idempotency-Key": "same"})
     assert first.status_code == 202
@@ -89,11 +91,15 @@ def test_recovery_keeps_id_inputs_and_quota(monkeypatch):
     with db() as c:
         assert get(c, SITE, "job", job)["status"] == "running"
         assert get(c, SITE, "job-lease", job) > time.time()
+        assert "saved" not in get(c, SITE, "credit-job", job)
+        assert jobs.credits.balance(c, SITE)["generate"] == 1
     execute(queue[1])
     assert client.get(f"{PATH}/{job}").json()["status"] == "succeeded"
     assert client.post(PATH, json={"prompt": A["prompt"], "asked": True},
                        headers={"Idempotency-Key": "same"}).json()["jobId"] == job
     with db() as c:
+        assert get(c, SITE, "credit-job", job)["saved"] is True
+        assert jobs.credits.balance(c, SITE)["generate"] == 1
         assert c.execute("SELECT data FROM records WHERE kind='daily-job-count'").fetchall() == counts
         assert get(c, SITE, "draft", "current")["version"] == 1
         assert get(c, SITE, "job-input", job) is None
@@ -448,13 +454,18 @@ def test_late_reply_never_recreates_or_replaces_an_unowned_checkpoint(change):
 
 def test_changed_settings_do_not_silently_change_recovered_job(monkeypatch):
     queue = pending(monkeypatch)
-    stored()
+    job = stored()
+    with db() as c:
+        jobs.credits.grant(c, SITE, "trial", "generate", 1)
+        jobs.credits.reserve(c, SITE, job, "generate")
     monkeypatch.setenv("GRIGO_SECTIONS", "1")
     jobs.recover_jobs()
     assert queue == []
     with db() as c:
         assert get(c, SITE, "job", "recover")["status"] == "failed"
         assert get(c, SITE, "job-meta", "recover")["recovery"] == "SETTINGS_CHANGED"
+        assert jobs.credits.balance(c, SITE)["generate"] == 1
+        assert get(c, SITE, "credit-job", job)["saved"] is False
 
 
 def test_sections_recovery_keeps_random_plan_and_reuses_reply(monkeypatch):

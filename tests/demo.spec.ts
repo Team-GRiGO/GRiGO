@@ -143,7 +143,7 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   const owner = await (await browser.newContext()).newPage();
   await signIn(owner, "kakao");
   await owner.goto("http://127.0.0.1:3000/#make");
-  await owner.getByRole("button", { name: "분석", exact: true }).click();
+  await owner.getByRole("button", { name: "대시보드", exact: true }).click();
   // 채팅으로 보고하고, 화면에는 방문자와 페이지 반응을 보여준다. 결제는 다루지 않는다.
   await expect(owner.getByLabel("채팅").getByText(/방문자는 144명/)).toBeVisible();
   const data = owner.getByLabel("미리보기", { exact: true });
@@ -199,7 +199,7 @@ test("M01–06 · integrated mock", async ({ page, context, browser }) => {
   await expect(owner.getByRole("status")).toContainText("V2를 적용했어요");
   // 새로고침해도 실제 공개 이력에서 적용한 상태를 되살린다.
   await owner.reload();
-  await owner.getByRole("button", { name: "분석", exact: true }).click();
+  await owner.getByRole("button", { name: "대시보드", exact: true }).click();
   await data.getByRole("button", { name: "개선 시안 보기" }).click();
   await expect(owner.getByRole("status")).toContainText("V2를 적용했어요");
   await expect(data.getByRole("button", { name: "V2 적용" })).toHaveCount(0);
@@ -307,7 +307,7 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await expect(ask).toHaveValue(demo.a.prompt);
   await page.unroute("**/generations");
   // 분석을 보는 중에도 실패한 요청을 다시 보낼 수 있다.
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   await ask.press("Enter");
   await expect(page.getByText(/첫 화면이 완성됐어요/)).toBeVisible();
   // 분석에서 공개하기를 누르면 바로 공개하지 않고 공개할 화면을 먼저 보여준다.
@@ -436,7 +436,7 @@ test("분석 · 만들기에 실패한 뒤 질문해도 새 사이트를 만들�
   const ask = page.getByLabel("바꾸고 싶은 점");
   await expect(ask).toHaveValue(demo.a.prompt);
   expect(sent).toBe(1);
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   await ask.fill("방문자가 왜 줄었어?");
   await ask.press("Enter");
   await expect(page.getByText("채팅으로 요청하는 기능은 준비하고 있어요.")).toBeVisible();
@@ -1645,7 +1645,7 @@ test("모바일 · 채팅과 화면 따로 보기", async ({ page }) => {
   // 프로필은 화면 쪽에 열리고 새로고침해도 화면에 머문다.
   await page.getByRole("button", { name: "Demo Founder" }).click();
   await expect(page.getByRole("heading", { name: "계정" })).toBeVisible();
-  await button("분석").click();
+  await button("대시보드").click();
   await expect(title).toBeHidden();
   await page.reload();
   await expect(title).toBeVisible();
@@ -2111,6 +2111,39 @@ async function drafted(page: Page) {
     },
   };
 }
+
+test("방문 개선 · AI 수정 결과를 기다리는 동안 시안을 열 수 없다", async ({ page }) => {
+  await page.route("**/report", route => route.fulfill(answer(demo.b)));
+  const { button, send, held } = await drafted(page);
+  await startEditBeforeReload(page, send);
+  await button("대시보드").click();
+  const data = page.getByLabel("미리보기", { exact: true });
+  await expect(data.getByRole("button", { name: "AI 작업 완료 후 시안 보기" })).toBeDisabled();
+  held.on = false;
+  await expect(data.getByRole("button", { name: "개선 시안 보기" })).toBeEnabled();
+});
+
+test("방문 개선 · 적용한 시안과 같은 저장본은 공개 상태를 유지한다", async ({ page }) => {
+  const { button } = await drafted(page);
+  const current = demo.a.spec;
+  const [title, details, course] = current.blocks;
+  const candidate = { ...current, blocks: [title, course, details] };
+  await page.route("**/report", route => route.fulfill(answer(demo.b)));
+  await page.route("**/proposal", route => route.fulfill(answer({
+    proposalId: "reach-test", candidateHash: "hash", baseRelease: "a-test", current, candidate,
+  })));
+  await page.route(HISTORY, route => route.request().method() === "POST"
+    ? route.fulfill(answer({ status: "live", requestId: "approval", publicUrl: "https://grigo.site/a" }))
+    : route.fallback());
+  await page.route(DRAFT, route => route.fulfill(answer({
+    jobId: "approved", version: 2, revision: 1, spec: candidate, baseRelease: "approved",
+  })));
+  await button("대시보드").click();
+  const data = page.getByLabel("미리보기", { exact: true });
+  await data.getByRole("button", { name: "개선 시안 보기" }).click();
+  await data.getByRole("button", { name: "개선 시안 적용" }).click();
+  await expect(page.getByRole("banner").getByRole("button", { name: "공개 내리기" })).toBeVisible();
+});
 
 test("채팅 수정 · 고치는 동안 잠그고 되돌리기와 공개까지 이어진다", async ({ page }) => {
   const { chat, held, ask, title, about, button, send, retitle } = await drafted(page);
@@ -2840,7 +2873,7 @@ test("비교 화면 · 번갈아 보고, 적용에 실패하면 남아 있고, �
     );
   });
   await page.goto("http://127.0.0.1:3000/#make");
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   const chat = page.getByLabel("채팅"),
     data = page.getByLabel("미리보기", { exact: true });
   await chat.getByRole("button", { name: "개선 시안 보기" }).click();
@@ -2886,7 +2919,7 @@ test("비교 화면 · 번갈아 보고, 적용에 실패하면 남아 있고, �
   await expect(card.getByRole("button", { name: "바꾼 뒤" })).toBeVisible();
 
   // 나갔다 와도 적용한 상태가 남고, 채팅 안내는 한 번만 남긴다.
-  await data.getByRole("button", { name: /분석으로 돌아가기/ }).click();
+  await data.getByRole("button", { name: /대시보드로 돌아가기/ }).click();
   await data.getByRole("button", { name: "개선 시안 보기" }).click();
   await expect(state).toContainText("V2를 적용했어요");
   await expect(apply).toHaveCount(0);
@@ -2922,7 +2955,7 @@ test("비교 화면 · V1 복원 후 같은 탭에서 V4를 적용한다", async
     );
   });
   await page.goto("http://127.0.0.1:3000/#make");
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   const data = page.getByLabel("미리보기", { exact: true });
   for (const version of ["V2", "V4"]) {
     await data.getByRole("button", { name: "개선 시안 보기" }).click();
@@ -2931,11 +2964,11 @@ test("비교 화면 · V1 복원 후 같은 탭에서 V4를 적용한다", async
     if (version === "V2") {
       baseRelease = "v3";
       activeHash = "";
-      await data.getByRole("button", { name: /분석으로 돌아가기/ }).click();
+      await data.getByRole("button", { name: /대시보드로 돌아가기/ }).click();
     }
   }
   await page.reload();
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   await data.getByRole("button", { name: "개선 시안 보기" }).click();
   await expect(data.getByRole("status")).toContainText("V4를 적용했어요");
   await expect(data.getByRole("button", { name: "V4 적용" })).toHaveCount(0);
@@ -2960,7 +2993,7 @@ test("비교 화면 · 다른 창에서 먼저 적용했으면 오류 대신 적
     return route.fulfill(answer(applied ? [{ specHash: hash }] : []));
   });
   await page.goto("http://127.0.0.1:3000/#make");
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   const data = page.getByLabel("미리보기", { exact: true }),
     state = data.getByRole("status"),
     apply = data.getByRole("button", { name: "V2 적용" });
@@ -3009,7 +3042,7 @@ test("비교 화면 · 다른 사이트의 시안도 받은 내용대로 보여�
   };
   await page.route("**/report", (route) => route.fulfill(answer(report)));
   await page.goto("http://127.0.0.1:3000/#make");
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   const data = page.getByLabel("미리보기", { exact: true });
   const open = () => data.getByRole("button", { name: "개선 시안 보기" }).click();
   await expect(data.getByRole("heading", { level: 1 })).toHaveText("오늘 6명이 왔어요");
@@ -3040,7 +3073,7 @@ test("비교 화면 · 다른 사이트의 시안도 받은 내용대로 보여�
     siteName: "성수 도자기 공방",
   });
   await page.reload();
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   await expect(data.getByRole("heading", { level: 1 })).toHaveText(
     "오늘 6명이 왔고, 1명이 버튼을 눌렀어요",
   );
@@ -3057,7 +3090,7 @@ test("비교 화면 · 다른 사이트의 시안도 받은 내용대로 보여�
 
   // 공개 번호를 모르면 번호를 지어내지 않는다.
   proposal.baseRelease = "a-1f2e";
-  await data.getByRole("button", { name: /분석으로 돌아가기/ }).click();
+  await data.getByRole("button", { name: /대시보드로 돌아가기/ }).click();
   await open();
   await expect(view.getByRole("button", { name: "개선 시안 적용" })).toBeVisible();
   await expect(view).not.toContainText(/V\d/);
@@ -3090,7 +3123,7 @@ test("비교 화면 · AI가 시안을 만드는 동안 알리고, 옮긴 버튼
     await route.fulfill(answer(made));
   });
   await page.goto("http://127.0.0.1:3000/#make");
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   const chat = page.getByLabel("채팅", { exact: true }),
     data = page.getByLabel("미리보기", { exact: true });
   // 시안을 열기 전에는 무엇을 바꾸는지 말하지 않는다.
@@ -3114,7 +3147,7 @@ test("비교 화면 · AI가 시안을 만드는 동안 알리고, 옮긴 버튼
   // 버튼과 다른 블록을 함께 옮기면 둘 다 말한다.
   const [first, second, third, ...others] = blocks.slice(0, -1);
   made.candidate.blocks = [first, third, second, form, ...others];
-  await data.getByRole("button", { name: /분석으로 돌아가기/ }).click();
+  await data.getByRole("button", { name: /대시보드로 돌아가기/ }).click();
   await data.getByRole("button", { name: "개선 시안 보기" }).click();
   await expect(view.getByRole("listitem")).toHaveCount(2);
   await expect(view.getByRole("listitem").filter({ hasText: "버튼 위치" })).toHaveCount(1);
@@ -3141,11 +3174,11 @@ test("비교 화면 · 시안이 바뀌면 채팅에 새 설명을 한 번만 �
   let body: typeof prepared = prepared;
   await page.route("**/proposal", (route) => route.fulfill(answer(body)));
   await page.goto("http://127.0.0.1:3000/#make");
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   const chat = page.getByLabel("채팅", { exact: true }),
     data = page.getByLabel("미리보기", { exact: true });
   const open = () => data.getByRole("button", { name: "개선 시안 보기" }).click(),
-    back = () => data.getByRole("button", { name: /분석으로 돌아가기/ }).click();
+    back = () => data.getByRole("button", { name: /대시보드로 돌아가기/ }).click();
   await open();
   await expect(chat.getByText("휴대폰에서 보이는 제목을 바꾼 시안이에요.")).toHaveCount(1);
   body = made;
@@ -3159,6 +3192,34 @@ test("비교 화면 · 시안이 바뀌면 채팅에 새 설명을 한 번만 �
   await expect(chat.getByText(made.about)).toHaveCount(1);
 });
 
+test("대시보드 · 실데이터 형식에서 상세 분석과 방문 행동, AI 잔액이 함께 보인다", async ({ page }) => {
+  await signIn(page, "kakao");
+  const base = { asOf: "2026-12-29", baseRelease: "r1", timezone: "Asia/Seoul", cta: { seen: 12, clicked: 4 } };
+  await page.route("**/report", route => route.fulfill(answer({
+    ...base, synthetic: false, reportId: "visits-founder-b", dailyVisitors: [0, 0, 0, 0, 0, 0, 12],
+  })));
+  await page.route("**/report/detail?days=*", route => {
+    const days = Number(new URL(route.request().url()).searchParams.get("days"));
+    return route.fulfill(answer({
+      ...base, days, totalVisitorDays: 12, hourlyVisitorDays: 12,
+      dailyVisitors: [...Array(days - 1).fill(0), 12], hourly: [{ hour: 10, visitors: 12 }],
+      buttons: [{ blockId: "ask", name: "문의하기", seen: 12, clicked: 4 }],
+      releases: [{ releaseId: "r1", current: true, visitors: 12, clicked: 4 }],
+    }));
+  });
+  await page.goto("http://127.0.0.1:3000/#make");
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
+  const period = page.getByRole("group", { name: "구간 및 버튼 분석 날짜" });
+  for (const days of [7, 30]) {
+    await period.getByRole("button", { name: `최근 ${days}일` }).click();
+    await expect(page.getByRole("heading", { name: `최근 ${days}일에는 오전 10시에 가장 많이 왔어요` })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "버튼별 클릭" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "공개 버전별 반응" })).toBeVisible();
+  }
+  await expect(page.getByRole("group", { name: "방문 행동 기간" })).toBeVisible();
+  await expect(page.getByText("AI 사용량과 체험 잔액", { exact: true })).toBeVisible();
+});
+
 test("분석 화면 · 최근 7일 방문자가 10명이 되면 개선 제안을 보여준다", async ({ page }) => {
   await signIn(page, "kakao");
   const visit = async (days: number[]) => {
@@ -3167,7 +3228,7 @@ test("분석 화면 · 최근 7일 방문자가 10명이 되면 개선 제안을
     );
     await page.goto("http://127.0.0.1:3000/#make");
     await page.reload();
-    await page.getByRole("button", { name: "분석", exact: true }).click();
+    await page.getByRole("button", { name: "대시보드", exact: true }).click();
   };
   const data = page.getByLabel("미리보기", { exact: true });
   const chat = page.getByLabel("채팅", { exact: true });
@@ -3195,7 +3256,7 @@ async function analysisOf(page: Page, report: object, width = 1280) {
   await page.goto("http://127.0.0.1:3000/#make");
   await page.reload();
   if (width < 768) await page.getByRole("button", { name: "화면 보기" }).click();
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   return page.getByLabel("미리보기", { exact: true });
 }
 const REACH = [
@@ -3276,7 +3337,7 @@ test("분석 화면 · 누른 사람이 본 사람보다 많은 기록은 보여
     ),
   );
   await page.goto("http://127.0.0.1:3000/#make");
-  await page.getByRole("button", { name: "분석", exact: true }).click();
+  await page.getByRole("button", { name: "대시보드", exact: true }).click();
   const data = page.getByLabel("미리보기", { exact: true });
   await expect(data.getByRole("heading", { level: 1 })).toHaveText("오늘 6명이 왔어요");
   await expect(data).not.toContainText(/눌렀|누르지|167%/);
@@ -3292,7 +3353,7 @@ test("분석 화면 · 공개 전, 수집 중, 첫날을 구분한다", async ({
     facts = data.getByRole("list", { name: "페이지 반응" }).getByRole("listitem");
   // 앞 시험의 방문이 보이지 않게 한다. 서버에 분석이 없는 사이트는 오류 대신 공개하면 볼 수 있다고 알린다.
   await page.route("**/report", (route) => route.fulfill(answer({ detail: "no public page" }, 404)));
-  await button("분석").click();
+  await button("대시보드").click();
   await expect(data.getByText("공개하면 방문자를 볼 수 있어요")).toBeVisible();
   await expect(chat.getByText(/지금은 공개하지 않은 사이트예요/)).toBeVisible();
   await expect(page.locator(".notice")).toHaveCount(0);
@@ -3301,7 +3362,7 @@ test("분석 화면 · 공개 전, 수집 중, 첫날을 구분한다", async ({
   await button("더 고치기").click();
 
   await publish(page);
-  await button("분석").click();
+  await button("대시보드").click();
   await expect(title).toHaveText("방문 기록을 모으고 있어요수집 중");
   await expect(facts).toHaveText([
     "끝까지 본 사람모으고 있어요0명",
@@ -3349,7 +3410,7 @@ test("분석 화면 · 공개 전, 수집 중, 첫날을 구분한다", async ({
     ),
   );
   await button("사이트").click();
-  await button("분석").click();
+  await button("대시보드").click();
   await expect(title).toHaveText("오늘 6명이 왔고, 3명이 버튼을 눌렀어요수집 중");
   await expect(data.locator(".g-line")).toBeVisible();
   // 짧은 페이지라 "어디까지 봤나요?" 장 없이 버튼 장만 보여준다.
@@ -3376,7 +3437,7 @@ test("분석 화면 · 공개 전, 수집 중, 첫날을 구분한다", async ({
     ),
   );
   await button("사이트").click();
-  await button("분석").click();
+  await button("대시보드").click();
   await expect(title).toHaveText("오늘 10명이 왔고, 4명이 끝까지 봤어요");
   await expect(data.getByText(long + " 다음에 가장 많이 줄었어요")).toBeVisible();
   const cols = data.getByRole("list", { name: "구간별로 본 사람" }).getByRole("listitem");
@@ -3412,7 +3473,7 @@ test("분석 화면 · 공개 전, 수집 중, 첫날을 구분한다", async ({
     ),
   );
   await button("사이트").click();
-  await button("분석").click();
+  await button("대시보드").click();
   await expect(data.getByText("이날은 이 페이지를 본 기록이 없어요")).toBeVisible();
   await expect(data).not.toContainText("다음에 가장 많이 줄었어요");
   await button("어제").click();
@@ -3437,7 +3498,7 @@ test("분석 화면 · 공개 전, 수집 중, 첫날을 구분한다", async ({
     ),
   );
   await button("사이트").click();
-  await button("분석").click();
+  await button("대시보드").click();
   const numbers = data.getByRole("list", { name: "전날과 비교" }).getByRole("listitem");
   await expect(numbers).toHaveText(["끝까지 본 사람전날 2명7명↑ 5명좋아졌어요", "제목 다음에 줄어든 사람전날 6명3명↓ 3명좋아졌어요"]);
   await expect(numbers.last().locator("em")).toHaveClass("g-good");
@@ -3464,9 +3525,85 @@ test("방문 기록 · 공개 API가 켜졌다고 알리지 않으면 보내지 
   expect(sent).toEqual([]);
 });
 
-test("방문 기록 · 묻지 않고 방문, 본 부분, 누른 버튼만 보낸다", async ({ page }) => {
+test("방문 기록 · 거절 후에도 신청 화면을 쓰고 새로고침해도 수집하지 않는다", async ({ page }) => {
   await collecting(page);
-  type Sent = { eventId: string; visitorId: string; releaseId: string; type: string; blockId?: string };
+  const sent: string[] = [];
+  page.on("request", (r) => r.url().endsWith("/events") && sent.push(r.url()));
+  await page.goto("http://127.0.0.1:3001/?site=founder-b");
+  await page.getByRole("button", { name: "거절", exact: true }).click();
+  await page.reload();
+  await page.getByRole("button", { name: /수강 신청/ }).click();
+  await expect(page.getByText("지금은 온라인 신청을 받지 않고 있어요.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "동의", exact: true })).toHaveCount(0);
+  expect(sent).toEqual([]);
+});
+
+test("방문 기록 · 직전 사이트만 분류하고 원본 주소는 보내지 않는다", async ({ page }) => {
+  await collecting(page);
+  const url = "http://127.0.0.1:3001/?site=founder-b";
+  for (const [host, source] of [
+    ["l.instagram.com", "instagram"], ["m.naver.com", "naver"], ["www.google.co.kr", "google"],
+    ["naver.com.example.org", "external"], ["", "direct"],
+  ]) {
+    const event = page.waitForRequest(r => r.url().endsWith("/events") && r.method() === "POST" && r.postDataJSON().type === "visit");
+    await page.goto(url, host ? { referer: "http://" + host + "/private?q=hidden" } : {});
+    if (source === "instagram") await page.getByRole("button", {name:"동의", exact:true}).click();
+    const body = (await event).postDataJSON();
+    expect(body.source).toBe(source);
+    expect(JSON.stringify(body)).not.toMatch(/private|hidden/);
+  }
+});
+
+test("방문 기록 · 연속 노출 중 비율이 변해도 5초를 이어 세고 이탈하면 다시 센다", async ({ page }) => {
+  await collecting(page);
+  const active: string[] = [];
+  await page.route("**/sites/founder-b/events", (route) => {
+    if (route.request().method() === "POST") {
+      const event = route.request().postDataJSON();
+      if (event.type === "active") active.push(event.blockId);
+    }
+    return route.abort();
+  });
+  await page.clock.install();
+  // Feed the observer the same thresholds on every viewport and browser.
+  await page.addInitScript(() => {
+    const Native = window.IntersectionObserver;
+    window.IntersectionObserver = class extends Native {
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        super(callback, options);
+        if (this.thresholds.includes(0.75)) {
+          window.addEventListener("test-visibility", (event) => {
+            const [block, ratio] = (event as CustomEvent).detail;
+            const target = document.querySelector('[data-block="' + block + '"]')!;
+            callback([{ target, isIntersecting: ratio > 0, intersectionRatio: ratio } as IntersectionObserverEntry], this);
+          });
+        }
+      }
+      observe(target: Element) {
+        if (!this.thresholds.includes(0.75)) super.observe(target);
+      }
+    };
+  });
+  await page.goto("http://127.0.0.1:3001/?site=founder-b");
+  await page.getByRole("button", { name: "동의", exact: true }).click();
+  const first = await page.locator("[data-block]").first().getAttribute("data-block");
+  const show = (block: string, ratio: number) =>
+    page.evaluate((detail) => window.dispatchEvent(new CustomEvent("test-visibility", { detail })), [block, ratio]);
+  await show(first!, 0.5);
+  await show("form", 1);
+  await page.clock.runFor(3000);
+  await show(first!, 0.75);
+  await show("form", 0);
+  await show("form", 1);
+  await page.clock.runFor(2100);
+  await expect.poll(() => active).toEqual([first]);
+  await page.clock.runFor(3000);
+  await expect.poll(() => active).toEqual([first, "form"]);
+});
+
+test("방문 기록 · 동의 후 방문과 노출, 클릭을 보낸다", async ({ page }) => {
+  await collecting(page);
+  type Sent = { audience?: string; eventId: string; visitorId: string; releaseId: string; type: string; blockId?: string };
   let sent: Sent[] = [];
   await page.route("**/sites/founder-b/events", (route) => {
     if (route.request().method() === "POST") sent.push(route.request().postDataJSON());
@@ -3479,6 +3616,9 @@ test("방문 기록 · 묻지 않고 방문, 본 부분, 누른 버튼만 보낸
   await page.goto("http://127.0.0.1:3001/?site=founder-b");
   const form = page.getByRole("button", { name: /수강 신청/ });
 
+  await expect(page.getByRole("button",{name:"동의",exact:true})).toBeVisible();
+  expect(names()).toEqual([]);
+  await page.getByRole("button",{name:"동의",exact:true}).click();
   // 화면에 나타난 부분만 보낸다.
   await expect.poll(names).toContain("visit");
   await expect(page.getByText(/방문 기록/)).toHaveCount(0);
@@ -3494,14 +3634,16 @@ test("방문 기록 · 묻지 않고 방문, 본 부분, 누른 버튼만 보낸
   expect(new Set(names()).size).toBe(sent.length);
   expect(new Set(sent.map((e) => e.eventId)).size).toBe(sent.length);
   expect(new Set(sent.map((e) => e.releaseId)).size).toBe(1);
-  expect(Object.keys(sent[0]).sort()).toEqual(["eventId", "releaseId", "type", "visitorId"]);
+  expect(Object.keys(sent[0]).sort()).toEqual(["audience", "consent", "device", "eventId", "releaseId", "sequence", "source", "type", "visitId", "visitorId"]);
 
   // 같은 날 다시 오면 같은 방문자, 다음 날에는 새 방문자다.
+  expect(sent[0].audience).toBe("new");
   const [{ visitorId }] = sent;
   sent = [];
   await page.reload();
   await expect.poll(names).toContain("visit");
   expect(sent[0].visitorId).toBe(visitorId);
+  expect(sent[0].audience).toBe("returning");
   // 자정 전에 끝까지 본 탭에서 자정 뒤에 스크롤만 해도 새 번호로 새날의 방문부터 보낸다. 새로고침해도 그 번호를 쓴다.
   const blocks = page.locator("[data-block]");
   for (const block of await blocks.all()) {
@@ -3544,6 +3686,7 @@ test("방문 기록 · 사이트 보기로 연 창업자는 세지 않는다", a
   // 같은 사이트라도 창업자 브라우저가 아니면 센다.
   await page.evaluate(() => localStorage.clear());
   await page.reload();
+  await page.getByRole("button",{name:"동의",exact:true}).click();
   await expect.poll(() => sent.length).toBeGreaterThan(0);
 });
 
@@ -3574,13 +3717,13 @@ test("방문 기록 모으기 · 공개할 때 켜고 끄고 분석에서 바꾼
   await button("더 고치기").click();
 
   await publish(page);
-  await button("분석").click();
+  await button("대시보드").click();
   await expect(data.getByText("방문 기록을 모으고 있지 않아요")).toBeVisible();
   await expect(chat.getByText(/지금은 방문 기록을 모으고 있지 않아요/)).toBeVisible();
   // 새로고침해도 꺼 둔 것을 기억한다.
   await page.reload();
   await expect(button("공개 내리기")).toBeEnabled();
-  await button("분석").click();
+  await button("대시보드").click();
   await button("방문 기록 모으기").click();
   await expect(data.getByRole("heading", { level: 1 })).toContainText("방문 기록을 모으고 있어요");
   // 창업자가 여는 주소에만 표시가 붙는다.
@@ -3593,7 +3736,7 @@ test("방문 기록 모으기 · 공개할 때 켜고 끄고 분석에서 바꾼
     ),
   );
   await button("사이트").click();
-  await button("분석").click();
+  await button("대시보드").click();
   await button("방문 기록 그만 모으기").click();
   await expect(data.getByText("방문 기록을 모으고 있지 않아요")).toBeVisible();
   // 저장된 뒤 응답만 끊기면 알리고 서버의 지금 값을 보여준다.
@@ -3662,13 +3805,15 @@ test("방문 기록 · 창업자 A의 방문과 클릭이 A의 분석에 사람 
   const before = await count();
   for (let i = 0; i < 2; i++) {
     await visitor.goto("http://127.0.0.1:3001/?site=founder-a");
+    if (!i) await visitor.getByRole("button",{name:"동의",exact:true}).click();
     await visitor.getByRole("button", { name: demo.a.spec.blocks[1].text }).click();
     await expect.poll(count).toEqual([before[0] + 1, before[1] + 1]);
   }
   await visitor.close();
-  await button("분석").click();
+  await button("대시보드").click();
   const data = page.getByLabel("미리보기", { exact: true });
-  await expect(data.getByRole("heading", { level: 1 })).toContainText(`${before[1] + 1}명이 버튼을 눌렀어요`);
+  await expect(data.getByRole("heading", { level: 1 })).toContainText(`방문 기록에 동의한 분은 ${before[0] + 1}명이에요`);
+  await expect(data.getByRole("heading", {name:"방문한 뒤 무엇을 했나요?"})).toBeVisible();
   // 실제 기록에는 아직 시안이 없어 권하지 않는다.
   await expect(data).not.toContainText(/개선 시안|개선 제안/);
 });
@@ -5502,11 +5647,11 @@ test("분석 · 불러오지 못하면 영어 오류 대신 할 일을 알려준
   await signIn(page, "kakao");
   await page.goto("http://127.0.0.1:3000/#make");
   const data = page.getByLabel("미리보기", { exact: true }),
-    tab = page.getByRole("button", { name: "분석", exact: true });
+    tab = page.getByRole("button", { name: "대시보드", exact: true });
   await page.route("**/report", (route) => route.abort());
   await tab.click();
   await expect(data.getByRole("status")).toHaveText(
-    "분석을 불러오지 못했어요.\n잠시 후 ‘분석’을 다시 눌러 주세요.",
+    "분석을 불러오지 못했어요.\n잠시 후 ‘대시보드’를 다시 눌러 주세요.",
   );
   await expect(data).not.toContainText(/Error|fetch/);
   await page.unroute("**/report");
@@ -6059,6 +6204,28 @@ test("초안 확인 · 로그인이 풀렸으면 로그인 화면으로 보낸�
   await expect(page).toHaveURL(/#login$/);
 });
 
+test("계정에서 AI 사용량을 확인하고 요금 선호를 저장한다",async({page})=>{
+ await signIn(page);
+ await page.getByRole("button",{name:/계정 메뉴$/}).click();
+ await page.getByRole("button",{name:"계정",exact:true}).click();
+ await page.getByLabel("선호하는 과금 방식").selectOption("month");
+ await page.getByLabel("선택 이유").fill("매일 수정");
+ await page.getByRole("button",{name:"의견 저장"}).click();
+ await expect(page.getByText("의견을 저장했어요.")).toBeVisible();
+});
+
+test("랜딩 요금제와 무료 체험으로 이동", async ({page}) => {
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({width, height: 800});
+    await page.goto("http://127.0.0.1:3000/");
+    await page.getByRole("link",{name:"요금제"}).click();
+    await expect(page.getByRole("heading",{name:"요금제",exact:true})).toBeInViewport();
+    await expect(page.getByText("0원",{exact:true})).toBeVisible();
+    await expect(page.locator("body")).toHaveJSProperty("scrollWidth",width);
+    await page.getByRole("button",{name:"사이트 만들기",exact:true}).click();
+    await expect(page.getByRole("textbox",{name:"어떤 홈페이지를 만들고 싶으세요?"})).toBeFocused();
+  }
+});
 test("먼저 묻기 · 접수됐는지 모르면 다시 보낼 때 묻지 않고 같은 본문과 키를 보낸다", async ({ page }) => {
   const sent: { body: object; key: string }[] = [];
   page.on("request", (r) => {

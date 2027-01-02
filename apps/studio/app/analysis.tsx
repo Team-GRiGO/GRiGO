@@ -1,3 +1,5 @@
+import {JourneyPanel} from "./journey";
+import {CreditPanel} from "./credits";
 import {
   type CSSProperties,
   type ReactNode,
@@ -81,9 +83,8 @@ export const stageOf = (r: Report): Stage => {
 
 // 개선 제안은 최근 7일 방문자를 더해 10명부터 한다(2026-12-29 사용자 확정). 첫날에는 하지 않는다.
 const ENOUGH = 10;
-// 실제로 모은 기록에는 아직 시안을 주는 API가 없어 권하지 않는다.
 export const canAdvise = (r: Report) =>
-  r.synthetic !== false &&
+  (r.synthetic !== false || !!r.journey?.move) &&
   stageOf(r) === "ready" &&
   r.dailyVisitors.reduce((sum, count) => sum + count, 0) >= ENOUGH;
 
@@ -181,8 +182,12 @@ export function briefing(stage: Stage, r?: Report) {
     { month, date } = dayOf(r.asOf),
     { cta, reach } = reactionOf(r).today,
     stop = stopOf(reach);
+  if (r.synthetic === false && r.baseRelease && !r.journey && today > 0)
+    return `오늘 방문 기록에 동의한 분은 ${num(today)}명이에요. 지금 공개된 화면에는 아직 오늘의 방문 기록이 없어 클릭률을 계산할 수 없어요.`;
+  if (r.journey?.move && canAdvise(r))
+    return "오늘 기록된 방문 " + r.journey.visits + "회 중 절반 이상에서 이 버튼이 화면에 보이지 않았어요. 버튼 위치를 바꾼 시안을 비교해 보세요.";
   const seen = [
-    stop && `${stop.name}까지 보고 ${stop.count}명이 멈췄어요.`,
+    r.synthetic !== false && stop && `${stop.name}까지 보고 ${stop.count}명이 멈췄어요.`,
     cta && `버튼은 ${cta.clicked}명이 눌렀어요.`,
   ];
   return (
@@ -887,12 +892,14 @@ function Advice({
   stage,
   url,
   proposing,
+  aiPending,
   onProposal,
 }: {
   report: Report;
   stage: Stage;
   url?: string;
   proposing: boolean;
+  aiPending?: boolean;
   onProposal: () => void;
 }) {
   return (
@@ -916,8 +923,8 @@ function Advice({
               효과는 적용한 뒤에 확인할 수 있어요.
             </p>
           </div>
-          <MainButton disabled={proposing} onClick={onProposal}>
-            {proposing ? "시안을 만드는 중…" : "개선 시안 보기"}
+          <MainButton disabled={proposing || aiPending} onClick={onProposal}>
+            {aiPending ? "AI 작업 완료 후 시안 보기" : proposing ? "시안을 만드는 중…" : "개선 시안 보기"}
           </MainButton>
         </>
       )}
@@ -927,9 +934,11 @@ function Advice({
 
 // 몇 명이 왔나요, 어디까지 봤나요, 버튼은 몇 명이 눌렀나요 세 장으로 읽는 분석 화면
 export function Analysis({
+  site,
   report,
   url,
   proposing,
+  aiPending,
   onProposal,
   onDetail,
   onStop,
@@ -939,11 +948,13 @@ export function Analysis({
   url?: string;
   // 개선 시안을 불러오는 중. 처음에는 AI가 만드느라 몇 초 걸린다.
   proposing: boolean;
+  aiPending?: boolean;
   onProposal: () => void;
   // 최근 7일·30일 상세 집계를 불러오는 함수. 실제 수집 보고에서만 넘긴다.
   onDetail?: (days: 7 | 30) => Promise<ReportDetail>;
   // 공개한 사이트에서만 넘긴다.
   onStop?: () => void;
+  site?:string;
 }) {
   const [today, prev] = lastTwo(report);
   const { year, month, date } = dayOf(report.asOf);
@@ -1030,6 +1041,7 @@ export function Analysis({
       ? reaction.before!
       : reaction.today;
   // 전날과 비교하는 것은 오늘을 볼 때만이다.
+  const liveReport = report.synthetic === false && !!report.baseRelease;
   const was =
     !rangeDays && !day && stage === "ready" ? reaction.before : undefined;
   const waiting = stage === "waiting",
@@ -1041,7 +1053,7 @@ export function Analysis({
         stopOf(reaction.before?.reach) ||
         (rangeDays && detail?.reach && detail.reach.length > 1)
       ),
-    buttonChapter = !!cta || !!(rangeDays && detail?.cta);
+    buttonChapter = !!cta || !!(rangeDays && (detail?.cta || detail?.buttons.length));
   const pick =
     ((!waiting && (seenChapter || buttonChapter)) || canRange) && (
       <Pick
@@ -1058,6 +1070,7 @@ export function Analysis({
       stage={stage}
       url={url}
       proposing={proposing}
+      aiPending={aiPending}
       onProposal={onProposal}
     />
   );
@@ -1066,6 +1079,8 @@ export function Analysis({
       <h1>
         {waiting
           ? "방문 기록을 모으고 있어요"
+          : liveReport
+            ? `오늘 방문 기록에 동의한 분은 ${num(today)}명이에요`
           : cta
             ? `오늘 ${num(today)}명이 왔고, ${num(cta.clicked)}명이 버튼을 눌렀어요`
             : stopOf(reach)
@@ -1080,10 +1095,18 @@ export function Analysis({
         </time>
         {!waiting && <HowCounted />}
       </p>
-      {/* 방문자가 없을 때 할 일은 링크를 알리는 것 하나라 맨 위에 둔다. */}
+      {report.journey?.summary && (
+        <section className="g-brief">
+          <h2>{report.journey.summary.mode === "basic" ? "오늘의 세 줄 요약" :
+            report.journey.summary.mode === "sample" ? "오늘의 요약 · 모든 수치는 시연용 예시" : "오늘의 AI 요약"}</h2>
+          {report.journey.summary.lines.map((line,i) => <p key={i}>{line.replace("추천 대상 버튼", () => {
+            const target = report.journey?.steps.find(s => s.id === report.journey?.move);
+            return target ? "‘" + target.name + "’ 버튼" : "버튼";
+          })}</p>)}
+        </section>
+      )}
       {waiting && advice}
-      <Chapter
-        title="몇 명이 왔나요?"
+      <Chapter title={liveReport ? "최근 7일 동안 몇 명이 왔나요?" : "몇 명이 왔나요?"}
         right={!seenChapter && !buttonChapter ? pick : undefined}
       >
         <section className="g-stat g-visits">
@@ -1101,6 +1124,9 @@ export function Analysis({
                 ? "전날 방문자가 없어 비교할 수 없어요."
                 : "최근 7일 동안 하루에 몇 명이 방문했는지 보여드려요."}
           </p>
+          {liveReport && !waiting && (
+            <p className="g-count-note">방문 기록에 동의한 분만 집계해요. 이전 화면과 현재 화면을 모두 포함해요. 같은 브라우저로 하루에 여러 번 와도 한 명으로 세요.</p>
+          )}
           {waiting ? (
             <Dates report={report} />
           ) : (
@@ -1124,6 +1150,11 @@ export function Analysis({
           ))}
         {!seenChapter && !buttonChapter && advice}
       </Chapter>
+      {site && report.synthetic === false && report.baseRelease && (
+        <JourneyPanel key={report.baseRelease + report.asOf} site={site}
+          base={report.baseRelease} eligible={canAdvise(report)} today={report.journey} proposing={proposing || !!aiPending}
+          onProposal={onProposal} />
+      )}
       {seenChapter && (
         <Chapter title="어디까지 봤나요?" right={pick}>
           {waiting && !rangeDays ? (
@@ -1177,6 +1208,7 @@ export function Analysis({
       {rangeDays && detail && (
         <ReleasesCard days={rangeDays} releases={detail.releases} />
       )}
+      {site && <CreditPanel site={site} compact />}
       {/* 모은 기록이 없는 수집 중에는 그만 모으기를 권하지 않는다. */}
       {onStop && !waiting && (
         <button className="g-data-stop" type="button" onClick={onStop}>

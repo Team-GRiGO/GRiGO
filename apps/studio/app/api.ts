@@ -15,6 +15,15 @@ export type Report = Pick<
 > & {
   // 측정한 값이 아니라 만든 데이터인지
   synthetic?: boolean;
+  baseRelease?:string;
+  journey?: {
+    summary?: {lines:string[]; mode:"ai"|"basic"|"sample"};
+    routes?: {events:{type:"seen"|"click"|"outbound";id:string}[];count:number}[];
+    receivedCount?: number;
+    limited?: boolean;
+    sectionBased?: boolean;
+    audience?: Record<string,number>;
+    start:string;end:string;devices:Record<string,number>;sources:Record<string,number>;exposed:number;clicked:number;engaged:number;comparison?:{block:string;day:string;groups:{device:string;source:string;before:number;after:number;seenBefore:number;seenAfter:number}[]}|null;move?:string|null;visits:number;steps:{id:string;name:string;action:"click"|"read"|"outbound";seen:number;active:number;clicked:number;missing:number;advice:string}[]};
   // 아래는 서버가 시연용 보고에는 주지 않는 값. before는 전날의 반응이다.
   siteName?: string;
   before?: Reaction;
@@ -517,6 +526,11 @@ export const cancel = (site: string, id: string): Promise<void> =>
         () => {},
         () => {},
       );
+export type Journey = NonNullable<Report["journey"]>;
+export function periodJourney(site:string,base:string,period:number):Promise<Journey|null>{
+ const query=new URLSearchParams({base,days:String(period||1),yesterday:String(period===0)});
+ return call(site,"journey?"+query,undefined,undefined,patience());
+}
 export const report = (site: string): Promise<Report> =>
   offline
     ? Promise.resolve(b)
@@ -526,13 +540,13 @@ export const reportDetail = (
   days: 7 | 30,
 ): Promise<ReportDetail> =>
   call(site, "report/detail?days=" + days, undefined, undefined, patience());
-export const proposal = (site: string, id: string): Promise<Proposal> =>
+export const proposal = (site: string, id: string, base?:string): Promise<Proposal> =>
   offline
     ? Promise.resolve({ ...b, candidateHash: "local" })
     : // 처음 열 때는 서버가 AI의 답을 25초까지 기다린다.
       call(
         site,
-        "reports/" + id + "/proposal",
+        "reports/" + id + "/proposal" + (base?"?base="+encodeURIComponent(base):""),
         undefined,
         undefined,
         AbortSignal.timeout(35_000),
@@ -861,6 +875,17 @@ export async function reopen(site: string, slug?: string, key?: string) {
     throw new PublicationUnknown();
   }
 }
+
+export type Action = "generate"|"edit"|"recommend";
+export type Choice = {unit:"task"|"month";reason:string};
+export type Credits = {
+  usage: Record<Action,number>;
+  remaining: Record<Action,number|null>;
+  history: {calls?:{attempt:number;model:string;input:number|null;output:number|null;images:number}[];action:Action;trial:boolean;price?:number;at:number;saved:boolean}[];
+  preference: Choice|null;
+};
+export const credits = (site:string):Promise<Credits> => call(site,"credits");
+export const saveChoice = (site:string,choice:Choice):Promise<Choice> => call(site,"credits/preference",choice);
 
 export const domainPublishing =
   !offline && process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1";

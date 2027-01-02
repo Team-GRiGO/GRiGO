@@ -1,4 +1,5 @@
 "use client";
+import {CreditPanel} from "./credits";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { offline } from "@grigo/renderer";
 import { Avatar, HomeLink, nameOf, Star } from "./logo";
@@ -75,7 +76,7 @@ function Tabs({ tab, onTab, locked }: TabProps) {
       {(
         [
           ["site", "사이트"],
-          ["data", "분석"],
+          ["data", "대시보드"],
         ] as const
       ).map(([key, label]) => (
         <button
@@ -597,6 +598,8 @@ export function Account({
           {LOGOUT_FAILED}
         </p>
       )}
+      {founder.siteId && <CreditPanel site={founder.siteId.replace(/^founder-/,"")} />}
+
       {process.env.NEXT_PUBLIC_TRIAL_CONNECTIONS === "1" &&
         process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE !== "oauth" && founder.siteId && (
           <TrialConnections key={founder.userId + "/" + founder.siteId} site={founder.siteId} />

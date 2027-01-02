@@ -160,11 +160,11 @@ def test_visit_evidence_is_site_specific_and_respects_collection(client):
         put(conn, A["siteId"], "active", "current", live)
     public = TestClient(runtime)
     for site, visitor in (("a", "one"), ("a", "one"), ("a", "two"), ("b", "three")):
-        event = {"eventId": visitor, "visitorId": visitor, "type": "visit", "releaseId": "v1"}
+        event = {"consent": True, "eventId": visitor, "visitorId": visitor, "type": "visit", "releaseId": "v1"}
         assert public.post(f"/sites/founder-{site}/events", json=event).status_code == 204
     recorded = act(client, save(client), "preview")
     assert recorded["metrics"]["visitors"] == 2
-    event = {"eventId": "four", "visitorId": "four", "type": "visit", "releaseId": "v1"}
+    event = {"consent": True, "eventId": "four", "visitorId": "four", "type": "visit", "releaseId": "v1"}
     assert public.post("/sites/founder-a/events", json=event).status_code == 204
     updated = save(client, recorded["version"], frequency="weekly")
     assert updated["metrics"]["visitors"] == 3
@@ -258,7 +258,7 @@ def test_trial_command_prepares_visits_and_startup_renews_saved_sites_only(clien
         put(conn, site, "active", "current", live)
     first = decide(client, act(client, save(client), "preview"), "refund")
     assert first["metrics"]["visitors"] == 0
-    event = {"eventId": "first", "visitorId": "one", "type": "visit", "releaseId": "v1"}
+    event = {"consent": True, "eventId": "first", "visitorId": "one", "type": "visit", "releaseId": "v1"}
     assert TestClient(runtime).post("/sites/founder-a/events", json=event).status_code == 204
     assert client.get(PATH).json() == first
     cmd = [sys.executable, str(ROOT / "scripts/refresh_trial_briefings.py")]

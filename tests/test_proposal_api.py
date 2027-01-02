@@ -348,3 +348,65 @@ def test_legacy_comparison_before_history_and_after_restore(isolated):
     assert proposal() == {**original, "baseRelease": "v3"}
     assert release(modern, baseRelease="v3").status_code == 409
     isolated.assert_not_called()
+
+
+def test_empty_recommendation_balance_does_not_spend_daily_quota(monkeypatch, isolated):
+    from packages import credits
+
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "1")
+    site = B["siteId"]
+    with db() as c:
+        credits.grant(c, site, "first", "recommend", 1)
+        credits.reserve(c, site, "used", "recommend")
+        credits.settle(c, site, "used", True)
+    assert proposal() == prepared
+    isolated.assert_not_called()
+    with db() as c:
+        credits.grant(c, site, "second", "recommend", 1)
+    assert proposal()["candidate"] == candidate
+    isolated.assert_called_once()
+
+
+@pytest.mark.parametrize("read_first", [True, False])
+def test_interrupted_recommendation_recovers_once(monkeypatch, isolated, read_first):
+    from packages import credits
+
+    site = B["siteId"]
+    with db() as c:
+        credits.grant(c, site, "one", "recommend", 1)
+        credits.reserve(c, site, "lost", "recommend")
+        if read_first:
+            # Simulate an unindexed reservation created by the previous version.
+            c.execute(
+                "DELETE FROM records WHERE site=? AND kind=? AND id=?",
+                (site, "credits", "pending-recommendations"),
+            )
+
+    def balance():
+        return control.get(b + "credits", headers=hb).json()["remaining"]["recommend"]
+
+    assert balance() == 0
+    now = credits.time.time()
+    monkeypatch.setattr(credits.time, "time", lambda: now + 120)
+    if read_first:
+        assert balance() == balance() == 1
+    assert proposal()["candidate"] == candidate
+    assert balance() == 0
+    with db() as c:
+        history = credits.summary(c, site)["history"]
+        assert [row["saved"] for row in history] == [True, False]
+
+
+def test_late_recommendation_cannot_publish_refunded_result(monkeypatch, isolated):
+    from packages import credits
+
+    def delayed(*args, **kwargs):
+        now = credits.time.time()
+        monkeypatch.setattr(credits.time, "time", lambda: now + 120)
+        control.get(b + "credits", headers=hb).raise_for_status()
+        return dict(ai, spec=candidate)
+
+    isolated.side_effect = delayed
+    assert proposal() == prepared
+    assert proposal() == prepared
+    assert isolated.call_count == 2

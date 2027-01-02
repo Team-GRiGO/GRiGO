@@ -57,8 +57,19 @@ CREATE TABLE grigo.visit_hours (
     PRIMARY KEY (site, event_id),
     FOREIGN KEY (site, event_id) REFERENCES grigo.visits
 );
-GRANT SELECT ON grigo.visits, grigo.visit_hours TO grigo_web_control;
-GRANT SELECT, INSERT ON grigo.visits, grigo.visit_hours TO grigo_web_runtime;
+CREATE TABLE grigo.visit_paths (
+    site text NOT NULL, event_id text NOT NULL, visit_id text NOT NULL,
+    seq integer NOT NULL CHECK (seq BETWEEN 0 AND 100000), device text NOT NULL, source text NOT NULL,
+    PRIMARY KEY (site, event_id),
+    FOREIGN KEY (site, event_id) REFERENCES grigo.visits
+);
+CREATE TABLE grigo.visit_audience (
+    site text NOT NULL, event_id text NOT NULL, audience text NOT NULL,
+    PRIMARY KEY (site, event_id),
+    FOREIGN KEY (site, event_id) REFERENCES grigo.visits
+);
+GRANT SELECT ON grigo.visits, grigo.visit_hours, grigo.visit_paths, grigo.visit_audience TO grigo_web_control;
+GRANT SELECT, INSERT ON grigo.visits, grigo.visit_hours, grigo.visit_paths, grigo.visit_audience TO grigo_web_runtime;
 
 CREATE TABLE grigo.submissions (
     site text NOT NULL, id text NOT NULL, request_key text NOT NULL, digest text NOT NULL,

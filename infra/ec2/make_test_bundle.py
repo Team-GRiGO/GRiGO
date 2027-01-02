@@ -52,6 +52,8 @@ FILES = (
     "packages/release_delivery.py",
     "packages/sitespec/__init__.py",
     "packages/visits.py",
+    "packages/visit_summary.py",
+    "packages/credits.py",
     "packages/incidents.py",
     "packages/forms.py",
     "packages/customers.py",

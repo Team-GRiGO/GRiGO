@@ -166,12 +166,14 @@ def entry(c, user, key, amount, reason):
 
 
 def grant(c, user):
-    # Trial grant and AI price are deployment settings until #08 fixes pricing.
+    amount = int(os.getenv("GRIGO_MARKET_TRIAL_CREDITS", "0"))
+    if amount <= 0:
+        return
     entry(
         c,
         user,
         "initial",
-        max(0, int(os.getenv("GRIGO_MARKET_TRIAL_CREDITS", "5"))),
+        amount,
         "체험 지급",
     )
 
@@ -191,7 +193,7 @@ def debit(c, user, key, amount, reason):
 
 def reserve_ai(c, caller, site, job):
     if get(c, site, "market-ai-reservation", job) is not None:
-        return
+        return True
     price = int(os.getenv("GRIGO_AI_CREDIT_PRICE", "0"))
     if caller is not None and price > 0:
         debit(c, caller.userId, "ai:" + job, price, "AI 작업 예약")
@@ -202,6 +204,8 @@ def reserve_ai(c, caller, site, job):
             job,
             {"user": caller.userId, "price": price},
         )
+        return True
+    return False
 
 
 def settle_ai(c, site, job, status):

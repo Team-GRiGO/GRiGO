@@ -299,7 +299,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     heldAsk = useRef<Asked>(undefined);
   // 되살린 요청을 첫 화면 입력창에도 돌려놓는다. 이전 초안이 없으면 첫 화면에서 제작 화면으로 가는 메뉴가 없다.
   const [homeText, setHomeText] = useState("");
-  const briefed = useRef<Stage>(undefined),
+  const briefed = useRef<string>(undefined),
     proposed = useRef(""); // 채팅에 마지막으로 설명한 시안
   const opened = useRef(false),
     focusChat = useRef(false);
@@ -336,8 +336,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const kind = picked && (picked.props ? "섹션" : (KINDS[picked.type] ?? "글"));
   // 분석을 열면 채팅으로 보고한다. 기록이 모인 정도가 바뀔 때만 다시 말한다.
   useEffect(() => {
-    if (view !== "b" || !stage || briefed.current === stage) return;
-    briefed.current = stage;
+    const summaryKey = [stage, r?.baseRelease, r?.asOf, r?.journey?.move].join("/");
+    if (view !== "b" || !stage || briefed.current === summaryKey) return;
+    briefed.current = summaryKey;
     add({
       who: "ai",
       text: briefing(stage, r),
@@ -1363,7 +1364,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         // 거절된 요청의 키는 남기지 않는다. 요청 글은 다시 로그인하면 입력창에 돌려놓는다.
         keep();
         expire();
-      } else if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
+      } else if (detailOf(e)==="Trial credits exhausted") failed(text,"생성 체험 잔액을 모두 사용했어요. 계정에서 내역을 확인하세요.", files);
+      else if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
         await saving.changed(target);
         if (turn === run.current) failed(text, SAVED_ELSEWHERE, files, leaving.current);
       } else if (detailOf(e) === "INSUFFICIENT_CREDITS") {
@@ -1451,6 +1453,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         dropUploadedCache(site, attachedFiles);
       if (turn !== run.current) return;
       if (status === 401) return expire();
+      if (detailOf(e)==="Trial credits exhausted") return unfixed(next,"AI 수정 체험 잔액을 모두 사용했어요. 직접 편집은 계속할 수 있어요.");
       if (detailOf(e) === "INSUFFICIENT_CREDITS") {
         return unfixed(next, "크레딧이 부족해요. 마켓에서 잔액을 확인해 주세요.");
       }
@@ -1575,8 +1578,23 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       { who: "ai", text: "채팅으로 요청하는 기능은 준비하고 있어요." },
     );
   }
+  async function resumeImprovement(site: string, offer: Proposal, url: string, requestId?: string) {
+    const saved = await loadDraft(site).catch(() => null);
+    const matches = saved && same(saved.spec, offer.candidate);
+    publication.done(url, requestId, matches ? saved.spec : offer.candidate);
+    if (matches && (!made || same(made.spec, offer.current))) {
+      openSaved(saved);
+      saving.sync(draftOf(saved));
+    } else if (made) {
+      // A separate draft is still open. Keep its version until the owner chooses.
+      setId(made.jobId);
+      wait(true);
+    }
+    report(site).then(stats).catch(() => say("게시했어요. 최신 기록은 대시보드를 다시 열어 확인해 주세요."));
+  }
   async function send(site: string, body: object) {
     // 내 사이트 공개는 확인·완료 화면이, 개선 시안 적용은 비교 화면이 진행을 보여준다.
+    if (waiting && "proposalId" in body) return;
     const own = "jobId" in body;
     lock(true);
     say("");
@@ -1585,7 +1603,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const key = keyFor(hash);
     try {
       // 남은 저장을 끝낸 뒤 지금처럼 초안을 직접 보낸다. 저장에 실패해도 공개한다.
-      if (own && (await saving.flush() || choice || saving.conflict)) {
+      const improving = "proposalId" in body && String(body.proposalId).startsWith("reach-");
+      if ((own || improving) && (await saving.flush() || choice || saving.conflict)) {
         say("다른 창에서 변경한 내용을 확인한 다음 공개해 주세요.");
         return;
       }
@@ -1609,7 +1628,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         );
         return;
       }
-      // 개선안 적용은 초안과 상관없으니 공개본으로 기록하지 않는다.
       if (own && result.status === "live") {
         sessionStorage.removeItem(TAB.sent);
         await extras.published();
@@ -1620,6 +1638,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       }
       if ("proposalId" in body && result.status === "live") {
         setApplied({ id: String(body.proposalId), url: result.publicUrl });
+        if (improving && p) {
+          await resumeImprovement(site, p, result.publicUrl, result.requestId);
+        }
         return;
       }
       say("공개 요청 " + result.requestId + " · " + result.status);
@@ -1643,9 +1664,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         status === 409 &&
         p &&
         (await isApplied(site, p.candidate))
-      )
+      ) {
         setApplied({ id: p.proposalId, url: addressOf(site) });
-      else if (own && detailOf(e) === "PAGES_CHANGED") {
+        if (p.proposalId.startsWith("reach-")) {
+          await resumeImprovement(site, p, addressOf(site));
+        }
+      } else if (own && detailOf(e) === "PAGES_CHANGED") {
         say("다른 창에서 페이지 목록을 변경했어요. 편집 내용을 보관하고 새로고침해 주세요.");
       } else if (own && detailOf(e) === "DOMAIN_TAKEN") {
         dropKey(hash,key);
@@ -1788,17 +1812,17 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           ? stats(null)
           : error(
               e,
-              "분석을 불러오지 못했어요.\n잠시 후 ‘분석’을 다시 눌러 주세요.",
+              "분석을 불러오지 못했어요.\n잠시 후 ‘대시보드’를 다시 눌러 주세요.",
               at,
             ),
       );
   }
   function openProposal() {
-    if (!r || busy) return;
+    if (!r || busy || waiting || !canAdvise(r)) return;
     const at = visit.current;
     lock(true);
     say("");
-    proposal(site, r.reportId)
+    proposal(site, r.reportId, r.journey?.move ? r.baseRelease : undefined)
       .then(async (value) => {
         // 새로고침하면 적용한 기록이 사라지므로 공개 이력에서 되살린다.
         if (await isApplied(site, value.candidate))
@@ -1867,7 +1891,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 : 0
           }
           suggest={phase === "done" && !analysis && !asking}
-          busy={busy || working || !!extras.active}
+          busy={busy || working || waiting || !!extras.active}
           onStop={working ? stop : undefined}
           stopLabel={phase === "fixing" ? "고치기 멈추기" : "만들기 멈추기"}
           signal={signal}
@@ -2122,7 +2146,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   spec={spec}
                   address={addressOf(site, published?.url)}
                   release={release}
-                  busy={busy}
+                  busy={busy || waiting}
                   notice={notice}
                   collect={collect}
                   onCollect={record}
@@ -2168,9 +2192,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 <NotCollecting onStart={() => record(true)} />
               ) : r ? (
                 <Analysis
+                  site={site}
                   report={r}
                   url={open ? published?.url : undefined}
                   proposing={busy}
+                  aiPending={waiting}
                   onProposal={openProposal}
                   onDetail={
                     !offline && r.synthetic === false && site
@@ -2197,7 +2223,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 <Compare
                   proposal={p}
                   report={r}
-                  busy={busy}
+                  busy={busy || waiting}
                   notice={notice}
                   appliedUrl={
                     applied?.id === p.proposalId ? applied.url : undefined

@@ -539,7 +539,10 @@ def test_visitor_events_host_and_module_permissions(web):
         assert isinstance(records, PostgresConnection)
         assert domains.resolve(records, "sample") == SITE
         assert get(records, SITE, "draft", "current") is None
-    visit = visits.Event(eventId="v", visitorId="reader", releaseId="r1", type="visit")
+    visit = visits.Event(
+        eventId="v", visitorId="reader", releaseId="r1", type="visit",
+        consent=True, visitId="session", audience="new",
+    )
     with visits.visit_store("runtime") as conn:
         assert get(conn, SITE, "draft", "current") is None
         assert get(conn, SITE, "forms", "private") is None
@@ -554,11 +557,14 @@ def test_visitor_events_host_and_module_permissions(web):
         for _ in range(2):
             visits.record(conn, SITE, visit)
             visits.record(conn, SITE, visits.Event(
+                consent=True, visitId="session", sequence=1,
                 eventId="c", visitorId="reader", releaseId="r1", type="click", blockId="details"
             ))
     with visits.visit_store() as conn:
         assert visits.visit_report(conn, SITE)["cta"] == {"seen": 1, "clicked": 1}
         assert visits.visit_detail(conn, SITE)["hourlyVisitorDays"] == 1
+        assert conn.execute("SELECT seq FROM visit_paths ORDER BY seq").fetchall() == [(0,), (1,)]
+        assert conn.execute("SELECT audience FROM visit_audience").fetchall() == [("new",)]
         assert conn.execute("SELECT COUNT(*) FROM visits").fetchone() == (2,)
     assert forms.static_origin_allowed(SITE, "https://sample.grigo.site")
     assert not forms.static_origin_allowed("founder-b", "https://sample.grigo.site")
@@ -687,12 +693,14 @@ def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, mon
         with visits.visit_store("runtime") as conn:
             conn.execute("INSERT INTO visits VALUES ('s','v','2026-12-30','r','sample','visit',NULL)")
             conn.execute("INSERT INTO visit_hours VALUES ('s','v',14)")
+            conn.execute("INSERT INTO visit_paths VALUES ('s','v','session',1,'mobile','direct')")
+            conn.execute("INSERT INTO visit_audience VALUES ('s','v','returning')")
     source = sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True)
     try:
         migrate(source, web)
         with web("control") as conn:
             for table in (
-                "booking_sessions", "booking_founder_cancels", "visits", "visit_hours",
+                "booking_sessions", "booking_founder_cancels", "visits", "visit_hours", "visit_paths", "visit_audience",
                 "submissions", "bookings", "module_notices",
             ):
                 assert conn.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
@@ -712,6 +720,10 @@ def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, mon
             assert forms.accepting(conn, SITE)
             assert booking.accepting(conn, SITE)
         with db() as conn:
+            assert conn.execute("SELECT visit_id, seq, device, source FROM visit_paths").fetchall() == [
+                ("session", 1, "mobile", "direct")
+            ]
+            assert conn.execute("SELECT audience FROM visit_audience").fetchall() == [("returning",)]
             assert conn.execute("SELECT hour FROM visit_hours").fetchall() == [(14,)]
             assert conn.execute("SELECT COUNT(*) FROM module_notices").fetchone() == (2,)
             assert len(forms.listing(conn, SITE)["items"]) == 1

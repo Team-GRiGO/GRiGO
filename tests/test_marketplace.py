@@ -5,6 +5,7 @@ from admin import outcomes
 from fastapi.testclient import TestClient
 from main import app
 
+from packages import credits
 from packages.conversions import has_job
 from packages.local import db, get
 from packages.login import Founder, digest, login_store
@@ -209,6 +210,22 @@ def test_ai_reservation_settles_once(monkeypatch):
         assert balance(c, user.userId) == 1
 
 
+def test_market_reservation_never_spends_a_second_site_credit(monkeypatch):
+    monkeypatch.setenv("GRIGO_MARKET_TRIAL_CREDITS", "2")
+    monkeypatch.setenv("GRIGO_AI_CREDIT_PRICE", "1")
+    user = Founder(userId="owner", provider="google", name=None, profileImageUrl=None)
+    with db() as c:
+        for action, saved in (("generate", True), ("edit", False), ("recommend", False)):
+            credits.grant(c, "site", action, action, 1)
+            credits.reserve(c, "site", action, action, caller=user)
+            assert credits.balance(c, "site")[action] == 1
+            assert balance(c, user.userId) == (1 if saved else 0)
+            credits.settle(c, "site", action, saved)
+            credits.settle(c, "site", action, not saved, [])
+            assert balance(c, user.userId) == 1
+            assert credits.balance(c, "site")[action] == 1
+
+
 def test_ai_api_releases_failed_work_and_charges_success(monkeypatch):
     monkeypatch.setenv("GRIGO_FOUNDER_AUTH_MODE", "oauth")
     monkeypatch.setenv("GRIGO_MARKET_TRIAL_CREDITS", "1")
@@ -315,6 +332,7 @@ def refused(response):
 
 
 def test_required_booking_is_shown_first_and_checked_when_publishing(monkeypatch):
+    monkeypatch.delenv("GRIGO_MARKET_TRIAL_CREDITS", raising=False)
     client, site, site_id = module_site(monkeypatch, "booking")
     shown = client.get(ROOT).json()
     setup = [
@@ -328,7 +346,8 @@ def test_required_booking_is_shown_first_and_checked_when_publishing(monkeypatch
     # A team template never asks for something no server can run.
     assert all(set(item.get("modules", [])) <= set(MODULES) for item in CATALOG.values())
     # Receiving and copying switch nothing on, create no environment and cost nothing more.
-    assert [row["amount"] for row in shown["creditHistory"]] == [5]
+    assert shown["balance"] == 0
+    assert shown["creditHistory"] == []
     assert client.get(site + "/modules").json() == setup
     with db() as c:
         kinds = {

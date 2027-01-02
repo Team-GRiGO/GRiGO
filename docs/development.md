@@ -185,7 +185,7 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET submissions | 받은 신청을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 항목 이름은 신청할 때의 폼 그대로다. 폼을 바꾸거나 페이지를 되돌려도 남는다 |
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 이력이 없는 구버전 B도 기존 공개본이 fixtures/legacy-b.json의 v2와 일치하면 해당 예시의 신청 코드 안내 시안을 사용한다. V1 내용을 V3로 복원하면 시안을 다시 조회해 새 baseRelease(v3)와 새 Idempotency-Key로 V4를 적용한다. 이전 V1 기준 요청은 새 키로 보내면 409다. 202 pending 후 live 또는 failed까지 조회 |
 | GET /sites/{siteId} | 8001 공개 API에서 B의 최신 releaseId와 내용을 확인한다. 복원도 새 번호를 발급한다. A는 첫 게시 전 404. collect가 true일 때만 공개 페이지가 방문 기록을 보낸다. login은 방문자 로그인을 받을 때만 true로 오고, 그때만 공개 페이지 위에 로그인 버튼이 나온다 |
-| POST /sites/{siteId}/events | 8001에서 event 예제 → 204. 로그인과 Idempotency-Key는 없고 같은 eventId는 한 번만 저장한다. 방문 기록을 끔 403, 공개본 없음 404, 예전 releaseId 409, 없는 blockId나 형식 오류 422, 사이트별 하루 5만 건 초과 429 |
+| POST /sites/{siteId}/events | 8001에서 event 예제 → 204. 로그인과 Idempotency-Key는 없고 같은 eventId는 한 번만 저장한다. 방문 기록을 끔 403, 공개본 없음 404, 예전 releaseId 409, consent가 true가 아니거나 누락된 경우, 없는 blockId나 형식 오류 422, 사이트별 하루 5만 건 초과 429 |
 | POST /sites/{siteId}/submissions | 8001에서 {formVersion, answers: {항목 id: 값}, consent: true}와 Idempotency-Key → 201 submissionId. formVersion은 GET /sites/{siteId}가 신청을 받을 때만 준다. 같은 키와 내용은 처음 결과를 돌려준다. 끔 403, 폼 없음 404, 폼이 바뀌었거나 같은 키로 다른 내용 409, 틀린 답 422(detail.fields에 항목별 안내), 한 사람이 10분에 5건이나 사이트가 하루 300건을 넘으면 429 |
 | GET /sites/{siteId}/booking | 8001에서 지금 예약할 수 있는 회차와 남은 자리. 예약을 받지 않으면 open이 false다 |
 | POST /sites/{siteId}/bookings | 8001에서 로그인한 뒤 {sessionId, sessionVersion, answers: {name, phone}, consent: true}와 Idempotency-Key → 201. 한 사람이 회차마다 한 자리다. 로그인 안 함 401, 끔 403, 회차 없음 404, 409는 SESSION_FULL·SESSION_CLOSED·SESSION_CHANGED·ALREADY_BOOKED, 틀린 답 422, 10분에 5건 초과 429 |
@@ -459,6 +459,16 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8001/sites/founder-b'
 ```
 
 재전송 시에는 같은 키와 본문을 유지한다. 세대 또는 해시가 다르면 409를 반환한다. 복원은 사이트 콘텐츠에만 적용하며 방문 고객 세션은 유지한다. A도 같은 API로 이전 게시를 복원할 수 있다. 복원 후에는 새 기준으로 생성한 초안을 사용한다.
+
+## AI 체험 잔액과 원가 확인 (#179, #180)
+
+계정별 생성·수정·추천 체험량은 각각 `GRIGO_AI_TRIAL_GENERATE`, `GRIGO_AI_TRIAL_EDIT`, `GRIGO_AI_TRIAL_RECOMMEND`로 설정한다. 기본값은 모두 0이며 양수일 때만 작업 종류별로 최초 한 번 지급한다. 이미 받은 계정의 한도는 설정 변경으로 초기화되지 않는다. 사이트별 사용 이력과 기존 시험 잔액은 보존하며 로그인 계정의 새 예약에는 계정 잔액만 사용한다.
+
+체험분을 먼저 예약하고 소진 후에는 `GRIGO_AI_CREDIT_PRICE`가 양수일 때 마켓 공통 원장을 사용한다. 마켓 최초 지급량 `GRIGO_MARKET_TRIAL_CREDITS`와 AI 단가는 기본 0이다. 로그인 계정의 실모델 작업은 미지급 시 차단한다. 로컬 dev 토큰은 기존 단일 사이트 시험 경로를 사용한다. 저장 전 실패·취소와 변경 없는 수정은 원래 예약처로 한 번만 반환한다. 직접 편집·조회·기존 시안 승인·무료 자료 이용·공개·보고는 잔액과 무관하다.
+
+방문 분석은 사이트별로 해당 탭에서 동의한 뒤에만 시작한다. 거절해도 기본 이용이 가능하다. 미리보기·상품 목록·창업자 방문을 제외하며 일별 임의 식별자와 분류된 유입 유형을 사용한다.
+
+운영자 사용량은 호출일의 모델 단가·긴 입력 배수·환율을 적용한다. 체험 원가 추정은 운영자가 입력한 원화 단가와 이미지 비용으로 계산한다. 두 화면은 `packages.costs.token_cost`로 캐시 읽기·쓰기 토큰을 전체 입력에서 한 번씩 빼며, 두 추정 금액을 합산하지 않는다.
 
 ## 합치기 전 점검
 

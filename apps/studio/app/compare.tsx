@@ -49,7 +49,16 @@ export function Compare({
   const pitch = pitchOf(proposal, report),
     name = nameOfSite(proposal.current),
     version = versionsOf(proposal)?.[1],
-    changes = changesOf(proposal.current, proposal.candidate);
+    changes = proposal.proposalId.startsWith("reach-")
+      ? proposal.candidate.blocks.flatMap((block, index) => {
+          const previous = proposal.current.blocks.findIndex(b => b.id === block.id);
+          return previous > index ? [{
+            name: block.props ? "버튼이 있는 구간 위치" : "버튼 위치",
+            from: (previous + 1) + "번째 구간",
+            to: (index + 1) + "번째 구간",
+          }] : [];
+        })
+      : changesOf(proposal.current, proposal.candidate);
   // 번호를 알면 번호로, 모르면 "개선 시안"으로 부른다.
   const called = version ? version + "를" : "개선 시안을";
   // 적용한 뒤에는 개선 시안이 지금 화면이 되므로 이름을 바꾼다.
@@ -72,13 +81,13 @@ export function Compare({
         disabled={busy}
         onClick={onBack}
       >
-        ← 분석으로 돌아가기
+        ← 대시보드로 돌아가기
       </button>
       <h1 ref={title} tabIndex={-1}>
         {pitch.title}
       </h1>
       <p className="g-compare-from">
-        {name}, {proposal.prepared === false ? "AI가 만든" : "미리 준비한"} 개선
+        {name}, {proposal.proposalId.startsWith("reach-") ? "방문 기록 기반" : proposal.prepared === false ? "AI가 만든" : "미리 준비한"} 개선
         시안
       </p>
       <div className="g-compare-box">

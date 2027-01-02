@@ -138,9 +138,9 @@ export function useRelease(site: string, spec?: Spec) {
       setPublished({ url, hash, requestId });
       setClosed("");
     },
-    done(url: string, requestId: string) {
+    done(url: string, requestId?: string, liveSpec = spec) {
       acted.current = true;
-      setPublished({ spec, url, requestId });
+      setPublished({ spec: liveSpec, url, requestId });
       settle();
       setClosed("");
     },

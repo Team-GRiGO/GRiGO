@@ -1592,6 +1592,62 @@
         "title": "EditorImages",
         "type": "object"
       },
+      "Estimate": {
+        "additionalProperties": false,
+        "properties": {
+          "rates": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ModelRates"
+            },
+            "title": "Rates",
+            "type": "object"
+          },
+          "server": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "traffic": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traffic"
+          }
+        },
+        "required": [
+          "rates"
+        ],
+        "title": "Estimate",
+        "type": "object"
+      },
       "ExistingPage": {
         "additionalProperties": false,
         "description": "Founder B's existing site supports an application button.",
@@ -3076,6 +3132,50 @@
         "title": "MarketReceipt",
         "type": "object"
       },
+      "ModelRates": {
+        "additionalProperties": false,
+        "properties": {
+          "cache_write": {
+            "maximum": 10000000000.0,
+            "minimum": 0.0,
+            "title": "Cache Write",
+            "type": "number"
+          },
+          "cached": {
+            "maximum": 10000000000.0,
+            "minimum": 0.0,
+            "title": "Cached",
+            "type": "number"
+          },
+          "fresh": {
+            "maximum": 10000000000.0,
+            "minimum": 0.0,
+            "title": "Fresh",
+            "type": "number"
+          },
+          "image": {
+            "maximum": 100000000.0,
+            "minimum": 0.0,
+            "title": "Image",
+            "type": "number"
+          },
+          "output": {
+            "maximum": 10000000000.0,
+            "minimum": 0.0,
+            "title": "Output",
+            "type": "number"
+          }
+        },
+        "required": [
+          "fresh",
+          "cached",
+          "cache_write",
+          "output",
+          "image"
+        ],
+        "title": "ModelRates",
+        "type": "object"
+      },
       "ModuleState": {
         "additionalProperties": false,
         "properties": {
@@ -3358,6 +3458,32 @@
         "title": "Pending",
         "type": "object"
       },
+      "Preference": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "task",
+              "month"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "unit",
+          "reason"
+        ],
+        "title": "Preference",
+        "type": "object"
+      },
       "Price": {
         "additionalProperties": false,
         "properties": {
@@ -3497,7 +3623,21 @@
                 "$ref": "#/components/schemas/ExistingPage"
               },
               {
-                "$ref": "#/components/schemas/Sections"
+                "discriminator": {
+                  "mapping": {
+                    "1": "#/components/schemas/Landing",
+                    "2": "#/components/schemas/Sections"
+                  },
+                  "propertyName": "schemaVersion"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Landing"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Sections"
+                  }
+                ]
               }
             ],
             "title": "Candidate"
@@ -3512,7 +3652,21 @@
                 "$ref": "#/components/schemas/ExistingPage"
               },
               {
-                "$ref": "#/components/schemas/Sections"
+                "discriminator": {
+                  "mapping": {
+                    "1": "#/components/schemas/Landing",
+                    "2": "#/components/schemas/Sections"
+                  },
+                  "propertyName": "schemaVersion"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Landing"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Sections"
+                  }
+                ]
               }
             ],
             "title": "Current"
@@ -4076,6 +4230,18 @@
               }
             ],
             "title": "Incidents"
+          },
+          "journey": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Journey"
           },
           "payments": {
             "anyOf": [
@@ -6616,6 +6782,55 @@
         "summary": "Overview"
       }
     },
+    "/v1/admin/sites/{siteId}/cost-estimate": {
+      "post": {
+        "description": "Estimate the last 20 settled jobs at supplied KRW rates. Never changes balances.",
+        "operationId": "estimate_v1_admin_sites__siteId__cost_estimate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "pattern": "^founder-([ab]|[0-9a-f]{32})$",
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Estimate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Estimate"
+      }
+    },
     "/v1/admin/support/requests": {
       "get": {
         "operationId": "admin_support_requests_v1_admin_support_requests_get",
@@ -8283,6 +8498,100 @@
         "summary": "Update Collect"
       }
     },
+    "/v1/sites/{siteId}/credits": {
+      "get": {
+        "operationId": "credit_summary_v1_sites__siteId__credits_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Credit Summary"
+      }
+    },
+    "/v1/sites/{siteId}/credits/preference": {
+      "post": {
+        "operationId": "preference_v1_sites__siteId__credits_preference_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preference"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preference"
+      }
+    },
     "/v1/sites/{siteId}/customers": {
       "get": {
         "operationId": "customers_v1_sites__siteId__customers_get",
@@ -9261,6 +9570,81 @@
         "summary": "Edit"
       }
     },
+    "/v1/sites/{siteId}/journey": {
+      "get": {
+        "operationId": "period_v1_sites__siteId__journey_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base",
+            "required": true,
+            "schema": {
+              "title": "Base",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1",
+                "7",
+                "30"
+              ],
+              "title": "Days",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "yesterday",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Yesterday",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Period"
+      }
+    },
     "/v1/sites/{siteId}/modules": {
       "get": {
         "description": "What the draft's template needs before publishing. Empty for a page without such a template.",
@@ -9958,6 +10342,22 @@
             "schema": {
               "title": "Reportid",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base"
             }
           }
         ],

@@ -104,7 +104,7 @@ def test_public_work_survives_control_outage_and_runtime_restart(tmp_path):
             assert member.get(public + HOST).json() == page
             assert page == member.get(site).json() | {"pages": []}
             assert page["login"] and page["collect"]
-            event = {"type": "visit", "eventId": "new", "visitorId": "guest", "releaseId": page["releaseId"]}
+            event = {"consent": True, "type": "visit", "eventId": "new", "visitorId": "guest", "releaseId": page["releaseId"]}
             assert member.post(site + "/events", json=event).status_code == 204
             assert member.get(site + "/bookings").status_code == 401
             profile = login(member, public, "google")
