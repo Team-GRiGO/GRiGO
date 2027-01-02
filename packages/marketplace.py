@@ -3,11 +3,54 @@
 import json
 import os
 from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import HTTPException
 
+from packages import booking, customers, forms
 from packages.local import get, put
-from packages.sitespec import Landing
+from packages.sitespec import Landing, Strict
+
+# The features a template may require, each with what must be on before it.
+# Any other id is unsupported. Payments join when a real connection exists.
+MODULES = {
+    "customers": (customers, ()),
+    "forms": (forms, ()),
+    "booking": (booking, ("customers",)),
+}
+
+
+class ModuleState(Strict):
+    id: str
+    # setup: the founder can finish it with what missing lists.
+    # unsupported: not registered, or this server may not run it. Nothing the founder can do.
+    state: Literal["ready", "setup", "unsupported"]
+    missing: list[Literal["form", "open"]]
+
+
+def module_states(ids, spec, conn=None, site=None):
+    """Each required module, prerequisites first. Without a site: as a new copy would start."""
+    states = []
+    for name in dict.fromkeys(
+        name for key in ids for name in (*MODULES.get(key, (None, ()))[1], key)
+    ):
+        module = MODULES.get(name, (None,))[0]
+        if module is None or not module.enabled():
+            states.append({"id": name, "state": "unsupported", "missing": []})
+            continue
+        missing = ["form"] if name == "forms" and not (spec or {}).get("form") else []
+        if site is None or not module.accepting(conn, site):
+            missing.append("open")
+        states.append(
+            {"id": name, "state": "setup" if missing else "ready", "missing": missing}
+        )
+    return states
+
+
+def required_modules(c, site, job):
+    """What the template of this draft needs. AI edits keep it; a newly generated page does not."""
+    source = get(c, site, "market-template-job", job) or get(c, site, "job-meta", job)
+    return (source or {}).get("modules", [])
 
 
 def template(name, heading, text):
@@ -79,8 +122,7 @@ def item(item_id):
         id=item_id,
         author="GRiGO 팀",
         license="GRiGO 사이트에서 사용 및 수정 가능",
-        modules=[],
-        **entry,
+        **{"modules": [], **entry},
     )
 
 

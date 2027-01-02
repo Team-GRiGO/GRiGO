@@ -924,7 +924,10 @@ def edit(
         # Drafts saved before this API have no prompt.
         prompt = get(c, siteId, "job-prompt", jobId) or ""
         put(c, siteId, "job-prompt", new, prompt)
-        put(c, siteId, "job-meta", new, dict(type="edit", createdAt=time.time()))
+        meta = dict(type="edit", createdAt=time.time())
+        if needed := marketplace.required_modules(c, siteId, jobId):
+            meta["modules"] = needed
+        put(c, siteId, "job-meta", new, meta)
         change = dict(spec=page, request=body.request, selected=body.selected)
         start(siteId, new, prompt, base_release, draft_base, change, files)
         return result
@@ -1021,6 +1024,17 @@ def draft(siteId: str):
         if not saved:
             raise HTTPException(404)
         return saved
+
+
+@router.get("/modules", response_model=list[marketplace.ModuleState])
+def modules(siteId: str):
+    """What the draft's template needs before publishing. Empty for a page without such a template."""
+    with db() as c:
+        saved = saved_draft(c, siteId)
+        if not saved:
+            return []
+        needed = marketplace.required_modules(c, siteId, saved["jobId"])
+        return marketplace.module_states(needed, saved["spec"], c, siteId)
 
 
 @router.post("/draft", response_model=Draft, response_model_exclude_none=True)
