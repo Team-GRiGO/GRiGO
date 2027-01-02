@@ -54,9 +54,10 @@ export default function Runtime() {
   [site?.siteId]);
   const form = useRef<HTMLDialogElement>(null),
     loginPop = useRef<HTMLDialogElement>(null),
-    bookPop = useRef<HTMLDialogElement>(null);
-  // 예약을 받고 있는지와, 예약하기를 누른 횟수
-  const [booking, setBooking] = useState<boolean>(),
+    bookPop = useRef<HTMLDialogElement>(null),
+    retryBooking = useRef<HTMLButtonElement>(null);
+  const [offer, setOffer] = useState<"checking" | "failed" | "open" | "closed">("checking"),
+    [pending, setPending] = useState<{ href: string; fallback: boolean }>(),
     [asked, book] = useState(0);
   const [message, say] = useState(""),
     // 사이트 대신 보여줄 화면
@@ -171,12 +172,6 @@ export default function Runtime() {
           const page = readPage(found, params.get("page") ?? "", params.get("item"));
           if (!page) return show("missing");
           set(page);
-          // 예약은 로그인을 받는 사이트에서만 켤 수 있다. 확인하지 못하면 버튼을 보여주지 않는다.
-          if (found.login)
-            fetch(api + "/sites/" + id + "/booking", { cache: "no-store" })
-              .then((res) => (res.ok ? res.json() : { open: false }))
-              .then(({ open }) => setBooking(open === true))
-              .catch(() => setBooking(false));
           if (params.has("loginError"))
             say(
               found.login
@@ -187,10 +182,68 @@ export default function Runtime() {
       })
       .catch(() => show("broken"));
   }, []);
+  // 명시적인 open: false만 예약 종료로 본다. 접속 실패나 잘못된 응답은 다시 확인할 수 있다.
+  const bookingSite = site?.login && !staticPublish && !offline && !instead ? site.siteId : "";
+  const booking = !!bookingSite && offer === "open";
+  useEffect(() => {
+    if (!bookingSite || offer !== "checking") return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    let active = true;
+    fetch(api + "/sites/" + encodeURIComponent(bookingSite) + "/booking", { cache: "no-store", signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) throw Error();
+        const { open } = await res.json();
+        if (typeof open !== "boolean") throw Error();
+        if (active) setOffer(open ? "open" : "closed");
+      })
+      .catch(() => { if (active) setOffer("failed"); });
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [bookingSite, offer]);
+  function requestBooking(fallback = false) {
+    if (!bookingSite) return say("지금은 예약을 받지 않아요.");
+    say("");
+    if (offer === "failed") setOffer("checking");
+    setPending({ href: location.href, fallback });
+  }
+  // 응답을 기다리다 다른 기능이나 링크를 고르면 그 위에 예약 창을 띄우지 않는다.
+  useEffect(() => {
+    if (!pending) return;
+    const cancel = () => setPending(undefined);
+    if (!bookingSite || pending.href !== location.href || document.querySelector("dialog[open]"))
+      return cancel();
+    if (offer === "open") {
+      cancel();
+      book((n) => n + 1);
+      return;
+    }
+    if (offer === "closed") {
+      cancel();
+      say(pending.fallback ? "지금은 온라인 신청을 받지 않고 있어요." : "지금은 예약을 받지 않아요.");
+      return;
+    }
+    function other(event: MouseEvent) {
+      if (event.target instanceof Element && event.target.closest("button, a") && !retryBooking.current?.contains(event.target))
+        cancel();
+    }
+    document.addEventListener("click", other, true);
+    window.addEventListener("popstate", cancel);
+    window.addEventListener("hashchange", cancel);
+    return () => {
+      document.removeEventListener("click", other, true);
+      window.removeEventListener("popstate", cancel);
+      window.removeEventListener("hashchange", cancel);
+    };
+  }, [bookingSite, pending, offer]);
   function feature(name: "apply" | "booking") {
-    if (name === "apply" && site?.formVersion && site.spec.form) form.current?.showModal();
-    else if (name === "booking" && booking) book((n) => n + 1);
-    else say(name === "booking" ? "지금은 예약을 받지 않아요." : "지금은 신청을 받지 않아요.");
+    if (name === "booking") return requestBooking();
+    setPending(undefined);
+    if (site?.formVersion && site.spec.form) form.current?.showModal();
+    else say("지금은 신청을 받지 않아요.");
   }
   // 다른 페이지의 기능 버튼은 홈으로 돌아와 한 번만 해당 창을 연다.
   const opened = useRef(false);
@@ -198,16 +251,16 @@ export default function Runtime() {
     if (!site || site.current || opened.current) return;
     const action = new URLSearchParams(location.search).get("feature");
     if (action !== "apply" && action !== "booking") return;
-    if (action === "booking" && site.login && !staticPublish && !offline && booking === undefined) return;
     opened.current = true;
     feature(action);
-  }, [site, booking]);
+  }, [site]);
   function apply() {
+    setPending(undefined);
     if (site?.current && (site.spec.form || site.homeAcceptsForms))
       location.assign(homeApplyHref(site, staticPublish));
     else if (site?.formVersion) form.current?.showModal();
     // 신청 폼이 없는 사이트는 신청 버튼으로 예약을 받는다.
-    else if (booking && !site?.spec.form) book((n) => n + 1);
+    else if (bookingSite && !site?.spec.form) requestBooking(true);
     else say(site?.spec.form ? "지금은 신청을 받지 않아요." : "지금은 온라인 신청을 받지 않고 있어요.");
   }
   // 신청하는 사이에 폼이 바뀌었을 때 새 폼을 받는다. 더는 받지 않으면 보던 폼을 그대로 둔다.
@@ -284,6 +337,14 @@ export default function Runtime() {
   // 모의 모드는 기다리지 않는다. 편집본을 읽지 못하면 아래에서 그 안내만 보여준다.
   if (!site && !offline) return <Loading />;
   const menu = <PageMenu site={site} drawn={drawn} published={staticPublish} feature={feature} />;
+  const feedback = pending && (offer === "checking" || offer === "failed") ? (
+    <div role="status" className={styles.bookingNotice}>
+      {offer === "checking" ? "예약 가능 여부를 확인하고 있어요." : <>
+        예약 가능 여부를 확인하지 못했어요.
+        <button ref={retryBooking} type="button" onClick={() => setOffer("checking")}>다시 확인</button>
+      </>}
+    </div>
+  ) : null;
   if (site && sections)
     return (
       <div className={site.pages?.length || site.spec.links?.length || needsApplyLink(site, drawn)
@@ -300,7 +361,8 @@ export default function Runtime() {
           photoSource={publicPhoto}
         />
         {dialog}
-        {message && (
+        {feedback}
+        {!feedback && message && (
           <p className="section-say" role="status">
             {message}
           </p>
@@ -323,7 +385,8 @@ export default function Runtime() {
           )}
           {directions}
           {dialog}
-          {message && (
+          {feedback}
+          {!feedback && message && (
             <p role="status" style={{ whiteSpace: "pre-line" }}>
               {message}
             </p>
