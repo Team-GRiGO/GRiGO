@@ -83,7 +83,9 @@ async function api<T>(path = "", body?: object, key?: string): Promise<T> {
             ? "이미 사용한 콘텐츠는 환불할 수 없어요."
             : detail.detail === "MARKET_REFUNDED"
               ? "이미 환불한 콘텐츠예요."
-              : "요청을 완료하지 못했어요. 다시 시도해 주세요.",
+              : detail.detail === "MARKET_ITEM_SUSPENDED"
+                ? "배포가 중단된 콘텐츠예요. 사용하지 않은 유료 콘텐츠는 보관함에서 환불할 수 있어요."
+                : "요청을 완료하지 못했어요. 다시 시도해 주세요.",
     );
   }
   return res.json();

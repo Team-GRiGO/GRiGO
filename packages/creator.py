@@ -629,6 +629,10 @@ def list_submissions(
     ]
 
 
+def _unpublished_status(c, item_id: str) -> str:
+    return "pending" if any(v["status"] == "pending" for v in _versions_of(c, item_id)) else "rejected"
+
+
 def review_version(
     c,
     reviewer_id: str,
@@ -678,7 +682,7 @@ def review_version(
         item["price"] = ver["price"]
         item["status"] = "approved"
     elif not item.get("publishedVersion"):
-        item["status"] = "rejected"
+        item["status"] = _unpublished_status(c, item_id)
     put(c, SITE, "creator-item", item_id, item)
     return item_detail(c, item)
 
@@ -869,15 +873,9 @@ def decide_appeal(
             if item["status"] == "suspended" and item.get("suspendId") == record.get("suspendId"):
                 item["suspendId"] = None
                 item["suspendReason"] = None
-                if item.get("publishedVersion"):
-                    item["status"] = "approved"
-                else:
-                    latest = get_version(c, item_id, item["currentVersion"])
-                    item["status"] = (
-                        "pending"
-                        if latest is not None and latest["status"] == "pending"
-                        else "rejected"
-                    )
+                item["status"] = (
+                    "approved" if item.get("publishedVersion") else _unpublished_status(c, item_id)
+                )
                 item["updatedAt"] = at
                 put(c, SITE, "creator-item", item_id, item)
                 restored = True

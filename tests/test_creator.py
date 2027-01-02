@@ -1178,3 +1178,83 @@ def test_catalog_approval_order_and_pending_queue_fifo_order(monkeypatch):
         i["id"] for i in reviewer.get("/v1/admin/marketplace/submissions?status=pending").json()["items"]
     ]
     assert pending_after_v2 == [ids[1], ids[0]]
+
+
+def test_unpublished_status_stays_pending_while_any_version_is_pending():
+    creator = founder_client("creator-multi-pending")
+    reviewer = admin_client("ops-reviewer", role="admin")
+
+    # Case 1: Unpublished item has v1 and v2 both pending -> rejecting v1 keeps item status 'pending'.
+    item_id = creator.post(
+        "/v1/marketplace/creator/submissions",
+        headers={"Idempotency-Key": "mp-1"},
+        json=CRAFT_SUBMISSION,
+    ).json()["id"]
+    assert (
+        creator.post(
+            f"/v1/marketplace/creator/submissions/{item_id}/versions",
+            headers={"Idempotency-Key": "mp-2"},
+            json={
+                "title": "도예 공방 v2",
+                "description": "두 번째 대기 버전입니다.",
+                "source": CRAFT_SUBMISSION["source"],
+                "license": "CC-BY-4.0",
+                "price": 0,
+                "spec": CRAFT_SPEC,
+            },
+        ).status_code
+        == 201
+    )
+    rej_v1 = reviewer.post(
+        f"/v1/admin/marketplace/submissions/{item_id}/versions/1/review",
+        json={"decision": "rejected", "note": "v1 설명 보완 필요"},
+    )
+    assert rej_v1.status_code == 200
+    assert rej_v1.json()["status"] == "pending"
+    assert item_id not in [
+        i["id"] for i in reviewer.get("/v1/admin/marketplace/submissions?status=rejected").json()["items"]
+    ]
+    assert item_id in [
+        i["id"] for i in reviewer.get("/v1/admin/marketplace/submissions?status=pending").json()["items"]
+    ]
+
+    # Case 2: Unpublished item has v2 pending and latest v3 rejected -> suspend -> appeal upheld -> still 'pending'.
+    assert (
+        creator.post(
+            f"/v1/marketplace/creator/submissions/{item_id}/versions",
+            headers={"Idempotency-Key": "mp-3"},
+            json={
+                "title": "도예 공방 v3",
+                "description": "세 번째 대기 버전입니다.",
+                "source": CRAFT_SUBMISSION["source"],
+                "license": "CC-BY-4.0",
+                "price": 0,
+                "spec": CRAFT_SPEC,
+            },
+        ).status_code
+        == 201
+    )
+    rej_v3 = reviewer.post(
+        f"/v1/admin/marketplace/submissions/{item_id}/versions/3/review",
+        json={"decision": "rejected", "note": "v3 반려"},
+    )
+    assert rej_v3.status_code == 200 and rej_v3.json()["status"] == "pending"
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/submissions/{item_id}/suspend",
+            json={"reason": "임시 확인을 위해 중단합니다."},
+        ).status_code
+        == 200
+    )
+    apl = creator.post(
+        f"/v1/marketplace/creator/submissions/{item_id}/appeals",
+        json={"reason": "중단 해제 소명 자료를 제출합니다."},
+    )
+    assert apl.status_code == 201
+    upheld = reviewer.post(
+        f"/v1/admin/marketplace/appeals/{item_id}/{apl.json()['id']}",
+        json={"decision": "upheld", "note": "중단 해제"},
+    )
+    assert upheld.status_code == 200
+    assert upheld.json()["restored"] is True
+    assert upheld.json()["itemStatus"] == "pending"
