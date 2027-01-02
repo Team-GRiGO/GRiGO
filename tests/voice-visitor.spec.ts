@@ -105,7 +105,7 @@ test("의견 · 리뷰를 보내고 다시 열면 비어 있으며 쓴 글을 �
   page.on("request", (r) => urls.push(r.url() + (r.url().includes("/voice/") ? "" : (r.postData() ?? ""))));
   await page.goto(home);
   const box = await write(page, "비밀스러운 후기");
-  await expect(box.getByText("별점, 좋았던 점, 후기")).toBeVisible();
+  await expect(box.getByText("별점, 해당하는 점, 후기")).toBeVisible();
   await expect(box.getByText("이름 없이 흙손공방에 전달돼요.")).toBeVisible();
   await expect(box.locator(".voice-count")).toHaveText("8 / 1,000");
   let free!: () => void;

@@ -44,7 +44,7 @@ const fieldsOf = (kind: Kind, { review, survey }: Config): Field[] =>
     : [
         { id: "rating", type: "rating", label: review.prompt || "이용은 어떠셨나요?", required: true },
         ...(review.tags.length
-          ? [{ id: "tags", type: "tags" as const, label: "좋았던 점", required: false, options: review.tags }]
+          ? [{ id: "tags", type: "tags" as const, label: "해당하는 점", required: false, options: review.tags }]
           : []),
         {
           id: "comment",
@@ -445,7 +445,7 @@ function Ask({
                   {[
                     ...(kind === "survey"
                       ? ["설문에 답한 내용"]
-                      : ["별점", ...(config.review.tags.length ? ["좋았던 점"] : []), "후기"]),
+                      : ["별점", ...(config.review.tags.length ? ["해당하는 점"] : []), "후기"]),
                     ...(login ? ["로그인한 경우 회원 번호"] : []),
                   ].join(", ")}
                 </small>
