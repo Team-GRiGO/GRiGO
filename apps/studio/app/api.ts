@@ -657,11 +657,19 @@ export type InboxPage = {
     submissionId: string;
     receivedAt: string;
     releaseId: string;
-    status: "received";
+    status: "received" | "done";
     answers: { id: string; label: string; type: string; value: string }[];
   }[];
   next: string | null;
 };
+
+export function markSubmission(
+  site: string, item: InboxPage["items"][number], signal: AbortSignal,
+): Promise<InboxPage["items"][number]> {
+  const status = item.status === "done" ? "received" : "done";
+  return call(site, "submissions/" + encodeURIComponent(item.submissionId), { status }, undefined,
+    AbortSignal.any([signal, patience()]));
+}
 
 export function submissions(site: string, before: string | undefined, signal: AbortSignal): Promise<InboxPage> {
   const cursor = before ? "?before=" + encodeURIComponent(before) : "";
@@ -698,6 +706,7 @@ export type SessionInput = Omit<BookingSession, "sessionId" | "booked" | "closes
 };
 export type BookingRecord = {
   bookingId: string;
+  bookedAt: string;
   status: "confirmed" | "cancelled";
   cancelledBy: "member" | "founder" | null;
   title: string;
@@ -719,8 +728,9 @@ export async function siteModules(site: string): Promise<ModuleState[]> {
 }
 // customers는 방문자 로그인, booking은 예약 접수다.
 export type VisitorSwitch = "customers" | "booking";
-const live = (site: string, path: string, body?: unknown, key?: string) =>
-  offline ? Promise.reject(new ApiError(503)) : call(site, path, body, key, patience());
+const live = (site: string, path: string, body?: unknown, key?: string, signal?: AbortSignal) =>
+  offline ? Promise.reject(new ApiError(503)) : call(site, path, body, key,
+    signal ? AbortSignal.any([signal, patience()]) : patience());
 export const isOpen = async (site: string, what: VisitorSwitch): Promise<boolean> =>
   !offline && (await live(site, what)).open;
 export async function setOpen(site: string, what: VisitorSwitch, open: boolean): Promise<boolean> {
@@ -756,11 +766,13 @@ export const proposeSessions = (
 export const bookingRecords = async (
   site: string,
   before?: string,
+  signal?: AbortSignal,
 ): Promise<{ items: BookingRecord[]; next: string | null }> =>
-  offline ? { items: [], next: null } : live(site, "bookings" + (before ? "?before=" + before : ""));
+  offline ? { items: [], next: null } : live(site, "bookings" + (before ? "?before=" + encodeURIComponent(before) : ""),
+    undefined, undefined, signal);
 // 되돌릴 수 없다. 다시 보내도 처음 취소한 결과가 온다.
-export const cancelBooking = (site: string, id: string): Promise<BookingRecord> =>
-  live(site, "bookings/" + id + "/cancel", {});
+export const cancelBooking = (site: string, id: string, signal?: AbortSignal): Promise<BookingRecord> =>
+  live(site, "bookings/" + encodeURIComponent(id) + "/cancel", {}, undefined, signal);
 // AI가 쓴 폼. 저장하지 않으므로 창업자가 확인하고 페이지에 넣는다. 서버는 AI의 답을 25초까지 기다린다.
 export const proposeForm = (
   site: string,
