@@ -378,6 +378,14 @@ def test_proposal_works_out_the_dates_and_stores_nothing(monkeypatch):
     assert manage("booking/sessions").json() == []
 
 
+def test_proposal_skips_sessions_already_closed_for_booking(monkeypatch):
+    daily = RULE | {"weekdays": [], "until": "2027-01-05", "closeHours": 24}
+    reply, _ = asked(monkeypatch, [daily])
+    made, reason = reply.json()["sessions"], reply.json()["reason"]
+    assert [s["startsAt"][:10] for s in made] == ["2027-01-04", "2027-01-05"]
+    assert reason == "예약 마감이 이미 지난 시간 1개는 뺐어요."
+
+
 def test_proposal_leaves_unsaid_values_empty(monkeypatch):
     unsaid = RULE | {"title": "", "end": None, "capacity": 20, "until": None, "cancelHours": None}
     reply, _ = asked(monkeypatch, [unsaid])

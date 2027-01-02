@@ -6879,10 +6879,10 @@ test("예약 AI · 말한 시간을 제안받아 빈 값을 채우고, 고치고
   await sheet.getByRole("button", { name: "고치기 마치기" }).click();
   await expect(offers.getByRole("listitem").first()).toContainText("정원 3명");
   await expect(sheet.getByRole("listitem").filter({ hasText: name }).filter({ hasText: "예약 0명" })).toHaveCount(0);
-  // 두 번째를 저장한 뒤 응답이 끊겨도 다시 누르면 남은 것만 한 번씩 들어간다.
+  // 첫 번째를 저장한 뒤 응답이 끊겨도 다시 누르면 남은 것만 한 번씩 들어간다.
   let sent = 0;
   await page.route("**/booking/sessions", async (route) => {
-    if (route.request().method() !== "POST" || ++sent !== 2) return route.fallback();
+    if (route.request().method() !== "POST" || ++sent !== 1) return route.fallback();
     await route.fetch();
     return route.abort();
   });
@@ -6896,6 +6896,18 @@ test("예약 AI · 말한 시간을 제안받아 빈 값을 채우고, 고치고
   await expect(saved.first()).toContainText("10:00~12:00");
   await expect(saved.first()).toContainText("예약 0명 / 정원 3명");
   await expect(saved.last()).toContainText("예약 0명 / 정원 8명");
+  // 제목을 나중에 채워 이미 있는 회차와 같아진 것은 또 만들지 않는다.
+  await words.fill("매주 토요일 오전 10시부터 2시간");
+  await ask.click();
+  await offers.getByLabel("비어 있는 제목").fill(name);
+  await offers.getByLabel("비어 있는 정원").fill("8");
+  // 서버의 목록을 확인하지 못하면 하나도 넣지 않는다.
+  await page.route("**/booking/sessions", (route) => route.abort(), { times: 1 });
+  await offers.getByRole("button", { name: `${count}개 넣기` }).click();
+  await expect(sheet.getByText("이미 있는 시간을 확인하지 못해 아직 넣지 않았어요.")).toBeVisible();
+  await offers.getByRole("button", { name: `${count}개 넣기` }).click();
+  await expect(sheet.getByText(`이미 있는 시간 ${count - 1}개는 뺐어요.`)).toBeVisible();
+  await expect(saved).toHaveCount(count);
 });
 
 test("초안 버전 · 저장 응답만 끊겨도 같은 내용이면 버전을 맞춰 AI 수정을 이어 간다", async ({ page }) => {

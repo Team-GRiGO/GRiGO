@@ -38,6 +38,9 @@ const BLANK = {
 };
 // offer가 있으면 AI가 제안했고 아직 저장하지 않은 회차다. 다시 보내도 하나만 생기게 하는 번호로도 쓴다.
 type Draft = typeof BLANK & { sessionId?: string; booked?: number; offer?: string };
+// 제목과 시작 시각이 같으면 같은 회차로 본다.
+const keyOf = (d: Draft) => d.title.trim() + d.startsAt;
+const keysOf = (sessions: BookingSession[]) => new Set(sessions.map((s) => s.title + toInput(s.startsAt)));
 const offerOf = (s: ProposedSession): Draft => ({
   title: s.title,
   startsAt: toInput(s.startsAt),
@@ -153,6 +156,7 @@ export function BookingSetup({
       setSessions(s);
       setRecords(r.items);
       setNext(r.next);
+      return s;
     } catch (e) {
       failed(e, "예약 정보를 불러오지 못했어요. 새로고침해 주세요.");
     }
@@ -219,8 +223,8 @@ export function BookingSetup({
       const made = await proposeSessions(site, words.trim());
       if (!here.current) return;
       // 이미 있는 회차를 또 넣지 않게 한다.
-      const known = new Set(sessions?.map((s) => s.title + toInput(s.startsAt)));
-      const fresh = made.sessions.map(offerOf).filter((o) => !known.has(o.title + o.startsAt));
+      const known = keysOf(sessions ?? []);
+      const fresh = made.sessions.map(offerOf).filter((o) => !known.has(keyOf(o)));
       const twice = made.sessions.length - fresh.length;
       // 만들지 못했으면 확인하던 목록을 지우지 않는다.
       if (fresh.length) {
@@ -254,28 +258,48 @@ export function BookingSetup({
   async function add() {
     lock(true);
     say("");
-    // 채운 값을 굳혀, 중간에 멈춘 뒤 다시 눌러도 같은 번호로 같은 내용을 보낸다.
-    setOffers(filled);
-    let done = 0;
+    let fresh: typeof filled;
     try {
-      for (const o of filled) {
+      // 제목을 채우거나 고친 뒤에야 이미 있는 회차와 같아질 수 있어, 넣기 직전에 서버의 목록과 견준다.
+      const known = keysOf(await bookingSessions(site));
+      fresh = filled.filter((o) => !known.has(keyOf(o)) && known.add(keyOf(o)));
+    } catch (e) {
+      failed(e, "이미 있는 시간을 확인하지 못해 아직 넣지 않았어요. 다시 눌러 주세요.");
+      lock(false);
+      return;
+    }
+    if (!here.current) return;
+    setOffers(fresh);
+    const total = fresh.length;
+    let error: unknown;
+    try {
+      for (const o of fresh) {
         await saveSession(site, inputOf(o), o.offer!);
-        done++;
         if (!here.current) return;
         setOffers((now) => now.filter((n) => n.offer !== o.offer));
+        fresh = fresh.filter((n) => n !== o);
       }
-      say(`시간 ${done}개를 넣었어요.`);
     } catch (e) {
-      const left = `${done}개를 넣고 ${filled.length - done}개가 남았어요.`;
-      failed(
-        e,
-        statusOf(e) === 422
-          ? `${left} 맨 위 시간의 시작과 끝, 마감을 고친 뒤 다시 눌러 주세요.`
-          : `${left} 다시 누르면 남은 것만 넣어요.`,
-      );
+      error = e;
     }
-    if (here.current) await load();
+    // 저장된 뒤 응답만 끊긴 회차도 남은 제안에서 뺀다.
+    const saved = keysOf((statusOf(error) !== 401 && (await load())) || []);
+    if (!here.current) return;
+    const left = error ? fresh.filter((o) => !saved.has(keyOf(o))) : [];
+    setOffers(left);
     lock(false);
+    if (!left.length) {
+      const twice = filled.length - total;
+      say([total && `시간 ${total}개를 넣었어요.`, twice && `이미 있는 시간 ${twice}개는 뺐어요.`].filter(Boolean).join("\n"));
+      return;
+    }
+    const so = `${total - left.length}개를 넣고 ${left.length}개가 남았어요.`;
+    failed(
+      error,
+      statusOf(error) === 422
+        ? `${so} 맨 위 시간의 시작과 끝, 마감을 고친 뒤 다시 눌러 주세요.`
+        : `${so} 다시 누르면 남은 것만 넣어요.`,
+    );
   }
   async function drop(b: BookingRecord) {
     lock(true);

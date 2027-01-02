@@ -100,7 +100,7 @@ def named(day):
 
 def spread(rules, now, reason=None):
     """Every session the rules describe that has not started, the nearest first."""
-    sessions, notes = {}, [reason] if reason else []
+    sessions, notes, closed = {}, [reason] if reason else [], 0
     for rule in rules:
         first = max(rule.first, now.date())
         last = rule.until or first + timedelta(OPEN_ENDED - 1)
@@ -113,12 +113,17 @@ def spread(rules, now, reason=None):
                 continue
             ends = rule.end and datetime.combine(day + timedelta(rule.end <= rule.start), rule.end, KST)
             before = lambda hours, starts=starts: None if hours is None else starts - timedelta(hours=hours)
+            if rule.closeHours is not None and before(rule.closeHours) <= now:
+                closed += 1  # Visitors would never see it.
+                continue
             sessions[starts, rule.title] = {
                 "title": rule.title, "startsAt": starts, "endsAt": ends, "capacity": rule.capacity,
                 "closesAt": before(rule.closeHours), "cancelUntil": before(rule.cancelHours),
             }
     if len(sessions) > MOST:
         return {"sessions": [], "reason": f"한 번에 {MOST}개까지 만들 수 있어요. 기간을 나눠서 말해 주세요."}
+    if closed:
+        notes.append(f"예약 마감이 이미 지난 시간 {closed}개는 뺐어요.")
     if rules and not sessions:
         notes.append("말한 기간에 앞으로 남은 시간이 없어요. 날짜를 확인해 주세요.")
     elif any(rule.until is None for rule in rules):
