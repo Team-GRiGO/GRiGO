@@ -6,6 +6,30 @@ APPROVED = "asset_stock_cafe_dessert__02_about"
 UNAPPROVED = "asset_stock_cafe_dessert__01_hero"
 
 
+@pytest.mark.parametrize("words, request_text, excluded", [
+    (compose.FREE["ContactBand"], "상담은 예약 없이 가능해요", False),
+    (compose.FREE["ContactBand"], "문의는 부담 없이 전화해 주세요", False),
+    (compose.FREE["ContactBand"], "상담 없이 소개만", True),
+    (compose.FREE["ContactBand"], "상담 섹션은 없이 소개만", True),
+    (compose.GIVEN["ReviewCards"], "후기는 로그인 없이 읽어요", False),
+    (compose.GIVEN["ReviewCards"], "후기는 필요 없어", True),
+    (r"메뉴판|가격표|(?<!상단 )메뉴(?!바)", "메뉴판 없이 카페 소개", True),
+    (r"메뉴판|가격표|(?<!상단 )메뉴(?!바)", "가격표 영역 없이 소개", True),
+    (r"메뉴판|가격표|(?<!상단 )메뉴(?!바)", "메뉴는 빼줘", True),
+    (compose.FREE["ContactBand"], "상담은 빼지 말고 넣어줘", False),
+    (compose.FREE["ContactBand"], "상담 없이 소개. 문의는 예약 없이 가능", False),
+    (compose.FREE["ContactBand"], "상담과 문의 없이 소개만", True),
+    (compose.FREE["ContactBand"], "상담, 문의 없이 소개만", True),
+    (compose.FREE["ContactBand"], "문의 및 상담 없이 소개만", True),
+    (compose.GIVEN["ReviewCards"], "후기와 리뷰 없이", True),
+    (compose.FREE["ContactBand"], "상담과 문의는 예약 없이 가능해요", False),
+    (compose.FREE["ContactBand"], "상담과 문의 없이 소개만. 상담은 예약 없이 가능", False),
+    (compose.FREE["ContactBand"], "상담과 예약 없이 진행", False),
+])
+def test_section_refusal_is_attached_to_the_section(words, request_text, excluded):
+    assert compose.refused(words, request_text) is excluded
+
+
 @pytest.fixture
 def approval(monkeypatch):
     monkeypatch.setattr(compose, "can_be_hero_background", lambda asset_id: asset_id == APPROVED)

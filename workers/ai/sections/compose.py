@@ -1,6 +1,7 @@
 """요청에서 섹션을 말했는지 읽고, 받은 사진으로 만들 수 있는 첫 화면을 고른다. 새 페이지의 구성은 template이 정한다."""
 
 import re
+from itertools import pairwise
 
 LOGO = re.compile("로고")
 SCREEN = re.compile("(?<!첫 )화면|캡처|스크린샷")  # 공용 사진 설명의 "첫 화면용"은 캡처가 아니다
@@ -57,8 +58,26 @@ def pattern(words):
     return re.compile(rf"({words})(?![^.\n]{{0,10}}(빼(?! ?지)|(?<!부담 )(?<!부담)(?<!걱정 )(?<!걱정)(?<!어려움 )(?<!어려움)없이|제외|넣지|필요 ?없))")
 
 
+SECTION_OMISSION = re.compile(
+    r"[^.\n]{0,10}(?:빼(?! ?지)|제외|넣지|필요 ?없)"
+    r"|[은는이가을를도]?[ \t]*(?:(?:섹션|영역|블록)[은는이가을를도]?[ \t]*)?없이"
+)
+
+
+SECTION_JOIN = re.compile(r"(?:[ \t]*(?:[,，]|과|와|하고)[ \t]*|[ \t]+및[ \t]+)")
+
+
 def refused(words, request):
-    return bool(re.search(words, request)) and not pattern(words).search(request)
+    # "상담 없이"는 제외지만 "상담은 예약 없이 가능"은 상담 안내다.
+    # 단어를 먼저 확정해 "메뉴판"을 더 짧은 "메뉴"로 다시 해석하지 않는다.
+    mentions = list(re.finditer(words, request))
+    if not mentions:
+        return False
+    # 같은 섹션의 동의어를 나열하면 마지막 단어가 그 묶음의 제외 표현을 받는다.
+    ends = [m.end() for m, following in pairwise(mentions)
+            if not SECTION_JOIN.fullmatch(request[m.end():following.start()])]
+    ends.append(mentions[-1].end())
+    return all(SECTION_OMISSION.match(request, end) for end in ends)
 
 
 def can_be_hero_background(asset_id):
