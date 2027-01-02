@@ -85,6 +85,35 @@ def notices():
         return c.execute("SELECT COUNT(*) FROM module_notices WHERE module='booking'").fetchone()[0]
 
 
+def test_public_offer_before_first_session_does_not_create_booking_tables():
+    response = public.get(f"/sites/{SITE}/booking")
+    assert response.status_code == 200
+    assert response.json() == {"open": True, "sessions": []}
+    with db(read_only=True) as c:
+        assert not c.execute("SELECT 1 FROM sqlite_master WHERE name='booking_sessions'").fetchone()
+
+
+def test_public_offer_reads_while_another_writer_holds_the_lock():
+    session = add()
+    with db() as writer:
+        put(writer, SITE, "uncommitted", "current", {})
+        response = public.get(f"/sites/{SITE}/booking")
+        assert response.status_code == 200
+        assert response.json()["sessions"][0]["sessionId"] == session["sessionId"]
+
+
+def test_session_list_counts_confirmed_bookings_in_one_query():
+    first, second = add(), add(key="second")
+    assert book(first).status_code == 201
+    queries = []
+    with db(read_only=True) as c:
+        c.set_trace_callback(queries.append)
+        listed = {s["sessionId"]: s["booked"] for s in booking.sessions(c, SITE)}
+    assert listed == {first["sessionId"]: 1, second["sessionId"]: 0}
+    counts = [q for q in queries if "COUNT(*)" in q]
+    assert len(counts) == 1 and "GROUP BY session_id" in counts[0]
+
+
 def test_last_seat_goes_to_one_of_fifty_and_returns_once():
     session = add(capacity=1)
     body = booking.Reservation(sessionId=session["sessionId"], sessionVersion=session["sessionVersion"],

@@ -305,7 +305,7 @@ booking_router = APIRouter(
 def offered(siteId: str, response: Response):
     """The sessions a visitor can choose from, with the seats left."""
     response.headers["Cache-Control"] = "no-store"
-    with booking.booking_store("runtime") as c:
+    with db("runtime", read_only=True) as c:
         return booking.offered(c, siteId)
 
 
