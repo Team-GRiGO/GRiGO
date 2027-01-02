@@ -23,7 +23,7 @@ PHOTO = (
 )
 PHOTOS = rf"{PHOTO}(?:들|색)?(?:\s*(?:과|와|이랑|랑|하고|및|,|and)?\s*{PHOTO}(?:들|색)?)*"
 KEEP_PHOTOS = re.compile(
-    rf"{PHOTOS}\s*(?:은|는|을|를|만|도)?\s*(?:{KEEP}|빼지|지우지)(?!\s*(?:하지|두지|쓰지|사용하지))|"
+    rf"{PHOTOS}\s*(?:은|는|을|를|만|도)?\s*(?:{KEEP}|빼지|지우지)(?!\s*(?:하지|두지|쓰지|사용하지|유지하지))|"
     rf"\b(?:keep|preserve|leave|(?:don['’]t|do not) (?:change|touch))\s+(?:(?:the|my|all|these|current)\s+)*{PHOTOS}",
     re.IGNORECASE,
 )
@@ -48,9 +48,10 @@ def copy_only(request):
     # But an explicit visual action must not be overridden by the copy-only guard.
     visual_action = r"바꿔|바꾸|교체|변경|수정|삭제|제거|추가|지워|고쳐"
     direct = rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*(?:{visual_action})"
+    negated_keep = rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*그대로\s*(?:쓰지|사용하지|두지|유지하지)\s*말고\s*(?:{visual_action})"
     coordinated = rf"(?:{PHOTOS}\s*(?:와|과|및|랑|이랑)\s*(?:{WORDING})|(?:{WORDING})\s*(?:와|과|및|랑|이랑)\s*{PHOTOS})"
     if asks_about_photos(request) and re.search(
-        rf"{direct}|{coordinated}|\b(?:change|replace|remove|delete|add)\s+(?:the\s+)?{PHOTOS}",
+        rf"{direct}|{negated_keep}|{coordinated}|\b(?:change|replace|remove|delete|add)\s+(?:the\s+)?{PHOTOS}",
         text, re.IGNORECASE,
     ):
         return False

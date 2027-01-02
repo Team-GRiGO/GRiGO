@@ -1201,7 +1201,7 @@ def test_layout_without_photo_room_is_reported_not_rejected(owned):
 
 
 @components
-@pytest.mark.parametrize("prompt", ["카드 사진을 바꿔줘", "배경은 그대로 두고 사진만 바꿔줘"])
+@pytest.mark.parametrize("prompt", ["카드 사진을 바꿔줘", "배경은 그대로 두고 사진만 바꿔줘", "로고를 그대로 쓰지 말고 바꿔줘. 제목도 수정해줘"])
 def test_requested_photo_change_is_kept(owned, prompt):
     blocks, reason = owned(prompt, rewrite(OTHER))
     assert card_photos(blocks) == ["asset_banner-art", *OWNED[1:3]]
@@ -1349,6 +1349,7 @@ def test_photo_returns_with_its_alt_text():
 
 
 @pytest.mark.parametrize(("prompt", "asks"), [
+    ("로고를 그대로 유지하지 말고 바꿔줘. 제목도 수정해줘", True),
     ("로고를 그대로 쓰지 말고 바꿔줘", True), ("사진만 바꾸지 말고 제목도 바꿔줘", True),
     ("사진만 바꾸지 말고 두세요", False),
     ("사진을 바꿔줘", True), ("로고 바꿔줘", True), ("Change the photos", True), ("photo를 바꿔줘", True), ("카드를 아이콘으로 바꿔줘", True),
@@ -1657,6 +1658,10 @@ def test_delete_and_rename_card_preserves_other_photos_without_retry(owned):
 @pytest.mark.parametrize(("prompt", "wording"), [
     ("로고 문구만 바꿔줘", True), ("프로필 설명만 바꿔줘", True),
     ("아이콘 제목만 바꿔줘", True), ("로고와 제목을 바꿔줘", False),
+    ("로고를 그대로 유지하지 말고 바꿔줘. 제목도 수정해줘", False),
+    ("로고를 그대로 쓰지 말고 바꿔줘. 제목도 수정해줘", False),
+    ("프로필을 그대로 두지 말고 교체해줘. 설명도 수정해줘", False),
+    ("로고는 그대로 쓰고 제목만 수정해줘", True),
     ("로고를 바꿔줘 제목도 바꿔줘", False), ("Change the logo and title", False),
 ])
 def test_photo_noun_does_not_override_copy_only(prompt, wording):
