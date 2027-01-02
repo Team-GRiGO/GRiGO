@@ -1,5 +1,6 @@
 """#207. Visitors order catalog items. The server prices them and holds the stock until cancelled or expired."""
 
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -261,3 +262,17 @@ def test_closed_page_takes_no_orders_but_cancels():
     assert order(line(item), key="k2").status_code == 404
     assert order(line(item)).json() == placed
     assert cancel(placed).json()["status"] == "cancelled"
+
+
+def test_a_failure_while_saving_keeps_nothing_and_can_be_retried():
+    cup, haircut = sell(left=2), sell("Haircut", 25000, left=2)
+    with orders.order_store() as c:
+        c.execute("CREATE TRIGGER broken BEFORE INSERT ON order_items WHEN NEW.position=1 "
+                  "BEGIN SELECT RAISE(ABORT, 'disk trouble'); END")
+    with pytest.raises(sqlite3.IntegrityError, match="disk trouble"):
+        order(line(cup), line(haircut))
+    assert (own(), left(cup), left(haircut)) == ([], 2, 2)
+    with orders.order_store() as c:
+        c.execute("DROP TRIGGER broken")
+    assert order(line(cup), line(haircut)).status_code == 201
+    assert (len(own()), left(cup), left(haircut)) == (1, 1, 1)

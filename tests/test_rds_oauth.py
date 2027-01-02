@@ -52,15 +52,36 @@ def cluster(monkeypatch):
             admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
 
 
-def install(open_db):
+STEPS = ("oauth.sql", "web_features.sql", "web_images.sql", "web_voice.sql", "web_catalog.sql", "web_orders.sql")
+
+
+def install(open_db, steps=STEPS):
     with open_db() as owner:
         owner.autocommit = True
-        owner.execute((ROOT / "oauth.sql").read_text(encoding="utf8"))
-        owner.execute((ROOT / "web_features.sql").read_text(encoding="utf8"))
-        owner.execute((ROOT / "web_images.sql").read_text(encoding="utf8"))
-        owner.execute((ROOT / "web_voice.sql").read_text(encoding="utf8"))
-        owner.execute((ROOT / "web_catalog.sql").read_text(encoding="utf8"))
-        owner.execute((ROOT / "web_orders.sql").read_text(encoding="utf8"))
+        for name in steps:
+            owner.execute((ROOT / name).read_text(encoding="utf8"))
+
+
+def test_failed_orders_step_changes_nothing_and_can_be_repeated(cluster):
+    open_db, _ = cluster
+    install(open_db, STEPS[:-1])
+
+    def state():
+        with open_db() as owner:
+            return owner.execute(
+                "SELECT to_regclass('grigo.order_stock'), to_regclass('grigo.orders'), "
+                "(SELECT qual LIKE '%orders%' FROM pg_policies WHERE policyname='runtime_public')"
+            ).fetchone()
+
+    with open_db() as owner:
+        owner.execute("CREATE TABLE grigo.order_items ()")
+    with pytest.raises(psycopg.errors.DuplicateTable):
+        install(open_db, STEPS[-1:])
+    assert state() == (None, None, False)
+    with open_db() as owner:
+        owner.execute("DROP TABLE grigo.order_items")
+    install(open_db, STEPS[-1:])
+    assert state() == ("order_stock", "orders", True)
 
 
 @pytest.mark.parametrize("existing", ["session", "member"])
