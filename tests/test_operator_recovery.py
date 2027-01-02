@@ -372,8 +372,8 @@ def test_a_server_killed_while_auditing_leaves_it_to_a_later_login(aws, operator
 
 
 def test_login_outcomes_are_audited_without_private_data(aws, operator, caplog):
-    operator.start()
     for forged in ("", "unknown", "x" * 129):
+        operator.start()
         assert operator.finish(forged) == "/admin?login=failed"
     operator.browser.cookies.clear()
     assert operator.finish("unknown") == "/admin?login=failed"
