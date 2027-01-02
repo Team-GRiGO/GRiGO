@@ -209,6 +209,7 @@ export function Home({
           <HomeLink />
           <div className="g-home-links">
             <a href="#intro">서비스 소개</a>
+            <a className="g-btn" href={founder?.siteId ? `/marketplace?site=${encodeURIComponent(founder.siteId)}` : "/marketplace"}>마켓</a>
             <a href="#pricing">요금제</a>
           </div>
           <div className="g-account">

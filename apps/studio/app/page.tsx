@@ -694,6 +694,15 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     ) forget();
     sessionStorage.setItem("grigo-workspace", who.siteId || "");
     sessionStorage.setItem(TAB.user, who.userId);
+    const marketPrompt = sessionStorage.getItem("grigo-market-prompt");
+    if (marketPrompt) {
+      sessionStorage.removeItem("grigo-market-prompt");
+      const copied = JSON.parse(marketPrompt) as { user: string; text: string };
+      if (copied.user === who.userId) {
+        setHomeText(copied.text);
+        setDraft(copied.text);
+      }
+    }
     // 만들기 전에 묻던 중이었으면 이 탭의 다른 작업보다 먼저 되살린다.
     const ask = keptAsk();
     if (ask) {
@@ -1359,6 +1368,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       else if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
         await saving.changed(target);
         if (turn === run.current) failed(text, SAVED_ELSEWHERE, files, leaving.current);
+      } else if (detailOf(e) === "INSUFFICIENT_CREDITS") {
+        failed(text, "크레딧이 부족해요. 마켓에서 잔액을 확인해 주세요.", files);
       } else if (photo) failed(text, photo, files);
       else
         failed(
@@ -1443,6 +1454,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (turn !== run.current) return;
       if (status === 401) return expire();
       if (detailOf(e)==="Trial credits exhausted") return unfixed(next,"AI 수정 체험 잔액을 모두 사용했어요. 직접 편집은 계속할 수 있어요.");
+      if (detailOf(e) === "INSUFFICIENT_CREDITS") {
+        return unfixed(next, "크레딧이 부족해요. 마켓에서 잔액을 확인해 주세요.");
+      }
       if (detailOf(e) === "PAGE_LINKS_NOT_ENABLED")
         return unfixed(next, PUBLISH_BLOCKS.PAGE_LINKS_NOT_ENABLED);
       if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
@@ -2120,7 +2134,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   onTab(next);
                 }}
               >
-                {domainPublishing && <SitePicker founder={founder}
+                {(domainPublishing || !!sessionStorage.getItem("grigo-market-site")) && <SitePicker founder={founder}
                   flush={async () => !locked && !busy && !choice && await saving.canLeave() && await extras.saved()}/>}
               </Account>
             ) : view === "check" ? (

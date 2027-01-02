@@ -18,7 +18,18 @@ from test_rds_oauth import install
 from test_rds_oauth import pytestmark as pytestmark
 
 from infra.postgres.migrate_web import migrate
-from packages import booking, customers, domains, forms, incidents, modules, rds, visits
+from packages import (
+    booking,
+    customers,
+    domains,
+    forms,
+    incidents,
+    modules,
+    operator_recovery,
+    rds,
+    visits,
+)
+from packages.admin_cognito import RECOVERY
 from packages.local import PostgresConnection, db, get, put
 from packages.login import login_store
 from packages.sitespec import A
@@ -366,6 +377,17 @@ def test_existing_operator_flow_keeps_login_boundary(web):
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         with db("runtime") as conn:
             put(conn, "admin", "member", "k", "not-a-member")
+
+
+def test_operator_recovery_needs_no_more_than_web_privileges(web):
+    with login_store() as conn:
+        for kind in ("cognito-flow", "cognito-session", "cognito-mfa"):
+            conn.execute("INSERT INTO logins VALUES ('admin', ?, 'k', '', 'test', 4102444800)", (kind,))
+    assert operator_recovery.end_logins() == 1
+    assert operator_recovery.end_logins("request") == 0
+    with db() as conn:
+        assert get(conn, *RECOVERY)["requestId"] == "request"
+        assert conn.execute("SELECT count(*) FROM logins WHERE site='admin'").fetchone() == (0,)
 
 
 def setup_site():

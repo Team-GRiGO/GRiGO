@@ -66,6 +66,7 @@ def create_app():
     from fastapi import FastAPI
     from files import router as files
     from jobs import router as jobs
+    from marketplace import router as marketplace
     from releases import router as releases
     from submissions import router as submissions
     from support_chat import router as support_chat
@@ -76,6 +77,7 @@ def create_app():
     app = FastAPI(openapi_url=None)
     app.include_router(login_router(founder=True))
     app.include_router(jobs)
+    app.include_router(marketplace)
     app.include_router(files)
     app.include_router(releases)
     app.include_router(submissions)
@@ -171,6 +173,10 @@ def create_app():
     @app.api_route("/privacy", methods=["GET", "HEAD"], include_in_schema=False)
     def privacy_page():
         return FileResponse(studio / "privacy.html")
+
+    @app.api_route("/marketplace", methods=["GET", "HEAD"], include_in_schema=False)
+    def marketplace_page():
+        return FileResponse(studio / "marketplace.html")
 
     @app.api_route("/terms", methods=["GET", "HEAD"], include_in_schema=False)
     def terms_page():

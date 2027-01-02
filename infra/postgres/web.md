@@ -102,9 +102,19 @@ python -m pytest -q tests/test_rds_cutover.py tests/test_rds_oauth.py tests/test
 
 전환 전 서버는 SQLite를 유지한다. 전환 후에는 파일 유실 시 오래된 SQLite로 새 요청이 갈 수 있어 두 포트 공통 systemd drop-in을 사용한다. 일반 배포로 이 파일을 설치하거나 제거하지 않는다. alpha.env에 GRIGO_STORAGE나 GRIGO_RDS_*를 넣지 않는다. 기존 선택형 설정을 사용 중인 서버는 템플릿 교체 전에 아래 drop-in부터 설치한다.
 
-1. 전환 직전 별도 터미널에서 창업자·방문자 로그인을 확인한다. 쓰기 유입과 자동 배포를 차단한다. 두 웹 포트, 점검 워커와 복구 명령을 모두 종료한다. 등록된 점검 서비스나 타이머가 있다면 실제 유닛명을 확인한 뒤 중지하고, 셸에서 실행한 `workers.checks.main --loop`도 종료한다. 진행 중인 복구가 있으면 완료와 예약 상태를 먼저 확인한다. `--apply`는 웹·점검·복구 서비스나 별도 실행 프로세스가 감지되거나 프로세스 검사가 실패하면 중단된다. 이관 중에는 EC2 데이터 폴더의 배타 잠금으로 새 점검·복구 실행을 차단한다. 전환이 끝날 때까지 구버전 명령을 다시 실행하지 않는다. 일관된 원본 스냅샷을 보존한다.
+1. 전환 직전 별도 터미널에서 창업자·방문자 로그인을 확인한다. 쓰기 유입과 자동 배포를 차단한다. 두 웹 포트, 점검 워커와 복구 명령을 모두 종료한다. 점검 서비스는 아래 명령으로 끄고, 셸에서 실행한 `workers.checks.main --loop`도 종료한다. 진행 중인 복구가 있으면 완료와 예약 상태를 먼저 확인한다. `--apply`는 웹·점검·복구 서비스나 별도 실행 프로세스가 감지되거나 프로세스 검사가 실패하면 중단된다. 이관 중에는 EC2 데이터 폴더의 배타 잠금으로 새 점검·복구 실행을 차단한다. 전환이 끝날 때까지 구버전 명령을 다시 실행하지 않는다. 일관된 원본 스냅샷을 보존한다.
 2. 이관 전 일반 실행 → --apply → 일반 실행을 순서대로 수행한다. 일반 실행은 빈 대상에서는 쓰기를 롤백하며, 부분 커밋 또는 완료 후에는 이미 보이는 공개본도 원문 전체로 비교한다. 일반 실행만으로 커밋을 입증할 수 없어 양쪽 역할의 저장 건수도 확인한다.
 3. 쓰기 차단 상태에서 다음을 실행한다. 전환 전후 승인받은 포트에 대해서만 실행한다.
+
+1번에서 점검 서비스를 끄는 명령이다. 스위치 파일을 옮겨 두어야 배포나 재부팅으로 다시 켜지지 않는다. 점검 서비스를 설치한 적이 없으면 `systemctl`이 유닛이 없다고 알리며 그대로 진행해도 된다.
+
+```sh
+if [ -e /etc/grigo/enable-checks ]; then mv /etc/grigo/enable-checks /etc/grigo/enable-checks.disabled; fi
+systemctl disable --now grigo-check@8010 grigo-check@8011
+systemctl list-units --all 'grigo-check*'  # active나 activating이 없어야 한다
+```
+
+3번에서 실행할 명령이다. 점검 서비스용 drop-in도 함께 설치하되 아직 켜지 않는다.
 
 ```sh
 set -eu
@@ -112,6 +122,7 @@ test -s /etc/grigo/rds.env
 runuser -u ssm-user -- test -r /etc/pki/grigo/seoul.pem
 runuser -u ssm-user -- test -s /etc/pki/grigo/seoul.pem
 install -D -m 0644 infra/ec2/rds-required.conf /etc/systemd/system/grigo-web@.service.d/90-rds-required.conf
+install -D -m 0644 infra/ec2/rds-required.conf /etc/systemd/system/grigo-check@.service.d/90-rds-required.conf
 systemctl daemon-reload
 systemctl start "grigo-web@${PORT:?set active port}"
 ```
@@ -129,14 +140,20 @@ run_grigo_tool() {
     systemd-run --wait --pipe --collect --uid=ssm-user \
         --property="WorkingDirectory=$root" --property=UMask=0077 \
         --property=EnvironmentFile=/etc/grigo/alpha.env \
+        --property=EnvironmentFile=-/etc/grigo/enable-checks.disabled \
         --property=EnvironmentFile=/etc/grigo/rds.env \
-        /usr/bin/env "PYTHONPATH=$root:$root/apps/control-api:$root/apps/runtime-api" \
+        /usr/bin/env GRIGO_PUBLIC_ORIGIN=https://grigo.site "PYTHONPATH=$root:$root/apps/control-api:$root/apps/runtime-api" \
         "$root/.venv/bin/python" -m "$@"
 }
 run_grigo_tool packages.edge_recovery "${SITE_ID:?set approved site}" --check
 ```
 
-예약 점검은 읽기 전용이다. 오류는 `state=idle`로 간주하지 않는다. 실제 복구는 [예약 대조 및 복구 절차](../publish/README.md)에 따라 게시를 중단한 상태에서만 수행한다. 점검 워커는 장애 상태와 심박을 쓰므로 전환 및 쓰기 승인이 끝난 뒤 같은 셸에서 `run_grigo_tool workers.checks.main`으로 한 번 실행한다. 기존 상시 점검 서비스가 있다면 같은 두 환경 파일을 적용하고 승인된 시점에 다시 시작한다.
+예약 점검은 읽기 전용이다. 오류는 `state=idle`로 간주하지 않는다. 실제 복구는 [예약 대조 및 복구 절차](../publish/README.md)에 따라 게시를 중단한 상태에서만 수행한다. 점검 워커는 장애 상태와 심박을 쓰므로 전환 및 쓰기 승인이 끝난 뒤 같은 셸에서 `run_grigo_tool workers.checks.main`으로 한 번 실행한다. 상시 점검 서비스를 쓰던 서버는 그 결과를 확인한 뒤 아래 명령으로 다시 켠다. `grigo-check@.service.d/90-rds-required.conf`가 없으면 점검 서비스는 SQLite를 열지 않고 실패한다.
+
+```sh
+mv /etc/grigo/enable-checks.disabled /etc/grigo/enable-checks
+systemctl enable --now "grigo-check@${PORT:?set active port}"
+```
 
 수동 확인은 Snoopykid가 격리 EC2의 두 포트와 별도 명령에서 설정 누락 차단, 점검 중 이관 차단, TLS와 실 연결 수를 확인한다. gmhan99-collab은 접수·방문 및 재시도 결과를, JSZeroDev는 계정과 게시 상태 화면의 503 재시도 안내를 확인한다. 로컬 PostgreSQL 시험에는 AWS·실제 OAuth·systemd 기동이 포함되지 않는다.
 
@@ -144,20 +161,21 @@ run_grigo_tool packages.edge_recovery "${SITE_ID:?set approved site}" --check
 
 전환 설정을 되돌려도 이미 실행 중인 프로세스에는 RDS 설정이 남는다. Snoopykid가 아래 순서로 쓰기를 멈추고 복구 대상을 확인한다.
 
-1. 외부 유입과 자동 배포를 차단한다. 두 웹 포트와 점검 워커, 복구 명령을 모두 종료한다. 점검·복구 서비스 및 타이머가 있으면 설치된 유닛명을 확인해 재기동도 중지한다. 셸에서 실행한 `workers.checks.main --loop`와 별도 실행한 명령도 확인한다. 이미 시작한 게시 복구는 완료와 예약 상태를 먼저 대조한다.
+1. 외부 유입과 자동 배포를 차단한다. 두 웹 포트와 점검 워커, 복구 명령을 모두 종료한다. 점검 서비스는 전환 전과 같이 `/etc/grigo/enable-checks`를 옮기고 `systemctl disable --now grigo-check@8010 grigo-check@8011`로 꺼서 재기동도 막는다. 셸에서 실행한 `workers.checks.main --loop`와 별도 실행한 명령도 확인한다. 이미 시작한 게시 복구는 완료와 예약 상태를 먼저 대조한다.
 2. 웹·점검·복구 프로세스가 다시 뜨지 않고 RDS에 새 쓰기가 없는지 확인한다. 확인할 수 없으면 설정을 변경하지 않는다. 기존 SQLite 무결성과 스냅샷을 확인한다. RDS에 한 번이라도 썼다면 심박과 장애 상태를 포함해 변경분과 최신 로그인·게시·방문 기록을 역이관하고 대조한다. 대조가 불가능하면 RDS를 유지하고 복구를 중단한다.
-3. 복구 승인 후 아래 명령으로 웹 포트가 멈춘 것을 재확인한 뒤 설정을 바꾼다. 이 명령만으로 별도 워커나 타이머가 종료되지는 않는다.
+3. 복구 승인 후 아래 명령으로 웹 포트가 멈춘 것을 재확인한 뒤 설정을 바꾼다. 이 명령만으로 셸에서 실행한 워커나 복구 명령이 종료되지는 않는다.
 
 ```sh
 set -eu
 systemctl stop grigo-web@8010 grigo-web@8011
 mv /etc/systemd/system/grigo-web@.service.d/90-rds-required.conf /etc/grigo/rds-required.disabled
+rm -f /etc/systemd/system/grigo-check@.service.d/90-rds-required.conf
 mv /etc/grigo/rds.env /etc/grigo/rds.env.disabled
 systemctl daemon-reload
 systemctl start "grigo-web@${PORT:?set active port}"
 ```
 
-활성 포트에서 `alpha.env`의 원본 데이터 폴더와 실제 저장소, 로그인 및 기존 공개본을 확인한다. 별도 점검 서비스도 RDS 환경 파일과 상속된 RDS 설정을 제거하고 같은 릴리스·저장소로 맞춘다. 쓰기 승인 후 새 프로세스로 점검을 한 번 실행한다. SQLite 쪽 심박만 갱신되고 RDS 쪽에는 새 기록이 없는지 확인한 뒤 기존 점검 서비스·타이머와 유입을 복구한다. 대상이 다르면 양쪽 쓰기를 멈춘 상태에서 원인을 조사한다.
+활성 포트에서 `alpha.env`의 원본 데이터 폴더와 실제 저장소, 로그인 및 기존 공개본을 확인한다. 위 명령은 점검 서비스의 RDS drop-in도 제거한다. 쓰기 승인 후 새 프로세스로 점검을 한 번 실행한다. SQLite 쪽 심박만 갱신되고 RDS 쪽에는 새 기록이 없는지 확인한 뒤 `/etc/grigo/enable-checks`를 되돌리고 `systemctl enable --now "grigo-check@$PORT"`로 점검 서비스를 켠 다음 유입을 복구한다. 대상이 다르면 양쪽 쓰기를 멈춘 상태에서 원인을 조사한다.
 
 시험 서버에서만 환경 파일 없음·값 없음·sqlite·정상 rds의 네 경우로 양 포트 기동을 시험한다.
 

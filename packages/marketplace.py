@@ -1,0 +1,164 @@
+"""Team-authored catalog and account-scoped, append-only promotional credit ledger."""
+
+import json
+import os
+from datetime import UTC, datetime
+
+from fastapi import HTTPException
+
+from packages.local import get, put
+from packages.sitespec import Landing
+
+
+def template(name, heading, text):
+    return Landing.model_validate(
+        {
+            "schemaVersion": 1,
+            "pageType": "landing",
+            "siteName": name,
+            "blocks": [
+                {"id": "hero", "type": "heading", "text": heading},
+                {"id": "intro", "type": "text", "text": text},
+                {
+                    "id": "contact",
+                    "type": "card",
+                    "text": "서비스 소개와 문의 방법을 알려주세요.",
+                },
+            ],
+        }
+    ).model_dump(exclude_none=True)
+
+
+CATALOG = {
+    "portfolio": {
+        "version": 1,
+        "kind": "template",
+        "title": "포트폴리오",
+        "description": "작업과 서비스를 소개하는 웹사이트",
+        "price": 0,
+        "spec": template(
+            "포트폴리오", "작업을 소개합니다", "프로젝트와 경험을 한곳에서 보여주세요."
+        ),
+    },
+    "business": {
+        "version": 1,
+        "kind": "template",
+        "title": "비즈니스 소개",
+        "description": "서비스와 고객 문의를 안내하는 웹사이트",
+        "price": 1,
+        "spec": template(
+            "비즈니스 소개",
+            "안녕하세요, 우리 서비스를 소개합니다",
+            "제공하는 서비스와 장점을 소개해 주세요.",
+        ),
+    },
+    "launch-guide": {
+        "version": 1,
+        "kind": "article",
+        "title": "첫 웹사이트 공개 체크리스트",
+        "description": "공개하기 전에 확인할 내용",
+        "price": 0,
+        "content": "사이트 이름과 연락처를 확인하세요. 모바일 미리보기에서 글자가 잘 보이는지 확인하고, 공개 전에 모든 버튼의 동작을 시험하세요.",
+    },
+    "landing-prompt": {
+        "version": 1,
+        "kind": "prompt",
+        "title": "서비스 소개 페이지 만들기",
+        "description": "서비스와 고객을 설명하는 제작 요청",
+        "price": 1,
+        "content": "{서비스 이름}의 소개 사이트를 만들어 주세요. 주요 고객은 {주요 고객}입니다. 서비스의 장점과 이용 방법을 소개해 주세요.",
+    },
+}
+
+
+def item(item_id):
+    entry = CATALOG.get(item_id)
+    if entry is None:
+        raise HTTPException(404, "MARKET_ITEM_UNAVAILABLE")
+    return dict(
+        id=item_id,
+        author="GRiGO 팀",
+        license="GRiGO 사이트에서 사용 및 수정 가능",
+        modules=[],
+        **entry,
+    )
+
+
+def records(c, user, kind):
+    return [
+        json.loads(row[0])
+        for row in c.execute(
+            "SELECT data FROM records WHERE site=? AND kind=? ORDER BY id", (user, kind)
+        )
+    ]
+
+
+def entry(c, user, key, amount, reason):
+    old = get(c, user, "market-credit", key)
+    if old is None:
+        put(
+            c,
+            user,
+            "market-credit",
+            key,
+            {
+                "id": key,
+                "amount": amount,
+                "reason": reason,
+                "at": datetime.now(UTC).isoformat(),
+            },
+        )
+
+
+def grant(c, user):
+    # Trial grant and AI price are deployment settings until #08 fixes pricing.
+    entry(
+        c,
+        user,
+        "initial",
+        max(0, int(os.getenv("GRIGO_MARKET_TRIAL_CREDITS", "5"))),
+        "체험 지급",
+    )
+
+
+def balance(c, user):
+    return sum(row["amount"] for row in records(c, user, "market-credit"))
+
+
+def debit(c, user, key, amount, reason):
+    if get(c, user, "market-credit", key) is not None:
+        return
+    grant(c, user)
+    if balance(c, user) < amount:
+        raise HTTPException(409, "INSUFFICIENT_CREDITS")
+    entry(c, user, key, -amount, reason)
+
+
+def reserve_ai(c, caller, site, job):
+    if get(c, site, "market-ai-reservation", job) is not None:
+        return True
+    price = int(os.getenv("GRIGO_AI_CREDIT_PRICE", "0"))
+    if caller is not None and price > 0:
+        debit(c, caller.userId, "ai:" + job, price, "AI 작업 예약")
+        put(
+            c,
+            site,
+            "market-ai-reservation",
+            job,
+            {"user": caller.userId, "price": price},
+        )
+        return True
+    return False
+
+
+def settle_ai(c, site, job, status):
+    reservation = get(c, site, "market-ai-reservation", job)
+    if reservation and status in ("failed", "succeeded"):
+        user = reservation["user"]
+        entry(
+            c,
+            user,
+            "ai-result:" + job,
+            reservation["price"] if status == "failed" else 0,
+            "AI 작업 반환" if status == "failed" else "AI 작업 확정",
+        )

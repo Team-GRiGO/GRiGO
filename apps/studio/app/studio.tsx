@@ -568,6 +568,7 @@ export function Account({
   return (
     <div className="g-account-page">
       <h1>계정</h1>
+        <a className="g-btn" href={founder.siteId ? `/marketplace?site=${encodeURIComponent(founder.siteId)}` : "/marketplace"} target="_blank" rel="noopener">마켓과 보관함 ↗</a>
       {process.env.NEXT_PUBLIC_TRIAL_BRIEFING === "1" && founder.siteId && (
         <TrialBriefing key={founder.userId + ":" + founder.siteId} site={founder.siteId} />
       )}

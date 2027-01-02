@@ -4,6 +4,7 @@ import json
 import time
 from contextvars import ContextVar
 from fastapi import HTTPException
+from packages import marketplace
 from packages.costs import token_cost
 from packages.local import get, put
 from contextlib import contextmanager
@@ -80,11 +81,13 @@ def recover_recommendations(c, site):
             settle(c, site, job, False)
 
 
-def reserve(c, site, job, action):
+def reserve(c, site, job, action, *, caller=None):
     if get(c, site, "credit-job", job):
         raise HTTPException(409, "job already reserved")
     remaining = balance(c, site)
-    trial = remaining[action] is not None
+    # A paid account reservation takes precedence over a site test grant.
+    market = action in ("generate", "edit") and marketplace.reserve_ai(c, caller, site, job)
+    trial = not market and remaining[action] is not None
     if trial:
         if remaining[action] == 0:
             raise HTTPException(429, "Trial credits exhausted")
@@ -100,6 +103,9 @@ def reserve(c, site, job, action):
 
 def settle(c, site, job, saved, calls=None):
     entry = get(c, site, "credit-job", job)
+    # Jobs reserved before the growth rollout may only have a marketplace record.
+    if not entry or entry["action"] != "recommend":
+        marketplace.settle_ai(c, site, job, "succeeded" if saved else "failed")
     if not entry:
         return
     if "saved" in entry:
