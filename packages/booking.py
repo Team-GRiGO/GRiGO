@@ -8,6 +8,7 @@ import hashlib
 import json
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from os import getenv
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -82,6 +83,8 @@ def booking_store(scope="control"):
 
 
 def create_tables(conn):
+    if getenv("GRIGO_STORAGE") == "rds":
+        return
     # infra/postgres/prototype/runtime.sql has the same tables with their permissions.
     conn.execute(
         """CREATE TABLE IF NOT EXISTS booking_sessions (

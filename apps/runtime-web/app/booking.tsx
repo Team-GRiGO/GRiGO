@@ -208,6 +208,8 @@ export function Booking({
             return res;
           }}
           refused={async (res) => {
+            if (res.ok && (await res.json()).status !== "confirmed")
+              return "이전 예약은 취소됐어요. 다시 예약하려면 내용을 확인하고 동의해 주세요.";
             if (res.status === 401)
               return "로그인이 끝났어요. 창을 닫고 다시 로그인해 주세요.";
             if (res.status === 409)

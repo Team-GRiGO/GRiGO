@@ -892,12 +892,14 @@ function Advice({
   stage,
   url,
   proposing,
+  aiPending,
   onProposal,
 }: {
   report: Report;
   stage: Stage;
   url?: string;
   proposing: boolean;
+  aiPending?: boolean;
   onProposal: () => void;
 }) {
   return (
@@ -921,8 +923,8 @@ function Advice({
               효과는 적용한 뒤에 확인할 수 있어요.
             </p>
           </div>
-          <MainButton disabled={proposing} onClick={onProposal}>
-            {proposing ? "시안을 만드는 중…" : "개선 시안 보기"}
+          <MainButton disabled={proposing || aiPending} onClick={onProposal}>
+            {aiPending ? "AI 작업 완료 후 시안 보기" : proposing ? "시안을 만드는 중…" : "개선 시안 보기"}
           </MainButton>
         </>
       )}
@@ -936,6 +938,7 @@ export function Analysis({
   report,
   url,
   proposing,
+  aiPending,
   onProposal,
   onDetail,
   onStop,
@@ -945,6 +948,7 @@ export function Analysis({
   url?: string;
   // 개선 시안을 불러오는 중. 처음에는 AI가 만드느라 몇 초 걸린다.
   proposing: boolean;
+  aiPending?: boolean;
   onProposal: () => void;
   // 최근 7일·30일 상세 집계를 불러오는 함수. 실제 수집 보고에서만 넘긴다.
   onDetail?: (days: 7 | 30) => Promise<ReportDetail>;
@@ -1066,6 +1070,7 @@ export function Analysis({
       stage={stage}
       url={url}
       proposing={proposing}
+      aiPending={aiPending}
       onProposal={onProposal}
     />
   );
@@ -1147,7 +1152,7 @@ export function Analysis({
       </Chapter>
       {site && report.synthetic === false && report.baseRelease && (
         <JourneyPanel key={report.baseRelease + report.asOf} site={site}
-          base={report.baseRelease} eligible={canAdvise(report)} today={report.journey} proposing={proposing}
+          base={report.baseRelease} eligible={canAdvise(report)} today={report.journey} proposing={proposing || !!aiPending}
           onProposal={onProposal} />
       )}
       {seenChapter && (

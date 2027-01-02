@@ -2084,7 +2084,7 @@ test("방문 개선 · AI 수정 결과를 기다리는 동안 시안을 열 수
   await startEditBeforeReload(page, send);
   await button("대시보드").click();
   const data = page.getByLabel("미리보기", { exact: true });
-  await expect(data.getByRole("button", { name: "시안을 만드는 중…" })).toBeDisabled();
+  await expect(data.getByRole("button", { name: "AI 작업 완료 후 시안 보기" })).toBeDisabled();
   held.on = false;
   await expect(data.getByRole("button", { name: "개선 시안 보기" })).toBeEnabled();
 });

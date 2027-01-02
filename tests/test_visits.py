@@ -628,7 +628,7 @@ def test_detail_preserves_seven_column_visits_table_for_rollback(monkeypatch):
     live()
     # Trigger new schema creation first, then simulate an older release writing
     # with positional 7-column INSERT INTO visits VALUES (...).
-    with visits.visit_store() as c:
+    with visits.visit_store("runtime") as c:
         c.execute(
             "INSERT INTO visits VALUES (?,?,?,?,?,?,?)",
             ("founder-a", "legacy1", "2026-12-28", "r1", "v0", "visit", None),

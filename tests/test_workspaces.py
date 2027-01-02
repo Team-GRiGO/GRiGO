@@ -791,6 +791,7 @@ def test_dashboard_isolation_and_collection_after_restart(monkeypatch):
         changes["spec"]["blocks"][0]["text"] = f"초안 {i}"
         assert owner.post(root + "draft", json=changes).status_code == 200
         visit = {
+            "consent": True,
             "eventId": "first", "visitorId": "one", "type": "visit", "releaseId": live["releaseId"]
         }
         # The same browser and event ID occur on both sites. Retries count only once per site.

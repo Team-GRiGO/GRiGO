@@ -244,6 +244,10 @@ def heartbeat(site, job, stopped, token=None):
             logging.getLogger(__name__).exception("job lease renewal failed")
 
 
+def _database_busy(error):
+    return isinstance(error, HTTPException) and error.status_code == 503 and error.detail == "DATABASE_BUSY"
+
+
 def run_job(site, job, *args):
     stopped = Event()
     run = execution.get()
@@ -256,8 +260,13 @@ def run_job(site, job, *args):
         stopped.set()
         if pulse.ident is not None:
             pulse.join()
-        with db() as c:
-            release_lease(c, site, job, token)
+        try:
+            with db() as c:
+                release_lease(c, site, job, token)
+        except HTTPException as error:
+            if not _database_busy(error):
+                raise
+            logging.getLogger(__name__).warning("job lease release deferred: DATABASE_BUSY")
 
 
 def run_owned(token, site, job, *args):
@@ -664,11 +673,19 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
 
 def finish_measured(site, job, prompt, base_release, draft_base, edit, files, asked, calls):
     def stopped():
+        with db(read_only=True) as c:
+            if not execution_active(c):
+                return True
+            result = current(c, site, job)
+            if result["status"] != "running":
+                return True
+            if not blocked(c, site, "ai"):
+                return False
+        # A job accepted before the block must not start another model call.
         with db() as c:
             if not execution_active(c):
                 return True
             result = current(c, site, job)
-            # A job accepted before the block must not start another model call.
             if result["status"] == "running" and blocked(c, site, "ai"):
                 result = dict(jobId=job, status="failed", errorCode="CANCELLED")
                 put(c, site, "job", job, result)
@@ -738,6 +755,9 @@ def finish_measured(site, job, prompt, base_release, draft_base, edit, files, as
         if asks:
             result["questions"] = asks
     except HTTPException as error:
+        if _database_busy(error):
+            logging.getLogger(__name__).warning("job paused on temporary database contention: %s", job)
+            return
         # Keep the job contract closed. Never expose unrelated HTTP details.
         code = "GENERATION_FAILED"
         if error.detail in ("STOCK_PHOTO_UNAVAILABLE", "STOCK_PHOTO_CHECK_FAILED"):
@@ -751,31 +771,41 @@ def finish_measured(site, job, prompt, base_release, draft_base, edit, files, as
         result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
     except Exception:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
-    with db() as c:
-        if not execution_active(c):
+    for attempt in range(3):
+        try:
+            with db() as c:
+                if not execution_active(c):
+                    return
+                # Late results must not replace a job that timed out or was cancelled.
+                if current(c, site, job)["status"] != "running":
+                    credits.settle(c, site, job, False, calls)
+                    return
+                put(c, site, "job", job, {**result, "baseRelease": base_release})
+                discard_input(c, site, job)
+                if result["status"] == "succeeded" and notices:
+                    meta = get(c, site, "job-meta", job) or {}
+                    put(c, site, "job-meta", job, {**meta, "notes": [note.model_dump() for note in notices]})
+                changed = result["status"] == "succeeded" and (
+                    edit is None or result["spec"] != edit["spec"]
+                )
+                credits.settle(c, site, job, changed, calls)
+                active = get(c, site, "active", "current")
+                # After another publish this result can no longer be published or saved.
+                # A draft saved while the job ran is newer, so it stays (#103).
+                if (
+                    result["status"] == "succeeded"
+                    and base_release == (active["releaseId"] if active else None)
+                    and draft_base == draft_version(c, site)
+                ):
+                    save_draft(c, site, job, result["spec"])
             return
-        # Late results must not replace a job that timed out or was cancelled.
-        if current(c, site, job)["status"] != "running":
-            credits.settle(c, site, job, False, calls)
-            return
-        put(c, site, "job", job, {**result, "baseRelease": base_release})
-        discard_input(c, site, job)
-        if result["status"] == "succeeded" and notices:
-            meta = get(c, site, "job-meta", job) or {}
-            put(c, site, "job-meta", job, {**meta, "notes": [note.model_dump() for note in notices]})
-        changed = result["status"] == "succeeded" and (
-            edit is None or result["spec"] != edit["spec"]
-        )
-        credits.settle(c, site, job, changed, calls)
-        active = get(c, site, "active", "current")
-        # After another publish this result can no longer be published or saved.
-        # A draft saved while the job ran is newer, so it stays (#103).
-        if (
-            result["status"] == "succeeded"
-            and base_release == (active["releaseId"] if active else None)
-            and draft_base == draft_version(c, site)
-        ):
-            save_draft(c, site, job, result["spec"])
+        except HTTPException as error:
+            if not _database_busy(error):
+                raise
+            if attempt == 2:
+                logging.getLogger(__name__).warning("job completion deferred on DATABASE_BUSY: %s", job)
+                return
+            time.sleep(0.5)
 
 
 async def wait(job):

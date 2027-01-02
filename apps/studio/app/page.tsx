@@ -1639,7 +1639,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 : 0
           }
           suggest={phase === "done" && !analysis && !asking}
-          busy={busy || working || !!extras.active}
+          busy={busy || working || waiting || !!extras.active}
           onStop={working ? stop : undefined}
           stopLabel={phase === "fixing" ? "고치기 멈추기" : "만들기 멈추기"}
           signal={signal}
@@ -1928,7 +1928,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   site={site}
                   report={r}
                   url={open ? published?.url : undefined}
-                  proposing={busy || waiting}
+                  proposing={busy}
+                  aiPending={waiting}
                   onProposal={openProposal}
                   onDetail={
                     !offline && r.synthetic === false && site

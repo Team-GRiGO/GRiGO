@@ -51,14 +51,48 @@ def digest(value):
 @contextmanager
 def login_store(scope="control"):
     with db(scope) as conn:
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS logins (
-                site TEXT, kind TEXT, id TEXT, provider TEXT, value TEXT, expires INTEGER,
-                PRIMARY KEY(site, kind, id)
-            )"""
-        )
+        if getenv("GRIGO_STORAGE") != "rds":
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS logins (
+                    site TEXT, kind TEXT, id TEXT, provider TEXT, value TEXT, expires INTEGER,
+                    PRIMARY KEY(site, kind, id)
+                )"""
+            )
         conn.execute("DELETE FROM logins WHERE expires <= ?", (int(time()),))
         yield conn
+
+
+def resolve_identity(conn, site, provider, key):
+    """Called after OAuth exchange under the shared transaction lock."""
+    row = conn.execute(
+        "SELECT user_id, provider FROM oauth_links WHERE site=? AND subject_key=?",
+        (site, key),
+    ).fetchone()
+    # During the #135 rollback window either version can create a member.
+    legacy = get(conn, site, "member", key)
+    if row:
+        user_id, linked = row
+        if legacy is not None and legacy != user_id:
+            raise HTTPException(403, "Member mapping mismatch")
+        if linked is None:
+            conn.execute(
+                "UPDATE oauth_links SET provider=? WHERE site=? AND subject_key=? AND provider IS NULL",
+                (provider, site, key),
+            )
+        elif linked != provider:
+            raise HTTPException(403, "Login provider mismatch")
+        if legacy is None:
+            put(conn, site, "member", key, user_id)
+        return user_id
+    user_id = legacy or uuid4().hex
+    conn.execute("INSERT INTO accounts(site,user_id) VALUES(?,?)", (site, user_id))
+    conn.execute(
+        "INSERT INTO oauth_links(site,subject_key,user_id,provider) VALUES(?,?,?,?)",
+        (site, key, user_id, provider),
+    )
+    if legacy is None:
+        put(conn, site, "member", key, user_id)
+    return user_id
 
 
 def provider_enabled(provider):
@@ -318,11 +352,26 @@ def login_router(*, founder: bool):
             new = not real
             if real:
                 key = digest(provider + ":" + identity)
-                member = get(conn, site, "member", key)
-                if not member:
-                    new = True
-                    member = uuid4().hex
-                    put(conn, site, "member", key, member)
+                if getenv("GRIGO_STORAGE") == "rds":
+                    existed = get(conn, site, "member", key) is not None or bool(
+                        conn.execute(
+                            "SELECT 1 FROM oauth_links WHERE site=? AND subject_key=?",
+                            (site, key),
+                        ).fetchone()
+                    )
+                    try:
+                        member = resolve_identity(conn, site, provider, key)
+                    except HTTPException as exc:
+                        if exc.status_code != 403:
+                            raise
+                        return callback_failure(request, site, provider, exc, "identity_mismatch")
+                    new = not existed
+                else:
+                    member = get(conn, site, "member", key)
+                    if not member:
+                        new = True
+                        member = uuid4().hex
+                        put(conn, site, "member", key, member)
             if founder:
                 mock_site = None
                 if not real:

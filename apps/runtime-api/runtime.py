@@ -88,7 +88,7 @@ def published_page(slug: str, response: Response, path: str = ""):
     response.headers["Cache-Control"] = "private, no-store"
     if split():
         raise HTTPException(503, "Host routing unavailable in split database test mode")
-    with db("runtime") as conn:
+    with db("runtime", read_only=True) as conn:
         site = resolve(conn, slug)
         if not site:
             raise HTTPException(404)
@@ -164,7 +164,7 @@ def published_image(siteId: str, assetId: str, if_none_match: str = Header(defau
 )
 def public(siteId: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
-    with db("runtime") as c:
+    with db("runtime", read_only=True) as c:
         if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
             target = os.getenv("GRIGO_RUNTIME_TARGET", "live")
             configured = c.execute("SELECT target FROM grigo_delivery.environment WHERE singleton=true").fetchone()
