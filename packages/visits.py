@@ -8,8 +8,9 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import StringConstraints, model_validator
 
+from packages.hidden import gone
 from packages.local import db, get, put
-from packages.sitespec import B, ID, Strict
+from packages.sitespec import B, ID, PHOTO_WORDS, Strict
 
 KST = timezone(timedelta(hours=9))
 # shortcut: anyone can post events, so one site stores at most this many a day.
@@ -90,18 +91,47 @@ def set_collecting(conn, site, on):
     put(conn, site, "collect", "current", on)
 
 
-def has_button(block):
-    """Whether pressing something in it counts as a click. collect.ts sends the same ones."""
+def _texts(value, path):
+    if isinstance(value, str):
+        return [(path, value)] if value.strip() else []
+    items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    return [found for k, v in items for found in _texts(v, [*path, str(k)])]
 
-    def applies(value):
+
+def has_button(block):
+    """Whether pressing something in it counts as a click. collect.ts sends the same ones.
+
+    apps/studio/app/apply-button.ts follows the same rules. fixtures/apply-buttons.json tests both."""
+
+    hidden = set(block.get("hidden") or [])
+
+    def unlinked(value, path):
+        """Whether a card lost its link: its drawn button, or all that shows in it, was taken off."""
+        at = ".".join(path) + "@"
+        if any(key.startswith(at + "site-button.") for key in hidden):
+            return True
+        shown = [(p, text.startswith("asset_")) for p, text in _texts(value, path)]
+        shown = [(p, photo) for p, photo in shown if p[-1] != "tab" and (photo or p[-1] in PHOTO_WORDS)]
+        # A card without a photo has something the page draws, like an arrow. The link stays until that goes too.
+        pictured = any(photo for _, photo in shown) or any(key.startswith(at) for key in hidden)
+        return pictured and bool(shown) and all(gone(hidden, p) for p, _ in shown)
+
+    def applies(value, path):
+        # A plain button goes away with its label. A card keeps its link.
+        if gone(hidden, path) or (
+            isinstance(value, dict)
+            and not value.keys() - {"action", "icon", "kind", "label", "target"}
+            and gone(hidden, [*path, "label"])
+        ) or (isinstance(value, dict) and value.keys() & {"action", "target"} and unlinked(value, path)):
+            return False
         if isinstance(value, dict):
             return any(
-                v == "open-apply" if k in ("action", "target") else applies(v)
+                v == "open-apply" if k in ("action", "target") else applies(v, [*path, k])
                 for k, v in value.items()
             )
-        return isinstance(value, list) and any(map(applies, value))
+        return isinstance(value, list) and any(applies(v, [*path, str(i)]) for i, v in enumerate(value))
 
-    return applies(block["props"]) if "props" in block else block["type"] == "button"
+    return applies(block["props"], []) if "props" in block else block["type"] == "button"
 
 
 def name_of(block):

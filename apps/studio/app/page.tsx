@@ -334,6 +334,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       ? spec?.blocks.find((b) => b.id === editing.editor.selected)
       : undefined;
   const kind = picked && (picked.props ? "섹션" : (KINDS[picked.type] ?? "글"));
+  const picks = view === "a" && page === 0 ? editing.picks : [];
+  const chosen = !!picked || picks.length > 0;
   // 분석을 열면 채팅으로 보고한다. 기록이 모인 정도가 바뀔 때만 다시 말한다.
   useEffect(() => {
     if (view !== "b" || !stage || briefed.current === stage) return;
@@ -378,7 +380,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const asking =
     (phase === "done" || phase === "asking") && !analysis && !!questions.state;
   const answering =
-    asking && !picked && questions.now?.type === "text"
+    asking && !chosen && questions.now?.type === "text"
       ? questions.now
       : undefined;
   const writes = useRef(new Map<string, string>());
@@ -542,7 +544,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           : now || from.text,
       );
     }
-    if (from.id) editing.select(from.id);
+    if (from.parts) editing.pick(from.parts);
+    else if (from.id) editing.select(from.id);
     // 질문 답변 요청에는 첨부가 허용되지 않는다(ask/onAnswers).
     restoreAttachments(from.files);
     add({ who: "ai", text });
@@ -1421,6 +1424,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       baseRelease: from.baseRelease,
       request: next.text,
       selected: next.id,
+      parts: next.parts?.slice(0, 200).map((p) => p.name),
       ...(fileIds.length ? { fileIds } : {}),
     };
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
@@ -1544,12 +1548,12 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 보내면 새로 만들게 되는 글인지
   function renews(text: string) {
-    if (phase === "done" && made && !analysis && !picked) return !!newTopic(text);
+    if (phase === "done" && made && !analysis && !chosen) return !!newTopic(text);
     // 만들지 못해도 이전 초안은 남는다. 그 초안에서 고른 부분이 있으면 새로 만들지 않고 고친다.
     // 분석 화면에서 쓴 글은 질문이다. 만들지 못해 돌려놓은 요청을 다시 보낼 때만 새로 만든다.
     return (
       phase === "failed" &&
-      !(made && picked) &&
+      !(made && chosen) &&
       (!analysis || (!!asked.current && text.includes(asked.current)))
     );
   }
@@ -1560,8 +1564,18 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     return improve(from, {
       text,
       id: picked?.id,
-      kind,
-      about: picked && [kind, textOf(picked)].filter(Boolean).join(" · "),
+      ...(picks.length
+        ? {
+            parts: picks,
+            kind: picks.length === 1 ? picks[0].kind : "고른 부분",
+            about:
+              picks.slice(0, 3).map((p) => p.label).join(", ") +
+              (picks.length > 3 ? ` 외 ${picks.length - 3}개` : ""),
+          }
+        : {
+            kind,
+            about: picked && [kind, textOf(picked)].filter(Boolean).join(" · "),
+          }),
       ...(files.length ? { files } : {}),
     });
   }
@@ -1888,6 +1902,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           onRestored={() => setRestoredFiles({ seq: 0, files: [] })}
           input={chat}
           about={answering ? answering.label + " 답하기" : kind}
+          picks={answering ? undefined : picks}
+          onUnpick={editing.unpick}
           // 만들기 전의 질문을 지우면 만들기를 멈추고 처음 요청을 돌려놓는다.
           onAboutClear={
             !answering

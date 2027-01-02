@@ -57,6 +57,7 @@ FILES = (
     "packages/oauth.py",
     "packages/release_delivery.py",
     "packages/sitespec/__init__.py",
+    "packages/hidden.py",
     "packages/visits.py",
     "packages/incidents.py",
     "packages/forms.py",

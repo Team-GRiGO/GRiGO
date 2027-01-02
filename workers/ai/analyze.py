@@ -8,6 +8,7 @@ from typing import Annotated
 
 from pydantic import Field, StringConstraints, ValidationError
 
+from packages.hidden import gone
 from packages.sitespec import ExistingPage, Landing, Sections, Strict, within_edits
 from workers.ai.edit import Move, Text
 from workers.ai.provider import LIVE, ask, numbers, read
@@ -79,8 +80,8 @@ def _title_limits(definitions, node, path):
         yield min(400, node["maxLength"])
 
 
-def _title_slots(definitions, kind, props):
-    """Return existing, bounded title slots in the same order as the visit report."""
+def _title_slots(definitions, kind, props, hidden=None):
+    """Return existing, bounded title slots in the same order as the visit report. Not the ones taken off the page."""
     for group in (None, "heading", "lead"):
         owner = props if group is None else props.get(group)
         if not isinstance(owner, dict) or not owner.get("title"):
@@ -93,7 +94,7 @@ def _title_slots(definitions, kind, props):
             keys = ("line1", "line2")
         slots = []
         for key in keys:
-            if not isinstance(owner.get(key), str) or not owner[key].strip():
+            if not isinstance(owner.get(key), str) or not owner[key].strip() or gone(hidden or (), (*path[1:], key)):
                 continue
             limits = _title_limits(definitions, definitions.get(kind, {}), (*path, key))
             limit = min(limits, default=0)
@@ -110,7 +111,7 @@ def section_titles(page, definitions=None):
         definitions = _section_definitions()
     titles = []
     for block in page.blocks:
-        slots = _title_slots(definitions, block.type, block.props)
+        slots = _title_slots(definitions, block.type, block.props, block.hidden)
         if slots:
             text = "\n".join(owner[key] for owner, key, _ in slots)
             item = {"id": block.id, "type": "heading", "text": text,
@@ -239,7 +240,7 @@ def apply(page: Landing | ExistingPage | Sections, changes: list) -> Landing | E
                 raise ValueError("목록에 있는 제목 글자만 바꿀 수 있어요.")
             block = by_id[change.id]
             props = block["props"]
-            slots = _title_slots(definitions, block["type"], props)
+            slots = _title_slots(definitions, block["type"], props, block.get("hidden"))
             lines = change.text.split("\n")
             if not slots or len(lines) != len(slots):
                 raise ValueError("제목의 원래 줄 수를 지켜 주세요.")

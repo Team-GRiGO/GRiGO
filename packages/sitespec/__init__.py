@@ -134,6 +134,11 @@ class Landing(Strict):
         return self
 
 
+# A part the founder took off: a place in props ("cards.0.title") or a decoration ("cards.0@site-icon.0").
+# packages/renderer/section-parts.js names them. One that no longer matches is ignored.
+PartKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]*(@[A-Za-z0-9_-]+\.[0-9]+)?$", min_length=1, max_length=120)]
+# A part picked for an edit request, with its section: "el_001/cards.0.title". "el_001/" is the whole section.
+PickedPart = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}/[A-Za-z0-9_.-]*(@[A-Za-z0-9_-]+\.[0-9]+)?$", max_length=190)]
 BRAND_COLOR = r"^#[0-9A-F]{6}$"
 BACKGROUND = r"^(?:white|gray|tint|#[0-9A-F]{6})$"
 IMAGE_KEYS = {"image", "images", "backgroundImage", "photo", "avatar", "avatars", "logo"}
@@ -147,6 +152,8 @@ class Section(Strict):
     type: Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Za-z]{2,39}$")]
     variant: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z-]{1,39}$")]
     props: dict[str, Any]
+    # Left out when unset, so that request hashes from before it existed still match.
+    hidden: list[PartKey] | None = Field(default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None)
     # Keep old request digests unchanged, including model_dump() in edit/publish.
     background: Annotated[str, StringConstraints(pattern=BACKGROUND)] | None = Field(
         default=None, exclude_if=lambda value: value is None
@@ -232,7 +239,7 @@ def reworded(old, new, key="", *, words=WORDS, allow_image=None, hero=False, per
 
 
 def section_edits(original: dict, spec: dict, *, allow_image=None) -> bool:
-    """The header and hero stay on top and the footer at the bottom."""
+    """The header and hero stay on top and the footer at the bottom. Any part may be hidden or shown again."""
     old, new = original["blocks"], spec["blocks"]
     top = [b["id"] for b in old if b["type"].startswith(("SiteHeader", "Hero", "SlideHero"))]
     end = [b["id"] for b in old if b["type"].startswith("SiteFooter")]
@@ -266,7 +273,7 @@ def section_edits(original: dict, spec: dict, *, allow_image=None) -> bool:
 
 
 def within_edits(original: dict, spec: dict, *, allow_image=None) -> bool:
-    """Whether spec only moves, removes or rewords blocks of original."""
+    """Whether spec only moves, removes, rewords or hides parts of blocks of original."""
     if "siteName" in spec:
         name = spec["siteName"]
         if (not isinstance(name, str) or not name.strip() or len(name) > 20

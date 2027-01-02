@@ -51,12 +51,12 @@ PAGE_KEYS = (*LOOK, "set")
 
 # ---------------------------------------------------------------- 저장하는 모양
 def to_spec(page):
-    blocks = [{k: s[k] for k in ("id", "type", "variant", "props")} for s in page["sections"]]
+    blocks = [{k: s[k] for k in ("id", "type", "variant", "props", "hidden") if k in s} for s in page["sections"]]
     return {"schemaVersion": 2, "pageType": "landing", **{k: page[k] for k in PAGE_KEYS if page.get(k)}, "blocks": blocks}
 
 
 def to_page(spec):
-    return {**SERVER, **{k: spec[k] for k in PAGE_KEYS if k in spec}, "sections": copy.deepcopy(spec["blocks"])}
+    return {**SERVER, **{k: spec[k] for k in PAGE_KEYS if k in spec}, "sections": [{k: v for k, v in b.items() if k != "hidden"} for b in copy.deepcopy(spec["blocks"])]}
 
 
 # ---------------------------------------------------------------- AI에게 줄 형식

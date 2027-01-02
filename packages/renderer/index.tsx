@@ -9,6 +9,8 @@ export type Block = {
   // 섹션 페이지(schemaVersion 2)에만 있다. 이때는 text가 없다.
   variant?: string;
   props?: Record<string, unknown>;
+  // 창업자가 뺀 부분. 이름은 section-parts.js가 붙인다.
+  hidden?: string[];
   background?: "white" | "gray" | "tint" | `#${string}`;
 };
 export type Spec = {
@@ -62,7 +64,7 @@ export const isSections = (spec: Spec) => spec.schemaVersion === 2;
 export const contentOf = (s: Spec) =>
   JSON.stringify([
     [s.siteName, s.theme, s.tone, s.font, s.brandColor, s.fill, s.space, ...(s.set ? [s.set] : [])],
-    s.blocks.map((b) => [b.id, b.type, b.text, b.targetId, b.variant, b.props,
+    s.blocks.map((b) => [b.id, b.type, b.text, b.targetId, b.variant, b.props, b.hidden,
       ...(b.background ? [b.background] : [])]),
     s.form && [
       [s.form.title, s.form.purpose, s.form.submitLabel, s.form.doneMessage],
@@ -91,6 +93,9 @@ export function textOf(b: Block) {
 }
 export const offline = process.env.NEXT_PUBLIC_OFFLINE === "1";
 // 제작 화면에서만 넘긴다. 없으면 공개 화면처럼 보여주기만 한다.
+// 섹션 안에서 고른 부분. name은 "섹션 id/부분 이름", text는 그 부분의 글이다.
+// last는 고른 것을 모두 빼면 그 섹션이 비는지다.
+export type Part = { name: string; kind: string; text: string; last?: boolean };
 export type Editor = {
   // 메인 페이지의 메뉴와 하단 정보를 이어받은 페이지에서는 본문만 편집한다.
   sharedFrame?: boolean;
@@ -102,6 +107,13 @@ export type Editor = {
   // 취소했거나 비었으면 빈 문자열. path는 섹션 안에서 그 글이 있는 자리다.
   onText: (id: string, text: string, path?: (string | number)[]) => void;
   tool?: string;
+  // 고른 부분. "섹션 id/부분 이름"이고, 섹션 전체면 이름이 비어 있다.
+  parts?: string[];
+  onParts?: (parts: Part[]) => void;
+  // 고른 것을 모두 빼면 비는 섹션들
+  onLast?: (ids: string[]) => void;
+  // 이 섹션에서 뺀 부분을 모두 다시 넣는다.
+  onRestore?: (id: string) => void;
   // 섹션을 to의 자리로 옮긴다.
   onMove: (id: string, to: string) => void;
 };

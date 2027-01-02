@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlparse, urlsplit
 
 from packages import section_images
+from packages.hidden import public_spec
 
 reservation = ContextVar("publication_reservation", default=None)
 
@@ -104,6 +105,7 @@ def _files(directory, specs):
                 {
                     "sections/site.css",
                     "sections/page.js",
+                    "sections/page-parts.js",
                     "sections/start.js",
                     "sections/lengths.js",
                     "sections/review/render.js",
@@ -369,7 +371,7 @@ def _stage(directory, specs, site):
     # A single immutable set identifies exactly the selected photos across
     # every page. A stale filename must never resolve through an older set.
     photos = {}
-    selected = section_images.selected(*specs)
+    selected = section_images.visible(*specs)
     if selected:
         from packages.local import db
 
@@ -464,9 +466,13 @@ def stage(site_id, release_id, spec, pages, slugs, *, form_version=None, forms_a
             raise PublishError("CloudFront target not configured")
         return
     config, _, s3 = _aws()
-    snapshot = dict(
-        siteId=site_id, releaseId=release_id, spec=spec, pages=pages, collect=False
-    )
+    snapshot = {
+        "siteId": site_id,
+        "releaseId": release_id,
+        "spec": public_spec(spec),
+        "pages": [{**p, "spec": public_spec(p["spec"])} for p in pages],
+        "collect": False,
+    }
     if items:
         snapshot["items"] = items
     if form_version:

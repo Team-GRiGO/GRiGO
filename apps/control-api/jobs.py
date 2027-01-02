@@ -32,6 +32,7 @@ from packages.sitespec import (
     PAGE,
     A,
     B,
+    PickedPart,
     ExistingPage,
     GenerationTimeout,
     InvalidOutput,
@@ -562,6 +563,8 @@ class Edit(Strict):
     spec: Page
     request: str = Field(min_length=1, max_length=2000)
     selected: ID | None = None
+    # Parts picked inside sections: "el_001/cards.0.title", or "el_001/" for a whole section.
+    parts: list[PickedPart] | None = Field(default=None, min_length=1, max_length=200)
     fileIds: FileIds | None = None
 
 
@@ -908,12 +911,14 @@ def edit(
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
+        if body.parts and (page["schemaVersion"] != 2 or {p.split("/")[0] for p in body.parts} - {b["id"] for b in page["blocks"]}):
+            raise HTTPException(422, "unknown selected part")
         if page["schemaVersion"] == 2 and needs_migration(page["blocks"]):
             raise HTTPException(409, "RETIRED_SECTION_MIGRATION_REQUIRED")
         # A draft may predate the stock-photo review. Let the owner replace
         # a withheld image. A missing receipt instead needs an operator fix:
         # stop before the job consumes quota or sends anything to the model.
-        check_photo_edit(page, body.request, body.selected)
+        check_photo_edit(page, body.request, body.selected or body.parts)
         files = attached(c, siteId, body.fileIds or [])
         sites = quota_sites(c, siteId, caller)
         marketplace.reserve_ai(c, caller, siteId, new)
@@ -929,6 +934,8 @@ def edit(
             meta["modules"] = needed
         put(c, siteId, "job-meta", new, meta)
         change = dict(spec=page, request=body.request, selected=body.selected)
+        if body.parts:
+            change["picked"] = body.parts
         start(siteId, new, prompt, base_release, draft_base, change, files)
         return result
 
@@ -939,6 +946,8 @@ def edit(
             fields.pop("baseRelease")
         if body.fileIds is None:
             fields.pop("fileIds")
+        if body.parts is None:
+            fields.pop("parts")
         if body.version is None:
             fields.pop("version")
         key_body = {"jobId": jobId, **fields}

@@ -7,6 +7,7 @@ import re
 
 from fastapi import HTTPException, Response
 
+from packages.hidden import public_spec
 from packages.local import get, put
 from packages.sitespec import IMAGE_KEYS, ROOT, within_edits
 
@@ -55,6 +56,11 @@ def photo_slots(*specs):
 
 def selected(*specs):
     return {image for image in photo_slots(*specs) if image.startswith("asset_upload_")}
+
+
+def visible(*specs):
+    """Uploads that visitors can see. Photos the founder took off stay private."""
+    return selected(*specs) & selected(*map(public_spec, specs))
 
 
 def catalog_rows(c, site, shown=False):

@@ -34,7 +34,7 @@ PHOTO_LICENSE = "Pixabay Content License (Free Commercial Use)"
 RECEIPT = ROOT / ".local-data/component-release.json"
 AI = ROOT / "workers/ai/sections/components"
 WEB_FILE = re.compile(
-    r"(?:site\.css|(?:page|start|lengths)\.js|review/(?:render|parts)\.js|"
+    r"(?:site\.css|(?:page|page-parts|start|lengths)\.js|review/(?:render|parts)\.js|"
     r"components/[\w-]+\.js|assets/[^/]+\.svg|photos/stock_[a-z0-9_]+\.webp)"
 )
 PRIVATE_MARKER = re.compile(
@@ -194,7 +194,7 @@ def record_release(lock, apps):
     web = {}
     for app in apps:
         files = {name: digest(file.read_bytes()) for name, file in files_in(ROOT / "apps" / app / "public/sections")}
-        required = {"site.css", "start.js", "page.js", "lengths.js", "review/render.js", "review/parts.js"}
+        required = {"site.css", "start.js", "page.js", "page-parts.js", "lengths.js", "review/render.js", "review/parts.js"}
         if not required.issubset(files) or any(not WEB_FILE.fullmatch(name) for name in files):
             raise SystemExit("Unexpected renderer file")
         actual = {

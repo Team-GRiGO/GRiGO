@@ -1,4 +1,6 @@
+import json
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,9 +9,10 @@ from runtime import app as public_app
 
 from packages import visits
 from packages.local import db, put
-from packages.sitespec import A, B
+from packages.sitespec import PHOTO_WORDS, A, B
 
 control, public = TestClient(app), TestClient(public_app)
+ROOT = Path(__file__).resolve().parents[1]
 PAGE = A["spec"]  # title, details (button), course
 
 
@@ -267,6 +270,46 @@ def test_split_databases_do_not_collect(monkeypatch):
     monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "1")
     assert send("e1") == 501
     assert switch(False).status_code == 501
+
+
+def test_hidden_buttons_are_not_expected():
+    """뺀 신청 버튼은 누를 수 있는 버튼으로 세지 않는다. 공개 점검도 같은 함수를 쓴다."""
+    button = {"label": "신청", "action": "open-apply"}
+    block = {"id": "a", "type": "Cards", "props": {"button": button, "cards": [{"title": "가", "button": button}]}}
+    assert visits.has_button(block)
+    assert visits.has_button({**block, "hidden": ["button.label"]})
+    assert visits.has_button({**block, "hidden": ["cards.0"]})
+    assert not visits.has_button({**block, "hidden": ["button.label", "cards.0"]})
+    assert not visits.has_button({**block, "hidden": ["button.label", "cards.0.button.label"]})
+
+
+def test_button_rules_match_studio():
+    """제작 화면의 apply-button.ts도 같은 예시로 시험해 두 판정이 갈라지지 않게 한다."""
+    shared = json.loads((ROOT / "fixtures/apply-buttons.json").read_text("utf8"))
+    assert shared["words"] == sorted(PHOTO_WORDS)
+    for case in shared["cases"]:
+        block = {"id": "a", "type": "Cards", "props": case["props"], "hidden": case["hidden"]}
+        assert visits.has_button(block) is case["button"], case["name"]
+
+
+def test_card_taken_off_piece_by_piece_has_no_button():
+    """카드 안의 것을 하나씩 모두 빼면 화면에서 링크도 사라진다."""
+    card = {"title": "신청하세요", "description": "", "cover": {"kind": "white"}, "target": "open-apply"}
+    block = {"id": "a", "type": "LinkCards", "props": {"cards": [card]}}
+    arrow = "cards.0@site-link-card__arrow.0"
+    assert visits.has_button({**block, "hidden": ["cards.0.title"]})  # 화살표가 남아 눌린다
+    assert visits.has_button({**block, "hidden": [arrow]})
+    assert not visits.has_button({**block, "hidden": ["cards.0.title", arrow]})
+    two = {**block, "props": {"cards": [card, card]}}
+    assert visits.has_button({**two, "hidden": ["cards.0.title", arrow]})
+    photo = {"title": "입문반", "price": {"kind": "price", "amount": "9,000원"}, "visual": {"image": "asset_photo"}, "target": "open-apply"}
+    block = {"id": "b", "type": "OfferBoard", "props": {"course": photo}}
+    assert visits.has_button({**block, "hidden": ["course.title", "course.price.amount"]})
+    assert not visits.has_button({**block, "hidden": ["course.title", "course.price.amount", "course.visual.image"]})
+    # 글은 남기고 페이지가 그린 버튼만 뺀 카드
+    slide = {"tab": "기초", "title": "기초 문법", "target": "open-apply"}
+    block = {"id": "c", "type": "FocusTabs", "props": {"slides": [slide]}}
+    assert not visits.has_button({**block, "hidden": ["slides.0@site-button.0"]})
 
 
 def test_detail_aggregates_buttons_hours_and_releases(monkeypatch):

@@ -16,6 +16,7 @@ from packages.forms import (
     static_origin_allowed,
     submission_site_id,
 )
+from packages.hidden import public_spec
 from packages.local import app_for, db, get, trial_available
 from packages.login import login_router, member_session
 from packages.modules import sender_of
@@ -143,7 +144,7 @@ def published_page(slug: str, response: Response, path: str = "", item: page_lin
             catalog=catalog.showing(conn, site) or None,
             siteId=site,
             releaseId=active["releaseId"],
-            spec=spec,
+            spec=public_spec(spec),
             collect=collecting(conn, site),
             pages=[PageLink(path=p["path"], title=p["title"], pageId=p.get("pageId"), kind=p.get("kind"))
                    for p in pages],
@@ -182,7 +183,7 @@ def published_image(siteId: str, assetId: str, if_none_match: str = Header(defau
         if not active:
             raise HTTPException(404)
         pages = published_pages(conn, siteId)
-        if (assetId not in section_images.selected(active["spec"], *(p["spec"] for p in pages))
+        if (assetId not in section_images.visible(active["spec"], *(p["spec"] for p in pages))
                 and assetId not in section_images.catalog_photos(conn, siteId, shown=True)):
             raise HTTPException(404)
         digest = section_images.image_digest(conn, siteId, assetId)
@@ -228,8 +229,9 @@ def public(siteId: str, response: Response):
                     active["formVersion"] = form_version(form)
         login = customers.accepting(c, siteId) or None
     if active:
-        active["login"] = login
-        return active
+        if active.get("pages"):
+            active["pages"] = [{**p, "spec": public_spec(p["spec"])} for p in active["pages"]]
+        return {**active, "spec": public_spec(active["spec"]), "login": login}
     if siteId != B["siteId"]:
         raise HTTPException(404)
     return {"siteId": siteId, "releaseId": "v1", "spec": B["current"], "login": login}

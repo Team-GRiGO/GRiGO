@@ -429,6 +429,33 @@ def test_scene_stores_frame_once_and_checks_inherited_section_ids(clients):
         assert incidents.views(conn, SITE)[1]["spec"]["blocks"][0]["id"] == "newheader"
 
 
+def test_hidden_parts_of_extra_pages_stay_private(clients):
+    """추가 페이지와 이어받은 메뉴에서 뺀 글도 방문자 응답에 남지 않는다. 창업자는 그대로 본다."""
+    owner, visitor = clients
+
+    def section(key, name, **more):
+        return dict(id=key, type=name, variant="basic", props={"title": key, "description": f"비공개 {key} 설명"}, **more)
+
+    home = dict(
+        schemaVersion=2, pageType="landing", theme="clean-blue", siteName="Studio",
+        blocks=[section("top", "SiteHeader", hidden=["description"]), section("middle", "Cards"), section("end", "SiteFooter")],
+    )
+    extra = deepcopy(home)
+    extra["blocks"][1]["props"]["description"] = "비공개 inner 설명"
+    extra["blocks"][1]["hidden"] = ["description"]
+    result = publish(owner, "hidden", [article(spec=extra)], [], home=home)
+    assert result.status_code == 202, result.text
+    with db() as conn:
+        domains.bind(conn, SITE, ["hiddenparts"])
+    page = visitor.get("/sites/" + SITE).json()["pages"][0]["spec"]
+    for seen in (page, visitor.get("/hosts/hiddenparts/more").json()["spec"]):
+        text = json.dumps(seen, ensure_ascii=False)
+        assert [b["id"] for b in seen["blocks"]] == ["top", "middle", "end"]
+        assert "비공개 inner" not in text and "비공개 top" not in text
+        assert "비공개 end" in text
+    assert "비공개 inner" in json.dumps(owner.get(ROOT + "pages").json(), ensure_ascii=False)
+
+
 @pytest.mark.parametrize("static", [False, True])
 @pytest.mark.parametrize("managed", [False, True])
 def test_check_visits_only_reachable_pages_and_opens_form_only_at_home(clients, monkeypatch, static, managed):

@@ -63,6 +63,7 @@ def plane(tmp_path, monkeypatch):
         "_next/static/font.woff2",
         "sections/site.css",
         "sections/page.js",
+        "sections/page-parts.js",
         "sections/start.js",
         "sections/lengths.js",
         "sections/review/render.js",
@@ -178,6 +179,14 @@ def test_private_selection_changes_keep_one_build_and_isolate_live_objects(plane
     assets.withdraw("shop", ALIASES)
     assert routes(live, ("first", photo(B)), ("first-alias", photo(A))) == [404, 404]
     assert routes(live, ("second", photo(A))) == [school]
+
+
+def test_hidden_photos_are_not_published(plane):
+    page = {"schemaVersion": 2, "blocks": [{"type": "Cards", "props": {"image": A, "cards": [{"image": B}]}, "hidden": ["cards.0.image"]}]}
+    assets.prepare("shop", "v1", page, [{"path": "more", "spec": {**page, "blocks": [{**page["blocks"][0], "hidden": ["cards.0", "image"]}]}}], ALIASES)
+    names = {Path(key).name for key in plane.bucket if "/photos/" in key and key.startswith("public/")}
+    assert names == {Path(photo(A)).name}
+    assert not any(B.encode() in data for data in plane.bucket.values())
 
 
 def test_incomplete_photo_staging_preserves_the_previous_pointers(plane):

@@ -1295,6 +1295,7 @@ async function fakeSections(page: Page) {
   await page.route("**/sections/**", (route) => {
     const name = new URL(route.request().url()).pathname.split("/sections/")[1];
     if (name === "page.js") return route.fulfill({ path: "packages/renderer/section-page.js" });
+    if (name === "page-parts.js") return route.fulfill({ path: "packages/renderer/section-parts.js" });
     if (!(name in files)) return route.fulfill({ status: 404 });
     return route.fulfill({ body: files[name], contentType: name.endsWith(".css") ? "text/css" : "text/javascript" });
   });
@@ -1378,6 +1379,330 @@ test("섹션 페이지 · 공개 화면의 소셜 링크는 새 탭에서 열고
   await tel.click();
   expect(await page.evaluate(() => (window as any).telPrevented)).toBe(false);
   await expect(tel).not.toHaveAttribute("target");
+});
+
+test("섹션 페이지 · 카드를 모두 뺀 탭은 함께 없애고 남은 탭을 연다", async ({ page }) => {
+  await fakeSections(page);
+  const html =
+    '<section data-tabs><h2>수강료</h2><div role="tablist">' +
+    '<button role="tab" aria-controls="p0" aria-selected="true" tabindex="0">평일</button>' +
+    '<button role="tab" aria-controls="p1" aria-selected="false" tabindex="-1">주말</button></div>' +
+    '<div class="weekday" role="tabpanel" id="p0"><p>평일 수업</p></div>' +
+    '<div class="weekend" role="tabpanel" id="p1" hidden><p>주말 수업</p></div></section>';
+  let hidden = ["@weekday.0"];
+  await page.route("**/sites/founder-b", (route) =>
+    route.fulfill({
+      json: { siteId: "founder-b", releaseId: "v9", spec: { ...socialSpec, blocks: socialSpec.blocks.map((b) => (b.id === "courses" ? { ...b, props: { html }, hidden } : b)) } },
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  );
+  await page.goto("http://127.0.0.1:3001/?site=founder-b");
+  const frame = page.frameLocator("iframe.section-page");
+  await expect(frame.getByText("주말 수업")).toBeVisible();
+  await expect(frame.getByRole("tab")).toHaveText(["주말"]);
+  await expect(frame.getByRole("tab")).toHaveAttribute("aria-selected", "true");
+  hidden = ["@weekday.0", "@weekend.0"];
+  await page.reload();
+  await expect(frame.getByRole("heading", { name: "수강료" })).toBeVisible();
+  await expect(frame.getByRole("tab")).toHaveCount(0);
+});
+
+test("섹션 페이지 · 여러 부분을 골라 입력창에 담고 한꺼번에 뺀다", async ({ page }) => {
+  await fakeSections(page);
+  const html =
+    '<section id="courses" style="padding:80px"><h2 style="margin:0">수업 목록</h2><p>주말에 만나요</p><a class="site-button" href="#courses">신청하기</a></section>';
+  const spec = { ...socialSpec, blocks: socialSpec.blocks.map((b) => (b.id === "courses" ? { ...b, props: { html } } : b)) };
+  const job = { jobId: "parts", status: "succeeded", revision: 1, spec };
+  let saved: any, sent: any, failed = false;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() === "GET") return route.fulfill(answer({ spec, jobId: "parts", revision: 1, version: 1 }));
+    saved = route.request().postDataJSON();
+    return route.fulfill(answer({ ...saved, version: saved.version + 1 }));
+  });
+  await page.route(POLL, (route) =>
+    route.fulfill(answer(route.request().url().endsWith("/parts") ? job : failed ? { jobId: "held", status: "failed", revision: 1, errorCode: "GENERATION_FAILED" } : { jobId: "held", status: "running", revision: 1 })),
+  );
+  await page.route(EDITS, (route) => {
+    sent = route.request().postDataJSON();
+    return route.fulfill(answer({ jobId: "held", status: "running", revision: 1 }, 202));
+  });
+  await signIn(page);
+  await page.goto("http://127.0.0.1:3000/#make");
+  const frame = page.frameLocator("iframe.section-page");
+  const title = frame.getByRole("heading", { name: "수업 목록" });
+  const button = frame.getByRole("link", { name: "신청하기" });
+  const picks = page.getByRole("list", { name: "요청할 부분" }).getByRole("listitem");
+  const bar = page.getByRole("toolbar", { name: "편집 도구" });
+  await expect(frame.locator("body")).toHaveClass(/edit/);
+
+  // 제목부터 버튼까지 끌어서 감싼다.
+  await title.scrollIntoViewIfNeeded();
+  const [from, to] = [(await title.boundingBox())!, (await button.boundingBox())!];
+  await page.mouse.move(from.x - 20, from.y - 20);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 50, from.y + 20);
+  await page.mouse.move(from.x + from.width + 10, to.y + to.height + 10);
+  await page.mouse.up();
+  await expect(picks).toHaveText(["수업 목록", "주말에 만나요", "버튼 · 신청하기"]);
+  await page.getByRole("button", { name: "주말에 만나요 선택 해제" }).click();
+  await expect(picks).toHaveText(["수업 목록", "버튼 · 신청하기"]);
+
+  await bar.getByRole("button", { name: "지우기" }).click();
+  await expect(title).toHaveCount(0);
+  await expect(button).toHaveCount(0);
+  await expect(frame.getByText("주말에 만나요")).toBeVisible();
+  await expect.poll(() => saved?.spec.blocks[1].hidden?.length).toBe(2);
+  await bar.getByRole("button", { name: "되돌리기" }).click();
+  await expect(title).toBeVisible();
+
+  // 하나 남은 섹션과 첫 화면은 안의 것을 모두 빼서 비우지 못한다.
+  await title.click();
+  await frame.getByText("주말에 만나요").click({ modifiers: ["Shift"] });
+  await button.click({ modifiers: ["Shift"] });
+  await expect(picks).toHaveCount(3);
+  await bar.getByRole("button", { name: "지우기" }).click();
+  await expect(page.getByText("페이지에는 내용이 하나 이상 있어야 해요.")).toBeVisible();
+  await expect(title).toBeVisible();
+  const hero = frame.getByRole("heading", { name: "소셜 공방" });
+  await hero.click();
+  await frame.getByText("수업 보기").click({ modifiers: ["Shift"] });
+  await bar.getByRole("button", { name: "지우기" }).click();
+  await expect(page.getByText("메뉴와 첫 화면, 맨 아래에는 내용이 하나 이상 있어야 해요.")).toBeVisible();
+  await expect(hero).toBeVisible();
+
+  // 고른 부분만 AI 수정 요청에 담는다.
+  await title.click();
+  await frame.getByText("주말에 만나요").click({ modifiers: ["Shift"] });
+  await expect(picks).toHaveCount(2);
+  // 글자를 칠 때마다 미리보기의 편집 표시를 다시 만들지 않는다.
+  const body = frame.locator("body");
+  await body.evaluate((at) => {
+    (window as any).redraws = 0;
+    new MutationObserver(() => (window as any).redraws++).observe(at, { childList: true, subtree: true, attributes: true });
+  });
+  await page.getByLabel("바꾸고 싶은 점").pressSequentially("더 짧게");
+  expect(await body.evaluate(() => (window as any).redraws)).toBe(0);
+  await page.getByLabel("바꾸고 싶은 점").press("Enter");
+  await expect.poll(() => sent?.parts).toEqual(["courses/@h2.0", "courses/@p.0"]);
+  // 고치지 못하면 고른 부분도 돌려놓아, 다시 보낼 때 범위가 넓어지지 않는다.
+  failed = true;
+  await expect(page.getByLabel("바꾸고 싶은 점")).toHaveValue("더 짧게");
+  await expect(picks).toHaveText(["수업 목록", "주말에 만나요"]);
+
+  // 좁은 화면에서 AI에게 요청을 눌러도 고른 채로 채팅이 열린다.
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.getByRole("button", { name: "화면 보기", exact: true }).click();
+  await bar.getByRole("button", { name: "AI에게 요청" }).click();
+  await expect(picks).toHaveText(["수업 목록", "주말에 만나요"]);
+});
+
+test("섹션 페이지 · 겹쳐 고른 것을 하나 풀어도 섹션이 비는지 다시 센다", async ({ page }) => {
+  await fakeSections(page);
+  await page.route("**/sections/lengths.js", (route) =>
+    route.fulfill({ contentType: "text/javascript", body: 'export default { Cards: { "cards.title": 20, "cards.note": 20 }, HeroSplit: { "cards.title": 20, "cards.note": 20 } };' }));
+  const block = (id: string, type: string, title: string, note: string) => ({
+    id, type, variant: "basic",
+    props: {
+      cards: [{ title, note }],
+      html: `<section id="${id}" style="padding:60px"><div><article style="padding:40px"><h2>${title}</h2><p>${note}</p></article></div></section>`,
+    },
+  });
+  const spec = { ...socialSpec, blocks: [
+    block("hero", "HeroSplit", "첫 제목", "첫 설명"),
+    block("one", "Cards", "카드 제목", "카드 설명"),
+    block("two", "Cards", "다른 제목", "다른 설명"),
+  ] };
+  let saved: any;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() === "GET") return route.fulfill(answer({ spec, jobId: "nested", revision: 1, version: 1 }));
+    saved = route.request().postDataJSON();
+    return route.fulfill(answer({ ...saved, version: saved.version + 1 }));
+  });
+  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "nested", status: "succeeded", revision: 1, spec })));
+  await signIn(page);
+  await page.goto("http://127.0.0.1:3000/#make");
+  const frame = page.frameLocator("iframe.section-page");
+  const remove = page.getByRole("toolbar", { name: "편집 도구" }).getByRole("button", { name: "지우기" });
+  const undo = page.getByRole("button", { name: "되돌리기", exact: true });
+  const picks = page.getByRole("list", { name: "요청할 부분" }).getByRole("listitem");
+  const card = (id: string) => frame.locator(`[data-block="${id}"] article`);
+  const more = { modifiers: ["Shift" as const] };
+  const drop = (name: string) => page.getByRole("button", { name: name + " 선택 해제" }).click();
+  await expect(frame.locator("body")).toHaveClass(/edit/);
+
+  // 카드가 남았으면 안의 제목을 풀어도 첫 화면은 빈다.
+  await frame.getByText("첫 제목").click();
+  await card("hero").click({ ...more, position: { x: 8, y: 8 } });
+  await expect(picks).toHaveCount(2);
+  await drop("첫 제목");
+  await expect(picks).toHaveCount(1);
+  await remove.click();
+  await expect(page.getByText("메뉴와 첫 화면, 맨 아래에는 내용이 하나 이상 있어야 해요.")).toBeVisible();
+  await expect(card("hero")).toBeVisible();
+
+  // 카드를 풀어도 안의 것을 모두 골랐으면 섹션째 지운다.
+  await frame.getByText("카드 제목").click();
+  await frame.getByText("카드 설명").click(more);
+  await card("one").click({ ...more, position: { x: 8, y: 8 } });
+  await expect(picks).toHaveCount(3);
+  await picks.filter({ hasText: "카드 ·" }).getByRole("button").click();
+  await expect(picks).toHaveText(["카드 제목", "카드 설명"]);
+  await remove.click();
+  await expect.poll(() => saved?.spec.blocks.map((b: any) => b.id)).toEqual(["hero", "two"]);
+  await undo.click();
+
+  // 실제로 남는 것이 있으면 섹션은 그대로 둔다.
+  await frame.getByText("카드 제목").click();
+  await frame.getByText("카드 설명").click(more);
+  await drop("카드 설명");
+  await remove.click();
+  await expect.poll(() => saved?.spec.blocks.find((b: any) => b.id === "one")?.hidden).toEqual(["cards.0.title"]);
+});
+
+test("섹션 페이지 · 아이콘을 골라서 뺀다", async ({ page }) => {
+  await fakeSections(page);
+  const html =
+    '<section id="courses" style="padding:80px"><svg class="site-icon" width="48" height="48" viewBox="0 0 48 48"><circle cx="24" cy="24" r="24"/></svg><h2>수업 목록</h2></section>';
+  const spec = { ...socialSpec, blocks: socialSpec.blocks.map((b) => (b.id === "courses" ? { ...b, props: { html } } : b)) };
+  let saved: any;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() === "GET") return route.fulfill(answer({ spec, jobId: "icon", revision: 1, version: 1 }));
+    saved = route.request().postDataJSON();
+    return route.fulfill(answer({ ...saved, version: saved.version + 1 }));
+  });
+  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "icon", status: "succeeded", revision: 1, spec })));
+  await signIn(page);
+  await page.goto("http://127.0.0.1:3000/#make");
+  const frame = page.frameLocator("iframe.section-page");
+  const icon = frame.locator("svg.site-icon");
+  const picks = page.getByRole("list", { name: "요청할 부분" }).getByRole("listitem");
+  const bar = page.getByRole("toolbar", { name: "편집 도구" });
+  await expect(frame.locator("body")).toHaveClass(/edit/);
+
+  await icon.click();
+  await expect(picks).toHaveText(["아이콘"]);
+  await bar.getByRole("button", { name: "지우기" }).click();
+  await expect(icon).toHaveCount(0);
+  await expect(frame.getByRole("heading", { name: "수업 목록" })).toBeVisible();
+  await expect.poll(() => saved?.spec.blocks[1].hidden).toEqual(["@site-icon.0"]);
+  await bar.getByRole("button", { name: "되돌리기" }).click();
+  await expect(icon).toBeVisible();
+});
+
+test("섹션 페이지 · 올린 사진이 든 섹션에서 사진만 골라서 뺀다", async ({ page }) => {
+  await fakeSections(page);
+  const image = "asset_upload_" + "a".repeat(32);
+  const html = `<section id="courses" style="padding:80px"><img src="assets/${image.slice(6)}.svg" width="120" height="80" alt=""><h2>수업 목록</h2></section>`;
+  const spec = { ...socialSpec, blocks: socialSpec.blocks.map((b) => (b.id === "courses" ? { ...b, background: "tint", props: { html, image } } : b)) };
+  let saved: any;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() === "GET") return route.fulfill(answer({ spec, jobId: "upload", revision: 1, version: 1 }));
+    saved = route.request().postDataJSON();
+    return route.fulfill(answer({ ...saved, version: saved.version + 1 }));
+  });
+  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "upload", status: "succeeded", revision: 1, spec })));
+  await signIn(page);
+  await page.goto("http://127.0.0.1:3000/#make");
+  const frame = page.frameLocator("iframe.section-page");
+  const photo = frame.locator("img[data-upload]");
+  await expect(frame.locator("body")).toHaveClass(/edit/);
+  await photo.click();
+  await page.getByRole("toolbar", { name: "편집 도구" }).getByRole("button", { name: "지우기" }).click();
+  await expect(photo).toHaveCount(0);
+  await expect(frame.getByRole("heading", { name: "수업 목록" })).toBeVisible();
+  await expect.poll(() => saved?.spec.blocks[1]).toMatchObject({ hidden: ["image"], background: "tint" });
+});
+
+test("섹션 페이지 · 넘기는 카드를 모두 빼면 빈 섹션을 남기지 않고, 첫 화면은 비우지 못한다", async ({ page }) => {
+  await fakeSections(page);
+  // 넘김 단추의 그림은 카드를 모두 빼면 함께 없어지므로 남은 내용으로 세지 않는다.
+  const slides = (...names: string[]) =>
+    `<div data-carousel>${names.map((n) => `<p>${n}</p>`).join("")}<button type="button" aria-label="다음"><svg width="16" height="16"><path d="M0 0h9v9z"/></svg></button></div>`;
+  const spec = {
+    ...socialSpec,
+    blocks: [
+      { id: "menu", type: "SiteHeader", variant: "basic", props: { html: "" } },
+      // 상단바는 첫 화면 안에 그려진다.
+      { id: "hero", type: "SlideHero", variant: "slides", props: { html: `<section style="padding:40px"><header>메뉴 이름</header>${slides("첫 화면 글")}</section>` } },
+      { id: "cards", type: "Cards", variant: "basic", props: { html: `<section style="padding:40px">${slides("카드 하나", "카드 둘")}</section>` } },
+      { id: "about", type: "About", variant: "basic", props: { html: '<section style="padding:40px"><h2>공방 소개</h2></section>' } },
+    ],
+  };
+  let saved: any;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() === "GET") return route.fulfill(answer({ spec, jobId: "slides", revision: 1, version: 1 }));
+    saved = route.request().postDataJSON();
+    return route.fulfill(answer({ ...saved, version: saved.version + 1 }));
+  });
+  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "slides", status: "succeeded", revision: 1, spec })));
+  await signIn(page);
+  await page.goto("http://127.0.0.1:3000/#make");
+  const frame = page.frameLocator("iframe.section-page");
+  const bar = page.getByRole("toolbar", { name: "편집 도구" });
+  const ids = () => frame.locator("[data-block]").evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.block).sort());
+  await expect(frame.locator("body")).toHaveClass(/edit/);
+  await expect.poll(ids).toEqual(["about", "cards", "hero", "menu"]);
+
+  const hero = frame.getByText("첫 화면 글");
+  await hero.click();
+  await bar.getByRole("button", { name: "지우기" }).click();
+  await expect(page.getByText("메뉴와 첫 화면, 맨 아래에는 내용이 하나 이상 있어야 해요.")).toBeVisible();
+  await expect(hero).toBeVisible();
+
+  // 카드가 하나라도 남으면 섹션과 넘김 단추를 그대로 둔다.
+  await frame.getByText("카드 하나").click();
+  await bar.getByRole("button", { name: "지우기" }).click();
+  await expect.poll(() => saved?.spec.blocks.find((b: any) => b.id === "cards")?.hidden).toEqual(["@p.0"]);
+  await expect(frame.locator('[data-block="cards"] button')).toBeVisible();
+  await bar.getByRole("button", { name: "되돌리기" }).click();
+
+  await frame.getByText("카드 하나").click();
+  await frame.getByText("카드 둘").click({ modifiers: ["Shift"] });
+  await bar.getByRole("button", { name: "지우기" }).click();
+  await expect.poll(() => saved?.spec.blocks.map((b: any) => b.id)).toEqual(["menu", "hero", "about"]);
+  await expect.poll(ids).toEqual(["about", "hero", "menu"]);
+  await bar.getByRole("button", { name: "되돌리기" }).click();
+  await expect(frame.getByText("카드 둘")).toBeVisible();
+});
+
+test("섹션 페이지 · 손가락으로 누를 때마다 부분을 더하고 뺀다", async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true });
+  const page = await context.newPage();
+  // Safari의 click에는 pointerType이 없다.
+  await page.addInitScript(() => {
+    const kind = Object.getOwnPropertyDescriptor(PointerEvent.prototype, "pointerType")!.get!;
+    Object.defineProperty(PointerEvent.prototype, "pointerType", {
+      get() {
+        return this.type === "click" ? undefined : kind.call(this);
+      },
+    });
+  });
+  await fakeSections(page);
+  const html = '<section id="courses" style="padding:80px"><h2>수업 목록</h2><p>주말에 만나요</p></section>';
+  const spec = { ...socialSpec, blocks: socialSpec.blocks.map((b) => (b.id === "courses" ? { ...b, props: { html } } : b)) };
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill(answer({ spec, jobId: "touch", revision: 1, version: 1 }))
+      : route.fulfill(answer({ ...route.request().postDataJSON(), version: 2 })),
+  );
+  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "touch", status: "succeeded", revision: 1, spec })));
+  await signIn(page);
+  await page.goto("http://127.0.0.1:3000/#make");
+  const frame = page.frameLocator("iframe.section-page");
+  const title = frame.getByRole("heading", { name: "수업 목록" });
+  const text = frame.getByText("주말에 만나요");
+  const picks = page.getByRole("list", { name: "요청할 부분" }).getByRole("listitem");
+  await expect(frame.locator("body")).toHaveClass(/edit/);
+
+  await title.tap();
+  await text.tap();
+  await expect(picks).toHaveText(["수업 목록", "주말에 만나요"]);
+  await title.tap();
+  await expect(picks).toHaveText(["주말에 만나요"]);
+  // 마우스로 누르면 그것만 고른다.
+  await title.click();
+  await expect(picks).toHaveText(["수업 목록"]);
+  await context.close();
 });
 
 test("섹션 페이지 · 편집 화면과 미리보기에서는 외부 링크로 이동하지 않는다", async ({ page, context }) => {
@@ -5877,6 +6202,8 @@ function creations(page: Page) {
 }
 // 30초 동안 다시 확인한 뒤에야 알린다.
 async function giveUp(page: Page, notice: Locator) {
+  // 가짜 시계는 요청의 제한 시간도 앞당긴다. 로그인 확인이 끝나기 전에 돌리면 그 요청이 끊긴다.
+  await expect(page.getByText(FINDING)).toBeVisible();
   await page.clock.runFor(20_000);
   await expect(notice).toHaveCount(0);
   await expect(async () => {

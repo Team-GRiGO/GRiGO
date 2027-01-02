@@ -151,7 +151,7 @@ export function PublishCheck({
   const again = release === "edited",
     fresh = release === "new";
   const title = useTitle();
-  // 알리기만 하고 막지 않는다. 섹션 페이지의 첫 화면은 신청 버튼을 뺄 수 없다.
+  // 알리기만 하고 막지 않는다. 뺀 신청 버튼은 세지 않는다.
   // 예약을 받는 사이트에서는 신청 버튼이 예약 창을 연다. 이름.grigo.site 주소에는 로그인이 없어 열지 못한다.
   const [booking, setBooking] = useState(false);
   useEffect(() => {

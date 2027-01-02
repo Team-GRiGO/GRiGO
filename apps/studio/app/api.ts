@@ -88,6 +88,8 @@ type Edit = {
   request: string;
   // 고른 블록 id
   selected?: string;
+  // 섹션 안에서 고른 부분: "섹션 id/부분 이름"
+  parts?: string[];
   fileIds?: string[];
 };
 export type UploadedFile = {

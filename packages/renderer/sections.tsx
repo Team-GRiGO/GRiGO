@@ -1,6 +1,6 @@
 "use client";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import type { Editor, Spec } from "./index";
+import type { Editor, Part, Spec } from "./index";
 import { paintSections } from "./appearance";
 
 type PhotoLoader = (id: string) => Promise<string> | string;
@@ -18,6 +18,7 @@ type Frame = Window & {
       still: boolean;
       tool?: string;
       selected?: string;
+      parts?: string[];
       // 고치는 섹션. 빈 글자면 페이지 전체
       fixing?: string;
     },
@@ -25,6 +26,9 @@ type Frame = Window & {
       pick: (id: string) => void;
       text: (id: string, text: string, path: Path) => void;
       move: (id: string, to: string) => void;
+      parts: (parts: Part[]) => void;
+      last: (ids: string[]) => void;
+      restore: (id: string) => void;
       key: (e: KeyboardEvent) => void;
       apply?: () => void;
     },
@@ -78,6 +82,7 @@ export function Sections({
         still: !!focusBlock || !!fixing || (!full && !editor),
         tool: editor?.tool,
         selected: editor?.selected,
+        parts: editor?.parts,
         fixing: fixing && (fixing.id ?? ""),
       },
       {
@@ -86,6 +91,9 @@ export function Sections({
         move: (id, to) => {
           if (!shared.has(id) && !shared.has(to)) now.current.editor?.onMove(id, to);
         },
+        parts: (parts) => now.current.editor?.onParts?.(parts.filter((p) => !shared.has(p.name.slice(0, p.name.indexOf("/"))))),
+        last: (ids) => now.current.editor?.onLast?.(ids),
+        restore: (id) => { if (!shared.has(id)) now.current.editor?.onRestore?.(id); },
         // 편집 막대의 단축키는 바깥 문서에서 듣는다.
         key: (e) =>
           document.body.dispatchEvent(new KeyboardEvent("keydown", e)),
@@ -96,7 +104,7 @@ export function Sections({
       const blocks = frame.current!.contentDocument!.querySelectorAll<HTMLElement>("[data-block]");
       for (const block of blocks) if (shared.has(block.dataset.block!)) block.inert = true;
     }
-  }, [state, spec, editor?.selected, editor?.tool, editor?.sharedFrame, !!editor, fixing, full, focusBlock]);
+  }, [state, spec, editor?.selected, editor?.parts, editor?.tool, editor?.sharedFrame, !!editor, fixing, full, focusBlock]);
   useEffect(() => {
     if (state !== "ready") return;
     const doc = frame.current!.contentDocument!;
