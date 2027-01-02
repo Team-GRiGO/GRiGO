@@ -12,6 +12,9 @@ if role in ("all", "be1"):
     from jobs import router as jobs
 
     app.include_router(jobs)
+    from marketplace import router as marketplace
+
+    app.include_router(marketplace)
     from files import router as files
 
     app.include_router(files)

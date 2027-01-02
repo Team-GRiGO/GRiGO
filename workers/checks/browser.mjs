@@ -97,9 +97,12 @@ try {
       // Keeps the check out of the traffic counts. Another origin could refuse the extra header.
       : route.continue(token && new URL(route.request().url()).origin === new URL(job.url).origin
         ? { headers: { ...route.request().headers(), "x-grigo-internal": token } } : {}));
-  const reasons = await inspect(await context.newPage(), job);
-  // A browser that died is not a broken page.
-  if (!browser.isConnected()) throw new Error("browser closed");
+  const page = await context.newPage();
+  let crashed = false;
+  page.on("crash", () => { crashed = true; });
+  const reasons = await inspect(page, job);
+  // A browser or page process that died, for example without memory, is not a broken page.
+  if (crashed || !browser.isConnected()) throw new Error("browser closed");
   console.log(JSON.stringify({ ok: !reasons.length, reasons }));
 } finally {
   await browser.close();

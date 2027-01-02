@@ -18,7 +18,7 @@ from files import attached
 from pydantic import Field, ValidationError
 from releases import current_generation, pending_request, proposal_pages, spec_hash
 
-from packages import section_images
+from packages import marketplace, section_images
 from packages.conversions import generation_accepted
 from packages.generation import Notes
 from packages.generation import checked as checked_notes
@@ -285,6 +285,7 @@ def discard_input(c, site, job):
 
 def fail_recovery(c, site, job, reason):
     put(c, site, "job", job, dict(jobId=job, status="failed", errorCode="GENERATION_FAILED"))
+    marketplace.settle_ai(c, site, job, "failed")
     meta = get(c, site, "job-meta", job) or {}
     put(c, site, "job-meta", job, {**meta, "recovery": reason})
     discard_input(c, site, job)
@@ -583,6 +584,7 @@ def current(c, site, job):
         if expired(c, site, job, result):
             result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
             put(c, site, "job", job, result)
+            marketplace.settle_ai(c, site, job, result["status"])
         result.pop("startedAt", None)
     until = get(c, site, "job-lease", job)
     if until is not None and until <= time.time():
@@ -672,6 +674,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
             if result["status"] == "running" and blocked(c, site, "ai"):
                 result = dict(jobId=job, status="failed", errorCode="CANCELLED")
                 put(c, site, "job", job, result)
+                marketplace.settle_ai(c, site, job, result["status"])
             return result["status"] != "running"
 
     asks, notices, wants_form = [], [], False
@@ -757,6 +760,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 # Abandoned or cancelled jobs must not accept late results.
                 if execution_active(c) and current(c, site, job)["status"] == "running":
                     put(c, site, "job", job, {**result, "baseRelease": base_release})
+                    marketplace.settle_ai(c, site, job, result["status"])
                     discard_input(c, site, job)
                     if result["status"] == "succeeded" and notices:
                         meta = get(c, site, "job-meta", job) or {}
@@ -850,6 +854,7 @@ def generate(
         if os.getenv("GRIGO_SECTIONS") == "1":
             require_receipt()
         sites = quota_sites(c, siteId, caller)
+        marketplace.reserve_ai(c, caller, siteId, job)
         claim(c, siteId, job, sites)
         consume_generation(c, siteId, sites=sites)
         result = dict(jobId=job, status="running")
@@ -911,6 +916,7 @@ def edit(
         check_photo_edit(page, body.request, body.selected)
         files = attached(c, siteId, body.fileIds or [])
         sites = quota_sites(c, siteId, caller)
+        marketplace.reserve_ai(c, caller, siteId, new)
         claim(c, siteId, new, sites)
         consume_generation(c, siteId, sites=sites)
         result = dict(jobId=new, status="running")
@@ -984,6 +990,7 @@ def cancel(siteId: str, jobId: str):
             # dropped. Abort it if real calls show that this lowers the cost.
             job = dict(jobId=jobId, status="failed", errorCode="CANCELLED")
             put(c, siteId, "job", jobId, job)
+            marketplace.settle_ai(c, siteId, jobId, job["status"])
             discard_input(c, siteId, jobId)
         return view(c, siteId, job)
 

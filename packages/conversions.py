@@ -146,7 +146,9 @@ def has_job(conn, founder, real):
     if real:  # not assignment(): jobs on a shared demo site may be someone else's
         site = get(conn, "studio", "personal-site", user)
     return any(
-        conn.execute("SELECT 1 FROM records WHERE site=? AND kind='job' LIMIT 1", (owned,)).fetchone()
+        conn.execute("SELECT 1 FROM records job WHERE job.site=? AND job.kind='job' "
+                     "AND NOT EXISTS (SELECT 1 FROM records source WHERE source.site=job.site "
+                     "AND source.id=job.id AND source.kind='market-template-job') LIMIT 1", (owned,)).fetchone()
         for owned in owned_ids(conn, user, site)
     )
 

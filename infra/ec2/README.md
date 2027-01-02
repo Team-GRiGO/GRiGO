@@ -155,9 +155,81 @@ Limits:
   count them twice. The lost minutes show as missing.
 - During a deploy both processes send and CloudWatch adds them up. Minutes lost by one of them then do not
   show as missing.
-- `deploy.sh` asks the port directly, so its checks are not counted. For the page checker, set the same random
-  `GRIGO_INTERNAL_TOKEN` for the gateway and the checker. Without it, its requests count as public API requests.
+- `deploy.sh` asks the port directly, so its checks are not counted. For the page checker, add a random
+  `GRIGO_INTERNAL_TOKEN` to `alpha.env`, which the web and the checker both load, and restart both. Without it,
+  its requests count as public API requests.
   Other visitors are counted even if they send the `X-GRIGO-Internal` header.
+
+## Page checker (#181)
+
+`grigo-check@PORT.service` runs `python -m workers.checks.main --loop` next to the web
+release on the same port. It is off until `/etc/grigo/enable-checks` exists. It has not
+run on the EC2 host yet.
+
+Prepare first:
+
+- Node, AWS CLI v2 and a browser with its OS libraries, usable by `ssm-user`. A service does
+  not read the login profile of `ssm-user`, so a Node installed there needs a `PATH` line below.
+- In `alpha.env`, the same `GRIGO_PUBLISH_STACK` and `GRIGO_PUBLISH_ACCOUNT` as the control API.
+- EC2 role: `cloudformation:DescribeStacks`, `route53:GetHostedZone` and
+  `cloudfront-keyvaluestore:GetKey`. The checker also calls `sts:GetCallerIdentity`. Its
+  automatic recovery only reads at AWS, so it needs no write permission.
+
+Choose one browser. Neither has been tested on the host. For an installed Chrome set
+`BROWSER_CHANNEL=chrome`. Otherwise use the Chromium of the release's own Playwright version, in
+the home of `ssm-user` or in `PLAYWRIGHT_BROWSERS_PATH`. Install that Chromium again whenever the
+Playwright version changes, before the deploy.
+
+Write the settings to a draft, one `NAME=value` per line without `$PATH` expansion. An empty
+draft is valid. Then test them as root with the limits of the service. `alpha.env` is not loaded.
+
+```sh
+set -eu
+touch /etc/grigo/enable-checks.draft  # then add PATH, BROWSER_CHANNEL, PLAYWRIGHT_BROWSERS_PATH if needed
+root="/opt/grigo/${PORT:?set the live port}"
+probe() {
+  systemd-run --wait --pipe --collect --uid=ssm-user -p "WorkingDirectory=$root" \
+    -p EnvironmentFile=/etc/grigo/enable-checks.draft -p UMask=0077 -p NoNewPrivileges=yes \
+    -p CPUWeight=50 -p MemoryMax=1G -p OOMPolicy=continue -p OOMScoreAdjust=500 \
+    /usr/bin/env "$@"
+}
+probe node infra/ec2/check-browser.mjs  # BROWSER_OK
+probe aws --version                     # aws-cli/2
+```
+
+Turn it on. The next deploy then starts the checker, or start it now for the live port:
+
+```sh
+mv /etc/grigo/enable-checks.draft /etc/grigo/enable-checks
+install -m 644 "$root/infra/ec2/grigo-check@.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now "grigo-check@$PORT"
+```
+
+After the RDS cutover, first install the drop-in from [the cutover guide](../postgres/web.md).
+Check `systemctl status "grigo-check@$PORT"`, `journalctl -u "grigo-check@$PORT"` and the time
+of the last check on the operator screen.
+
+A deploy moves the checker once the new release is public. A checker that does not start never
+fails the deploy, which prints `Page checker is not running`. Stopping the web service also stops
+its checker, and starting the web again does not bring it back: run `systemctl start
+"grigo-check@$PORT"`. `systemctl restart` of the web restarts both.
+
+Turn it off:
+
+```sh
+rm -f /etc/grigo/enable-checks
+systemctl disable --now grigo-check@8010 grigo-check@8011
+```
+
+The limits are initial values. Confirm them with `systemctl show -p MemoryPeak
+"grigo-check@$PORT"` (if the host's systemd has it) or `systemd-cgtop` while a page is checked.
+
+- `MemoryMax=1G`: the checker opens one browser at a time. A leak must not take the web's memory.
+  `MemoryHigh` is left out on purpose: it stalls the browser, and a stalled page can be recorded as broken.
+- `CPUWeight=50`: half the default share, so the web wins when the CPU is busy.
+- `OOMPolicy=continue`, `OOMScoreAdjust=500`: the kernel kills the largest process, normally the browser. The checker then
+  records a checker error, not a broken page. If Python is killed instead, systemd starts it again.
 
 ## Offline pages on the application host
 

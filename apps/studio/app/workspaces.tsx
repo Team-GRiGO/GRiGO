@@ -25,10 +25,11 @@ const selection = "grigo-selected-site";
 // Revalidate the last selection against the current account before loading a draft.
 export async function selectedFounder(founder: Founder) {
   if (
-    !domainPublishing ||
+    (!domainPublishing && !sessionStorage.getItem("grigo-market-site")) ||
     sessionStorage.getItem(TAB.user) !== founder.userId
   ) {
     sessionStorage.removeItem(selection);
+    sessionStorage.removeItem("grigo-market-site");
     return founder;
   }
   const previous = sessionStorage.getItem(selection);
@@ -37,6 +38,7 @@ export async function selectedFounder(founder: Founder) {
   if (sites.some((item) => item.siteId === previous))
     return { ...founder, siteId: previous };
   sessionStorage.removeItem(selection);
+  sessionStorage.removeItem("grigo-market-site");
   return founder;
 }
 
