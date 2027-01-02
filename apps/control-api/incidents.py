@@ -18,7 +18,7 @@ from packages.incidents import (
     settle,
     unchecked_sites,
 )
-from packages.local import db, get, once
+from packages.local import db, get, once, publication_db
 from packages.sitespec import Strict
 
 Caller = Annotated[Operator, Depends(operator)]
@@ -43,6 +43,7 @@ class Approval(Strict):
 @router.get("", response_model=IncidentFeed)
 def incident_feed(request: Request):
     until = mfa_until(request)
+    # settle() closes and prunes records while listing them.
     with db() as conn:
         settle(conn)
         found = [Incident.model_validate(item) for item in incidents(conn)]
@@ -82,7 +83,7 @@ def approve_restore(
         raise HTTPException(403, "Viewers cannot approve restores")
     if not mfa_until(request):
         raise HTTPException(428, "Recent MFA required")
-    with db() as conn:
+    with db(read_only=True) as conn:
         known = get(conn, "*", INCIDENT, id)
     if known:
         releases.reconcile(known["siteId"])
@@ -105,7 +106,7 @@ def approve_restore(
 
 
 def _approve(id, body, caller, background, idempotency_key):
-    with db() as conn:
+    with publication_db() as conn:
         # Closes the incident first if its page was changed or taken down.
         settle(conn)
         if not get(conn, "*", INCIDENT, id):

@@ -127,6 +127,13 @@ limit; the limit of 300 a day per site stays.
 Answers are in the `submissions` table of the same SQLite file. Reverting the app keeps
 the table, but pages that carry a `form` do not load in the older version.
 
+## Login conversion records
+
+With real login nothing is recorded until both `GRIGO_CONVERSIONS=1` and `GRIGO_FORWARDED_HOPS`
+are set. At most 20 login starts per address in ten minutes and 2,000 a day (Korean time) are
+recorded. Logins over a limit still work but are missing from the numbers. The log says
+`daily login start limit reached` when the daily limit is reached.
+
 ## Offline pages on the application host
 
 See [nginx offline pages](nginx/README.md) for the local retry demo, optional

@@ -325,9 +325,9 @@ def switch(site_id, slugs, payload):
     if json.loads(value)["owner"] != _owner(site_id):
         raise PublishError("Owner changed during upload")
     # Journal the previous pointers before sending the conditional batch.
-    from packages.local import db, get, put
+    from packages.local import get, publication_db, put
 
-    with db() as conn:
+    with publication_db(journal=True) as conn:
         marker = get(conn, site_id, "edge-switch", "current")
         if reservation.get() and (not marker or marker.get("nonce") != reservation.get()):
             raise PublishError("No active publication reservation")
@@ -355,7 +355,7 @@ def switch(site_id, slugs, payload):
             if latest == etag or attempt == 2:
                 if marker:
                     # The CLI rejected the batch and every pointer is unchanged.
-                    with db() as conn:
+                    with publication_db(journal=True) as conn:
                         marker.pop("originals")
                         put(conn, site_id, "edge-switch", "current", marker)
                 raise
@@ -373,7 +373,7 @@ def _stage(directory, specs, site):
     if selected:
         from packages.local import db
 
-        with db() as conn:
+        with db(read_only=True) as conn:
             saved = section_images.pinned(conn, site)
         for asset in selected:
             if asset not in saved:
