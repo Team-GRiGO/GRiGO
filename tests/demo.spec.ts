@@ -1302,6 +1302,52 @@ async function fakeSections(page: Page, more: Record<string, string> = {}) {
   });
 }
 
+test("섹션 페이지 · 공개 화면의 소셜 링크는 새 탭에서 열고 페이지는 남긴다", async ({ page, context }) => {
+  await fakeSections(page);
+  await page.route("**/sites/founder-b", (route) =>
+    route.fulfill({
+      json: { siteId: "founder-b", releaseId: "v9", spec: socialSpec },
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  );
+  await page.goto("http://127.0.0.1:3001/?site=founder-b");
+  const frame = page.frameLocator("iframe.section-page");
+  // 페이지 안 이동은 새 탭을 열지 않는다. 소셜 링크를 누르면 푸터까지 내려가므로 먼저 본다.
+  await expect(frame.locator("#courses")).not.toBeInViewport();
+  await frame.getByRole("link", { name: "수업 보기" }).click();
+  await expect(frame.locator("#courses")).toBeInViewport();
+  expect(context.pages()).toHaveLength(1);
+
+  const social = frame.getByRole("link", { name: "인스타그램" });
+  await expect(social).toHaveAttribute("rel", /noopener/);
+  for (const open of [
+    () => social.click(),
+    () => social.press("Enter"),
+    () => social.click({ button: "middle" }),
+    () => social.click({ modifiers: ["ControlOrMeta"] }),
+  ]) {
+    const [tab] = await Promise.all([context.waitForEvent("page"), open()]);
+    await expect(tab).toHaveURL(SOCIAL);
+    expect(await tab.evaluate(() => window.opener)).toBeNull();
+    await tab.close();
+    await page.bringToFront();
+  }
+  await expect(page).toHaveURL("http://127.0.0.1:3001/?site=founder-b");
+  await expect(frame.getByRole("heading", { name: "수업 목록" })).toHaveCount(1);
+
+  // 전화 링크는 기본 동작을 그대로 둔다. 전화 앱은 열지 않게 기록한 뒤에 막는다.
+  const tel = frame.getByRole("link", { name: "02-1234-5678" });
+  await frame.locator("body").evaluate(() =>
+    addEventListener("click", (e) => {
+      (window.parent as any).telPrevented = e.defaultPrevented;
+      e.preventDefault();
+    }),
+  );
+  await tel.click();
+  expect(await page.evaluate(() => (window as any).telPrevented)).toBe(false);
+  await expect(tel).not.toHaveAttribute("target");
+});
+
 // 안내형의 그리기 함수는 비공개 컴포넌트에 있다. 받은 이동할 곳만 그대로 링크로 만드는 가짜를 쓴다.
 const GUIDE_PARTS = `
 const link = (x) => x.to?.page ? '<a href="#" data-action="open-' + x.to.page + '">' + x.label + "</a>" : '<a href="#' + x.to.hash + '">' + x.label + "</a>";
@@ -1372,52 +1418,6 @@ for (const [name, rows, gone] of [
     for (const box of [frame.locator("header"), footer])
       await expect(box.getByRole("link", { name: "신청하기" })).toHaveAttribute("data-block", "el_002");
   });
-
-test("섹션 페이지 · 공개 화면의 소셜 링크는 새 탭에서 열고 페이지는 남긴다", async ({ page, context }) => {
-  await fakeSections(page);
-  await page.route("**/sites/founder-b", (route) =>
-    route.fulfill({
-      json: { siteId: "founder-b", releaseId: "v9", spec: socialSpec },
-      headers: { "access-control-allow-origin": "*" },
-    }),
-  );
-  await page.goto("http://127.0.0.1:3001/?site=founder-b");
-  const frame = page.frameLocator("iframe.section-page");
-  // 페이지 안 이동은 새 탭을 열지 않는다. 소셜 링크를 누르면 푸터까지 내려가므로 먼저 본다.
-  await expect(frame.locator("#courses")).not.toBeInViewport();
-  await frame.getByRole("link", { name: "수업 보기" }).click();
-  await expect(frame.locator("#courses")).toBeInViewport();
-  expect(context.pages()).toHaveLength(1);
-
-  const social = frame.getByRole("link", { name: "인스타그램" });
-  await expect(social).toHaveAttribute("rel", /noopener/);
-  for (const open of [
-    () => social.click(),
-    () => social.press("Enter"),
-    () => social.click({ button: "middle" }),
-    () => social.click({ modifiers: ["ControlOrMeta"] }),
-  ]) {
-    const [tab] = await Promise.all([context.waitForEvent("page"), open()]);
-    await expect(tab).toHaveURL(SOCIAL);
-    expect(await tab.evaluate(() => window.opener)).toBeNull();
-    await tab.close();
-    await page.bringToFront();
-  }
-  await expect(page).toHaveURL("http://127.0.0.1:3001/?site=founder-b");
-  await expect(frame.getByRole("heading", { name: "수업 목록" })).toHaveCount(1);
-
-  // 전화 링크는 기본 동작을 그대로 둔다. 전화 앱은 열지 않게 기록한 뒤에 막는다.
-  const tel = frame.getByRole("link", { name: "02-1234-5678" });
-  await frame.locator("body").evaluate(() =>
-    addEventListener("click", (e) => {
-      (window.parent as any).telPrevented = e.defaultPrevented;
-      e.preventDefault();
-    }),
-  );
-  await tel.click();
-  expect(await page.evaluate(() => (window as any).telPrevented)).toBe(false);
-  await expect(tel).not.toHaveAttribute("target");
-});
 
 test("섹션 페이지 · 편집 화면과 미리보기에서는 외부 링크로 이동하지 않는다", async ({ page, context }) => {
   await fakeSections(page);
