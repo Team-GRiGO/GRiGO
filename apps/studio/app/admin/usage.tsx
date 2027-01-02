@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { adminRequest, isAccessError, kstDay, localTime, shortTime } from "./operations";
 import styles from "./page.module.css";
 import { Card, Grid, Kpi, LookupFailed, NoData, Note, Pair, Pill, Shielded, Table, Top, type PillKind } from "./ui";
@@ -53,11 +53,11 @@ const callResults: Record<string, string> = {
   refused: "모델이 거절", incomplete: "답변이 잘림",
 };
 
-const count = (value: number | null) => value === null ? "모름" : value.toLocaleString("ko-KR");
+export const count = (value: number | null) => value === null ? "모름" : value.toLocaleString("ko-KR");
 const gaps = (totals: Pick<Totals, "unconfirmed" | "running">) =>
   `미확인 ${count(totals.unconfirmed)}건 · 진행 중 ${count(totals.running)}건`;
 const dayAfter = (day: string, days: number) => new Date(Date.parse(day) + days * DAY).toISOString().slice(0, 10);
-const isBefore = (a: string, b: string) => Date.parse(a) < Date.parse(b);
+export const isBefore = (a: string, b: string) => Date.parse(a) < Date.parse(b);
 
 // 확인된 호출이 하나도 없으면 합계 0은 모르는 값으로 본다. 집계 API가 null을 0으로 더해 실제 0과 나눌 수 없다.
 function amount(value: number, { calls, unconfirmed, running }: Pick<Totals, "calls" | "unconfirmed" | "running">) {
@@ -186,57 +186,76 @@ function PeriodForm({ period, onPeriod }: { period: Period; onPeriod: (period: P
   );
 }
 
-export function CostView({
-  canEdit, period, onPeriod, onRefresh, onAccessError,
-}: {
+export type PeriodProps = {
   canEdit: boolean;
   period: Period;
   onPeriod: (period: Period) => void;
   onRefresh: () => void;
   onAccessError: () => void;
+};
+
+// 기간을 골라 집계를 조회하는 화면의 공통 틀. children은 조회 결과와 관계없이 늘 보인다.
+export function PeriodView<T extends { asOf: string; start: string; end: string }>({
+  title, path, subject, state, detail, children, canEdit, period, onPeriod, onRefresh, onAccessError,
+}: PeriodProps & {
+  title: string;
+  path: string;
+  // 조사까지 붙인 조회 대상
+  subject: string;
+  state?: (found: T) => ReactNode;
+  detail: (found: T) => ReactNode;
+  children: ReactNode;
 }) {
   const query = period.name !== "custom" ? "period=" + period.name
     : period.start && period.end ? `period=custom&start=${period.start}&end=${period.end}` : null;
   // 어느 기간의 결과인지 함께 두어 기간을 바꾼 직후 이전 합계가 보이지 않게 한다.
-  const [result, setResult] = useState<{ query: string; usage: Usage | null } | null>(null);
+  const [result, setResult] = useState<{ query: string; found: T | null } | null>(null);
   const [retry, setRetry] = useState(0);
   const current = result && result.query === query ? result : null;
-  const usage = current?.usage;
+  const found = current?.found;
 
   useEffect(() => {
     setResult(null);
     if (!query) return;
     const request = new AbortController();
-    adminRequest<Usage>("usage?" + query, { signal: request.signal }).then((found) => {
-      if (!request.signal.aborted) setResult({ query, usage: found });
+    adminRequest<T>(path + "?" + query, { signal: request.signal }).then((found) => {
+      if (!request.signal.aborted) setResult({ query, found });
     }).catch((error) => {
       if (request.signal.aborted) return;
       if (isAccessError(error)) onAccessError();
-      else setResult({ query, usage: null });
+      else setResult({ query, found: null });
     });
     return () => request.abort();
     // period는 조회를 누를 때마다 새 객체다. 같은 날짜로 눌러도 다시 불러온다.
-  }, [period, query, retry, onAccessError]);
+  }, [path, period, query, retry, onAccessError]);
 
-  const first = usage && kstDay(usage.start);
-  const last = usage && kstDay(Date.parse(usage.end) - 1);
+  const first = found && kstDay(found.start);
+  const last = found && kstDay(Date.parse(found.end) - 1);
   return (
     <>
-      <Top title="사용량과 비용" onRefresh={onRefresh} state={current && !usage && <LookupFailed />}
-        note={usage ? (first === last ? first : first + " ~ " + last) + " · " + localTime(usage.asOf) + " 조회 · KST" : "한국 시간 기준"}>
+      <Top title={title} onRefresh={onRefresh} state={found ? state?.(found) : current && <LookupFailed />}
+        note={found ? (first === last ? first : first + " ~ " + last) + " · " + localTime(found.asOf) + " 조회 · KST" : "한국 시간 기준"}>
         <select aria-label="조회 기간" value={period.name} onChange={(event) => onPeriod({ ...period, name: event.target.value as Period["name"] })}>
           {Object.entries(periods).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </Top>
       {!canEdit && <Shielded>조회 전용 · 운영 조치와 변경이 제한돼요.</Shielded>}
       {period.name === "custom" && <PeriodForm period={period} onPeriod={onPeriod} />}
-      {usage ? <UsageDetail usage={usage} />
+      {found ? detail(found)
         : current ? (
           <>
-            <p role="alert" className={styles.error}>AI 사용량을 불러오지 못했어요.</p>
+            <p role="alert" className={styles.error}>{subject} 불러오지 못했어요.</p>
             <div className={styles.row}><button type="button" className={styles.btn} onClick={() => setRetry((value) => value + 1)}>다시 시도</button></div>
           </>
-        ) : <p role="status" className={styles.notice}>{query ? "AI 사용량을 불러오고 있어요." : "시작일과 종료일을 정하고 조회해 주세요."}</p>}
+        ) : <p role="status" className={styles.notice}>{query ? subject + " 불러오고 있어요." : "시작일과 종료일을 정하고 조회해 주세요."}</p>}
+      {children}
+    </>
+  );
+}
+
+export function CostView(props: PeriodProps) {
+  return (
+    <PeriodView<Usage> {...props} title="사용량과 비용" path="usage" subject="AI 사용량을" detail={(usage) => <UsageDetail usage={usage} />}>
       <Grid columns="11">
         <Card title="AI 추정 비용" note="토큰만 집계하고 금액은 아직 계산하지 않아요.">
           <Pair name="확인분"><NoData /></Pair>
@@ -248,7 +267,7 @@ export function CostView({
           <Pair name="태그 누락"><NoData /></Pair>
         </Card>
       </Grid>
-    </>
+    </PeriodView>
   );
 }
 

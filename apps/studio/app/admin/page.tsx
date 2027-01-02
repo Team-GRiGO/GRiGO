@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { control } from "../api";
 import { Logo } from "../logo";
+import { VisitView } from "./conversions";
 import { checkerPill, Incidents, incidentStatuses, isOpen, returnTabKey, type Feed } from "./incidents";
 import {
   adminRequest, controlLabel, isAccessError, kstDay, localTime, overviewPath, shortTime, SiteStops, Support, WorkControls,
@@ -185,42 +186,6 @@ function TaskView({
           )}
           <Note>AI 작업을 누르면 호출과 토큰을 차례대로 보여 드려요.</Note>
           <Shielded>계정 정보와 요청·응답 원문은 표시하지 않아요.</Shielded>
-        </Card>
-      </Grid>
-    </>
-  );
-}
-
-function VisitView({ canEdit, onRefresh }: ScreenProps) {
-  return (
-    <>
-      <Top title="방문 및 전환율" note="방문과 로그인 기록을 아직 모으지 않아요." state={<Pill kind="off">원천 연결 전</Pill>} onRefresh={onRefresh} />
-      <ReadOnly canEdit={canEdit} />
-      <Grid columns="4">
-        <Kpi icon="home" label="랜딩 조회" value={null} sub={<NoData />} />
-        <Kpi icon="login" label="로그인 시작" value={null} sub={<NoData />} />
-        <Kpi icon="ok" label="로그인 완료율" value={null} sub={<NoData />} />
-        <Kpi icon="bolt" label="첫 생성 접수 전환율" value={null} sub={<NoData />} />
-      </Grid>
-      <Grid columns="21">
-        <Card title="랜딩 조회" note="최근 30일">
-          <div className={styles.empty}><NoData /><p>랜딩 조회 수를 아직 모으지 않아요.</p></div>
-        </Card>
-        <Card title="첫 생성 관찰" note="최초 적격 로그인 기준">
-          <Pair name="최초 적격 계정"><NoData /></Pair>
-          <Pair name="168시간 내 접수"><NoData /></Pair>
-          <Pair name="관찰 중"><NoData /></Pair>
-          <Pair name="기존 이력 미확인"><NoData /></Pair>
-        </Card>
-      </Grid>
-      <Grid>
-        <Card title="집계 기준" note="한국 시간 시작 포함 · 종료 제외">
-          <Note>수집을 시작하면 이 기준으로 집계해요.</Note>
-          <More summary="로그인과 첫 생성 계산식">
-            <Note>로그인 성공 시도 ÷ 랜딩 로그인 시작 시도. 중복 콜백은 제외하고 재시도는 새 시도로 세요. 기간 뒤 성공도 시작일에 반영해요.</Note>
-            <Note>첫 생성은 권한이 있고 접수 이력이 없는 계정의 최초 적격 로그인 후 168시간 이내 접수 비율이에요. 재로그인으로 기간은 늘어나지 않아요.</Note>
-          </More>
-          <Note>캐시를 포함한 정상 랜딩 문서 조회만 집계해요. 창업자 사이트·정적 파일·상태 검사·내부 시험은 제외해요.</Note>
         </Card>
       </Grid>
     </>
@@ -502,7 +467,9 @@ export default function AdminPage() {
               }} />
             )}
             {tab === "장애 관리" && <Incidents canEdit={canEdit} onAccessError={recheckAccess} onOpenCount={updateOpenCount} />}
-            {tab === "방문 및 전환율" && <VisitView {...screen} />}
+            {tab === "방문 및 전환율" && (
+              <VisitView {...screen} period={period} onPeriod={setPeriod} onAccessError={recheckAccess} />
+            )}
             {tab === "사용량과 비용" && (
               <CostView {...screen} period={period} onPeriod={setPeriod} onAccessError={recheckAccess} />
             )}

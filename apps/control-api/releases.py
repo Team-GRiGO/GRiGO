@@ -22,7 +22,7 @@ from sites import router as sites
 
 from packages import domains, section_images
 from packages.incidents import queue_check, settle
-from packages.local import blocked, db, get, once, owner, put
+from packages.local import blocked, db, get, once, owner, publication_db, put
 from packages.stock_photos import require_available, require_publishable
 from packages.sitespec import (
     ROOT,
@@ -231,6 +231,7 @@ def proposal_base(conn, generation: int, baseline: dict) -> str | None:
 
 @site_releases.get("/releases", response_model=list[HistoryEntry], response_model_exclude_unset=True)
 def history(siteId: str):
+    # May adopt a legacy generation or acknowledge split delivery.
     with db() as conn:
         if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
             pending_request(conn, siteId)
@@ -284,7 +285,7 @@ def forms_sync_lock(site_id: str) -> threading.Lock:
 def _reconcile_static_forms(site, staged_release=None, staged_fv=None):
     """Sync the currently live release's static snapshot if forms changed mid-publish/reopen."""
     with forms_sync_lock(site):
-        with db() as conn:
+        with publication_db() as conn:
             active = get(conn, site, "active", "current")
             if (
                 not active
@@ -316,10 +317,10 @@ def _reconcile_static_forms(site, staged_release=None, staged_fv=None):
         try:
             followup = publish_assets.stage(site, release_id, spec, pages, slugs, **extra)
             if followup is None:
-                with db() as conn:
+                with publication_db() as conn:
                     put(conn, site, "forms-static-sync", "pending", None)
                 return
-            with db() as conn:
+            with publication_db() as conn:
                 active = get(conn, site, "active", "current")
                 if (
                     active
@@ -375,6 +376,10 @@ def edge_switch(conn, site, slugs, operation, send):
         reservation.reset(token)
         if raw is conn:
             conn.execute("BEGIN IMMEDIATE")
+        elif os.getenv("GRIGO_STORAGE") == "rds":
+            from packages.rds import reacquire_after_switch
+
+            reacquire_after_switch(raw)
         else:
             raw.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
         journal = get(conn, site, "edge-switch", "current")
@@ -440,7 +445,7 @@ class PublicationDetails(Publication):
 
 @site_releases.get("/publication", response_model=PublicationDetails, response_model_exclude_unset=True)
 def publication(siteId: str, includeRequest: bool = False):
-    with db() as conn:
+    with db(read_only=True) as conn:
         state = publication_state(conn, siteId)
         if not includeRequest:
             return state.model_dump()
@@ -514,7 +519,7 @@ def change_visibility(site, key, action, slug=None):
             go_live(conn, site)
         return publication_state(conn, site).model_dump(mode="json")
 
-    with db() as conn:
+    with publication_db() as conn:
         # Return completed retries before doing any network I/O.
         if action == "unpublish" or get(conn, site, "publication-key", key):
             return once(conn, site, "publication", key, payload, change)
@@ -557,7 +562,7 @@ def change_visibility(site, key, action, slug=None):
         return publication_state(conn, site).model_dump(mode="json")
 
     # A competing request may have consumed the same key while we staged.
-    with db() as conn:
+    with publication_db() as conn:
         result = once(conn, site, "publication", key, payload, resume)
     _reconcile_static_forms(site, active["releaseId"], fv)
     return result
@@ -700,7 +705,7 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
 def finish_publish(site, request_id):
     try:
         time.sleep(float(os.getenv("GRIGO_PUBLISH_DELAY", "0.3")))
-        with db() as conn:
+        with publication_db() as conn:
             if pending_request(conn, site) != request_id:
                 return
             if blocked(conn, site, "publish"):
@@ -722,7 +727,7 @@ def finish_publish(site, request_id):
 
         pages = snapshot.get("pages", [])
         if release_hash(snapshot["spec"], pages) != snapshot["specHash"]:
-            with db() as conn:
+            with publication_db() as conn:
                 if pending_request(conn, site) == request_id:
                     fail(conn, site, request_id, "HASH_MISMATCH")
             return
@@ -731,7 +736,7 @@ def finish_publish(site, request_id):
             site, snapshot["releaseId"], snapshot["spec"], pages, slugs, **extra
         )
         committed_fv = fv
-        with db() as conn:
+        with publication_db() as conn:
             if pending_request(conn, site) != request_id:
                 return
             if blocked(conn, site, "publish"):
@@ -749,7 +754,7 @@ def finish_publish(site, request_id):
             staged = publish_assets.stage(
                 site, snapshot["releaseId"], snapshot["spec"], pages, slugs, **extra
             )
-            with db() as conn:
+            with publication_db() as conn:
                 if pending_request(conn, site) != request_id:
                     return
                 if blocked(conn, site, "publish"):
@@ -766,7 +771,7 @@ def finish_publish(site, request_id):
             "PUBLISH_FAILED request_id=%s error_type=%s", request_id, type(exc).__name__
         )
         # The activation transaction has rolled back before marking the request failed.
-        with db() as conn:
+        with publication_db() as conn:
             if not get(conn, site, "edge-switch", "current") and pending_request(conn, site) == request_id:
                 taken = isinstance(exc, HTTPException) and exc.detail == "DOMAIN_TAKEN"
                 fail(conn, site, request_id, "DOMAIN_TAKEN" if taken else "PUBLISH_FAILED")
@@ -975,7 +980,7 @@ def publish(
             baseRelease=base, baseGeneration=generation, releaseId=version, **metadata,
         )
 
-    with db() as c:
+    with publication_db() as c:
         fields = body.model_dump()
         if isinstance(body, Restore) and body.draft is None:
             fields.pop("draft")
@@ -991,6 +996,7 @@ def publish(
 @site_releases.get("/releases/{requestId}", response_model=Pending | Live | Failed)
 def status(siteId: str, requestId: str):
     reconcile(siteId)
+    # Checking a pending request can mark it expired.
     with db() as c:
         pending_request(c, siteId)
         result = get(c, siteId, "release", requestId)

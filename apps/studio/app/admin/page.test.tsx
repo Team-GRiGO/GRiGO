@@ -135,6 +135,12 @@ const noCalls = {
   ...usage, total: { tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, total: 0 }, tasks: 0, calls: 0, unconfirmed: 0, running: 0 },
   kinds: [], days: [], sites: [],
 };
+// 로그인은 모두 정해졌고 첫 생성은 관찰 중인 계정이 남았다.
+const conversions = {
+  asOf: time, recording: true, since: usage.since, start: usage.start, end: usage.end,
+  login: { started: 1200, succeeded: 800, pending: 0, rate: 2 / 3, status: "final" },
+  firstGenerationAccepted: { accounts: 8, accepted: 4, observing: 3, expired: 1, unknown: 2, rate: 0.5, status: "observing" },
+};
 const json = (body: unknown) => ({ ok: true, json: async () => body });
 
 function mockOperations(
@@ -151,6 +157,7 @@ function mockOperations(
     if (path === "controls?limit=20" || path === "controls?limit=3" || path === "tasks?limit=200") return json([]);
     if (path === "incidents") return json({ asOf: time, mfaUntil: null, checkedAt: time, uncheckedSites: 0, incidents: [] });
     if (path === "usage?period=today") return json(usage);
+    if (path === "conversions?period=today") return json(conversions);
     throw new Error("Unexpected request: " + path);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -846,6 +853,68 @@ it("사용량 조회가 403이면 세션 역할을 다시 확인한다", async (
   fireEvent.change(await openCost(), { target: { value: "month" } });
   expect(await screen.findByText("조회 전용")).toBeTruthy();
   expect(await screen.findByRole("heading", { name: "종류별 사용량" })).toBeTruthy();
+});
+
+const openVisits = async (response: unknown = json(conversions)) => {
+  mockOperations("viewer", (path) => path === "conversions?period=today" ? response : undefined);
+  fireEvent.click(await screen.findByRole("button", { name: "방문 및 전환율" }));
+  await screen.findByRole("heading", { name: "첫 생성 관찰" });
+};
+// 숫자 카드 네 개의 글자
+const visitKpis = () => ["랜딩 조회", "로그인 시작", "로그인 완료율", "첫 생성 접수 전환율"]
+  .map((name) => screen.getByText(name, { selector: "span" }).parentElement?.textContent?.slice(name.length));
+const observed = () => ["최초 적격 계정", "168시간 내 접수", "관찰 중", "168시간 지남", "기존 이력 미확인"]
+  .map((name) => pair(name)?.slice(name.length));
+
+it("전환율은 잠정값을 확정값과 구분하고 랜딩 조회는 수집 전으로 둔다", async () => {
+  await openVisits();
+  expect(visitKpis()).toEqual([
+    "–수집 전", "1,200회성공 800 · 진행 중 0 · 미완료 400", "66.7%성공 800 / 시작 1,200", "50%접수 4 / 적격 8집계 중",
+  ]);
+  expect(observed()).toEqual(["8", "4", "3", "1", "2"]);
+  expect(screen.queryByText("기록 꺼짐")).toBeNull();
+  expect(screen.queryByText(/KST부터 집계했어요/)).toBeNull();
+});
+
+const nobody = {
+  ...conversions,
+  login: { started: 0, succeeded: 0, pending: 0, rate: null, status: "none" },
+  firstGenerationAccepted: { accounts: 0, accepted: 0, observing: 0, expired: 0, unknown: 0, rate: null, status: "none" },
+};
+const zeros = ["–수집 전", "0회성공 0 · 진행 중 0 · 미완료 0", "산출 불가성공 0 / 시작 0", "산출 불가접수 0 / 적격 0"];
+const missing = Array(4).fill("–수집 전");
+const offNow = "지금은 서버에서 기록을 꺼 두었어요. 꺼져 있는 동안의 로그인과 첫 생성은 수치에 없고, 끄기 전에 시작한 로그인은 끝났어도 미완료로 보일 수 있어요.";
+it.each([
+  ["분모 0", {}, zeros, []],
+  ["기록한 적 없음", { recording: false, since: null }, missing, ["서버에서 기록을 꺼 두어 로그인과 첫 생성을 모은 적이 없어요."]],
+  ["지금만 꺼짐", { recording: false }, zeros, [offNow]],
+  ["기간이 집계 시작 전", { since: usage.end }, missing, [/그 전 기간의 로그인과 첫 생성은 알 수 없어요/]],
+  ["기간 중 집계 시작", { since: time }, zeros, [/그 전은 수집 전이라 수치에 없어요/]],
+])("전환율은 %s을 실제 값과 구분한다", async (_, change, kpis, notices) => {
+  await openVisits(json({ ...nobody, ...change }));
+  expect(visitKpis()).toEqual(kpis);
+  expect(observed()).toEqual(Array(5).fill(kpis === missing ? "수집 전" : "0"));
+  expect(screen.queryAllByText("기록 꺼짐")).toHaveLength("recording" in change ? 1 : 0);
+  expect(screen.queryAllByText(/모은 적이 없어요|수치에 없[어고]|알 수 없어요/)).toHaveLength(notices.length);
+  for (const notice of notices) expect(screen.getByText(notice)).toBeTruthy();
+});
+
+it("전환율 조회 실패는 0으로 보이지 않고 다시 시도하며 403이면 세션 역할을 다시 확인한다", async () => {
+  let status = 503;
+  mockOperations("admin", (path) => {
+    if (path === "me" && status === 200) return json({ role: "viewer", userId: "operator-a" });
+    if (path !== "conversions?period=today" || status === 200) return;
+    const response = { ok: false, status };
+    status = status === 503 ? 403 : 200;
+    return response;
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "방문 및 전환율" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("전환율을 불러오지 못했어요.");
+  expect(screen.getByText("조회 실패")).toBeTruthy();
+  expect(screen.queryByText("로그인 완료율")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+  expect(await screen.findByText("조회 전용")).toBeTruthy();
+  expect(await screen.findByText("로그인 완료율")).toBeTruthy();
 });
 
 const job = "a".repeat(32);
