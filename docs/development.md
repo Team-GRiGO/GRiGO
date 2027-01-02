@@ -212,7 +212,11 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 python -m pytest -q -s tests/test_job_limit.py::test_cancel_during_model_call_holds_one_of_two_slots_until_return tests/test_workspaces.py::test_generation_capacity_and_replays_across_owners
 ```
 
-첫 시험에서는 취소한 첫 호출이 끝나기 전까지 세 번째 요청을 거절하고, 끝나면 접수한다. 나머지 두 시험에서는 5명과 10명이 한 번씩 요청한다. 다른 탭에서 같은 키로 다시 보내면 같은 작업 번호가 나오고, 시험용 하루 한도를 1회로 설정해 다른 키는 429로 거절된다. `accounts`, `calls`, `replays`, `daily_429`가 각각 5 또는 10이면 정상이다. 시간은 로컬에서 요청을 보낸 후 모의 AI에 도달할 때까지의 최댓값과 공개 페이지가 200을 반환할 때까지의 밀리초다. 실제 모델 비용과 배포 환경 응답 시간은 따로 측정한다.
+첫 시험은 정상 갱신, 갱신 누락으로 45초 임대가 만료된 경우, 만료 후 다른 프로세스가 실행 목록까지 정리한 경우를 비교한다. 모두 첫 작업은 즉시 `CANCELLED`로 표시된다. 같은 계정의 두 호출이 실행 중이면 세 번째 요청은 `429 CANCELLED_JOBS_DRAINING`이고 첫 호출이 끝나면 같은 요청을 202로 접수한다. 다른 계정은 전체 한도 안에서 계속 요청할 수 있다.
+
+`python -m pytest -q tests/test_job_recovery.py::test_missed_heartbeat_waits_for_local_worker_exit_before_recovering`은 취소되지 않은 작업의 복구를 확인한다. 같은 관리 API 프로세스에서 아직 실행 중인 작업은 중복 시작하지 않는다. 실행이 끝나도 저장된 입력이 남으면 다음 점검에서 원래 작업 번호로 복구해 초안 하나만 저장한다. 다른 프로세스의 실행 여부는 DB 임대로만 판단할 수 있다.
+
+계정별 부하 시험에서는 5명과 10명이 한 번씩 요청한다. 다른 탭에서 같은 키로 다시 보내면 같은 작업 번호가 나오고, 시험용 하루 한도를 1회로 설정해 다른 키는 429로 거절된다. `accounts`, `calls`, `replays`, `daily_429`가 각각 5 또는 10이면 정상이다. 시간은 로컬에서 요청을 보낸 후 모의 AI에 도달할 때까지의 최댓값과 공개 페이지가 200을 반환할 때까지의 밀리초다. 실제 모델 비용과 배포 환경 응답 시간은 따로 측정한다.
 
 BE2 단독 실행 후 다른 PowerShell에서 아래 예제로 B를 전환할 수 있다.
 

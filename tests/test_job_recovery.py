@@ -126,6 +126,43 @@ def test_recovery_does_not_restart_cancelled_or_live_jobs(monkeypatch):
         assert get(c, SITE, "job-input", "cancelled") is None
 
 
+def test_missed_heartbeat_waits_for_local_worker_exit_before_recovering(monkeypatch):
+    job = stored()
+    started, release = Event(), Event()
+
+    def stalled(*args):
+        started.set()
+        assert release.wait(15)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, "finish", stalled)
+        jobs.recover_jobs()
+        try:
+            assert started.wait(5)
+            worker, = jobs.WORKING
+            with db() as c:
+                put(c, SITE, "job-lease", job, time.time() - 1)
+            jobs.recover_jobs()
+            assert jobs.WORKING == {worker}
+            with db() as c:
+                assert get(c, SITE, "job-input", job)["recoveries"] == 1
+        finally:
+            release.set()
+        worker.result(timeout=5)
+
+    # An exited worker no longer blocks a saved input. The next sweep can
+    # take it over once under the original job ID.
+    queue = pending(monkeypatch)
+    jobs.recover_jobs()
+    jobs.recover_jobs()
+    assert len(queue) == 1
+    execute(queue[0])
+    with db() as c:
+        assert get(c, SITE, "job", job)["status"] == "succeeded"
+        assert get(c, SITE, "draft", "current")["version"] == 1
+        assert get(c, SITE, "job-input", job) is None
+
+
 def test_two_recovery_workers_claim_once_and_respect_service_limit(monkeypatch):
     queue = pending(monkeypatch)
     stored()
