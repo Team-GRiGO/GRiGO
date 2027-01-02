@@ -481,6 +481,9 @@ def change_visibility(site, key, action, slug=None):
     if site == B["siteId"]:
         raise HTTPException(403, "visibility changes unavailable for founder-b")
 
+    def check_reopen_photos(conn):
+        require_publishable(get(conn, site, "active", "current"), domains.published_pages(conn, site))
+
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
         from packages.split_delivery import enabled
         from packages.split_runtime import configured
@@ -511,6 +514,7 @@ def change_visibility(site, key, action, slug=None):
                 state, current, changed, withdrawn = delivered_switch(
                     site, key, action, pending=pending, generation=generation, version=version, slug=slug,
                     queued_version=queued["releaseId"] if queued else None,
+                    check_reopen=lambda: check_reopen_photos(conn),
                     already_primary=domains.addresses(conn, site)[:1] == [slug],
                 )
                 if queued and withdrawn == pending:
@@ -543,7 +547,7 @@ def change_visibility(site, key, action, slug=None):
             section_images.require_uploads(conn, site, active["spec"], domains.published_pages(conn, site))
         if pending_request(conn, site):
             raise HTTPException(409, "release in progress")
-        require_publishable(get(conn, site, "active", "current"), domains.published_pages(conn, site))
+        check_reopen_photos(conn)
         return domains.requested(conn, site, slug)
 
     def change(_):
