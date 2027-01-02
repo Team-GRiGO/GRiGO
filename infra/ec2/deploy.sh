@@ -2,7 +2,8 @@
 # Blue-green release on the EC2 host, run as root by GitHub Actions through SSM.
 # Usage: deploy.sh <commit sha>
 # GitHub Actions shows stdout in a public log: print no server or build logs there.
-# Quick manual rollback, for example from 8011 back to the release kept on 8010:
+# Manual rollback requires verifying compatibility of all data written since activation.
+# Only then, for example from 8011 back to the release kept on 8010:
 #   test -s /etc/systemd/system/grigo-web@.service.prev || exit 1
 #   install -m 644 /etc/systemd/system/grigo-web@.service.prev /etc/systemd/system/grigo-web@.service
 #   systemctl daemon-reload
@@ -83,6 +84,9 @@ if ss -Hltn "sport = :$new" | grep -q .; then echo "Port $new is used by another
 
 rm -rf "$dir"
 install -d -o ssm-user "$dir"
+# Never put this flag in the shared data directory. Keep it on a failed release
+# even as nginx drains the last requests and systemd stops the recovery worker.
+touch "$dir/.deploy-pending"
 # Login shell: npm and python3.12 may come from the ssm-user profile.
 runuser -l ssm-user -s /bin/bash -c "
   set -euo pipefail
@@ -131,6 +135,12 @@ systemctl enable --now "grigo-web@$new"
 for path in / "/?site=founder-b" /admin; do
   curl -fsS --max-time 10 --retry 15 --retry-delay 2 --retry-connrefused -o /dev/null "http://127.0.0.1:$new$path"
 done
+# Refuse to switch if this build cannot see the per-release guard.
+if ! status=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$new/v1/sites") ||
+   [[ $status != 503 ]]; then
+  echo "Studio deployment guard is not active."
+  false
+fi
 # Login must return to this site. This also proves that the OAuth secret and the database work.
 for path in /v1/auth/google /v1/auth/kakao /auth/google /auth/kakao; do
   callback=$(sed 's|:|%3A|g; s|/|%2F|g' <<<"$origin$path/callback")
@@ -187,4 +197,5 @@ trap - ERR
 # Let old nginx workers pass on their last requests. The stop then waits for running AI jobs.
 sleep 5
 systemctl disable --now "$old_unit"
+rm "$dir/.deploy-pending"
 echo "DEPLOYED $rev on $new"

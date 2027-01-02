@@ -394,6 +394,22 @@ def test_deploy():
     assert commands.index("Operator Cognito preflight failed") < commands.index('point_nginx "$old" "$new"')
 
 
+def test_deploy_guard_order():
+    script = (ROOT / "infra/ec2/deploy.sh").read_text(encoding="utf8")
+    marker = '"$dir/.deploy-pending"'
+    rollback = script[script.index("rollback()"):script.index('if [ "$new" = 8010 ]')]
+    assert ".deploy-pending" not in rollback
+    assert script.count(marker) == 2
+    lock = script.index("touch " + marker)
+    start = script.index('systemctl enable --now "grigo-web@$new"')
+    probe = script.index('http://127.0.0.1:$new/v1/sites')
+    switch = script.index('point_nginx "$old" "$new"')
+    stop = script.index('systemctl disable --now "$old_unit"')
+    unlock = script.index("rm " + marker)
+    assert lock < start < probe < switch < script.rindex("check_saved_pages")
+    assert script.rindex("check_saved_pages") < script.rindex("trap - ERR") < stop < unlock < script.index('echo "DEPLOYED')
+
+
 def test_generated_files_ignored():
     paths = [".components/a.css", ".local-data/component-release.json",
              f"{UI.as_posix()}/site.css", f"{WEB.as_posix()}/photos/a.webp"]

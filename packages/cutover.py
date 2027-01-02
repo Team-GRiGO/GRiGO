@@ -7,6 +7,19 @@ from pathlib import Path
 
 RDS_REQUIRED = Path("/etc/systemd/system/grigo-web@.service.d/90-rds-required.conf")
 DATA_ROOT = Path("/var/lib/grigo-alpha")
+DEPLOY_PENDING = Path(__file__).resolve().parents[1] / ".deploy-pending"
+
+
+def deployment_pending() -> bool:
+    """Only the candidate port is fenced. A restart must preserve the fence."""
+    try:
+        DEPLOY_PENDING.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        # An unreadable release directory is not permission to write.
+        return True
+    return True
 
 
 def storage_mode():

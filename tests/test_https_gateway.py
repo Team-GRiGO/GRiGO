@@ -57,6 +57,65 @@ def fake_origin(tmp_path, monkeypatch):
     return gateway, started
 
 
+def test_pending_release_blocks_site_changes_but_not_probes(fake_origin, monkeypatch):
+    from packages import cutover
+
+    gateway, _ = fake_origin
+    marker = gateway.ROOT / ".deploy-pending"
+    marker.touch()
+    monkeypatch.setattr(cutover, "DEPLOY_PENDING", marker)
+    (gateway.ROOT / "apps/studio/out/release.txt").write_text("candidate 8011")
+    headers = {"Origin": gateway.ORIGIN}
+    with TestClient(gateway.create_app(), base_url=gateway.ORIGIN, follow_redirects=False) as client:
+        for path in ("/v1/sites", "/v1/sites/founder-a/releases/request", "/v1/admin/incidents"):
+            assert client.get(path).status_code == 503
+        for path in ("/v1/auth/site", "/v1/sites", "/v1/admin/incidents/id/restore",
+                     "/v1/sites/founder-a/files?name=note.txt", "/v1/sites/founder-a/generations",
+                     "/v1/sites/founder-a/releases", "/v1/sites/founder-a/pages"):
+            reply = client.post(path, headers=headers)
+            assert reply.status_code == 503 and reply.json()["detail"] == "DEPLOYMENT_IN_PROGRESS"
+            assert reply.headers["retry-after"] == "5" and "no-store" in reply.headers["cache-control"]
+        assert client.post("/v1/sites/founder-a/draft", headers={"Origin": "https://other.example"}).status_code == 403
+        assert client.get("/release.txt").text == "candidate 8011"
+        assert client.get("/admin").status_code == 200
+        assert client.get("/v1/auth/google/start").status_code == 307
+        assert client.get("/sites/founder-b").status_code == 200
+        assert client.get("/v1/admin/controls").status_code == 401
+    # Replacing the process during rollback must not reopen the candidate.
+    with TestClient(gateway.create_app(), base_url=gateway.ORIGIN) as client:
+        assert client.get("/v1/sites").status_code == 503
+
+
+def test_pending_release_preserves_draft_until_activation(fake_origin, monkeypatch):
+    from packages import cutover
+    from packages.local import db, get, owner, put
+
+    gateway, _ = fake_origin
+    marker = gateway.ROOT / ".deploy-pending"
+    marker.touch()
+    monkeypatch.setattr(cutover, "DEPLOY_PENDING", marker)
+    site = "founder-a"
+    path = f"/v1/sites/{site}/draft"
+    block = {"id": "intro", "type": "CategoryCards", "variant": "basic", "props": {"title": "소개"}}
+    page = {"schemaVersion": 2, "pageType": "landing", "siteName": "Demo", "theme": "clean-blue", "blocks": [block]}
+    draft = {"jobId": "demo", "version": 1, "savedAt": "2027-01-01T00:00:00Z", "spec": page}
+    with db() as conn:
+        put(conn, site, "job", "demo", {"jobId": "demo", "status": "succeeded", "revision": 1, "spec": page})
+        put(conn, site, "draft", "current", draft)
+    body = {"jobId": "demo", "version": 1, "revision": 1,
+            "spec": {**page, "blocks": [{**block, "background": "tint"}]}}
+    app = gateway.create_app()
+    app.dependency_overrides[owner] = lambda: None
+    with TestClient(app, base_url=gateway.ORIGIN, headers={"Origin": gateway.ORIGIN}) as client:
+        assert client.post(path, json=body).status_code == 503
+        with db() as conn:
+            assert get(conn, site, "draft", "current") == draft
+        marker.unlink()
+        saved = client.post(path, json=body)
+        assert saved.status_code == 200 and saved.json()["version"] == 2
+        assert client.get(path).json()["spec"] == body["spec"]
+
+
 def test_gateway_revalidates_only_published_images(fake_origin):
     from hashlib import sha256
 

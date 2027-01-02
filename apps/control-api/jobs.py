@@ -17,6 +17,7 @@ from pydantic import Field, ValidationError
 from files import attached
 from packages import section_images
 from packages.conversions import generation_accepted
+from packages.cutover import deployment_pending
 from packages.generation import Notes, checked as checked_notes
 from packages.job_runs import active as execution_active, execution, owns, running
 from packages.login import Founder
@@ -282,6 +283,10 @@ def fail_recovery(c, site, job, reason):
 
 def recover_jobs():
     """Claim abandoned snapshots atomically, without charging the daily counter again."""
+    # Recovery can save a draft without an HTTP request. Leave the old release's
+    # inputs and leases untouched until the new release can no longer roll back.
+    if deployment_pending():
+        return
     with ACCEPTING:
         waiting = []
         with db() as c:

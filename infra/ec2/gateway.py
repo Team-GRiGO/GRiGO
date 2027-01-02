@@ -5,10 +5,11 @@ import os
 from pathlib import Path
 
 from fastapi import Request, Response
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from infra.ec2 import staging
+from packages.cutover import deployment_pending
 
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = os.getenv("GRIGO_CONTROL_ORIGIN", "")
@@ -124,9 +125,19 @@ def create_app():
         if (request.method not in ("GET", "HEAD", "OPTIONS")
                 and origin != ORIGIN and not (request.method == "POST" and static_sub_origin)):
             return Response(status_code=403)
+        # Even GET can reconcile a publication. Keep visitor traffic, login,
+        # emergency controls and release probes available during the switch.
+        manages_site = (
+            path in {"/v1/auth/site", "/v1/sites", "/v1/admin/incidents"}
+            or path.startswith(("/v1/sites/", "/v1/admin/incidents/"))
+        )
+        if manages_site and deployment_pending():
+            response = JSONResponse(
+                {"detail": "DEPLOYMENT_IN_PROGRESS"}, status_code=503, headers={"Retry-After": "5"}
+            )
         # CloudFront replaces Host. Canonicalize before creating the state
         # cookie even when the EC2 origin cannot see the viewer hostname.
-        if (ORIGIN == "https://grigo.site" and request.method == "GET" and path in starts
+        elif (ORIGIN == "https://grigo.site" and request.method == "GET" and path in starts
                 and (request.query_params.get("_root") != "1" or request.url.hostname == "api.grigo.site")):
             query = request.url.include_query_params(_root="1").query
             response = RedirectResponse(f"{ORIGIN}{path}?{query}", status_code=307)

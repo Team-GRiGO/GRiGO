@@ -66,6 +66,30 @@ def execute(queued):
         future.set_result(result)
 
 
+def test_pending_release_leaves_recovery_to_the_active_port(tmp_path, monkeypatch):
+    from packages import cutover
+
+    marker = tmp_path / ".deploy-pending"
+    marker.touch()
+    monkeypatch.setattr(cutover, "DEPLOY_PENDING", marker)
+    queue = pending(monkeypatch)
+    job = stored()
+    with db() as c:
+        snapshot = get(c, SITE, "job-input", job)
+    jobs.recover_jobs()
+    assert not queue
+    with db() as c:
+        assert get(c, SITE, "job-run", job) == "old"
+        assert get(c, SITE, "job-input", job) == snapshot
+    marker.unlink()
+    jobs.recover_jobs()
+    jobs.recover_jobs()
+    assert len(queue) == 1
+    execute(queue[0])
+    with db() as c:
+        assert get(c, SITE, "draft", "current")["jobId"] == job
+
+
 def test_recovery_keeps_id_inputs_and_quota(monkeypatch):
     queue = pending(monkeypatch)
     monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "1")
