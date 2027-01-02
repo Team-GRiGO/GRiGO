@@ -11,6 +11,10 @@ START = """
 import sys
 sys.path[:0] = [".", "apps/control-api", "apps/runtime-api"]
 import main, runtime, workers.ai.edit, workers.ai.form, workers.ai.provider, workers.ai.questions
+from workers.ai.sections.legacy import needs_migration
+assert not needs_migration([{"type": "HeroFull"}])
+assert needs_migration([{"type": "ServiceTiles"}])
+assert "workers.ai.sections.parts" not in sys.modules
 assert "packages.trial_environment" not in sys.modules
 for api in (main.app, runtime.app):
     assert all("/trial-" not in path and "/trial/briefing" not in path for path in api.openapi()["paths"])
@@ -24,11 +28,11 @@ def test_server_starts_from_the_bundled_files_alone(tmp_path, trials):
         shutil.copy(ROOT / name, tmp_path / name)
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"} | {
         "GRIGO_ROLE": "all",
-        **{f"GRIGO_TRIAL_{name}": trials for name in ("PAYMENTS", "CONNECTIONS", "DOMAINS", "BRIEFING")},
+        **{f"GRIGO_TRIAL_{name}": trials for name in ("PAYMENTS", "CONNECTIONS", "DOMAINS", "HOSTING", "BRIEFING")},
         "GRIGO_DATA": str(tmp_path / "data"),
     }
     done = subprocess.run(
-        [sys.executable, "-c", START], cwd=tmp_path, env=env, capture_output=True, text=True
+        [sys.executable, "-c", START], cwd=tmp_path, env=env, capture_output=True, text=True, check=False
     )
     assert done.returncode == 0, done.stderr
 

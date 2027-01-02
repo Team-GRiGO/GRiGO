@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import type { FormConfig } from "./index";
+import { actionColors } from "./appearance";
 
 const LENGTHS = { text: 100, long: 2000, phone: 20, email: 254, choice: 40 };
 
@@ -134,7 +135,7 @@ export function Apply({
       ref={pop}
       className="apply"
       aria-labelledby={id}
-      style={{ "--apply": color } as React.CSSProperties}
+      style={actionColors(color)}
       onClose={() => {
         if (state === "done") set("open");
         // 다시 고르고 열었을 때 앞의 거절 이유가 남지 않게 한다.

@@ -1,4 +1,5 @@
 import runpy
+import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from datetime import timedelta
@@ -186,3 +187,145 @@ def test_visit_evidence_is_site_specific_and_respects_collection(client):
     assert refreshed["metrics"] == {"state": "off"}
     assert refreshed["cards"][0]["preview"] is None
     assert public.get("/sites/founder-a").json()["spec"] == live["spec"]
+
+
+def decide(client, state, field, action="approve", *, expected=200, headers=None, **changes):
+    card = state["cards"][0]
+    body = {
+        "version": state["version"], "noticeId": card["id"], "field": field,
+        "action": action, **card["review"][field], "confirmed": True, **changes,
+    }
+    response = client.post(PATH + "/copy", json=body, headers=headers)
+    assert response.status_code == expected, response.text
+    return response.json()
+
+
+@pytest.mark.parametrize("profile", [{}, {"industry": "소매", "region": "누리시", "interests": ["매장 안내"]}])
+def test_trial_wording_requires_individual_review_and_never_edits_live_data(client, profile):
+    site = A["siteId"]
+    live = {"siteId": site, "releaseId": "sample", "spec": A["spec"]}
+    with db() as conn:
+        put(conn, site, "draft", "current", {"unchanged": True})
+        put(conn, site, "active", "current", live)
+    saved = save(client, **profile)
+    card = saved["cards"][0]
+    assert "trialCopy" not in card
+    attempted = {"version": saved["version"], "noticeId": card["id"], "field": "price",
+                 "action": "approve", "before": "old", "after": "new", "confirmed": True}
+    assert client.post(PATH + "/copy", json=attempted).status_code == 409
+    preview = act(client, saved, "preview", card["id"])
+    before = preview["cards"][0]["trialCopy"]
+    assert set(before) == {"price", "refund", "terms"}
+    decide(client, preview, "price", confirmed=False, expected=409)
+    decide(client, preview, "price", confirmed=1, expected=422)
+    decide(client, preview, "price", after="unreviewed", expected=409)
+    decide(client, preview, "price", headers={"Authorization": "Bearer dev-b"}, expected=403)
+    decide(client, preview, "price", action="undo", expected=409)
+    assert client.get(PATH).json() == preview
+    value = preview
+    for field in before:
+        updated = decide(client, value, field)
+        after = updated["cards"][0]["trialCopy"]
+        assert after == before | {field: preview["cards"][0]["review"][field]["after"]}
+        assert client.get(PATH).json() == updated
+        decide(client, value, field, expected=409)  # stale tab
+        decide(client, updated, field, expected=409)  # already approved
+        value = decide(client, updated, field, "undo")
+        assert value["cards"][0]["trialCopy"] == before
+    with db(read_only=True) as conn:
+        assert get(conn, site, "draft", "current") == {"unchanged": True}
+        assert get(conn, site, "active", "current") == live
+        assert get(conn, site, "proposal", "current") is None
+        assert not conn.execute("SELECT 1 FROM records WHERE kind LIKE 'trial-%' AND kind!='trial-briefing'").fetchone()
+
+
+@pytest.mark.parametrize("change", ["amend", "expire", "withdraw", "dismiss", "profile"])
+def test_new_evidence_or_hidden_preview_invalidates_the_copy(client, change):
+    approved = decide(client, act(client, save(client), "preview"), "price")
+    if change == "profile":
+        current = save(client, approved["version"], staff=2)
+    else:
+        current = act(client, approved, change)
+    assert all("trialCopy" not in card and not card["preview"] for card in current["cards"])
+    decide(client, approved, "refund", expected=409)
+    decide(client, {**approved, "version": current["version"]}, "refund", expected=409)
+
+
+def test_trial_command_prepares_visits_and_startup_renews_saved_sites_only(client, monkeypatch):
+    site = A["siteId"]
+    live = {"siteId": site, "releaseId": "v1", "spec": A["spec"]}
+    with db() as conn:
+        put(conn, site, "active", "current", live)
+    first = decide(client, act(client, save(client), "preview"), "refund")
+    assert first["metrics"]["visitors"] == 0
+    event = {"eventId": "first", "visitorId": "one", "type": "visit", "releaseId": "v1"}
+    assert TestClient(runtime).post("/sites/founder-a/events", json=event).status_code == 204
+    assert client.get(PATH).json() == first
+    cmd = [sys.executable, str(ROOT / "scripts/refresh_trial_briefings.py")]
+    done = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=30)
+    assert "refreshed=1 failed=0" in done.stdout
+    ready = client.get(PATH).json()
+    assert ready["metrics"]["visitors"] == 1 and ready["cards"] == first["cards"]
+    assert ready["version"] == first["version"] + 1
+    # A new local source revision hides the old result before the startup pass.
+    monkeypatch.setitem(trial_briefing.CATALOG["class"], "summary", "수정한 가상 공고")
+    assert client.get(PATH).json()["cards"] == []
+    decide(client, ready, "terms", expected=409)
+    with browser() as restarted:
+        monkeypatch.setattr(trial_briefing, "traffic", lambda *_: pytest.fail("login aggregated visits"))
+        monkeypatch.setattr(trial_briefing, "prepare", lambda *_: pytest.fail("login generated cards"))
+        current = restarted.get(PATH).json()
+        assert current["version"] == ready["version"] + 1
+        assert current["cards"][0]["preview"] is None and "trialCopy" not in current["cards"][0]
+        assert current["sources"][0]["summary"] == "수정한 가상 공고"
+        assert current["sources"][0]["deadline"] == ready["sources"][0]["deadline"]
+        assert restarted.get(PATH).json() == current
+    with db(read_only=True) as conn:
+        assert get(conn, "founder-b", trial_briefing.KIND, "current") is None
+    monkeypatch.setenv("GRIGO_TRIAL_BRIEFING", "0")
+    denied = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=30)
+    assert denied.returncode != 0 and "must be enabled" in denied.stderr
+
+
+def test_clock_expiry_rejects_stale_confirmation_without_another_refresh(client, monkeypatch):
+    price = decide(client, act(client, save(client), "preview"), "price")
+    later = trial_briefing.now() + timedelta(days=21)
+    monkeypatch.setattr(trial_briefing, "now", lambda: later)
+    assert not client.get(PATH).json()["cards"]
+    decide(client, price, "refund", expected=409)
+    assert trial_briefing.refresh_saved() == (1, 0)
+    assert not client.get(PATH).json()["cards"]
+
+
+def test_failed_site_does_not_block_other_profiles_or_login(client, monkeypatch):
+    first = save(client)
+    with db() as conn:
+        put(conn, "founder-b", trial_briefing.KIND, "current", {"profile": None})
+    assert trial_briefing.refresh_saved() == (1, 1)
+    ready = client.get(PATH).json()
+    assert ready["version"] == first["version"] + 1
+    with db(read_only=True) as conn:
+        assert get(conn, "founder-b", trial_briefing.KIND, "current") == {"profile": None}
+    for setting in ("GRIGO_AI_MODE", "GRIGO_FOUNDER_AUTH_MODE", "GRIGO_AUTH_MODE", "GRIGO_STORAGE"):
+        with monkeypatch.context() as guarded:
+            guarded.setenv(setting, "not-a-trial")
+            with pytest.raises(ValueError, match="must be enabled"):
+                trial_briefing.refresh_saved()
+    assert client.get(PATH).json() == ready
+
+
+def test_copy_cannot_cross_public_releases_or_collection_changes(client):
+    site = A["siteId"]
+    live = {"siteId": site, "releaseId": "v1", "spec": A["spec"]}
+    with db() as conn:
+        put(conn, site, "active", "current", live)
+    current = save(client)
+    for key, value in (("active", {**live, "releaseId": "v2"}), ("collect", False)):
+        approved = decide(client, act(client, current, "preview"), "terms")
+        with db() as conn:
+            put(conn, site, key, "current", value)
+        assert not client.get(PATH).json()["cards"]
+        decide(client, approved, "price", expected=409)
+        assert trial_briefing.refresh_saved() == (1, 0)
+        current = client.get(PATH).json()
+        assert not current["cards"][0]["preview"] and "trialCopy" not in current["cards"][0]

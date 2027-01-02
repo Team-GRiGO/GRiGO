@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Apply, Landing, isSections, offline, Sections, Spec } from "@grigo/renderer";
 import { stagingRevision } from "../../../packages/renderer/staging-mark";
 import demo from "../../../fixtures/demo.json";
@@ -74,6 +74,10 @@ function PageMenu({ site }: { site?: PublicSite }) {
 export default function Runtime() {
   const [trialSite, setTrialSite] = useState("");
   const [site, set] = useState<PublicSite>();
+  const publicPhoto = useCallback((id: string) => staticPublish
+    ? "/sections/photos/" + id.slice(6) + ".webp"
+    : api + "/sites/" + encodeURIComponent(site?.siteId ?? "") + "/images/" + id,
+  [site?.siteId]);
   const form = useRef<HTMLDialogElement>(null),
     loginPop = useRef<HTMLDialogElement>(null),
     bookPop = useRef<HTMLDialogElement>(null);
@@ -303,7 +307,13 @@ export default function Runtime() {
         {checkout}
         {login}
         {directions}
-        <Sections spec={site.spec} full onApply={apply} onReady={ready} />
+        <Sections
+          spec={site.spec}
+          full
+          onApply={apply}
+          onReady={ready}
+          photoSource={publicPhoto}
+        />
         {dialog}
         {message && (
           <p className="section-say" role="status">
