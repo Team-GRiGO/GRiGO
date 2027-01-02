@@ -87,7 +87,15 @@ type Edit = {
   request: string;
   // 고른 블록 id
   selected?: string;
+  fileIds?: string[];
 };
+export type UploadedFile = {
+  fileId: string;
+  name: string;
+  kind: "image" | "text";
+  size: number;
+};
+export const MAX_UPLOAD_FILES = 5;
 const b = demo.b;
 // 서버에 닿지 않으면 이 간격으로 다시 확인하고, 이 시간을 넘으면 멈춘다.
 export const RETRY_MS = 2000,
@@ -356,10 +364,55 @@ export const DRAFT_CHANGED = "draft changed elsewhere";
 export const PAGE_LINKS_PAUSED =
   "지금은 페이지 연결을 저장하거나 공개할 수 없어요. 수정한 내용을 따로 보관하고 기능이 다시 켜지면 새로고침해 주세요.";
 // site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
+export async function uploadFile(
+  site: string,
+  file: File,
+  key: string,
+): Promise<UploadedFile> {
+  if (offline) {
+    return {
+      fileId: "mock-" + key,
+      name: file.name,
+      kind: /\.(jpe?g|png|webp)$/i.test(file.name) ? "image" : "text",
+      size: file.size,
+    };
+  }
+  const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
+  const res = await fetch(
+    control() +
+      "/v1/sites/founder-" +
+      site +
+      "/files?name=" +
+      encodeURIComponent(file.name),
+    {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: {
+        ...(useSession || !["a", "b"].includes(site)
+          ? {}
+          : { Authorization: "Bearer dev-" + site }),
+        "Content-Type": "application/octet-stream",
+        "Idempotency-Key": key,
+      },
+      body: file,
+      signal: AbortSignal.timeout(30_000),
+    },
+  );
+  if (!res.ok)
+    throw new ApiError(
+      res.status,
+      await res.json().then(
+        (b) => (typeof b?.detail === "string" ? b.detail : ""),
+        () => "",
+      ),
+    );
+  return res.json();
+}
 export const start = (
   site: string,
   // asked는 만들기 전에 물어봤다는 표시다. 만든 뒤에 다시 묻지 않는다.
-  body: { prompt: string; asked?: true },
+  body: { prompt: string; asked?: true; fileIds?: string[] },
   key: string,
 ): Promise<Job> =>
   offline

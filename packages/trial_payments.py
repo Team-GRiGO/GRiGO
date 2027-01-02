@@ -96,7 +96,8 @@ def order(conn, site, oid):
     return item
 
 
-def _event(conn, site, item, action):
+def _event(conn, site, item, pending):
+    action = pending["request"]
     event = {
         "action": action,
         "orderId": item["orderId"],
@@ -108,7 +109,10 @@ def _event(conn, site, item, action):
     key = item["orderId"] + ":" + action
     put(conn, site, "trial-ledger", key, event)
     # Queue in the same transaction. Only a local test worker may consume these.
-    put(conn, site, "trial-outbox", key, {**event, "delivery": "pending"})
+    # No proof of consent on an older pending request means no dispatch.
+    put(conn, site, "trial-outbox", key, {
+        **event, "delivery": "pending", "generation": pending.get("noticeGeneration"),
+    })
 
 
 def reconcile(conn, site, oid):
@@ -153,7 +157,7 @@ def reconcile(conn, site, oid):
     item["refunded"] = total
     item.pop("pending")
     put(conn, site, "trial-order", oid, item)
-    _event(conn, site, item, pending["request"])
+    _event(conn, site, item, pending)
     return item
 
 
@@ -168,7 +172,14 @@ def _send(conn, site, item, request, refund, decision, lost):
         decision=decision, request=request, refunded=item["refunded"] + refund
     )
     put(conn, site, "trial-provider", oid, provider)
-    item.update(state="UNKNOWN", pending={"request": request, "refund": refund})
+    # Freeze each attempt's consent, including refunds, before the response
+    # can be lost. A later status check must never opt in to a new channel.
+    channel = get(conn, site, "trial-channel", "current") or {}
+    item.update(state="UNKNOWN", pending={
+        "request": request,
+        "refund": refund,
+        "noticeGeneration": channel.get("generation") if channel.get("state") == "verified" else None,
+    })
     put(conn, site, "trial-order", oid, item)
     if not lost:
         reconcile(conn, site, oid)
@@ -301,13 +312,35 @@ def refund(conn, site, oid, key, body):
     return order(conn, site, oid)
 
 
-def dashboard(conn, site):
-    rows = conn.execute(
-        "SELECT data FROM records WHERE site=? AND kind='trial-order' "
-        "ORDER BY rowid DESC LIMIT 50",
-        (site,),
-    )
+def owner_view(item):
+    if "pending" not in item:
+        return item
+    return {
+        **item,
+        "pending": {k: item["pending"][k] for k in ("request", "refund")},
+    }
+
+
+def dashboard(conn, site, *, before=None, limit=50, unknown_only=False, order_id=None):
+    if order_id:
+        if before or unknown_only:
+            raise HTTPException(422, "INVALID_ORDER_FILTER")
+        orders = [order(conn, site, order_id)]
+    else:
+        # SQLite REPLACE changes rowid on reconciliation and refunds. Seek on
+        # immutable keys, including the ID to disambiguate identical timestamps.
+        sql = "SELECT data FROM records WHERE site=? AND kind='trial-order'"
+        params = [site]
+        if unknown_only:
+            sql += " AND json_extract(data, '$.state')='UNKNOWN'"
+        if before:
+            cursor = order(conn, site, before)
+            sql += " AND (json_extract(data, '$.created'), id) < (?, ?)"
+            params.extend([cursor["created"], before])
+        sql += " ORDER BY json_extract(data, '$.created') DESC, id DESC LIMIT ?"
+        orders = [json.loads(row[0]) for row in conn.execute(sql, (*params, limit + 1))]
     return {
         "connection": settings(conn, site),
-        "orders": [json.loads(row[0]) for row in rows],
+        "orders": [owner_view(item) for item in orders[:limit]],
+        "nextCursor": orders[limit - 1]["orderId"] if len(orders) > limit else None,
     }

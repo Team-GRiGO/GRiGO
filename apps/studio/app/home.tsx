@@ -166,7 +166,7 @@ export function Home({
   onLogout: () => Promise<void>;
   onMySite: () => void;
   onAccount: () => void;
-  onStart: (prompt: string, attached: number) => void;
+  onStart: (prompt: string, files: File[]) => void;
 }) {
   const [value, setValue] = useState(""),
     [focused, setFocused] = useState(false),
@@ -176,7 +176,7 @@ export function Home({
   const input = useRef<HTMLTextAreaElement>(null),
     // 새로 만들기 전에 묻는 팝업과, 그동안 기다리는 요청 문장
     ask = useRef<HTMLDialogElement>(null),
-    pending = useRef({ text: "", attached: 0 });
+    pending = useRef({ text: "", files: [] as File[] });
   useEffect(() => {
     const calm = matchMedia("(prefers-reduced-motion: reduce)");
     const sync = () => setMotion(!calm.matches);
@@ -241,15 +241,15 @@ export function Home({
         placeholder="어떤 홈페이지를 만들고 싶으세요?"
         value={value}
         onChange={setValue}
-        onSend={(attached) => {
+        onSend={(files) => {
           const text = value.trim() || EXAMPLE;
           // 만들던 초안이 있으면 덮어쓰기 전에 한 번 묻는다. 입력한 문장은 그대로 둔다.
           if (hasDraft) {
-            pending.current = { text, attached };
+            pending.current = { text, files };
             ask.current?.showModal();
             return false;
           }
-          onStart(text, attached);
+          onStart(text, files);
           return true;
         }}
         // 로그인 상태를 알기 전에는 글만 쓸 수 있고 보내지 않는다.
@@ -306,7 +306,7 @@ export function Home({
         onAction={() => {
           ask.current?.close();
           setValue("");
-          onStart(pending.current.text, pending.current.attached);
+          onStart(pending.current.text, pending.current.files);
         }}
       >
         <p>

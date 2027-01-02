@@ -25,6 +25,9 @@ export const SAVE_FAILED =
 // 서버에 없는 작업이라 더 저장할 수 없을 때(404)
 export const SAVE_STOPPED =
   "이 초안은 더 저장할 수 없어요.\n고친 내용은 이 창에 남아 있어요.";
+// 서버가 형식 오류로 거절했을 때(422)
+export const SAVE_REJECTED =
+  "방금 고친 내용은 저장하지 못했어요.\n되돌리거나 다시 고치면 저장할 수 있어요.";
 // 이 사이트를 쓸 수 없을 때(403). 채팅 수정과 공개의 403 안내와 맞춘다.
 export const SAVE_ACCOUNT =
   "로그인한 계정이 바뀌어서 저장하지 못했어요.\n새로고침한 뒤 계정을 확인해주세요.";
@@ -137,7 +140,7 @@ export function useDraftSave({
     if (on) version.current = keptVersion();
   }, [on]);
   function keep(server: SavedDraft, accepted: Draft = server) {
-    rejected.current = "";
+    if (rejectedMessage.current !== SAVE_REJECTED) rejected.current = "";
     version.current = server.version;
     sessionStorage.setItem(TAB.version, String(server.version));
     saved.current = markOf(accepted);
@@ -199,7 +202,7 @@ export function useDraftSave({
       // 확실하지 않으면 덮어쓰지 않고 묻는다.
       keepSaves([]);
       fails.current = 0;
-      setTrouble("");
+      tellRejected();
     } catch (e) {
       const status = statusOf(e),
         changed = status === 409 && detailOf(e) === DRAFT_CHANGED;
@@ -276,9 +279,9 @@ export function useDraftSave({
       }
       // 원본에 없는 블록이나 형식 오류. 편집 내용은 그대로 두고, 다시 고치면 그 내용으로 저장한다.
       if (status === 422) {
-        rejectedMessage.current = "";
+        rejectedMessage.current = SAVE_REJECTED;
         rejected.current = keyOf(d);
-        return;
+        return tellRejected();
       }
       // 일시적인 문제. 같은 내용을 다시 보내도 안전하다. 한 번 더 실패하면 알린다.
       if (++fails.current >= 2 || photo)
@@ -321,7 +324,7 @@ export function useDraftSave({
     // 저장한 내용으로 되돌리면 이전 사진 오류와 닫기 경고를 함께 지운다.
     if (same(saved.current, draft)) {
       if (rejected.current && !halted.current) {
-        rejected.current = "";
+        if (rejectedMessage.current !== SAVE_REJECTED) rejected.current = "";
         setTrouble("");
       }
       return sessionStorage.removeItem(TAB.unsaved);
@@ -375,14 +378,18 @@ export function useDraftSave({
       document.removeEventListener("visibilitychange", hide);
     };
   });
+  function isSaved() {
+    const draft = latest.current;
+    return !draft || !on || same(saved.current, draft);
+  }
   return {
     trouble,
     conflict,
     flush,
     get version() { return version.current; },
-    isSaved() {
-      const draft = latest.current;
-      return !draft || !on || same(saved.current, draft);
+    isSaved,
+    async canLeave() {
+      return (!trouble || trouble === SAVE_REJECTED) && !(await flush()) && isSaved();
     },
     // 생성이나 AI 수정이 끝나 새 초안을 열었다. 서버의 초안이 같은 내용이면 version을 맞춘다.
     // 작업 번호가 다르면 그 결과는 초안으로 저장되지 않은 것이라 다음 저장에서 알게 된다.
@@ -447,6 +454,7 @@ export function useDraftSave({
       sessionStorage.setItem(TAB.version, String(server.version));
       saved.current = markOf(server);
       resume();
+      tellRejected();
       void flush();
     },
     // 409 팝업에서 새로 불러오기를 고른 것. 서버의 초안을 돌려주면 화면이 연다.

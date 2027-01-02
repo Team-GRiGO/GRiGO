@@ -3,7 +3,7 @@
 import secrets
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 
 from packages import trial_payments as payments
 from packages.local import db, get, owner
@@ -11,6 +11,7 @@ from packages.trial_environment import local_only
 
 COOKIE = "grigo_trial_checkout"
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=100)]
+OrderId = Annotated[str | None, Query(pattern=r"^[0-9a-f]{32}$")]
 
 
 local_checkout = local_only("GRIGO_TRIAL_PAYMENTS")
@@ -33,9 +34,17 @@ checkout = APIRouter(
 
 
 @management.get("")
-def transactions(siteId: str):
+def transactions(
+    siteId: str,
+    before: OrderId = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 50,
+    unknownOnly: bool = False,
+    orderId: OrderId = None,
+):
     with db() as c:
-        return payments.dashboard(c, siteId)
+        return payments.dashboard(
+            c, siteId, before=before, limit=limit, unknown_only=unknownOnly, order_id=orderId,
+        )
 
 
 @management.post("/connection")
@@ -47,7 +56,7 @@ def connection(siteId: str, body: payments.Connect):
 @management.post("/{orderId}/refund")
 def refund(siteId: str, orderId: str, body: payments.Refund, key: Key):
     with db() as c:
-        return payments.refund(c, siteId, orderId, key, body)
+        return payments.owner_view(payments.refund(c, siteId, orderId, key, body))
 
 
 @management.post("/{orderId}/reconcile")

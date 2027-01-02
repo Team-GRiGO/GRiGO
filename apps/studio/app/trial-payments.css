@@ -101,8 +101,23 @@
 .g-test-pay .g-btn {
   border: 0;
   max-width: 100%;
+  min-height: 44px;
   white-space: normal;
   padding-block: 0;
+}
+.g-test-nav {
+  margin-top: 12px;
+}
+.g-test-nav nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.g-test-nav span {
+  color: var(--g-mute);
+  font-size: 14px;
 }
 .g-test-pay :focus-visible {
   outline: 2px solid var(--g-focus);
