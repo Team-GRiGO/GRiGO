@@ -83,6 +83,7 @@ async function inspect(page, job) {
 }
 
 const job = JSON.parse(await read(process.stdin));
+const token = process.env.GRIGO_INTERNAL_TOKEN;
 const browser = await chromium.launch({
   channel: process.env.BROWSER_CHANNEL || undefined,
   headless: true,
@@ -94,8 +95,8 @@ try {
   await context.route("**/*", (route) =>
     !SAFE.has(route.request().method()) ? route.abort()
       // Keeps the check out of the traffic counts. Another origin could refuse the extra header.
-      : route.continue(new URL(route.request().url()).origin === new URL(job.url).origin
-        ? { headers: { ...route.request().headers(), "x-grigo-internal": "1" } } : {}));
+      : route.continue(token && new URL(route.request().url()).origin === new URL(job.url).origin
+        ? { headers: { ...route.request().headers(), "x-grigo-internal": token } } : {}));
   const reasons = await inspect(await context.newPage(), job);
   // A browser that died is not a broken page.
   if (!browser.isConnected()) throw new Error("browser closed");

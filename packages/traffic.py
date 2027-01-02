@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
+from hmac import compare_digest
 from os import getenv
 from threading import Event as Flag
 from threading import Lock, Semaphore, Thread
@@ -68,6 +69,15 @@ def service(method, path):
     if parts[0] == "sites" and parts[2:3] == ["images"]:  # published files, not API calls
         return None
     return {"auth": "login", "sites": "public", "hosts": "public"}.get(parts[0]) if len(parts) > 1 else None
+
+
+def internal(headers):
+    """Our own checks. A visitor must not be able to leave the counts by sending the header."""
+    mark, token = headers.get(INTERNAL), getenv("GRIGO_INTERNAL_TOKEN", "")
+    if mark is None:
+        return False
+    # deploy.sh asks the port directly. Everything from outside passes CloudFront, which adds this header.
+    return "x-forwarded-for" not in headers or bool(token) and compare_digest(mark.encode(), token.encode())
 
 
 def since(conn):
@@ -181,7 +191,7 @@ class Middleware:
 
     async def __call__(self, scope, receive, send):
         request = Request(scope) if scope["type"] == "http" else None
-        if request is None or INTERNAL in request.headers:
+        if request is None or internal(request.headers):
             return await self.app(scope, receive, send)
         name = service(scope["method"], scope["path"])
         if name:

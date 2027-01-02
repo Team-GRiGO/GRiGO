@@ -155,8 +155,9 @@ Limits:
   count them twice. The lost minutes show as missing.
 - During a deploy both processes send and CloudWatch adds them up. Minutes lost by one of them then do not
   show as missing.
-- Requests with an `X-GRIGO-Internal` header are not counted. `deploy.sh` and the page checker send it. A visitor who
-  sends it is not counted either.
+- `deploy.sh` asks the port directly, so its checks are not counted. For the page checker, set the same random
+  `GRIGO_INTERNAL_TOKEN` for the gateway and the checker. Without it, its requests count as public API requests.
+  Other visitors are counted even if they send the `X-GRIGO-Internal` header.
 
 ## Offline pages on the application host
 

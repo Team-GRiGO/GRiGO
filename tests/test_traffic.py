@@ -118,12 +118,25 @@ def visit(gateway):
     return TestClient(gateway.create_app(), base_url=gateway.ORIGIN, follow_redirects=False, raise_server_exceptions=False)
 
 
-def test_landing_views_and_requests_reach_the_operator(gateway, world):
+@pytest.mark.parametrize("token", ["", "token"])
+def test_a_visitor_cannot_leave_the_counts(gateway, world, monkeypatch, token):
+    monkeypatch.setenv("GRIGO_INTERNAL_TOKEN", token)
+    with visit(gateway) as c:
+        for mark in ("1", "", "tokem"):
+            c.get("/", headers={"X-Forwarded-For": "203.0.113.1", "X-GRIGO-Internal": mark})
+    assert world.cloud.total("LandingViews") == 3
+
+
+def test_landing_views_and_requests_reach_the_operator(gateway, world, monkeypatch):
+    monkeypatch.setenv("GRIGO_INTERNAL_TOKEN", "token")
     with visit(gateway) as c:
         assert [c.get("/").text, c.get("/?denied=1").text] == ["studio", "studio"]
         # Excluded from both.
         c.get("/", headers={"X-GRIGO-Internal": "1"})
         c.get("/v1/auth/me", headers={"X-GRIGO-Internal": "1"})
+        outside = {"X-Forwarded-For": "203.0.113.1"}
+        c.get("/", headers=outside | {"X-GRIGO-Internal": "token"})
+        c.get("/v1/auth/me", headers=outside | {"X-GRIGO-Internal": "token"})
         c.head("/")
         c.head("/v1/auth/me")
         c.options("/")
