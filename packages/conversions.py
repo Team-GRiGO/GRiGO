@@ -2,6 +2,7 @@ import json
 import logging
 from contextlib import contextmanager
 from datetime import datetime
+from os import getenv
 
 from packages.local import db, get, put
 from packages.sitespec import B
@@ -22,6 +23,10 @@ ACCOUNTS = (
     "generation.site='*' AND generation.kind='first-generation' AND generation.id=substr(login.id,34) "
     "WHERE login.site='*' AND login.kind='first-login' AND login.id>=? AND login.id<?"
 )
+
+
+def enabled():
+    return getenv("GRIGO_CONVERSIONS") == "1"
 
 
 def period(start, end, at, state_ttl):
@@ -55,11 +60,15 @@ def add(conn, kind, key, data=None):
 
 
 def since(conn, at):
-    add(conn, "conversion-since", "current", at)
-    return datetime.fromisoformat(get(conn, "*", "conversion-since", "current"))
+    if enabled():
+        add(conn, "conversion-since", "current", at)
+    first = get(conn, "*", "conversion-since", "current")
+    return datetime.fromisoformat(first) if first else None
 
 
 def login_started(conn, attempt, expires):
+    if not enabled():
+        return
     with recording(conn):
         at = stamp(now())
         since(conn, at)
@@ -70,6 +79,8 @@ def login_started(conn, attempt, expires):
 
 
 def login_succeeded(conn, attempt, founder, *, new, real):
+    if not enabled():
+        return
     with recording(conn):
         at = stamp(now())
         since(conn, at)
@@ -111,7 +122,7 @@ def has_job(conn, founder, real):
 
 
 def generation_accepted(conn, founder):
-    if founder is None:  # Local dev-* bearer tokens have no account.
+    if not enabled() or founder is None:  # Local dev-* bearer tokens have no account.
         return
     with recording(conn):
         at = stamp(now())

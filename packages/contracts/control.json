@@ -762,16 +762,27 @@
             "title": "End",
             "type": "string"
           },
-          "firstGeneration": {
-            "$ref": "#/components/schemas/FirstGeneration"
+          "firstGenerationAccepted": {
+            "$ref": "#/components/schemas/FirstGenerationAccepted"
           },
           "login": {
             "$ref": "#/components/schemas/Login"
           },
+          "recording": {
+            "title": "Recording",
+            "type": "boolean"
+          },
           "since": {
-            "format": "date-time",
-            "title": "Since",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
           },
           "start": {
             "format": "date-time",
@@ -781,11 +792,12 @@
         },
         "required": [
           "asOf",
+          "recording",
           "since",
           "start",
           "end",
           "login",
-          "firstGeneration"
+          "firstGenerationAccepted"
         ],
         "title": "Conversions",
         "type": "object"
@@ -1418,15 +1430,15 @@
         "title": "ExistingPage",
         "type": "object"
       },
-      "FirstGeneration": {
+      "FirstGenerationAccepted": {
         "additionalProperties": false,
         "properties": {
-          "accounts": {
-            "title": "Accounts",
+          "accepted": {
+            "title": "Accepted",
             "type": "integer"
           },
-          "converted": {
-            "title": "Converted",
+          "accounts": {
+            "title": "Accounts",
             "type": "integer"
           },
           "expired": {
@@ -1464,14 +1476,14 @@
         },
         "required": [
           "accounts",
-          "converted",
+          "accepted",
           "observing",
           "expired",
           "unknown",
           "rate",
           "status"
         ],
-        "title": "FirstGeneration",
+        "title": "FirstGenerationAccepted",
         "type": "object"
       },
       "FormConfig": {

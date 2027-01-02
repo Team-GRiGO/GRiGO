@@ -18,6 +18,8 @@ AT = datetime(2026, 12, 31, 15, tzinfo=UTC)  # 2027-01-01 00:00 KST
 TICK = timedelta(microseconds=1)
 WEEK = timedelta(hours=168)
 NAME, EMAIL, IDENTITY, PROMPT = "Alice Kim", "alice@example.test", "provider-identity-", "secret prompt"
+KINDS = {"conversion-since", "login-start", "login-success",
+         "conversion-account", "first-login", "first-generation"}
 DAY = {"period": "custom", "start": "2027-01-01", "end": "2027-01-02"}
 
 
@@ -27,6 +29,7 @@ def clock(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_FOUNDER_AUTH_MODE", "oauth")
     monkeypatch.setenv("GRIGO_STUDIO_ORIGIN", "https://studio.example.test")
     monkeypatch.setenv("GRIGO_ADMIN_ACCOUNTS", ", ".join(ACCOUNTS))
+    monkeypatch.setenv("GRIGO_CONVERSIONS", "1")
     monkeypatch.setenv("GRIGO_DELAY", "0")
     monkeypatch.setenv("GRIGO_ROLE", "all")
     for name in ("GRIGO_STORAGE", "GRIGO_SPLIT_DB_TEST", "GRIGO_ADMIN_AUTH_MODE", "GRIGO_DAILY_JOB_LIMIT", "GRIGO_TEAM_USER_IDS",
@@ -79,8 +82,8 @@ def report(**params):
 
 
 def first(**params):
-    counts = report(**params)["firstGeneration"]
-    return tuple(counts[name] for name in ("accounts", "converted", "observing", "expired", "unknown"))
+    counts = report(**params)["firstGenerationAccepted"]
+    return tuple(counts[name] for name in ("accounts", "accepted", "observing", "expired", "unknown"))
 
 
 def logins(**params):
@@ -96,10 +99,10 @@ def forget():
 
 def test_login_rate(clock):
     assert report() | {"asOf": None} == {
-        "asOf": None, "since": "2026-12-31T15:00:00Z",
+        "asOf": None, "recording": True, "since": "2026-12-31T15:00:00Z",
         "start": "2027-01-01T00:00:00+09:00", "end": "2027-01-02T00:00:00+09:00",
         "login": {"started": 0, "succeeded": 0, "pending": 0, "rate": None, "status": "none"},
-        "firstGeneration": {"accounts": 0, "converted": 0, "observing": 0, "expired": 0,
+        "firstGenerationAccepted": {"accounts": 0, "accepted": 0, "observing": 0, "expired": 0,
                             "unknown": 0, "rate": None, "status": "none"},
     }
     client = browser()
@@ -166,10 +169,10 @@ def test_deadline_is_168_hours_from_the_first_login(clock, late, counts, rate):
     sign_in(client)
     clock.at = AT + WEEK
     assert first() == (1, 0, 1, 0, 0)
-    assert report()["firstGeneration"]["status"] == "observing"
+    assert report()["firstGenerationAccepted"]["status"] == "observing"
     clock.at += late
     assert generate(client) == 202
-    result = report()["firstGeneration"]
+    result = report()["firstGenerationAccepted"]
     assert first() == counts and (result["rate"], result["status"]) == (rate, "final")
     assert first(period="month") == counts
 
@@ -280,7 +283,7 @@ def test_all_converted_is_not_final_before_the_period_ends(clock):
     assert generate(client) == 202
     for at, status in ((AT, "observing"), (AT + timedelta(days=1), "final")):
         clock.at = at
-        result = report()["firstGeneration"]
+        result = report()["firstGenerationAccepted"]
         assert (result["rate"], result["status"]) == (1, status)
 
 
@@ -365,6 +368,37 @@ def test_queries_use_the_primary_key():
             assert "id>? AND id<?" in plan[0][-1]
 
 
+@pytest.mark.parametrize("value", [None, "0", "true"])
+def test_off_records_nothing(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("GRIGO_CONVERSIONS")
+    else:
+        monkeypatch.setenv("GRIGO_CONVERSIONS", value)
+    client = browser()
+    state = start(client)
+    with local.db() as conn:
+        assert not conn.execute("SELECT 1 FROM logins WHERE kind='landing'").fetchall()
+    assert "loginError" not in finish(client, state).headers["location"]
+    assert generate(client) == 202
+    result = report()
+    assert (result["recording"], result["since"]) == (False, None)
+    assert logins() == (0, 0, 0, None, "none") and first() == (0, 0, 0, 0, 0)
+    with local.db() as conn:
+        kinds = {kind for (kind,) in conn.execute("SELECT kind FROM records")}
+    assert "job" in kinds and not kinds & KINDS
+
+
+def test_turning_off_keeps_earlier_records(monkeypatch):
+    client = browser()
+    sign_in(client)
+    assert generate(client) == 202
+    monkeypatch.delenv("GRIGO_CONVERSIONS")
+    sign_in(browser(), "two")
+    result = report()
+    assert (result["recording"], result["since"]) == (False, "2026-12-31T15:00:00Z")
+    assert logins()[:2] == (1, 1) and first() == (1, 1, 0, 0, 0)
+
+
 @pytest.mark.parametrize("fail", [False, True])
 def test_recording_failure_and_privacy(monkeypatch, caplog, fail):
     def broken(conn, _):
@@ -381,10 +415,8 @@ def test_recording_failure_and_privacy(monkeypatch, caplog, fail):
     assert first() == ((0, 0, 0, 0, 0) if fail else (1, 1, 0, 0, 0))
     with local.db() as conn:
         stored = conn.execute("SELECT site, kind, id, data FROM records").fetchall()
-    kinds = {"conversion-since", "login-start", "login-success",
-             "conversion-account", "first-login", "first-generation"}
-    mine = [row for row in stored if row[1] in kinds]
-    assert {row[1] for row in mine} == ({"conversion-since"} if fail else kinds)
+    mine = [row for row in stored if row[1] in KINDS]
+    assert {row[1] for row in mine} == ({"conversion-since"} if fail else KINDS)
     assert "half-saved" not in {row[1] for row in stored}
     for value in (NAME, EMAIL, IDENTITY, PROMPT):
         assert value not in caplog.text

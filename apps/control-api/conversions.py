@@ -22,9 +22,9 @@ class Login(Strict):
     status: Status
 
 
-class FirstGeneration(Strict):
+class FirstGenerationAccepted(Strict):
     accounts: int
-    converted: int
+    accepted: int
     observing: int
     expired: int
     unknown: int
@@ -34,11 +34,12 @@ class FirstGeneration(Strict):
 
 class Conversions(Strict):
     asOf: datetime
-    since: datetime
+    recording: bool
+    since: datetime | None
     start: datetime
     end: datetime
     login: Login
-    firstGeneration: FirstGeneration
+    firstGenerationAccepted: FirstGenerationAccepted
 
 
 def rate(part, whole, waiting):
@@ -48,17 +49,17 @@ def rate(part, whole, waiting):
     }
 
 
-def first_generation(rows, at, unfinished):
-    counts = dict.fromkeys(("converted", "observing", "expired", "unknown"), 0)
+def first_generation_accepted(rows, at, unfinished):
+    counts = dict.fromkeys(("accepted", "observing", "expired", "unknown"), 0)
     for login, known, generated in rows:
         if not known:
             counts["unknown"] += 1
         elif generated and generated - login <= DEADLINE:
-            counts["converted"] += 1
+            counts["accepted"] += 1
         else:
             counts["observing" if at - login <= DEADLINE else "expired"] += 1
     accounts = len(rows) - counts["unknown"]
-    return {"accounts": accounts, **counts, **rate(counts["converted"], accounts, counts["observing"] or unfinished)}
+    return {"accounts": accounts, **counts, **rate(counts["accepted"], accounts, counts["observing"] or unfinished)}
 
 
 @router.get("", response_model=Conversions)
@@ -90,8 +91,9 @@ def summary(period: Literal["today", "month", "custom"] = "today",
     )
     unfinished = at < end_at  # more can still come
     return {
-        "asOf": at, "since": counting, "start": start_at, "end": end_at,
+        "asOf": at, "recording": conversions.enabled(), "since": counting,
+        "start": start_at, "end": end_at,
         "login": {"started": started, "succeeded": succeeded, "pending": pending,
                   **rate(succeeded, started, pending or unfinished)},
-        "firstGeneration": first_generation(rows, at, unfinished),
+        "firstGenerationAccepted": first_generation_accepted(rows, at, unfinished),
     }
