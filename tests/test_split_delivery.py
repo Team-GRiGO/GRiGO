@@ -15,9 +15,14 @@ from split_fixtures import connections, isolated_databases, role_accounts, split
 from test_postgres_boundaries import PROTOTYPE
 from test_releases import draft, headers
 
+from packages import incidents
+from packages.local import db
+from packages.local import get as stored
 from packages.release_delivery import ReleaseEvent, apply, checksum
-from packages.sitespec import A, release_hash
-from packages.split_runtime import session
+from packages.sitespec import ROOT as PROJECT
+from packages.sitespec import A, B, release_hash
+from packages.split_runtime import active_page, session
+from workers.checks import main as checks
 from workers.release.worker import run_once
 
 SITE, ROOT, PAGE = "founder-a", "/v1/sites/founder-a", "/sites/founder-a"
@@ -251,3 +256,101 @@ def test_delivery_conflict_keeps_previous_version_and_is_not_retried(routed):
     next_request = submit("third", changed | {"slug": "free"})
     assert run(routed) == (1, 0) and get(next_request)["status"] == "live"
     assert len(get("/releases")) == 2
+
+
+def test_split_checks_pause_reopen_and_stale_receipts(routed, monkeypatch):
+    # Keep dueAt identical across a pause/reopen to exercise the check identity.
+    monkeypatch.setattr(incidents, "now", lambda: 1_800_000_000.0)
+    monkeypatch.setattr(checks, "browse", lambda *_: ["PAGE_UNAVAILABLE"])
+    one = submit("first", draft(control, "first"))
+    assert run(routed) == (1, 0) and get(one)["status"] == "live"
+    with db() as conn:
+        in_flight = incidents.due(conn)[0]
+    paused = post("/unpublish", "pause").json()
+    assert paused["status"] == "unpublished"
+    checks.check_page(*in_flight)
+    checks.run_once()
+    with db() as conn:
+        assert stored(conn, SITE, "publication", "reopenUntil")
+        assert stored(conn, SITE, incidents.CHECK, "1")["status"] == "void"
+        assert incidents.incidents(conn) == []
+    assert post("/reopen", "resume").json()["status"] == "live"
+    checks.check_page(*in_flight)
+    with db() as conn:
+        assert stored(conn, SITE, "publication", "reopenUntil") is None
+        assert stored(conn, SITE, incidents.CHECK, "1")["failures"] == 0
+        assert incidents.incidents(conn) == []
+    checks.run_once()
+    with db() as conn:
+        assert incidents.open_incident(conn, SITE)["status"] == "checking"
+    assert post("/unpublish", "again").status_code == 200
+    with db() as conn:
+        [closed] = incidents.incidents(conn)
+        assert (closed["status"], closed["reason"]) == ("closed", "UNPUBLISHED")
+        assert closed["events"][-1]["kind"] == "unpublished"
+    assert post("/reopen", "again-open").status_code == 200
+    two = submit("second", draft(control, "second"))
+    assert run(routed) == (1, 0)
+    latest = get(two)["releaseId"]
+    checks.run_once()
+    with db() as conn:
+        incident = incidents.open_incident(conn, SITE)
+        assert incident["releaseId"] == latest
+    # The HTTP receipt stays the same. It cannot pause or clear the later check.
+    assert post("/unpublish", "pause").json() == paused
+    assert public.get(PAGE).json()["releaseId"] == latest
+    with db() as conn:
+        assert stored(conn, SITE, "publication", "reopenUntil") is None
+        assert incidents.open_incident(conn, SITE) == incident
+
+
+def test_split_checker_observes_target_even_before_control_records_stop(routed, monkeypatch):
+    request = submit("publish", draft(control, "first"))
+    assert run(routed) == (1, 0) and get(request)["status"] == "live"
+    with db() as conn:
+        in_flight = incidents.due(conn)[0]
+    # The target committed and the control acknowledgement was lost.
+    with psycopg.connect(routed["live"]) as raw:
+        raw.execute("UPDATE grigo_delivery.active SET reopen_until=1 WHERE site_id=%s", (SITE,))
+    with monkeypatch.context() as visitor_only, db() as conn:
+        visitor_only.delenv("GRIGO_TEST_VISIBILITY_OWNER_LIVE_URL")
+        assert incidents.moved(conn, SITE, in_flight[1]) == "UNPUBLISHED"
+    calls = []
+    monkeypatch.setattr(checks, "browse", lambda site, _: calls.append(site) or ["PAGE_UNAVAILABLE"])
+    checks.run_once()
+    assert calls == []
+    checks.check_page(*in_flight)
+    with db() as conn:
+        assert incidents.incidents(conn) == []
+        assert stored(conn, SITE, incidents.CHECK, "1")["status"] == "void"
+
+
+def test_split_b_baseline_is_virtual_and_closed_rows_stay_private(routed):
+    site = B["siteId"]
+    path, visitor = "/v1/sites/" + site, "/sites/" + site
+    auth = headers("b-v2", "b")
+    with psycopg.connect(routed["live"]) as raw:
+        raw.execute("DELETE FROM grigo_delivery.active WHERE site_id=%s", (site,))
+    first = public.get(visitor).json()
+    assert first["spec"] == B["current"] and first["releaseId"] == B["baseRelease"]
+    assert public.get(visitor + "/pages").json()["pages"] == []
+    assert public.get("/hosts/" + site).status_code == 404
+    assert control.get(path + "/publication", headers=auth).json()["status"] == "live"
+    with psycopg.connect(routed["live"]) as raw:
+        assert active_page(raw, site)["releaseId"] == B["baseRelease"]
+        assert not raw.execute("SELECT 1 FROM grigo_delivery.active WHERE site_id=%s", (site,)).fetchone()
+    body = json.loads((PROJECT / "fixtures/requests.json").read_text(encoding="utf8"))["publishB"]
+    request = control.post(path + "/releases", headers=auth, json=body)
+    assert request.status_code == 202 and public.get(visitor).json() == first
+    assert run(routed) == (1, 0)
+    assert control.post(path + "/releases", headers=auth, json=body).json() == request.json()
+    history = control.get(path + "/releases", headers=auth).json()
+    assert [entry["generation"] for entry in history] == [2, 1]
+    assert public.get(visitor).json()["releaseId"] == history[0]["releaseId"] == B["expectedRelease"]
+    with psycopg.connect(routed["live"]) as raw:
+        raw.execute("UPDATE grigo_delivery.active SET reopen_until=1 WHERE site_id=%s", (site,))
+        assert active_page(raw, site) is None
+    for route in (visitor, visitor + "/pages"):
+        response = public.get(route)
+        assert response.status_code == 503 and response.json() == {"errorCode": "SITE_UNPUBLISHED"}
+    assert control.get(path + "/publication", headers=auth).json()["status"] == "unpublished"

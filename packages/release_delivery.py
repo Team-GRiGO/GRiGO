@@ -15,6 +15,7 @@ from pydantic import Field, model_validator
 
 from packages.domains import AdditionalPage, Pages, invalid_slug
 from packages.sitespec import ExistingPage, Page, Strict
+from packages.split_runtime import baseline
 
 
 class ReleaseEvent(Strict):
@@ -93,7 +94,13 @@ def apply(conn: psycopg.Connection, event: ReleaseEvent, digest: str, *, target:
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (event.site_id,))
         # The initial row lock also serializes the first release for this site.
         conn.execute("INSERT INTO grigo_delivery.active(site_id,generation) VALUES (%s,0) ON CONFLICT DO NOTHING", (event.site_id,))
-        current = conn.execute("SELECT generation FROM grigo_delivery.active WHERE site_id=%s FOR UPDATE", (event.site_id,)).fetchone()[0]
+        current, closed = conn.execute(
+            "SELECT generation,reopen_until FROM grigo_delivery.active WHERE site_id=%s FOR UPDATE", (event.site_id,),
+        ).fetchone()
+        # Control history starts at B's bundled v1. Do not insert from a GET,
+        # replace an existing generation or relax the fence for any other site.
+        if current == 0 and closed is None and baseline(event.site_id):
+            current = 1
         receipt = conn.execute("SELECT digest FROM grigo_delivery.receipts WHERE request_id=%s", (event.request_id,)).fetchone()
         if receipt:
             if receipt[0] != digest:

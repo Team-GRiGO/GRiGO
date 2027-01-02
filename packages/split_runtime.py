@@ -6,6 +6,8 @@ from contextlib import contextmanager
 
 from fastapi import HTTPException
 
+from packages.sitespec import B
+
 
 def _target(purpose, owner):
     if purpose not in {"forms", "visits", "booking", "customers", "visibility", "images", "delivery"}:
@@ -80,11 +82,21 @@ def session(site, purpose, *, owner):
         raise HTTPException(503, "Split database temporarily unavailable") from None
 
 
+def baseline(site):
+    """The built-in v1 is virtual until the first approved B delivery."""
+    if site == B["siteId"]:
+        return {"siteId": site, "releaseId": B["baseRelease"], "spec": B["current"]}
+    return None
+
+
 def active_page(raw, site):
     row = raw.execute(
-        "SELECT release_id, spec FROM grigo_delivery.active WHERE site_id=%s AND generation>0 AND reopen_until IS NULL",
+        "SELECT release_id, spec, reopen_until FROM grigo_delivery.active "
+        "WHERE site_id=%s AND (generation>0 OR reopen_until IS NOT NULL)",
         (site,),
     ).fetchone()
     if not row:
+        return baseline(site)
+    if row[2] is not None:
         return None
     return {"siteId": site, "releaseId": row[0], "spec": row[1]}
