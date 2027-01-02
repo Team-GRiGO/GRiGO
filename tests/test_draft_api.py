@@ -47,20 +47,81 @@ def publish(draft, key="publish"):
     assert post(a + "releases", body, key).status_code == 202
 
 
+def current_release():
+    headers = {"Authorization": "Bearer dev-a"}
+    return control.get(a + "releases", headers=headers).json()[0]["releaseId"]
+
+
 def test_save_after_choosing_own_draft_requires_current_release():
+    from packages.local import get
+
     make()
     mine = load().json()
     make("other")
     publish(load().json())
-    active = control.get(a + "releases", headers={"Authorization": "Bearer dev-a"}).json()[0]
+    base = current_release()
     mine["version"] = load().json()["version"]
     assert save(mine).status_code == 409
     assert save(mine, baseRelease="stale").status_code == 409
-    saved = save(mine, baseRelease=active["releaseId"])
+    saved = save(mine, baseRelease=base)
     assert saved.status_code == 200
     assert saved.json()["jobId"] == mine["jobId"]
-    assert "baseRelease" not in saved.json()
-    assert load().json() == saved.json()
+    assert saved.json()["baseRelease"] == base
+    restored = load().json()
+    assert restored == saved.json()
+    with db() as c:
+        stored = get(c, "founder-a", "draft", "current")
+        assert set(stored) == {"jobId", "spec", "version", "savedAt"}
+    edited = save(restored, baseRelease=restored["baseRelease"], spec=reworded(restored, "다시 편집"))
+    assert edited.status_code == 200
+    body = {k: edited.json()[k] for k in ("jobId", "revision", "spec", "baseRelease")}
+    assert post(a + "releases", body, "republish").status_code == 202
+    # Publishing advances this job's revision and makes its previous override obsolete.
+    after = load().json()
+    assert "baseRelease" not in after
+    assert save(after, spec=reworded(after, "공개 후 편집")).status_code == 200
+
+
+def test_only_a_confirmed_change_of_base_advances_the_same_draft():
+    make()
+    mine = load().json()
+    make("other")
+    other = load().json()
+    publish(other)
+    mine["version"] = other["version"]
+    first = current_release()
+    chosen = save(mine, baseRelease=first).json()
+    publish({**other, "revision": 2, "spec": reworded(other, "새 공개본")}, "second")
+    latest = current_release()
+    assert latest != first
+    assert save(chosen, baseRelease=first).status_code == 409
+    old = {k: chosen[k] for k in ("jobId", "revision", "spec", "baseRelease")}
+    assert post(a + "releases", old, "stale").status_code == 409
+    job_id = old.pop("jobId")
+    assert post(a + f"generations/{job_id}/edits", {**old, "request": "짧게"}, "stale-edit").status_code == 409
+    assert load().json() == chosen
+    confirmed = save(chosen, baseRelease=latest).json()
+    assert confirmed["version"] == chosen["version"] + 1
+    assert save(chosen, baseRelease=latest).json() == confirmed
+    assert save(chosen, baseRelease=latest, spec=reworded(chosen, "옛 탭")).status_code == 409
+    assert load().json() == confirmed
+
+
+def test_restored_choice_can_start_an_edit_but_does_not_transfer_to_new_job():
+    make()
+    mine = load().json()
+    make("other")
+    publish(load().json())
+    mine["version"] = load().json()["version"]
+    assert save(mine, baseRelease=current_release()).status_code == 200
+    draft = load().json()
+    edit = {k: draft[k] for k in ("revision", "spec", "baseRelease")}
+    response = post(a + f"generations/{draft['jobId']}/edits", {**edit, "request": "짧게"}, "edit")
+    assert response.status_code == 202
+    result = load().json()
+    assert result["jobId"] == response.json()["jobId"]
+    assert "baseRelease" not in result
+    publish(result, "edited")
 
 
 def test_generated_page_is_the_first_draft():
@@ -144,6 +205,20 @@ def test_legacy_ai_requests_and_explicit_null_keep_old_idempotency_digest(kind):
 def test_first_generation_accepts_zero_and_rejects_negative_versions():
     assert post(a + "generations", {"prompt": "첫 사이트", "version": 0}).status_code == 202
     assert post(a + "generations", {"prompt": "다음 사이트", "version": -1}, "negative").status_code == 422
+
+
+def test_publication_conflict_precedes_stale_draft_version(monkeypatch):
+    make()
+    old = load().json()
+    saved = save(old, spec=reworded(old, "다른 탭이 고쳐 공개한 내용")).json()
+    publish(saved)
+    monkeypatch.setattr("workers.ai.edit.edit", lambda **kw: pytest.fail("stale edit called the model"))
+    response = post(a + f"generations/{old['jobId']}/edits", {
+        "revision": old["revision"], "spec": old["spec"], "request": "짧게", "version": old["version"],
+    }, "published")
+    assert response.status_code == 409
+    assert response.json()["detail"] == "invalid job or revision"
+    assert load().json()["spec"] == saved["spec"]
 
 
 def test_saved_edit_survives_a_reload():

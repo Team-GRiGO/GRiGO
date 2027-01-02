@@ -6,9 +6,10 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
+from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
 
-from packages import domains
+from packages import domains, stock_photos
 from packages.edge_recovery import GRACE
 from packages.local import get, put
 from packages.sitespec import ExistingPage, Page, Strict, release_hash
@@ -321,7 +322,7 @@ def comparison(conn, site, failed):
 
 
 def good_version(conn, site, generation):
-    """The newest earlier version that passed its check and is still intact."""
+    """The newest intact checked version whose stock photos can still be used."""
     for number in range(generation - 1, 0, -1):
         entry = get(conn, site, "release-history", str(number))
         check = get(conn, site, CHECK, str(number))
@@ -339,6 +340,14 @@ def good_version(conn, site, generation):
                 PAGES.validate_python(spec)
         except ValidationError:
             continue
+        try:
+            stock_photos.require_available(entry["spec"], entry.get("pages", []))
+        except HTTPException as error:
+            if error.status_code == 409 and error.detail == "STOCK_PHOTO_UNAVAILABLE":
+                continue
+            # A missing approval receipt is an unknown state, never evidence
+            # that this generation is ineligible or an older one is safer.
+            raise
         return {k: entry[k] for k in Target.model_fields}
     return None
 
@@ -366,7 +375,7 @@ def unchecked_sites(conn):
     })
 
 
-def judge(conn, incident, reasons, comparison_ok):
+def judge(conn, incident, reasons, comparison_ok, *, before=None):
     """Decide what a repeated failure needs. Nothing is stored when that is unchanged."""
     target = None
     if comparison_ok is None:
@@ -374,7 +383,7 @@ def judge(conn, incident, reasons, comparison_ok):
     elif not comparison_ok:
         kind, status, reason = "shared_failure", "confirmed", "SHARED_FAILURE"
     else:
-        target = good_version(conn, incident["siteId"], incident["generation"])
+        target = good_version(conn, incident["siteId"], before or incident["generation"])
         if target:
             kind, status, reason = "awaiting_approval", "awaiting_approval", None
         else:
@@ -382,6 +391,30 @@ def judge(conn, incident, reasons, comparison_ok):
     new = {"status": status, "reason": reason, "target": target}
     if any(incident[k] != v for k, v in new.items()):
         change(conn, incident, kind, reasons=reasons, **new)
+
+
+def photo_check_failed(conn, incident, check, error):
+    """Keep the incident under observation, without offering an unverified restore."""
+    if error.status_code != 503 or error.detail != "STOCK_PHOTO_CHECK_FAILED":
+        raise error
+    check["checkerError"] = True
+    if incident["events"][-1]["kind"] != "checker_error":
+        change(conn, incident, "checker_error", status="checking", reason=None, target=None)
+
+
+def refresh_after_photo_rejection(conn, incident, error):
+    """A replacement target requires its own version and a fresh approval."""
+    if error.status_code == 409:
+        try:
+            judge(conn, incident, (), True, before=incident["target"]["generation"])
+            return error
+        except HTTPException as unavailable:
+            error = unavailable
+    site, key = incident["siteId"], str(incident["generation"])
+    check = get(conn, site, CHECK, key)
+    photo_check_failed(conn, incident, check, error)
+    put(conn, site, CHECK, key, check)
+    return error
 
 
 def unsettled(check, reasons):
@@ -463,5 +496,8 @@ def record(conn, site, seen, run_id, reasons, comparison_ok=None):
                     reason="RESTORE_FAILED",
                 )
         elif incident:
-            judge(conn, incident, reasons, comparison_ok)
+            try:
+                judge(conn, incident, reasons, comparison_ok)
+            except HTTPException as error:
+                photo_check_failed(conn, incident, check, error)
     put(conn, site, CHECK, key, check)

@@ -1,0 +1,19 @@
+// CloudFront validates the signature against the only trusted key group.
+// Require the three custom-policy cookies too. Never log or echo them.
+function handler(event) {
+    var req = event.request;
+    var end = Date.parse(${expires});
+    var paths = ${paths};
+    var cookies = req.cookies || {};
+    var query = req.querystring || {};
+    var signed = ["CloudFront-Policy", "CloudFront-Signature", "CloudFront-Key-Pair-Id"];
+    var urlKeys = ["Key-Pair-Id", "Policy", "Signature", "Expires"];
+    if (req.uri === "/") req.uri = "/index.html";
+    if (!(Date.now() < end) || (req.method !== "GET" && req.method !== "HEAD")
+        || paths.indexOf(req.uri) === -1
+        || signed.some(function(k) { return !cookies[k] || !cookies[k].value; })
+        || urlKeys.some(function(k) { return query[k]; })) {
+        return {statusCode: 403, headers: {"cache-control": {value: "no-store"}}};
+    }
+    return req;
+}

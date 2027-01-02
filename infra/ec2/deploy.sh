@@ -33,8 +33,30 @@ systemctl is-active -q "$old_unit" || old_unit=grigo-web-alpha
 old_dir=$(systemctl show "$old_unit" -p WorkingDirectory --value)
 dir=/opt/grigo/$new
 unit_file=/etc/systemd/system/grigo-web@.service
+rds_marker="$unit_file.d/90-rds-required.conf"
+check_storage=sqlite
+if [[ -e "$rds_marker" || -L "$rds_marker" ]]; then check_storage=rds; fi
+
+check_saved_pages() {
+  # Only systemd reads these files. Pin the choice for the whole deploy;
+  # the checker independently verifies the drop-in before and after the read.
+  local -a settings=(-p EnvironmentFile=/etc/grigo/alpha.env)
+  if [[ "$check_storage" = rds ]]; then
+    settings+=(-p EnvironmentFile=/etc/grigo/rds.env)
+  fi
+  if ! systemd-run --quiet --wait --collect --uid=ssm-user --working-directory="$dir" \
+    "${settings[@]}" -p UMask=0077 -p NoNewPrivileges=yes \
+    /usr/bin/env GRIGO_PREFLIGHT_STORAGE="$check_storage" \
+    /bin/bash -c 'exec .venv/bin/python -E -s -m scripts.check_saved_components >>export-check.log 2>&1' \
+    >/dev/null 2>&1; then
+    echo "Saved page check failed. See $dir/export-check.log on the server."
+    return 1
+  fi
+}
 
 point_nginx() {
+  # A failed preflight must never prevent restoration of the previous port.
+  if [ "$2" = "$new" ]; then check_saved_pages; fi
   # No match is normal when a rollback starts before the switch.
   { grep -rlE "127\.0\.0\.1:$1\b" /etc/nginx || true; } | xargs -r sed -i -E "s/127\.0\.0\.1:$1\b/127.0.0.1:$2/g"
   nginx -t 2>/dev/null
@@ -82,6 +104,15 @@ for app in studio runtime-web; do
   fi
 done
 
+# Verify the final export, including retained chunks, before touching the live unit.
+runuser -u ssm-user -- /bin/bash -c 'umask 077; cd "$1" && exec .venv/bin/python -I scripts/components.py --check-export >export-check.log 2>&1' _ "$dir" || {
+  echo "Component export failed. See $dir/export-check.log on the server."
+  exit 1
+}
+
+# A SQLite-only build must never start on a host that has switched to RDS.
+if [[ "$check_storage" = rds ]]; then check_saved_pages; fi
+
 # The port tells a second deploy of the same commit from the first.
 echo "$rev $new" > "$dir/apps/studio/out/release.txt"
 chmod 644 "$dir/apps/studio/out/release.txt"
@@ -115,15 +146,42 @@ if ! reply=$(curl -s --max-time 75 -o /dev/null -w '%{http_code} %{redirect_url}
   echo "Operator Cognito preflight failed. Check alpha.env, the Cognito pool and the EC2 role."
   false  # The ERR trap preserves the old release.
 fi
+
+# Only a server with the reviewed document locations installed opts in.
+# Stage both files away from the active symlink and the recycled app ports.
+offline_root=/var/www/grigo-offline
+offline_slot=
+if nginx -T 2>/dev/null | grep -Fx '# configuration file /etc/nginx/grigo/offline-pages.inc:' >/dev/null; then
+  case $(readlink "$offline_root/current") in
+    blue) offline_slot=green ;;
+    green) offline_slot=blue ;;
+    *) echo "Check the offline page installation"; false ;;
+  esac
+  [[ ! -L "$offline_root/$offline_slot" ]]
+  install -d -m 755 "$offline_root/$offline_slot"
+  for app in studio runtime-web; do
+    page="$dir/apps/$app/offline/unavailable.html"
+    [[ -f "$page" && -s "$page" && $(realpath "$page") == "$page" ]]
+    install -m 644 "$page" "$offline_root/$offline_slot/$app.html"
+  done
+fi
 point_nginx "$old" "$new"
 # Stop the old release only after the public address serves this release.
 live=
 for _ in {1..10}; do
   live=$(curl -fsS --max-time 10 "$origin/release.txt" || true)
-  if [ "$live" = "$rev $new" ]; then break; fi
+  if [ "$live" = "$rev $new" ]; then
+    # Catch changes made by the previous release during the switch.
+    check_saved_pages
+    break
+  fi
   sleep 2
 done
 [ "$live" = "$rev $new" ]
+if [[ -n "$offline_slot" ]]; then
+  ln -sfnT "$offline_slot" "$offline_root/next"
+  mv -Tf "$offline_root/next" "$offline_root/current"
+fi
 trap - ERR
 
 # Let old nginx workers pass on their last requests. The stop then waits for running AI jobs.

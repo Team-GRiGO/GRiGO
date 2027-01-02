@@ -115,6 +115,72 @@ def test_slot_reopens(paused, outcome):
     start("three")
 
 
+@pytest.mark.parametrize("lease", ["valid", "expired", "expired-and-pruned"])
+def test_cancel_during_model_call_holds_one_of_two_slots_until_return(monkeypatch, lease):
+    """Exercise the real worker and cancellation path with a delayed provider."""
+    entered = {key: Event() for key in ("first", "second")}
+    release = {key: Event() for key in entered}
+    calls = []
+
+    def generate(prompt, **kwargs):
+        calls.append(prompt)
+        if prompt in entered:
+            entered[prompt].set()
+            assert release[prompt].wait(30)
+        return A["spec"]
+
+    monkeypatch.setattr(provider, "generate", generate)
+    with ThreadPoolExecutor(2) as pool:
+        try:
+            first = pool.submit(start, "one", prompt="first")
+            assert entered["first"].wait(10)
+            with db() as c:
+                job, = get(c, "founder-a", "running-jobs", "current")
+            cancel(job)
+            assert control.get(f"{path}/{job}").json()["errorCode"] == "CANCELLED"
+            second = pool.submit(start, "two", prompt="second")
+            assert entered["second"].wait(10)
+            if lease != "valid":
+                # The model still has not returned. Simulate a missed heartbeat,
+                # including another process cleaning up the expired lease.
+                with db() as c:
+                    put(c, "founder-a", "job-lease", job, time.time() - 1)
+                    if lease == "expired-and-pruned":
+                        jobs.current(c, "founder-a", job)
+                        ids = get(c, "founder-a", "running-jobs", "current")
+                        put(c, "founder-a", "running-jobs", "current", [i for i in ids if i != job])
+                with db() as c:
+                    jobs.claim(c, "independent", "other")
+                with pytest.raises(HTTPException) as error, db() as c:
+                    jobs.claim(c, "also-owned", "other", ["also-owned", "founder-a"])
+                assert error.value.detail == "CANCELLED_JOBS_DRAINING"
+                # Two local calls plus one remote lease, without counting
+                # the second local call twice for its valid lease.
+                with monkeypatch.context() as patch:
+                    patch.setattr(jobs, "JOBS", 3)
+                    with db() as c:
+                        jobs.claim(c, "independent", "free")
+                    with pytest.raises(HTTPException) as error, db() as c:
+                        put(c, "remote", "job-lease", "third", time.time() + 60)
+                        jobs.claim(c, "independent", "busy")
+                    assert error.value.status_code == 429
+            denied = post("three", prompt="third")
+            assert denied.status_code == 429
+            assert denied.json()["detail"] == "CANCELLED_JOBS_DRAINING"
+            assert calls == ["first", "second"]
+
+            release["first"].set()
+            assert first.result(timeout=10) == job
+            assert control.get(f"{path}/{job}").json()["errorCode"] == "CANCELLED"
+            assert not second.done()
+            start("three", prompt="third")
+            assert calls == ["first", "second", "third"]
+        finally:
+            for gate in release.values():
+                gate.set()
+        second.result(timeout=10)
+
+
 def test_legacy_expired_jobs_free_slots(paused):
     ids = start("one"), start("two")
     assert post("three").status_code == 429

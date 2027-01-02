@@ -122,6 +122,33 @@ def test_only_the_newest_files_are_kept(tmp_path, monkeypatch):
     assert post("generations", {"prompt": "꽃집", "fileIds": ids[:1]}).status_code == 422
 
 
+def test_evicted_file_idempotency_key_returns_410_and_new_key_reuploads(tmp_path, monkeypatch):
+    monkeypatch.setattr(files, "KEEP", 2)
+    first = upload(b"menu v1", "menu.txt", "k0")
+    assert first.status_code == 201
+    # Two newer files evict the first file from both files/current and disk.
+    assert upload(b"second", "b.txt", "k1").status_code == 201
+    assert upload(b"third", "c.txt", "k2").status_code == 201
+    # Re-sending the same file with the evicted key must not return a deleted 201 ID.
+    expired = upload(b"menu v1", "menu.txt", "k0")
+    assert expired.status_code == 410
+    assert "FILE_EXPIRED" in expired.json()["detail"]
+    # Different payload with the old key is still a 409 key-reuse conflict.
+    assert upload(b"different", "menu.txt", "k0").status_code == 409
+    # Re-uploading with a fresh key succeeds and is immediately usable in generation.
+    fresh = upload(b"menu v1", "menu.txt", "k-fresh")
+    assert fresh.status_code == 201
+    assert fresh.json()["fileId"] != first.json()["fileId"]
+    assert post("generations", {"prompt": "꽃집", "fileIds": [fresh.json()["fileId"]]}).status_code == 202
+
+
+def test_missing_disk_file_idempotency_key_returns_410(tmp_path):
+    first = upload(b"hi", "a.txt", "k-disk")
+    assert first.status_code == 201
+    (tmp_path / "files/founder-a" / first.json()["fileId"]).unlink()
+    assert upload(b"hi", "a.txt", "k-disk").status_code == 410
+
+
 def test_failed_save_loses_no_file(tmp_path, monkeypatch):
     monkeypatch.setattr(files, "KEEP", 1)
     kept = upload(b"hi", "a.txt", "1").json()["fileId"]
@@ -223,6 +250,7 @@ def test_attached_answers_are_not_asked_again(monkeypatch):
 
 def test_files_reach_section_pages(monkeypatch):
     # The section code needs private components, so stand-ins check what the jobs hand over.
+    monkeypatch.setattr("jobs.require_receipt", lambda: {})
     page = {"schemaVersion": 2, "pageType": "landing", "siteName": "꽃집", "theme": "clean-blue"}
     page["blocks"] = [{"id": "el_001", "type": "CategoryCards", "variant": "basic", "props": {}}]
     seen = []
