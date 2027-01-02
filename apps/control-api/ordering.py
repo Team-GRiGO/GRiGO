@@ -67,6 +67,9 @@ def stock(siteId: str):
     },
 )
 def set_stock(siteId: str, itemId: catalog.ItemID, body: orders.StockInput):
-    """Set how many can still be ordered. 0 stops the sale."""
+    """Set how many can still be ordered. 0 means none are left now.
+
+    What a waiting order holds goes back on sale when it is cancelled or expires. Hide the item to stop its sale.
+    """
     with orders.order_store() as conn:
         return orders.set_stock(conn, siteId, itemId, body)

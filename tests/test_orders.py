@@ -195,6 +195,14 @@ def test_founder_sets_what_is_left():
     assert manage(path, {"left": -1, "was": 12}).status_code == 422
     assert manage(path, {"left": 0, "was": 12}).status_code == 200
     assert order(line(item), key="k2").json()["detail"] == "OUT_OF_STOCK"
+    # 0 is not a stop: what a waiting order held goes back on sale. Hiding the item stops it.
+    assert manage(path, {"left": 2, "was": 0}).status_code == 200
+    held = order(line(item, 2), key="k3").json()
+    assert manage(path, {"left": 0, "was": 0}).status_code == 200
+    cancel(held)
+    assert left(item) == 2
+    change(item, visible=False)
+    assert order(line(item), key="k4").json()["detail"] == "ITEM_UNAVAILABLE"
     assert manage("ordering/stock", owner="b").status_code == 403
     assert manage(path, {"left": 1, "was": None}, site="b").status_code == 404
 

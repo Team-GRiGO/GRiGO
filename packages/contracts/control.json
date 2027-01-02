@@ -11090,7 +11090,7 @@
     },
     "/v1/sites/{siteId}/ordering/stock/{itemId}": {
       "post": {
-        "description": "Set how many can still be ordered. 0 stops the sale.",
+        "description": "Set how many can still be ordered. 0 means none are left now.\n\nWhat a waiting order holds goes back on sale when it is cancelled or expires. Hide the item to stop its sale.",
         "operationId": "set_stock_v1_sites__siteId__ordering_stock__itemId__post",
         "parameters": [
           {
