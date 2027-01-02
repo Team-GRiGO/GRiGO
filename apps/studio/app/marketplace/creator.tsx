@@ -7,6 +7,7 @@ import {
   dateLabel,
   itemKinds,
   licenses,
+  MarketError,
   marketRequest,
   reportReasons,
   statusLabels,
@@ -23,7 +24,7 @@ import styles from "./creator.module.css";
 
 const root = "/creator/submissions";
 const errorMessage = (error: unknown) =>
-  error instanceof Error
+  error instanceof MarketError
     ? error.message
     : "요청을 완료하지 못했어요. 다시 시도해 주세요.";
 export function CreatorStatus({ value }: { value: string }) {
@@ -114,7 +115,6 @@ function DraftPicker({
     setSelected(siteId);
     setError("");
     if (!siteId) return;
-    onChoose(null);
     setBusy(true);
     try {
       const draft = await loadDraft(siteId.replace(/^founder-/, ""));
@@ -124,6 +124,7 @@ function DraftPicker({
         );
       onChoose(draft.spec);
     } catch (error) {
+      setSelected("");
       setError(
         error instanceof Error && error.message.startsWith("이 초안은")
           ? error.message

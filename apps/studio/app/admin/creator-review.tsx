@@ -529,7 +529,7 @@ export function CreatorReview({
       onAccessError();
     else
       setError(
-        error instanceof Error
+        error instanceof MarketError
           ? error.message
           : "요청을 처리하지 못했어요. 다시 시도해 주세요.",
       );
