@@ -13,14 +13,14 @@ KNOWN = (
     "creator-report", "creator-report-key", "creator-report-open", "creator-submit-key",
     "creator-version", "creator-version-key", "customers", "daily-job-count", "draft",
     "file-key", "files", "first-generation", "first-login", "forms", "job", "job-call", "job-input", "job-key", "job-lease", "job-meta", "job-prompt", "job-run",
-    "login-start", "login-success", "market-receipt-meta", "member", "mfa-recovery",
+    "login-start", "login-success", "market-receipt-meta", "member", "mfa-recovery", "orders",
     "personal-site", "proposal", "publication", "publication-key",
     "release", "release-generation", "release-history", "release-input",
     "release-key", "release-pending", "running-jobs", "traffic-since", "voice",
 )
 
 
-def inventory(path: Path) -> tuple[dict[str, int], int, int, int, int, int, int]:
+def inventory(path: Path) -> tuple[dict[str, int], int, int, int, int, int, int, int]:
     if not path.is_file():
         raise ValueError("Source file does not exist")
     with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as conn:
@@ -40,7 +40,8 @@ def inventory(path: Path) -> tuple[dict[str, int], int, int, int, int, int, int]
         applied = conn.execute("SELECT COUNT(*) FROM submissions").fetchone()[0] if "submissions" in tables else 0
         booked = conn.execute("SELECT COUNT(*) FROM bookings").fetchone()[0] if "bookings" in tables else 0
         voiced = conn.execute("SELECT COUNT(*) FROM voice_entries").fetchone()[0] if "voice_entries" in tables else 0
-        return counts, unknown, logins, visits, applied, booked, voiced
+        ordered = conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] if "orders" in tables else 0
+        return counts, unknown, logins, visits, applied, booked, voiced, ordered
 
 
 def main() -> int:
@@ -48,7 +49,7 @@ def main() -> int:
     parser.add_argument("path", type=Path, help="Existing SQLite mock.sqlite source")
     args = parser.parse_args()
     try:
-        counts, unknown, logins, visits, applied, booked, voiced = inventory(args.path)
+        counts, unknown, logins, visits, applied, booked, voiced, ordered = inventory(args.path)
     except (sqlite3.Error, ValueError, OSError):
         print("FAILED: cannot read expected SQLite source")
         return 1
@@ -61,6 +62,7 @@ def main() -> int:
     print(f"submission rows: {applied}")
     print(f"booking rows: {booked}")
     print(f"voice rows: {voiced}")
+    print(f"order rows: {ordered}")
     print("NOTE: counts only; no data was migrated. Do not migrate sessions without a reviewed plan.")
     return 0
 

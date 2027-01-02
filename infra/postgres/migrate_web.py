@@ -22,16 +22,19 @@ FEATURE_TABLES = {
         "site,id,request_key,digest,created,release_id,kind,member_id,voice_version,survey_version,config,payload,moderation",
     ),
     "voice_refinements": ("runtime", "site,entry_id,status,redacted_summary,rating,normalized_choices,pii_masked,updated"),
+    "order_stock": ("control", "site,item_id,stock"),
+    "orders": ("runtime", "site,id,request_key,digest,created,expires,member_id,total,answers,status,cancelled"),
+    "order_items": ("runtime", "site,order_id,position,item_id,name,price,quantity"),
     "module_notices": ("runtime", "site,module,record_id,created,state,attempt"),
 }
 
 
 def runtime_visible(site, kind, key, data):
-    # Must match the SELECT-only runtime_public policy in web_catalog.sql.
+    # Must match the SELECT-only runtime_public policy in web_orders.sql.
     return (
         kind in ("active", "publication")
         or (kind in ("collect", "domains", "published-pages") and key == "current")
-        or (kind in ("forms", "customers", "booking") and key == "open")
+        or (kind in ("forms", "customers", "booking", "orders") and key == "open")
         or (kind == "voice" and key in ("open", "config"))
         or (kind == "domain" and site == "studio")
         or (kind == "catalog-item" and json.loads(data)["visible"])

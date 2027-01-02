@@ -34,6 +34,9 @@ if role in ("all", "be1"):
     from catalog_items import router as catalog_items
 
     app.include_router(catalog_items)
+    from ordering import router as ordering
+
+    app.include_router(ordering)
     from voice import router as voice
 
     app.include_router(voice)
