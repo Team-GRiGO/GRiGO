@@ -52,7 +52,7 @@ for (const trade of TRADES)
     await openVoice(page, "kakao");
     const view = page.getByLabel("미리보기", { exact: true });
     const setup = view.getByRole("button", { name: "받기 설정" });
-    const ask = view.getByLabel("방문자에게 묻는 말");
+    const ask = view.getByRole("textbox", { name: "방문자에게 묻는 말" });
     const openSetup = async () => {
       await expect(setup.or(ask)).toBeVisible();
       if (await setup.isVisible()) await setup.click();
@@ -88,7 +88,7 @@ for (const trade of TRADES)
     for (const card of [review, answer]) {
       await card.getByRole("button", { name: "집계에 넣기" }).focus();
       await page.keyboard.press("Enter");
-      await expect(card).toContainText("집계에 포함");
+      await expect(card).toContainText("집계에 넣음");
       await expect(card.getByRole("button", { name: "집계에서 빼기" })).toBeFocused();
     }
     await view.getByLabel("상태").selectOption("approved");

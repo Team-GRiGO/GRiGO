@@ -2,8 +2,8 @@
 import React, { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Voice } from "./voice";
-import type { VoiceConfig } from "./api";
+import { Voice, type VoiceDraft } from "./voice";
+import type { Founder, VoiceConfig } from "./api";
 
 const config: VoiceConfig = {
   review: { enabled: true, prompt: "수리는 어떠셨나요?", tags: ["빨라요", "친절해요"], requireComment: false },
@@ -42,16 +42,20 @@ const error = (status: number, detail: unknown = "") => Response.json({ detail }
 type Answer = (body: any, url: string) => unknown;
 let asked: string[] = [];
 let answers: Record<string, Answer> = {};
+// 이 브라우저에 로그인한 계정의 사이트
+let signed = "a";
 beforeEach(() => {
   vi.stubGlobal("React", React);
   asked = [];
+  signed = "a";
   answers = {
+    "GET auth/me": () => founderOf(signed),
     "GET voice": () => ({ open: true, voiceVersion: "v1", config }),
     "GET voice/summary": () => counts(),
     "GET voice/entries": () => ({ items: [entry("a")], next: null }),
   };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
-    const path = (init.method ?? "GET") + " " + url.replace(/.*\/sites\/founder-[^/]+\//, "");
+    const path = (init.method ?? "GET") + " " + url.replace(/.*\/v1\/(sites\/founder-[^/]+\/)?/, "");
     asked.push(path);
     const made = await answers[path.split("?")[0]](init.body && JSON.parse(String(init.body)), url);
     return made instanceof Response ? made : Response.json(made);
@@ -62,9 +66,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const founderOf = (site: string): Founder => ({
+  userId: "user-" + site, provider: "google", name: "", profileImageUrl: null, siteId: "founder-" + site,
+});
 function Tab({ site = "a", url, onExpired = () => {} }: { site?: string; url?: string; onExpired?: () => void }) {
-  const [draft, setDraft] = useState<VoiceConfig>();
-  return <Voice key={site} site={site} url={url} draft={draft} onDraft={setDraft} onExpired={onExpired} />;
+  const [draft, setDraft] = useState<VoiceDraft>();
+  return <Voice founder={founderOf(site)} url={url} draft={draft} onDraft={setDraft} onExpired={onExpired} />;
 }
 const button = (name: string | RegExp) => screen.findByRole("button", { name });
 const press = async (name: string | RegExp) => fireEvent.click(await button(name));
@@ -164,7 +171,7 @@ it("종류와 상태로 거르고 이전 의견을 겹치지 않게 이어 붙�
   await screen.findByText("후기 a");
   await press("이전 의견 더 보기");
   await screen.findByText("후기 c");
-  expect(screen.getAllByText(/^후기 /)).toHaveLength(3);
+  expect(screen.getAllByText(/^후기 [abc]$/)).toHaveLength(3);
   expect(screen.queryByRole("button", { name: "이전 의견 더 보기" })).toBeNull();
   answers["GET voice/entries"] = () => ({ items: [], next: null });
   fireEvent.change(screen.getByLabelText("종류"), { target: { value: "survey" } });
@@ -185,7 +192,7 @@ it("집계에 넣으면 상태와 확인 전 숫자를 바꾸고, 겹쳐 누르�
   answers["GET voice/summary"] = () => counts(0, 1);
   await act(async () => finish(entry("a", { moderation: "approved" })));
   await button("집계에서 빼기");
-  expect(screen.getByText("집계에 포함", { selector: "span" })).toBeTruthy();
+  expect(screen.getByText("집계에 넣음", { selector: "span" })).toBeTruthy();
   expect(screen.getByText("집계에 넣었어요.")).toBeTruthy();
   await button("받은 의견");
   expect(asked.filter((path) => path === "POST voice/entries/a")).toHaveLength(1);
@@ -198,9 +205,9 @@ it("집계에 넣으면 상태와 확인 전 숫자를 바꾸고, 겹쳐 누르�
   await waitFor(() => expect(document.activeElement).toBe(back));
 });
 
-it("바꾸지 못하면 그 의견에만 알리고 상태를 그대로 둔다", async () => {
+it("거절되면 그 의견에만 알리고, 답을 받지 못하면 실패했다고 하지 않고 숫자를 다시 읽는다", async () => {
   answers["GET voice/entries"] = () => ({ items: [entry("a"), entry("b")], next: null });
-  answers["POST voice/entries/b"] = () => error(500);
+  answers["POST voice/entries/b"] = () => error(409);
   render(<Tab />);
   await screen.findByText("후기 b");
   fireEvent.click(screen.getAllByRole("button", { name: "집계에 넣기" })[1]);
@@ -208,16 +215,25 @@ it("바꾸지 못하면 그 의견에만 알리고 상태를 그대로 둔다", 
   expect(alert.textContent).toBe("바꾸지 못했어요. 다시 눌러 주세요.");
   expect(alert.closest("li")!.textContent).toContain("후기 b");
   expect(screen.getAllByText("확인 전", { selector: "span" })).toHaveLength(2);
+  for (const lose of [() => error(502), () => Promise.reject(new TypeError("lost"))]) {
+    answers["POST voice/entries/b"] = lose;
+    const reads = asked.filter((path) => path === "GET voice/summary").length;
+    fireEvent.click(screen.getAllByRole("button", { name: "집계에 넣기" })[1]);
+    await screen.findByText("바뀌었는지 확인하지 못했어요. 다시 눌러 주세요.");
+    await waitFor(() => expect(asked.filter((path) => path === "GET voice/summary").length).toBeGreaterThan(reads));
+  }
 });
 
-it("연락처 안내를 보여주고, 정리하지 못한 의견은 집계에 들어갔다고 하지 않는다", async () => {
+it("연락처 안내를 보여주고, 카드에는 창업자가 고른 상태만 적는다", async () => {
   answers["GET voice/entries"] = () => ({ items: [
     entry("a", { refinement: { status: "ready", piiMasked: true } }),
     entry("b", { moderation: "approved", refinement: { status: "needs_review", piiMasked: false } }),
   ], next: null });
   render(<Tab />);
   await screen.findByText(/연락처처럼 보이는 내용이 있어요/);
-  expect(screen.getByText("집계 안 됨")).toBeTruthy();
+  expect(screen.getByText(/집계 숫자에는 들어가지 않아요/)).toBeTruthy();
+  expect(screen.getByText("집계에 넣음", { selector: "span" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "집계에 넣음" })).toBeTruthy();
   expect(screen.queryByText("집계에 포함", { selector: "span" })).toBeNull();
 });
 
@@ -289,6 +305,7 @@ it("사이트를 바꾼 뒤 늦게 온 이전 사이트의 의견을 보여주�
     url.includes("founder-a") ? new Promise((done) => (late = done)) : { items: [entry("새 사이트")], next: null };
   const { rerender } = render(<Tab site="a" onExpired={onExpired} />);
   await waitFor(() => expect(late).toBeTruthy());
+  signed = "b";
   rerender(<Tab site="b" onExpired={onExpired} />);
   await screen.findByText("후기 새 사이트");
   await act(async () => late({ items: [entry("이전 사이트")], next: null }));
@@ -303,6 +320,7 @@ it("이전 사이트에서 늦게 온 로그인 만료로 새 화면을 닫지 �
     url.includes("founder-a") ? new Promise((done) => (late = done)) : counts();
   const { rerender } = render(<Tab site="a" onExpired={onExpired} />);
   await waitFor(() => expect(late).toBeTruthy());
+  signed = "b";
   rerender(<Tab site="b" onExpired={onExpired} />);
   await screen.findByText("후기 a");
   await act(async () => late(error(401)));
@@ -326,4 +344,152 @@ it("로그인이 풀리면 알리고, 볼 권한이 없거나 쓸 수 없는 서
   await new Promise((done) => setTimeout(done, 50));
   expect(asked).toHaveLength(calls);
   expect(screen.queryByRole("button", { name: "다시 시도" })).toBeNull();
+});
+
+it("설정을 읽는 사이에 창을 벗어나면 보겠다고 할 때까지 받은 내용을 읽지 않는다", async () => {
+  let ready!: () => void;
+  const wait = new Promise<void>((done) => (ready = done));
+  answers["GET voice"] = () => wait.then(() => ({ open: true, voiceVersion: "v1", config }));
+  render(<Tab />);
+  await waitFor(() => expect(asked).toContain("GET voice"));
+  fireEvent.blur(window);
+  await act(async () => ready());
+  await button("새로 확인");
+  expect(asked.some((path) => path.startsWith("GET voice/entries"))).toBe(false);
+  await press("새로 확인");
+  await screen.findByText("후기 a");
+});
+
+it("다른 탭에서 계정을 바꾸면 이전 사이트의 의견과 설정을 지우고 더 읽지 않는다", async () => {
+  render(<Tab />);
+  await screen.findByText("후기 a");
+  signed = "b";
+  asked = [];
+  await press("새로 확인");
+  await screen.findByText("이 사이트의 의견을 볼 수 없어요");
+  expect(screen.queryByText("후기 a")).toBeNull();
+  expect(screen.queryByRole("navigation")).toBeNull();
+  expect(asked.filter((path) => path !== "GET auth/me")).toEqual([]);
+  cleanup();
+  // 받기 설정을 보다가 돌아왔을 때도 같다.
+  signed = "a";
+  render(<Tab />);
+  await press("받기 설정");
+  fireEvent.blur(window);
+  signed = "b";
+  fireEvent.focus(window);
+  await screen.findByText("이 사이트의 의견을 볼 수 없어요");
+  expect(screen.queryByLabelText("방문자에게 묻는 말")).toBeNull();
+});
+
+it("의견을 바꾸다 권한이 없다는 답을 받으면 받은 내용을 지운다", async () => {
+  answers["POST voice/entries/a"] = () => error(403);
+  render(<Tab />);
+  await press("집계에 넣기");
+  await screen.findByText("이 사이트의 의견을 볼 수 없어요");
+  expect(screen.queryByText("후기 a")).toBeNull();
+});
+
+it("저장하는 중에 다른 메뉴에 다녀와 더 고쳐도 지우지 않고, 저장이 겹치지 않는다", async () => {
+  let finish!: () => void;
+  answers["POST voice"] = (body) =>
+    new Promise((done) => (finish = () => done({ open: true, voiceVersion: "v2", config: body })));
+  render(<Tab />);
+  await press("받기 설정");
+  const ask = () => screen.getByLabelText<HTMLInputElement>("방문자에게 묻는 말");
+  fireEvent.change(ask(), { target: { value: "가" } });
+  await press("저장하기");
+  await press("집계");
+  await press("받기 설정");
+  fireEvent.change(ask(), { target: { value: "나" } });
+  fireEvent.click(screen.getByText(/^저장( 중…|하기)$/));
+  await waitFor(() => expect(finish).toBeTruthy());
+  expect(asked.filter((path) => path === "POST voice")).toHaveLength(1);
+  await act(async () => finish());
+  await button("저장하기");
+  expect(ask().value).toBe("나");
+});
+
+it("저장하는 중에 탭을 떠났다 돌아와도 저장이 끝난 내용으로 이어진다", async () => {
+  let finish!: () => void, saved = config;
+  answers["GET voice"] = () => ({ open: true, voiceVersion: "v1", config: saved });
+  answers["POST voice"] = (body) =>
+    new Promise((done) => (finish = () => done({ open: true, voiceVersion: "v2", config: (saved = body) })));
+  function Studio() {
+    const [draft, setDraft] = useState<VoiceDraft>(), [on, show] = useState(true);
+    return <>
+      <button onClick={() => show(!on)}>탭</button>
+      {on && <Voice founder={founderOf("a")} draft={draft} onDraft={setDraft} onExpired={() => {}} />}
+    </>;
+  }
+  render(<Studio />);
+  await press("받기 설정");
+  fireEvent.change(screen.getByLabelText("방문자에게 묻는 말"), { target: { value: "가" } });
+  await press("저장하기");
+  await waitFor(() => expect(finish).toBeTruthy());
+  await press("탭");
+  await press("탭");
+  // 저장이 끝나기 전에는 설정을 열지 않아 저장이 겹치지 않는다.
+  expect(screen.queryByRole("button", { name: "받기 설정" })).toBeNull();
+  await act(async () => finish());
+  await press("받기 설정");
+  expect(screen.getByLabelText<HTMLInputElement>("방문자에게 묻는 말").value).toBe("가");
+  expect(screen.queryByText(/아직 저장하지 않은 내용/)).toBeNull();
+});
+
+it("질문을 바꿔 저장하면 새로 센 숫자가 올 때까지 이전 숫자를 보여주지 않는다", async () => {
+  let saved = config;
+  const old = { ...counts(0, 1), surveys: { count: 1, questionCounts: { q1: { 4: 1 }, q7: {} } } };
+  answers["GET voice"] = () => ({ open: true, voiceVersion: "v1", config: saved });
+  answers["GET voice/summary"] = () => old;
+  answers["POST voice"] = (body) => ({ open: true, voiceVersion: "v2", config: (saved = body) });
+  render(<Tab />);
+  await press("집계");
+  await screen.findByRole("heading", { name: "맡기기 편했나요?" });
+  await press("받기 설정");
+  fireEvent.change(screen.getByLabelText("1번 질문"), { target: { value: "또 오고 싶나요?" } });
+  let counted!: () => void;
+  answers["GET voice/summary"] = () => new Promise((done) => (counted = () => done(counts(0, 1))));
+  await press("저장하기");
+  await screen.findByText(/^저장했어요/);
+  await press("집계");
+  expect(screen.queryByRole("heading", { name: "또 오고 싶나요?" })).toBeNull();
+  await waitFor(() => expect(counted).toBeTruthy());
+  expect(screen.getByText("집계를 불러오고 있어요.")).toBeTruthy();
+});
+
+it("비어 있던 목록은 ‘받은 의견’이나 ‘새로 확인’을 누르면 다시 읽는다", async () => {
+  answers["GET voice/entries"] = () => ({ items: [], next: null });
+  render(<Tab />);
+  await screen.findByText("방문자가 남긴 의견을 여기서 봐요");
+  const reads = () => asked.filter((path) => path === "GET voice/entries").length;
+  expect(reads()).toBe(1);
+  await press("새로 확인");
+  await waitFor(() => expect(reads()).toBe(2));
+  await screen.findByText("방문자가 남긴 의견을 여기서 봐요");
+  answers["GET voice/entries"] = () => ({ items: [entry("a")], next: null });
+  await press(/^받은 의견/);
+  await screen.findByText("후기 a");
+});
+
+it("이어 읽을 자리가 사라졌으면 처음부터 다시 읽는다", async () => {
+  let first = { items: [entry("a")], next: "a" as string | null };
+  answers["GET voice/entries"] = (_, url) => (url.includes("before") ? error(404) : first);
+  render(<Tab />);
+  await screen.findByText("후기 a");
+  first = { items: [entry("b")], next: null };
+  await press("이전 의견 더 보기");
+  await screen.findByText("후기 b");
+  expect(screen.queryByText("후기 a")).toBeNull();
+  expect(asked.filter((path) => path.includes("before"))).toHaveLength(1);
+});
+
+it("그림 글자도 서버처럼 한 글자로 센다", async () => {
+  let sent: VoiceConfig | undefined;
+  answers["POST voice"] = (body) => ({ open: true, voiceVersion: "v2", config: (sent = body) });
+  render(<Tab />);
+  await press("받기 설정");
+  fireEvent.change(screen.getByLabelText(/좋았던 점/), { target: { value: "😀".repeat(30) } });
+  await press("저장하기");
+  await waitFor(() => expect(sent?.review.tags).toEqual(["😀".repeat(30)]));
 });

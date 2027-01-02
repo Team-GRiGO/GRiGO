@@ -655,6 +655,10 @@ export async function setCollects(site: string, on: boolean) {
 // 방문자의 신청을 받고 있는지. 처음에는 꺼져 있다. FE 모의 실행에는 이 API가 없어 늘 꺼져 있다.
 // 바꾸는 중에 화면을 나갔다 오면 바꾸기 전 값을 읽지 않게 끝날 때까지 기다린다.
 let turning: Promise<unknown> = Promise.resolve();
+// 끝났는지만 남긴다. 답을 남기면 방문자가 쓴 글이 로그아웃한 뒤에도 메모리에 쌓인다.
+function hold(sent: Promise<unknown>) {
+  turning = Promise.allSettled([turning, sent]).then(() => undefined);
+}
 export type InboxPage = {
   items: {
     submissionId: string;
@@ -680,7 +684,7 @@ export async function setTakesForms(site: string, open: boolean): Promise<boolea
   if (offline) return open;
   const timeout = domainPublishing ? AbortSignal.timeout(240_000) : patience();
   const sent = call(site, "forms", { open }, undefined, timeout);
-  turning = Promise.allSettled([turning, sent]);
+  hold(sent);
   return (await sent).open;
 }
 // 방문자 로그인과 예약. 모의 실행에는 이 API가 없어 꺼져 있고, 바꾸려 하면 아직 켤 수 없는 서버처럼 답한다.
@@ -728,7 +732,7 @@ export const isOpen = async (site: string, what: VisitorSwitch): Promise<boolean
   !offline && (await live(site, what)).open;
 export async function setOpen(site: string, what: VisitorSwitch, open: boolean): Promise<boolean> {
   const sent = live(site, what, { open });
-  turning = Promise.allSettled([turning, sent]);
+  hold(sent);
   return (await sent).open;
 }
 export const bookingSessions = async (site: string): Promise<BookingSession[]> =>
@@ -807,7 +811,7 @@ export type VoiceSummary = {
 // 바꾸는 중에 다시 읽으면 바꾸기 전 값이 온다. 신청 접수처럼 끝날 때까지 기다린다.
 function change(site: string, path: string, body: unknown) {
   const sent = live(site, path, body);
-  turning = Promise.allSettled([turning, sent]);
+  hold(sent);
   return sent;
 }
 export async function voiceSettings(site: string): Promise<VoiceSettings> {

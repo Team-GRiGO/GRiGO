@@ -2066,13 +2066,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               <BookingSetup site={site} onBack={() => go("a")} onExpired={expire} />
             ) : view === "voice" ? (
               <Voice
-                // 계정이나 사이트가 바뀌면 이전 의견과 늦게 온 답을 함께 버린다.
-                key={JSON.stringify([founder.userId, site])}
-                site={site}
+                founder={founder}
                 // 이름.grigo.site 주소에서는 예약처럼 접수용 주소를 알려준다.
                 url={open && published ? addressOf(site, domainPublishing ? undefined : published.url) : undefined}
-                draft={voiceDraft?.site === site ? voiceDraft.config : undefined}
-                onDraft={(config) => setVoiceDraft(config && { site, config })}
+                draft={voiceDraft}
+                onDraft={setVoiceDraft}
                 onExpired={expire}
               />
             ) : view === "history" ? (

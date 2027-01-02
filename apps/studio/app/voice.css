@@ -38,6 +38,9 @@
   font-size: var(--g-title);
   letter-spacing: -0.035em;
 }
+.g-voice .g-empty .g-btn + .g-btn {
+  margin-left: 8px;
+}
 .g-voice h3 {
   margin: 20px 0 8px;
   font-size: 15px;

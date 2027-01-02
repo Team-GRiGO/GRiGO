@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { moment } from "@grigo/renderer";
 import {
   locOf,
+  me,
   moderateVoice,
   ownerUrl,
   saveVoice,
@@ -10,6 +11,7 @@ import {
   voiceEntries,
   voiceSettings,
   voiceSummary,
+  type Founder,
   type Moderation,
   type VoiceConfig,
   type VoiceEntry,
@@ -20,17 +22,19 @@ import {
 } from "./api";
 import { plain } from "./forms";
 import { RetryButton } from "./studio";
+import { selectedFounder } from "./workspaces";
 import "./voice.css";
 
 // 저장하지 않은 설정. 다른 사이트의 것을 쓰지 않게 사이트를 함께 남긴다.
 export type VoiceDraft = { site: string; config: VoiceConfig };
 type Trouble = "" | "failed" | "denied" | "off";
 type Place = "list" | "summary" | "setup";
-// 떠난 화면의 실패나 로그인이 풀린 실패라 더 알릴 것이 없으면 true
+// 떠난 화면, 풀린 로그인, 없는 권한처럼 여기서 더 알릴 것이 없는 실패면 true
 type Lost = (e: unknown) => boolean;
 
-const troubleOf = (e: unknown): Trouble =>
-  statusOf(e) === 501 ? "off" : statusOf(e) === 403 ? "denied" : "failed";
+const troubleOf = (e: unknown): Trouble => (statusOf(e) === 501 ? "off" : "failed");
+const SIGNED_OUT = Error("signed out"),
+  SWITCHED = Error("account or site switched");
 
 const TYPES: [VoiceQuestion["type"], string][] = [
   ["rating", "별점"],
@@ -94,7 +98,7 @@ function problemOf({ review, survey, consentPurpose }: VoiceConfig): Wrong | und
   if (
     review.tags.length > 8 ||
     new Set(review.tags).size < review.tags.length ||
-    review.tags.some((t) => t.length > 30)
+    review.tags.some((t) => longer(t, 30))
   )
     return ["tags", "서로 다르게 8개까지, 하나에 30자 안으로 적어 주세요."];
   if (secret(survey.title)) return ["title", NO_SECRETS];
@@ -108,12 +112,14 @@ function problemOf({ review, survey, consentPurpose }: VoiceConfig): Wrong | und
       (options.length < 2 ||
         options.length > 6 ||
         new Set(options).size < options.length ||
-        options.some((o) => o.length > 40))
+        options.some((o) => longer(o, 40)))
     )
       return [askedAt(id), "보기는 서로 다르게 2~6개, 40자 안으로 적어 주세요."];
   }
   if (!consentPurpose) return ["purpose", "의견을 모으는 이유를 적어 주세요."];
 }
+// 서버는 글자를 코드 포인트로 센다.
+const longer = (text: string, max: number) => [...text].length > max;
 // 서버가 받지 않은 칸. 어느 칸인지 모르면 맨 아래에 보여준다.
 function refused(e: unknown, { survey }: VoiceConfig): Wrong {
   const [, part, key, at] = locOf(e);
@@ -137,39 +143,62 @@ function refused(e: unknown, { survey }: VoiceConfig): Wrong {
 }
 
 // 방문자가 보낸 리뷰와 설문을 보고, 집계할 것을 고르고, 받기를 켜고 끄는 탭.
-export function Voice({
-  site,
-  url,
-  draft,
-  onDraft,
-  onExpired,
-}: {
-  site: string;
+type VoiceProps = {
+  founder: Founder;
   // 방문자가 의견을 남기는 공개 주소. 공개 중이 아니면 없다.
   url?: string;
-  draft?: VoiceConfig;
-  onDraft: (config?: VoiceConfig) => void;
+  draft?: VoiceDraft;
+  onDraft: Dispatch<SetStateAction<VoiceDraft | undefined>>;
   onExpired: () => void;
-}) {
+};
+export function Voice(props: VoiceProps) {
+  // 계정이나 사이트가 바뀌면 이전 의견과 늦게 온 답을 함께 버린다.
+  return <VoiceTab key={JSON.stringify([props.founder.userId, props.founder.siteId])} {...props} />;
+}
+
+function VoiceTab({ founder, url, draft, onDraft, onExpired }: VoiceProps) {
+  const site = (founder.siteId ?? "").replace(/^founder-/, "");
   const here = useRef(true),
+    // 창을 벗어난 뒤로 아직 받은 의견을 보겠다고 하지 않았는지
+    away = useRef(false),
     // 늦게 온 이전 확인은 버린다.
     turn = useRef(0);
   const [settings, setSettings] = useState<VoiceSettings>(),
     [summary, setSummary] = useState<VoiceSummary>(),
     [trouble, setTrouble] = useState<Trouble>(""),
     [checking, check] = useState(true),
-    [place, setPlace] = useState<Place>("list");
+    [place, setPlace] = useState<Place>("list"),
+    // 올리면 받은 의견을 처음부터 다시 읽는다.
+    [round, setRound] = useState(0);
 
   const lost: Lost = (e) => {
     if (!here.current) return true;
-    if (statusOf(e) === 401) onExpired();
-    return statusOf(e) === 401;
+    if (statusOf(e) === 401 || e === SIGNED_OUT) {
+      onExpired();
+      return true;
+    }
+    if (statusOf(e) !== 403 && e !== SWITCHED) return false;
+    // 볼 수 없는 사이트가 됐으면 화면에 있던 것도 모두 지운다.
+    turn.current++;
+    setSettings(undefined);
+    setSummary(undefined);
+    setTrouble("denied");
+    check(false);
+    return true;
   };
+  // 신청 목록처럼 읽기 전에 다른 탭에서 계정이나 사이트를 바꾸지 않았는지 확인한다.
+  async function same() {
+    const user = await me();
+    if (!user) throw SIGNED_OUT;
+    const now = await selectedFounder(user);
+    if (now.userId !== founder.userId || now.siteId !== founder.siteId) throw SWITCHED;
+  }
   async function refresh() {
     if (!here.current) return;
     const mine = ++turn.current;
     check(true);
     try {
+      await same();
       // 집계의 질문 이름은 설정에서 찾으므로 늘 함께 읽는다.
       const [now, counted] = await Promise.all([voiceSettings(site), voiceSummary(site)]);
       if (!here.current || mine !== turn.current) return;
@@ -188,11 +217,27 @@ export function Voice({
   useEffect(() => {
     here.current = true;
     void refresh();
-    return () => void (here.current = false);
+    const leave = () => void (away.current = true);
+    // 돌아왔을 때 계정이 바뀌어 있으면 이전 사이트의 설정과 숫자도 지운다.
+    const back = () => void refresh();
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("blur", leave);
+    window.addEventListener("focus", back);
+    return () => {
+      here.current = false;
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("blur", leave);
+      window.removeEventListener("focus", back);
+    };
   }, []);
 
   const first = !!settings && !settings.config;
-  const broken = (trouble === "off" || trouble === "denied" || (!settings && trouble)) || "";
+  const broken = trouble === "off" || trouble === "denied" || (!settings && !!trouble);
+  const inSetup = first || place === "setup";
+  const retry = () => {
+    away.current = false;
+    void refresh();
+  };
   return (
     <div className="g-voice">
       <h1>{first ? "의견 받기" : "의견"}</h1>
@@ -216,6 +261,10 @@ export function Voice({
               aria-current={place === key ? "page" : undefined}
               onClick={() => {
                 setPlace(key);
+                if (key === "list") {
+                  away.current = false;
+                  setRound((n) => n + 1);
+                }
                 // 그사이 들어온 의견의 숫자를 다시 읽는다.
                 if (key !== "setup") void refresh();
               }}
@@ -226,31 +275,16 @@ export function Voice({
         </nav>
       )}
       {broken ? (
-        <Broken trouble={trouble} checking={checking} onRetry={() => void refresh()} />
+        <Broken trouble={trouble} checking={checking} onRetry={retry} />
       ) : !settings ? (
         <p className="g-voice-wait" role="status">
           의견을 불러오고 있어요.
         </p>
-      ) : first || place === "setup" ? (
-        <Setup
-          site={site}
-          settings={settings}
-          url={url}
-          draft={draft}
-          onDraft={onDraft}
-          onChange={(part) => {
-            setPlace("setup");
-            setSettings((now) => now && { ...now, ...part });
-          }}
-          refresh={refresh}
-          here={here}
-          lost={lost}
-        />
-      ) : place === "summary" ? (
+      ) : inSetup ? null : place === "summary" ? (
         summary ? (
           <Summary summary={summary} config={settings.config!} />
         ) : trouble ? (
-          <Broken trouble={trouble} checking={checking} onRetry={() => void refresh()} />
+          <Broken trouble={trouble} checking={checking} onRetry={retry} />
         ) : (
           <p className="g-voice-wait" role="status">
             집계를 불러오고 있어요.
@@ -258,12 +292,38 @@ export function Voice({
         )
       ) : (
         <Entries
+          key={round}
           site={site}
           open={settings.open}
           url={url}
           total={summary && summary.approvedCount + summary.pendingCount + summary.hiddenCount}
           refresh={refresh}
           onSetup={() => setPlace("setup")}
+          same={same}
+          away={away}
+          here={here}
+          lost={lost}
+        />
+      )}
+      {/* 저장하는 중에 다른 메뉴에 다녀와도 결과와 잠금이 이어지게 숨기기만 한다. */}
+      {settings && !broken && (
+        <Setup
+          hidden={!inSetup}
+          site={site}
+          settings={settings}
+          url={url}
+          draft={draft?.site === site ? draft.config : undefined}
+          onDraft={(config) => onDraft({ site, config })}
+          // 저장하는 사이에 더 고쳤으면 그 내용은 남긴다.
+          onSent={(config) => onDraft((now) => (now?.config === config ? undefined : now))}
+          onSaved={(now) => {
+            if (first) setPlace("setup");
+            setSettings(now);
+            // 이전 질문으로 센 숫자를 새 질문 이름으로 보여주지 않는다.
+            setSummary(undefined);
+          }}
+          onOpen={(open) => setSettings((now) => now && { ...now, open })}
+          refresh={refresh}
           here={here}
           lost={lost}
         />
@@ -298,7 +358,7 @@ function Broken({ trouble, checking, onRetry }: { trouble: Trouble; checking: bo
 
 const STATES: Record<Moderation, string> = {
   pending: "확인 전",
-  approved: "집계에 포함",
+  approved: "집계에 넣음",
   hidden: "숨김",
 };
 const ACTIONS: Record<Moderation, [label: string, to: Moderation, done: string][]> = {
@@ -312,7 +372,7 @@ const ACTIONS: Record<Moderation, [label: string, to: Moderation, done: string][
   ],
   hidden: [["확인 전으로 되돌리기", "pending", "확인 전으로 되돌렸어요."]],
 };
-// 서버는 정리를 마친 의견만 센다.
+// 상태는 창업자가 고른 것이다. 실제로 센 수는 집계에만 있다. 서버는 정리를 마친 의견만 센다.
 const UNREADY = "내용을 정리하지 못해 집계 숫자에는 들어가지 않아요.";
 const unready = (item: VoiceEntry) =>
   item.moderation === "approved" && item.refinement.status !== "ready";
@@ -324,6 +384,8 @@ function Entries({
   total,
   refresh,
   onSetup,
+  same,
+  away,
   here,
   lost,
 }: {
@@ -334,6 +396,8 @@ function Entries({
   total?: number;
   refresh: () => Promise<void>;
   onSetup: () => void;
+  same: () => Promise<void>;
+  away: { current: boolean };
   here: { current: boolean };
   lost: Lost;
 }) {
@@ -347,6 +411,7 @@ function Entries({
   const reading = useRef<AbortController>(undefined);
 
   async function load(asked: VoiceFilter, before?: string) {
+    away.current = false;
     reading.current?.abort();
     const mine = (reading.current = new AbortController());
     setBusy(true);
@@ -357,6 +422,8 @@ function Entries({
       setNext(null);
     }
     try {
+      await same();
+      if (mine.signal.aborted) return;
       const page = await voiceEntries(site, { ...asked, before }, mine.signal);
       if (mine.signal.aborted) return;
       setItems((now = []) =>
@@ -367,6 +434,11 @@ function Entries({
       setNext(page.next);
     } catch (e) {
       if (mine.signal.aborted || lost(e)) return;
+      if (before && statusOf(e) === 404) {
+        // 이어 읽을 자리가 사라졌다. 같은 자리를 다시 묻지 않는다.
+        await load(asked);
+        return say("목록이 바뀌어 처음부터 다시 불러왔어요.");
+      }
       const why = troubleOf(e);
       if (before && why === "failed") return setTrouble("more");
       setItems(undefined);
@@ -377,7 +449,9 @@ function Entries({
     }
   }
   useEffect(() => {
-    void load(filter);
+    // 설정을 읽는 사이에 창을 벗어났으면 보겠다고 할 때까지 읽지 않는다.
+    if (away.current) setBusy(false);
+    else void load(filter);
     // 신청 목록처럼 창을 벗어나면 방문자가 쓴 내용을 지운다.
     const clear = () => {
       reading.current?.abort();
@@ -399,7 +473,12 @@ function Entries({
   if (trouble && trouble !== "more")
     return <Broken trouble={trouble} checking={false} onRetry={() => void load(filter)} />;
   const filtered = !!(filter.kind || filter.moderation);
-  if (items && !items.length && !filtered) return <Empty open={open} url={url} onSetup={onSetup} />;
+  const again = () => {
+    void load(filter);
+    void refresh();
+  };
+  if (items && !items.length && !filtered)
+    return <Empty open={open} url={url} onSetup={onSetup} onAgain={again} />;
   const narrow = (part: VoiceFilter) => {
     const asked = { ...filter, ...part };
     setFilter(asked);
@@ -431,14 +510,7 @@ function Entries({
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            className="g-btn"
-            onClick={() => {
-              void load(filter);
-              void refresh();
-            }}
-          >
+          <button type="button" className="g-btn" onClick={again}>
             새로 확인
           </button>
         </div>
@@ -459,6 +531,7 @@ function Entries({
               item={item}
               here={here}
               lost={lost}
+              refresh={refresh}
               onItem={(changed, done) => {
                 // 고른 상태와 달라져도 바로 되돌릴 수 있게 다시 확인할 때까지 그 자리에 둔다.
                 setItems((now) => now?.map((i) => (i.entryId === changed.entryId ? changed : i)));
@@ -490,7 +563,17 @@ function Entries({
   );
 }
 
-function Empty({ open, url, onSetup }: { open: boolean; url?: string; onSetup: () => void }) {
+function Empty({
+  open,
+  url,
+  onSetup,
+  onAgain,
+}: {
+  open: boolean;
+  url?: string;
+  onSetup: () => void;
+  onAgain: () => void;
+}) {
   const [copied, set] = useState<boolean>();
   return (
     <div className="g-empty">
@@ -530,6 +613,9 @@ function Empty({ open, url, onSetup }: { open: boolean; url?: string; onSetup: (
             </button>
           )
         )}
+        <button type="button" className="g-btn g-btn--lg" onClick={onAgain}>
+          새로 확인
+        </button>
       </div>
     </div>
   );
@@ -539,12 +625,14 @@ function Card({
   site,
   item,
   onItem,
+  refresh,
   here,
   lost,
 }: {
   site: string;
   item: VoiceEntry;
   onItem: (changed: VoiceEntry, done: string) => void;
+  refresh: () => Promise<void>;
   here: { current: boolean };
   lost: Lost;
 }) {
@@ -552,7 +640,7 @@ function Card({
     sending = useRef(false),
     before = useRef(item.moderation);
   const [busy, setBusy] = useState(false),
-    [failed, fail] = useState(false);
+    [failed, fail] = useState("");
   const { rating, comment, tags } = item.payload;
   const head = "voice-" + item.entryId;
   useEffect(() => {
@@ -565,12 +653,16 @@ function Card({
     if (sending.current) return;
     sending.current = true;
     setBusy(true);
-    fail(false);
+    fail("");
     try {
       const changed = await moderateVoice(site, item.entryId, to);
       if (here.current) onItem(changed, done);
     } catch (e) {
-      if (!lost(e)) fail(true);
+      if (lost(e)) return;
+      if ((statusOf(e) ?? 500) < 500) return fail("바꾸지 못했어요. 다시 눌러 주세요.");
+      // 바뀐 뒤 답만 끊겼을 수 있다. 다시 보내도 결과는 같다.
+      fail("바뀌었는지 확인하지 못했어요. 다시 눌러 주세요.");
+      void refresh();
     } finally {
       sending.current = false;
       setBusy(false);
@@ -581,8 +673,8 @@ function Card({
       <div className="g-voice-top" id={head}>
         <b>{item.kind === "review" ? `리뷰 ★ ${rating}` : "설문"}</b>
         <time dateTime={item.receivedAt}>{moment(item.receivedAt)}</time>
-        <span className={"g-voice-state" + (item.moderation === "approved" && !unready(item) ? " in" : "")}>
-          {unready(item) ? "집계 안 됨" : STATES[item.moderation]}
+        <span className={"g-voice-state" + (item.moderation === "approved" ? " in" : "")}>
+          {STATES[item.moderation]}
         </span>
       </div>
       {item.kind === "review" ? (
@@ -610,7 +702,7 @@ function Card({
       {unready(item) && <small className="g-voice-warn">{UNREADY}</small>}
       {failed && (
         <p className="g-voice-err" role="alert">
-          바꾸지 못했어요. 다시 눌러 주세요.
+          {failed}
         </p>
       )}
       <div className="g-voice-acts">
@@ -732,22 +824,29 @@ function Summary({ summary, config }: { summary: VoiceSummary; config: VoiceConf
 }
 
 function Setup({
+  hidden,
   site,
   settings,
   url,
   draft,
   onDraft,
-  onChange,
+  onSent,
+  onSaved,
+  onOpen,
   refresh,
   here,
   lost,
 }: {
+  hidden: boolean;
   site: string;
   settings: VoiceSettings;
   url?: string;
   draft?: VoiceConfig;
-  onDraft: (config?: VoiceConfig) => void;
-  onChange: (part: Partial<VoiceSettings>) => void;
+  onDraft: (config: VoiceConfig) => void;
+  // 이 내용을 저장했다. 화면을 떠난 뒤에도 부른다.
+  onSent: (config?: VoiceConfig) => void;
+  onSaved: (now: VoiceSettings) => void;
+  onOpen: (open: boolean) => void;
   refresh: () => Promise<void>;
   here: { current: boolean };
   lost: Lost;
@@ -765,9 +864,7 @@ function Setup({
     [closed, close] = useState(false);
   const box = useRef<HTMLDivElement>(null),
     sending = useRef(false),
-    added = useRef(false),
-    latest = useRef(draft);
-  latest.current = draft;
+    added = useRef(false);
   // 쓰는 동안이 아니라 저장을 누른 뒤부터 알려준다.
   const wrong = tried ? (problemOf(clean) ?? answer) : undefined;
   const at = wrong?.[0];
@@ -775,6 +872,12 @@ function Setup({
   useEffect(() => {
     if (tried) box.current?.querySelector<HTMLElement>("[data-wrong]")?.focus();
   }, [tried, answer]);
+  useEffect(() => {
+    if (!hidden) return;
+    // 다시 열면 켤 수 있는지 새로 확인한다.
+    close(false);
+    say("");
+  }, [hidden]);
   useEffect(() => {
     if (added.current)
       box.current?.querySelector<HTMLElement>(".g-form-fields > li:last-of-type > input")?.focus();
@@ -810,10 +913,9 @@ function Setup({
     say("");
     try {
       const now = await saveVoice(site, clean);
+      onSent(draft);
       if (!here.current) return;
-      // 저장하는 사이에 더 고쳤으면 남긴다.
-      if (latest.current === draft) onDraft(undefined);
-      onChange(now);
+      onSaved(now);
       setTried(0);
       say(now.open ? "저장했어요. 공개한 페이지에 바로 반영돼요." : "저장했어요. ‘의견 접수’를 켜면 받기 시작해요.");
     } catch (e) {
@@ -829,8 +931,8 @@ function Setup({
     } finally {
       sending.current = false;
       setBusy("");
-      void refresh();
     }
+    void refresh();
   }
   async function toggle(open: boolean) {
     if (sending.current || closed) return;
@@ -840,7 +942,7 @@ function Setup({
     try {
       const now = await setVoiceOpen(site, open);
       if (!here.current) return;
-      onChange({ open: now });
+      onOpen(now);
       say(now ? "의견을 받기 시작했어요." : "의견 받기를 멈췄어요. 받은 의견은 남아 있어요.");
     } catch (e) {
       if (lost(e)) return;
@@ -856,9 +958,9 @@ function Setup({
     } finally {
       sending.current = false;
       setBusy("");
-      // 저장된 뒤 응답만 끊겼을 수 있어 서버의 지금 값을 보여준다.
-      void refresh();
     }
+    // 저장된 뒤 응답만 끊겼을 수 있어 서버의 지금 값을 보여준다.
+    void refresh();
   }
 
   const flip = (
@@ -884,7 +986,7 @@ function Setup({
     </label>
   );
   return (
-    <div className="g-form" ref={box}>
+    <div className="g-form" ref={box} hidden={hidden}>
       {saved &&
         flip(
           "의견 접수",
