@@ -178,6 +178,30 @@ it("응답이 끊겨 다시 보내면 같은 번호를 쓰고, 가격이 바뀌�
   expect(readCart("founder-a")).toHaveLength(1);
 });
 
+it("주문한 수량만 장바구니에서 빼고, 그사이 다른 탭에서 더 담은 것은 남긴다", async () => {
+  fill([CUP, 1]);
+  server["GET /orders"] = () => answer(200, { items: [order({ status: "expired" })], next: null });
+  show("cart");
+  fireEvent.click(await screen.findByRole("button", { name: "주문하기" }));
+  fireEvent.click(screen.getByLabelText("개인정보 수집·이용에 동의해요"));
+  const send = () => fireEvent.click(screen.getByRole("button", { name: "22,000원 주문하기", hidden: true }));
+  // 첫 응답은 끊기고, 다시 보내기 전에 다른 탭에서 같은 상품과 다른 상품을 더 담는다.
+  server["POST /orders"] = () => {
+    fill([CUP, 3], [CUT, 1]);
+    return Promise.reject(Error("끊김"));
+  };
+  send();
+  await screen.findByText(/주문을 보내지 못했어요/);
+  expect(readCart("founder-a")).toHaveLength(2);
+  server["POST /orders"] = () => answer(201, order());
+  send();
+  await screen.findByText("주문했어요");
+  const keys = sent.filter((s) => s.init?.method === "POST")
+    .map((s) => (s.init!.headers as Record<string, string>)["Idempotency-Key"]);
+  expect(keys[0]).toBe(keys[1]);
+  expect(readCart("founder-a")).toEqual([{ itemId: CUP, quantity: 2 }, { itemId: CUT, quantity: 1 }]);
+});
+
 it("주문하는 사이 로그인이 끝나도 창과 적은 내용이 남는다", async () => {
   fill([CUP, 1]);
   show("cart");

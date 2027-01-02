@@ -328,8 +328,11 @@ export function Cart({ api, site, style, onLogin, color, photo }: Screen & {
               }),
             });
             if (res.ok && waiting(await res.clone().json())) {
-              // 다른 탭에서 더 담은 상품은 남긴다.
-              keepCart(site, readCart(site).filter((k) => !lines.some((l) => l.itemId === k.itemId)));
+              // 주문한 수량만 뺀다. 그사이 다른 탭에서 더 담은 상품과 수량은 남긴다.
+              keepCart(site, readCart(site).flatMap((k) => {
+                const quantity = k.quantity - (lines.find((l) => l.itemId === k.itemId)?.quantity ?? 0);
+                return quantity > 0 ? [{ ...k, quantity }] : [];
+              }));
               location.replace(catalogHref(site, "orders") + "&placed=1");
             } else if (res.status !== 422) void load();
             return res;
