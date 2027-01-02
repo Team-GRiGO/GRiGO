@@ -2,10 +2,10 @@ import os
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
-from packages import booking, customers, section_images
+from packages import booking, catalog, customers, page_links, section_images, voice
 from packages.forms import (
     Submission,
     accepting,
@@ -45,7 +45,7 @@ async def static_submissions_cors(request: Request, call_next):
     return await call_next(request)
 
 
-class Public(Strict):
+class PublicContent(Strict):
     siteId: str
     releaseId: str
     spec: Page | ExistingPage
@@ -55,6 +55,21 @@ class Public(Strict):
     formVersion: str | None = None
     # Whether visitors can sign in here. Left out while they cannot.
     login: Literal[True] | None = None
+    # Whether GET catalog has anything to show. Left out while it has not.
+    catalog: Literal[True] | None = None
+
+
+class RuntimePage(Strict):
+    title: str
+    path: str
+    pageId: page_links.LinkID | None = None
+    kind: page_links.Kind | None = None
+    spec: Page
+
+
+class Public(PublicContent):
+    pages: list[RuntimePage] | None = None
+    items: list[page_links.PublicItem] | None = None
 
 
 class Accepted(Strict):
@@ -73,8 +88,13 @@ class PageLink(Strict):
     title: str
 
 
-class PublishedPage(Public):
+    pageId: page_links.LinkID | None = None
+    kind: page_links.Kind | None = None
+
+
+class PublishedPage(PublicContent):
     pages: list[PageLink]
+    item: page_links.PublicItem | None = None
 
 
 host_router = APIRouter()
@@ -82,14 +102,14 @@ host_router = APIRouter()
 
 @host_router.get("/hosts/{slug}", response_model=PublishedPage, response_model_exclude_none=True)
 @host_router.get("/hosts/{slug}/{path}", response_model=PublishedPage, response_model_exclude_none=True)
-def published_page(slug: str, response: Response, path: str = ""):
+def published_page(slug: str, response: Response, path: str = "", item: page_links.LinkID | None = None):
     """Read the address, navigation and page from one published generation."""
     from packages.domains import published_pages, resolve
 
     response.headers["Cache-Control"] = "private, no-store"
     if split():
         raise HTTPException(503, "Host routing unavailable in split database test mode")
-    with db("runtime") as conn:
+    with db("runtime", read_only=True) as conn:
         site = resolve(conn, slug)
         if not site:
             raise HTTPException(404)
@@ -102,21 +122,33 @@ def published_page(slug: str, response: Response, path: str = ""):
         active = get(conn, site, "active", "current")
         if not active:
             raise HTTPException(404)
-        pages = published_pages(conn, site)
+        stored = published_pages(conn, site)
         spec = active["spec"]
+        pages = page_links.visible_pages(spec, stored)
+        selected = None
         if path:
-            spec = next((page["spec"] for page in pages if page["path"] == path), None)
-            if spec is None:
+            matched = next((page for page in stored if page["path"] == path), None)
+            if matched is None:
                 raise HTTPException(404)
+            if matched.get("kind") == "detail":
+                selected = next((entry for entry in page_links.live_entries(conn, site, matched) if entry["id"] == item), None)
+                if not selected:
+                    raise HTTPException(404)
+            spec = page_links.expand(spec, matched)["spec"]
+        if item and selected is None:
+            raise HTTPException(404)
         form = spec.get("form") if not path else None
         return PublishedPage(
             formVersion=form_version(form) if form and accepting(conn, site) else None,
             login=customers.accepting(conn, site) or None,
+            catalog=catalog.showing(conn, site) or None,
             siteId=site,
             releaseId=active["releaseId"],
             spec=public_spec(spec),
             collect=collecting(conn, site),
-            pages=[PageLink(path=p["path"], title=p["title"]) for p in pages],
+            pages=[PageLink(path=p["path"], title=p["title"], pageId=p.get("pageId"), kind=p.get("kind"))
+                   for p in pages],
+            item=selected,
         )
 
 
@@ -137,11 +169,11 @@ IMAGE_HEADERS = {"ETag": {"schema": {"type": "string"}, "description": "Quoted W
     responses={
         200: {**section_images.WEBP, "headers": IMAGE_HEADERS},
         304: {"description": "Public image unchanged", "headers": IMAGE_HEADERS},
-        404: {"description": "Image not in the current public release or unavailable"},
+        404: {"description": "Image not in the current public release or catalog, or unavailable"},
     },
 )
 def published_image(siteId: str, assetId: str, if_none_match: str = Header(default="")):
-    """Only photos referenced by the current public generation are visible."""
+    """Only photos of the current public generation and of shown catalog items are visible."""
     from packages.domains import published_pages
 
     if split():
@@ -151,7 +183,8 @@ def published_image(siteId: str, assetId: str, if_none_match: str = Header(defau
         if not active:
             raise HTTPException(404)
         pages = published_pages(conn, siteId)
-        if assetId not in section_images.visible(active["spec"], *(p["spec"] for p in pages)):
+        if (assetId not in section_images.visible(active["spec"], *(p["spec"] for p in pages))
+                and assetId not in section_images.catalog_photos(conn, siteId, shown=True)):
             raise HTTPException(404)
         digest = section_images.image_digest(conn, siteId, assetId)
     return section_images.serve(siteId, assetId, digest, if_none_match=if_none_match)
@@ -165,7 +198,7 @@ def published_image(siteId: str, assetId: str, if_none_match: str = Header(defau
 )
 def public(siteId: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
-    with db("runtime") as c:
+    with db("runtime", read_only=True) as c:
         if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
             target = os.getenv("GRIGO_RUNTIME_TARGET", "live")
             configured = c.execute("SELECT target FROM grigo_delivery.environment WHERE singleton=true").fetchone()
@@ -184,11 +217,20 @@ def public(siteId: str, response: Response):
             active = live_page(c, siteId)
             if active:
                 active["collect"] = collecting(c, siteId)
+                active["catalog"] = catalog.showing(c, siteId) or None
+                pages = get(c, siteId, "published-pages", "current") or []
+                if page_links.managed(pages):
+                    active["pages"] = page_links.visible_pages(active["spec"], pages)
+                    entries = [e for page in pages for e in page_links.live_entries(c, siteId, page)]
+                    if entries:
+                        active["items"] = entries
                 form = active["spec"].get("form")
                 if form and accepting(c, siteId):
                     active["formVersion"] = form_version(form)
         login = customers.accepting(c, siteId) or None
     if active:
+        if active.get("pages"):
+            active["pages"] = [{**p, "spec": public_spec(p["spec"])} for p in active["pages"]]
         return {**active, "spec": public_spec(active["spec"]), "login": login}
     if siteId != B["siteId"]:
         raise HTTPException(404)
@@ -305,7 +347,7 @@ booking_router = APIRouter(
 def offered(siteId: str, response: Response):
     """The sessions a visitor can choose from, with the seats left."""
     response.headers["Cache-Control"] = "no-store"
-    with booking.booking_store("runtime") as c:
+    with db("runtime", read_only=True) as c:
         return booking.offered(c, siteId)
 
 
@@ -359,6 +401,142 @@ def cancel(siteId: str, bookingId: str, member: MemberId):
 
 
 app.include_router(booking_router)
+
+
+class CatalogItem(Strict):
+    itemId: str
+    name: str
+    description: str
+    price: int
+    category: str | None
+    # Served by GET images/{image}.
+    image: str | None
+
+
+class CatalogPage(Strict):
+    items: list[CatalogItem]
+    # How many match, over all pages.
+    total: int
+    # Send it as offset to get the following ones. Null on the last page.
+    next: int | None
+    categories: list[str]
+
+
+def catalog_ready():
+    if split():
+        raise HTTPException(501, "The catalog is unavailable in split DB test mode")
+
+
+catalog_router = APIRouter(
+    prefix="/sites/{siteId}/catalog",
+    dependencies=[Depends(catalog_ready)],
+    responses={501: {"description": "Catalog unavailable in split DB test mode"}},
+)
+Price = Annotated[int | None, Query(ge=0, le=catalog.MAX_PRICE)]
+
+
+def public_item(item):
+    return {key: item[key] for key in CatalogItem.model_fields}
+
+
+@catalog_router.get("", response_model=CatalogPage, responses={404: {"description": "No public page"}})
+def search_catalog(
+    siteId: str,
+    response: Response,
+    q: Annotated[str, Query(max_length=100)] = "",
+    category: Annotated[str | None, Query(max_length=30)] = None,
+    minPrice: Price = None,
+    maxPrice: Price = None,
+    sort: catalog.Order = "new",
+    offset: Annotated[int, Query(ge=0, le=catalog.MOST)] = 0,
+):
+    """The shown items that meet every condition. Hidden items are never counted or returned."""
+    response.headers["Cache-Control"] = "no-store"
+    with db("runtime", read_only=True) as c:
+        found = catalog.search(c, siteId, q=q, category=category, low=minPrice, high=maxPrice,
+                               order=sort, offset=offset)
+    return {**found, "items": [public_item(i) for i in found["items"]]}
+
+
+@catalog_router.get(
+    "/{itemId}", response_model=CatalogItem,
+    responses={404: {"description": "No public page, or no such item to show"}},
+)
+def catalog_item(siteId: str, itemId: catalog.ItemID, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    with db("runtime", read_only=True) as c:
+        return public_item(catalog.detail(c, siteId, itemId))
+
+
+app.include_router(catalog_router)
+
+
+class VoiceOffered(Strict):
+    open: bool
+    voiceVersion: str | None
+    config: voice.VoiceConfig | None
+
+
+class VoiceAccepted(Strict):
+    entryId: str
+    kind: Literal["review", "survey"]
+    releaseId: str
+    receivedAt: datetime
+    refinementStatus: Literal["ready", "needs_review", "failed"]
+
+
+def voice_ready():
+    if split():
+        raise HTTPException(501, "Voice is unavailable in split DB test mode")
+
+
+voice_router = APIRouter(
+    prefix="/sites/{siteId}",
+    dependencies=[Depends(voice_ready)],
+    responses={501: {"description": "Voice unavailable in split DB test mode"}},
+)
+
+
+@voice_router.get("/voice", response_model=VoiceOffered, responses={404: {"description": "No public page"}})
+def voice_offered(siteId: str, response: Response):
+    """Active survey/review settings for visitors."""
+    response.headers["Cache-Control"] = "no-store"
+    with db("runtime", read_only=True) as c:
+        return voice.offered(c, siteId)
+
+
+@voice_router.post(
+    "/voice/entries",
+    status_code=201,
+    response_model=VoiceAccepted,
+    responses={
+        403: {"description": "Voice or this kind is closed"},
+        404: {"description": "No public page"},
+        409: {"description": "VOICE_CHANGED, or the key was used for another submission"},
+        422: {"description": "Invalid request, or detail.fields with a message for each wrong answer"},
+        429: {"description": "Too many voice submissions"},
+    },
+)
+def submit_voice(
+    siteId: str,
+    body: voice.VoiceSubmission,
+    request: Request,
+    idempotency_key: str = Header(min_length=1, max_length=100),
+):
+    """Submit a survey response or review. Anonymous allowed; attaches memberId when signed in."""
+    member = member_session(request, siteId)
+    with voice.voice_store("runtime") as c:
+        return voice.receive(
+            c,
+            siteId,
+            idempotency_key,
+            body,
+            sender_of(request),
+            member.memberId if member else None,
+        )
+
+
+app.include_router(voice_router)
 
 if trial_available("GRIGO_TRIAL_PAYMENTS", "packages.trial_checkout"):
     from packages.trial_checkout import checkout

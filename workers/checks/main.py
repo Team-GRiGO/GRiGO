@@ -13,6 +13,7 @@ from uuid import uuid4
 from pydantic import model_validator
 
 from packages import edge_recovery, incidents
+from packages.cutover import maintenance_lock, storage_mode
 from packages.local import db
 from packages.sitespec import APPLY, ROOT, Strict
 from packages.visits import has_button
@@ -37,14 +38,16 @@ def browse(site, view):
     """Why the page is broken, [] when it works, None when the checker itself failed."""
     spec = view["spec"]
     blocks = spec["blocks"]
+    # Additional pages may copy the home form but link back to it. Check
+    # their buttons for clickability without expecting a local dialog.
+    opens_form = view.get("home", True) and bool(spec.get("form"))
     job = {
         "url": view["url"],
         "siteId": site,
         "releaseId": view["releaseId"],
         "blocks": [{"id": b["id"], "text": b.get("text")} for b in blocks],
         "cta": [
-            # Other buttons only scroll to a block of the page.
-            {"id": b["id"], "form": bool(spec.get("form")) and b.get("targetId") in (None, APPLY)}
+            {"id": b["id"], "form": opens_form and b.get("targetId") in (None, APPLY)}
             for b in blocks
             if has_button(b)
         ],
@@ -126,13 +129,15 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
-        while args.loop:
-            try:
-                run_once()
-            except Exception as exc:  # noqa: BLE001 - keep polling through a short storage failure
-                LOG.error("CHECK_LOOP_FAILED error_type=%s", type(exc).__name__)
-            time.sleep(2)
-        run_once()
+        with maintenance_lock():
+            while args.loop:
+                storage_mode()  # A stale worker must exit, not retry on SQLite.
+                try:
+                    run_once()
+                except Exception as exc:  # noqa: BLE001 - keep polling through a short storage failure
+                    LOG.error("CHECK_LOOP_FAILED error_type=%s", type(exc).__name__)
+                time.sleep(2)
+            run_once()
     except KeyboardInterrupt:
         pass
 

@@ -17,6 +17,7 @@ from test_visits import SECTIONS
 from packages import (
     admin_cognito,
     admin_login,
+    catalog,
     domains,
     edge_recovery,
     incidents,
@@ -73,6 +74,85 @@ def site(tmp_path, monkeypatch):
         env.broken.add((A, env.v2["releaseId"]))
         sign_in(browser)
         yield env
+
+
+@pytest.mark.parametrize("feature", ["apply", "booking"])
+def test_operator_can_restore_a_checked_site_without_turning_intake_back_on(site, feature):
+    from test_page_links import FORM, button
+
+    from packages import booking, customers, forms
+
+    module = booking if feature == "booking" else forms
+    site.patch.setenv("GRIGO_PAGE_LINKS", "1")
+    site.broken.clear()
+    worker.run_once()
+    with db() as conn:
+        if feature == "booking":
+            customers.set_open(conn, A, True)
+        module.set_open(conn, A, True)
+    body = draft(site.control, "V3")
+    body["spec"].update(form=FORM, links=[button("ask", kind="feature", feature=feature)])
+    assert site.control.post(RELEASES, headers=headers("linked"), json=body).status_code == 202
+    linked = live(site)
+    worker.run_once()
+    publish(site, "V4")
+    site.broken.add((A, live(site)["releaseId"]))
+    incident = fail_twice(site)
+    assert incident["target"]["generation"] == 3
+    with db() as conn:
+        module.set_open(conn, A, False)
+    accepted = approve(site, incident)
+    assert accepted.status_code == 200, accepted.text
+    assert live(site)["spec"] == linked["spec"]
+    with db() as conn:
+        assert not module.accepting(conn, A)
+
+
+@pytest.mark.parametrize("after_selection", [False, True])
+@pytest.mark.parametrize("removed", [False, True])
+def test_operator_skips_unavailable_item_and_requires_fresh_approval(site, after_selection, removed):
+    from test_page_links import article, button, catalog_row
+
+    site.patch.setenv("GRIGO_PAGE_LINKS", "1")
+    site.patch.setenv("GRIGO_AI_MODE", "mock")
+    site.broken.clear()
+    worker.run_once()
+    with db() as conn:
+        put(conn, A, "catalog-item", "item_one", catalog_row("Workshop", 24000))
+    body = draft(site.control, "V3")
+    body["spec"]["links"] = [button("details", kind="item", pageId="p_more", itemId="item_one")]
+    body.update(pages=[article(kind="detail")], pagesVersion=0)
+    response = site.control.post(RELEASES, headers=headers("linked"), json=body)
+    assert response.status_code == 202, response.text
+    worker.run_once()
+    assert check(3)["status"] == "passed"
+    publish(site, "V4", pages=[], pagesVersion=1)
+    before = live(site)
+    site.broken.add((A, before["releaseId"]))
+    if after_selection:
+        original = fail_twice(site)
+        assert original["target"]["generation"] == 3
+    with db() as conn:
+        if removed:
+            catalog.remove(conn, A, "item_one")
+        else:
+            put(conn, A, "catalog-item", "item_one", catalog_row("Workshop", 24000, visible=False))
+    if after_selection:
+        rejected = approve(site, original)
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"] == "ITEM_NOT_FOUND"
+        [incident] = feed(site)
+        assert incident["version"] > original["version"]
+        assert approve(site, original).status_code == 409
+    else:
+        incident = fail_twice(site)
+    assert incident["status"] == "awaiting_approval" and incident["target"]["generation"] == 2
+    now = live(site)
+    # Only the sign that the shop has something to show is gone with its last item.
+    assert before.pop("catalog") and "catalog" not in now
+    assert "restore_approved" not in kinds(incident) and now == before
+    assert approve(site, incident, "fresh").status_code == 200
+    assert live(site)["spec"] == site.v2["spec"]
 
 
 def add_site(env, name, age, spec=releases.A["spec"]):
@@ -939,6 +1019,26 @@ def test_check_stored_without_a_spreading_time_is_judged_at_once(static):
         put(conn, A, incidents.CHECK, "3", {**old, "dueAt": static.clock[0]})
     static.found = ["PAGE_UNAVAILABLE"]
     assert fail_twice(static)["status"] == "awaiting_approval"
+
+
+def test_operator_can_restore_managed_pages_when_new_writes_are_disabled(site):
+    site.patch.setenv("GRIGO_PAGE_LINKS", "1")
+    page = {"pageId": "p_info", "kind": "article", "path": "about", "title": "About", "spec": site.v1["spec"]}
+    publish(site, "V3", pages=[page], pagesVersion=0)
+    worker.run_once()
+    assert check(3)["status"] == "passed"
+    publish(site, "V4", pages=[dict(page, path="changed")], pagesVersion=1)
+    site.broken.add((A, live(site)["releaseId"]))
+    site.patch.delenv("GRIGO_PAGE_LINKS")
+    incident = fail_twice(site)
+    assert incident["target"]["generation"] == 3
+    assert approve(site, incident).status_code == 200
+    assert live(site)["pages"] == [page]
+    with db() as conn:
+        assert get(conn, A, "page-drafts", "current")[0]["path"] == "changed"
+        assert get(conn, A, "release-history", "5")["restoredFrom"] == 3
+    worker.run_once()
+    assert feed(site)[0]["reason"] == "RECOVERED"
 
 
 def test_every_page_at_the_sites_own_address_is_checked_and_restored(site):

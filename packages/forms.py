@@ -6,9 +6,13 @@ restored with the page. Answers stay here: never send them to logs, visits or AI
 
 import hashlib
 import json
+import logging
+import os
 import re
+from concurrent.futures import Future
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from threading import Lock
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -45,7 +49,7 @@ def form_version(form):
     return hashlib.sha256(json.dumps(form, sort_keys=True).encode()).hexdigest()[:16]
 
 
-_SUBMISSION_PATH = re.compile(r"^/sites/([a-zA-Z0-9-]+)/submissions$")
+_SUBMISSION_PATH = re.compile(r"^/sites/([a-zA-Z0-9-]+)/(?:submissions|voice(?:/entries)?)$")
 _STATIC_HOST_ORIGIN = re.compile(
     r"^https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.grigo\.site$"
 )
@@ -56,6 +60,51 @@ def submission_site_id(path: str) -> str | None:
     return match.group(1) if match else None
 
 
+_ORIGIN_CHECKS = {}
+_ORIGIN_GUARD = Lock()
+_LOG = logging.getLogger(__name__)
+
+
+def _rds_origin_allowed(site_id, slug):
+    """Share only concurrent reads. Never cache a permission after an address changes."""
+    import psycopg
+
+    from packages import domains
+    from packages.local import PostgresConnection
+    from packages.rds import origin_reader
+
+    key = (site_id, slug)
+    with _ORIGIN_GUARD:
+        pending = _ORIGIN_CHECKS.get(key)
+        if pending is None:
+            if len(_ORIGIN_CHECKS) >= 64:
+                _LOG.warning("Static Origin lookup capacity reached")
+                return False
+            _ORIGIN_CHECKS[key] = result = Future()
+    if pending is not None:
+        try:
+            return pending.result(timeout=4)
+        except TimeoutError:
+            _LOG.warning("Static Origin shared lookup timed out")
+            return False
+
+    allowed = False
+    try:
+        with origin_reader() as conn:
+            found = slug in domains.addresses(PostgresConnection(conn), site_id)
+        allowed = found
+    except TimeoutError:
+        _LOG.warning("Static Origin lookup capacity reached")
+    except (psycopg.Error, OSError, ValueError, RuntimeError, KeyError):
+        # Do not expose connection parameters, submitted origins, or account data.
+        _LOG.warning("Static Origin database lookup failed")
+    finally:
+        with _ORIGIN_GUARD:
+            _ORIGIN_CHECKS.pop(key)
+        result.set_result(allowed)
+    return allowed
+
+
 def static_origin_allowed(site_id: str, origin: str | None) -> bool:
     """Allow credential-free cross-origin submissions only from registered *.grigo.site hosts of site_id."""
     if not origin:
@@ -63,10 +112,10 @@ def static_origin_allowed(site_id: str, origin: str | None) -> bool:
     match = _STATIC_HOST_ORIGIN.fullmatch(origin)
     if not match:
         return False
-    import os
     import sqlite3
 
     from packages import domains
+    from packages.cutover import storage_mode
     from packages.local import db
     from packages.sitespec import ROOT
     from packages.visits import split
@@ -75,7 +124,7 @@ def static_origin_allowed(site_id: str, origin: str | None) -> bool:
         return False
     slug = match.group(1)
     try:
-        if os.getenv("GRIGO_STORAGE", "sqlite") == "sqlite":
+        if storage_mode() == "sqlite":
             path = ROOT / os.getenv("GRIGO_DATA", ".local-data") / "mock.sqlite"
             if not path.exists():
                 return False
@@ -89,6 +138,8 @@ def static_origin_allowed(site_id: str, origin: str | None) -> bool:
                 return False
             finally:
                 conn.close()
+        if os.getenv("GRIGO_STORAGE") == "rds":
+            return _rds_origin_allowed(site_id, slug)
         with db("runtime") as conn:
             return slug in domains.addresses(conn, site_id)
     except Exception:
@@ -98,7 +149,7 @@ def static_origin_allowed(site_id: str, origin: str | None) -> bool:
 def static_cors_headers(origin: str, *, preflight: bool = False) -> dict[str, str]:
     headers = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"}
     if preflight:
-        headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
         headers["Access-Control-Allow-Headers"] = "Content-Type, Idempotency-Key"
         headers["Access-Control-Max-Age"] = "600"
     return headers
@@ -108,6 +159,9 @@ def static_cors_headers(origin: str, *, preflight: bool = False) -> dict[str, st
 def form_store(scope="control"):
     # infra/postgres/prototype/runtime.sql has the same table with its permissions.
     with modules.store(scope) as conn:
+        if os.getenv("GRIGO_STORAGE") == "rds":
+            yield conn
+            return
         conn.execute(
             """CREATE TABLE IF NOT EXISTS submissions (
                 site TEXT, id TEXT, request_key TEXT, digest TEXT, created TEXT,

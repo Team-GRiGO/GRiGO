@@ -1,4 +1,4 @@
-import { type FormConfig, offline, Spec } from "@grigo/renderer";
+import { type FormConfig, offline, type PageKind, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
 import { heldLocation } from "./held-photos";
 import { ANSWERS, Note, Question } from "./questions";
@@ -252,13 +252,12 @@ const patience = () => AbortSignal.timeout(10_000);
 async function request(
   site: string | null,
   path: string,
-  body?: unknown,
+  body?: string | Blob,
   key?: string,
   signal?: AbortSignal,
-  keep = false,
+  keepalive = false,
 ) {
   const binary = body instanceof Blob;
-  const json = body && !binary ? JSON.stringify(body) : undefined;
   const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
   return fetch(
     control() + "/v1/sites" + (site ? "/founder-" + site + "/" + path : ""),
@@ -275,15 +274,35 @@ async function request(
             }
           : {}),
       },
-      body: binary ? body : json,
+      body,
       signal,
-      // 탭을 닫아도 보내던 저장은 끝까지 보낸다. 브라우저가 64KB까지만 받아 큰 페이지는 평소처럼 보낸다.
-      keepalive: keep && !!json && new Blob([json]).size < 60_000,
+      keepalive,
     },
   );
 }
-async function call(...args: Parameters<typeof request>) {
-  const res = await request(...args);
+// 한 탭의 메인·추가 페이지 저장은 keepalive 용량을 공유한다.
+// 합계가 64KiB 한도에 가까워지면 새 저장은 일반 요청으로 바로 보낸다.
+let keepaliveBytes = 0;
+async function call(
+  site: string | null,
+  path: string,
+  body?: unknown,
+  key?: string,
+  signal?: AbortSignal,
+  keep = false,
+) {
+  const payload = body instanceof Blob ? body : body ? JSON.stringify(body) : undefined;
+  const bytes = keep && typeof payload === "string" ? new Blob([payload]).size : 0;
+  const reserved = keepaliveBytes + bytes < 60_000 ? bytes : 0;
+  keepaliveBytes += reserved;
+  try {
+    const res = await request(site, path, payload, key, signal, reserved > 0);
+    return await readJson(res);
+  } finally {
+    keepaliveBytes -= reserved;
+  }
+}
+async function readJson(res: Response) {
   if (!res.ok)
     throw new ApiError(
       res.status,
@@ -364,6 +383,8 @@ export const saveDraft = (
   call(site, "draft", draft, undefined, patience(), true);
 // 서버가 다른 탭의 저장 때문에 거절했을 때의 이유. 다른 공개나 오래된 revision과 구분한다.
 export const DRAFT_CHANGED = "draft changed elsewhere";
+export const PAGE_LINKS_PAUSED =
+  "지금은 페이지 연결을 저장하거나 공개할 수 없어요. 수정한 내용을 따로 보관하고 기능이 다시 켜지면 새로고침해 주세요.";
 // site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
 export async function uploadFile(
   site: string,
@@ -658,7 +679,7 @@ export async function setTakesForms(site: string, open: boolean): Promise<boolea
   if (offline) return open;
   const timeout = domainPublishing ? AbortSignal.timeout(240_000) : patience();
   const sent = call(site, "forms", { open }, undefined, timeout);
-  turning = sent.catch(() => {});
+  turning = Promise.allSettled([turning, sent]);
   return (await sent).open;
 }
 // 방문자 로그인과 예약. 모의 실행에는 이 API가 없어 꺼져 있고, 바꾸려 하면 아직 켤 수 없는 서버처럼 답한다.
@@ -687,14 +708,28 @@ export type BookingRecord = {
   name: string;
   phone: string;
 };
+// 템플릿에 필요한 기능의 상태. missing의 form은 신청 폼, open은 켜기가 남았다는 뜻이다.
+export type ModuleState = {
+  id: string;
+  state: "ready" | "setup" | "unsupported";
+  missing: ("form" | "open")[];
+};
+export async function siteModules(site: string): Promise<ModuleState[]> {
+  if (offline) return [];
+  await turning;
+  return call(site, "modules", undefined, undefined, patience());
+}
 // customers는 방문자 로그인, booking은 예약 접수다.
 export type VisitorSwitch = "customers" | "booking";
 const live = (site: string, path: string, body?: unknown, key?: string) =>
   offline ? Promise.reject(new ApiError(503)) : call(site, path, body, key, patience());
 export const isOpen = async (site: string, what: VisitorSwitch): Promise<boolean> =>
   !offline && (await live(site, what)).open;
-export const setOpen = async (site: string, what: VisitorSwitch, open: boolean): Promise<boolean> =>
-  (await live(site, what, { open })).open;
+export async function setOpen(site: string, what: VisitorSwitch, open: boolean): Promise<boolean> {
+  const sent = live(site, what, { open });
+  turning = Promise.allSettled([turning, sent]);
+  return (await sent).open;
+}
 export const bookingSessions = async (site: string): Promise<BookingSession[]> =>
   offline ? [] : live(site, "booking/sessions");
 // id가 없으면 새로 만든다. 같은 key로 다시 보내면 하나만 생긴다.
@@ -704,6 +739,22 @@ export const saveSession = (
   key: string,
   id?: string,
 ): Promise<BookingSession> => live(site, "booking/sessions" + (id ? "/" + id : ""), session, key);
+// 말에서 읽은 회차. 저장하지 않으므로 창업자가 확인하고 넣는다. 말하지 않은 값은 비어 있다.
+export type ProposedSession = {
+  title: string;
+  startsAt: string;
+  endsAt: string | null;
+  capacity: number | null;
+  closesAt: string | null;
+  cancelUntil: string | null;
+};
+export const proposeSessions = (
+  site: string,
+  request: string,
+): Promise<{ sessions: ProposedSession[]; reason: string | null }> =>
+  offline
+    ? Promise.resolve({ sessions: [], reason: "모의 실행에서는 AI가 시간을 만들지 않아요. 직접 더해 주세요." })
+    : call(site, "booking/proposal", { request }, undefined, AbortSignal.timeout(35_000));
 export const bookingRecords = async (
   site: string,
   before?: string,
@@ -728,7 +779,7 @@ export const tryForm = (
 ): Promise<Response> =>
   offline
     ? Promise.resolve(new Response(null, { status: 200 }))
-    : request(site, "forms/trial", body, undefined, patience());
+    : request(site, "forms/trial", JSON.stringify(body), undefined, patience());
 export type Publication = {
   latestRequestId?: string | null;
   status: "never" | "live" | "unpublished";
@@ -803,7 +854,8 @@ export async function reopen(site: string, slug?: string, key?: string) {
     if (now.status !== "live") throw Error("사이트를 다시 열지 못했습니다.");
     return "";
   } catch (error) {
-    if (statusOf(error) !== 409 || detailOf(error) === "DOMAIN_TAKEN" || stockPhotoIssue(error)) throw error;
+    if (statusOf(error) !== 409 || ["DOMAIN_TAKEN", "PAGE_LINKS_NOT_ENABLED"].includes(detailOf(error)) || stockPhotoIssue(error))
+      throw error;
     // 기한 만료와 게시 진행 중 모두 409다. 다른 탭에서 이미 열었을 수도 있다.
     const now = await checkPublication(site);
     if (now.status === "live") return "";
@@ -814,12 +866,22 @@ export async function reopen(site: string, slug?: string, key?: string) {
 
 export const domainPublishing =
   !offline && process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1";
+// 로컬 다중 페이지는 기존 방문자 주소를 쓴다. 도메인 등록·조회는 켜지 않는다.
+export const localPageLinks =
+  !offline && !domainPublishing && process.env.NEXT_PUBLIC_PAGE_LINKS === "1";
 export const namedAddress = (slug: string) => "https://" + slug + ".grigo.site/";
 export const validSlug = (slug: string) =>
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) && !slug.startsWith("xn--");
 export type Workspace = { siteId: string; name: string };
-export type ExtraPage = { title: string; path: string; spec: Spec };
-type PageList = { version: number; pages: ExtraPage[]; changed: boolean };
+export type ExtraPage = {
+  title: string;
+  path: string;
+  spec: Spec;
+  // 예전 주소는 화면을 여는 것만으로 바꾸거나 저장하지 않는다.
+  pageId?: string;
+  kind?: PageKind;
+};
+type PageList = { version: number; pages: ExtraPage[]; changed: boolean; linksEnabled?: true };
 
 export const ownedSites = (): Promise<Workspace[]> =>
   call(null, "", undefined, undefined, patience());
@@ -830,4 +892,4 @@ export const domains = (site: string): Promise<{ primary: string | null; primary
 export const checkDomain = (site: string, slug: string): Promise<{available: boolean; reason?: string}> =>
   call(site, "domains/" + encodeURIComponent(slug), undefined, undefined, AbortSignal.timeout(60_000));
 export const sitePages = (site: string, pages?: ExtraPage[], version?: number): Promise<PageList> =>
-  call(site, "pages", pages ? { pages, version } : undefined, undefined, patience());
+  call(site, "pages", pages ? { pages, version } : undefined, undefined, patience(), !!pages);

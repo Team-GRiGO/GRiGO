@@ -31,11 +31,12 @@ def fake_origin(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_TEAM_USER_IDS", "")
     monkeypatch.delenv("GRIGO_TEAM_USER_IDS")
     fixture = {}
-    for provider in ("KAKAO", "GOOGLE"):
+    for provider in ("KAKAO", "GOOGLE", "NAVER"):
         for suffix in ("CLIENT_ID", "CLIENT_SECRET"):
             name = f"{provider}_{suffix}"
             monkeypatch.delenv(name, raising=False)
-            fixture[name] = "synthetic"
+            if provider != "NAVER":
+                fixture[name] = "synthetic"
 
     class Secrets:
         def get_secret_value(self, SecretId):
@@ -54,17 +55,18 @@ def fake_origin(tmp_path, monkeypatch):
 
     started = []
     monkeypatch.setattr(usage, "start", lambda: started.append(1))
-    return gateway, started
+    return gateway, started, fixture
 
 
 def test_gateway_revalidates_only_published_images(fake_origin):
     from hashlib import sha256
 
     from PIL import Image
+
     from packages.local import db, put
     from packages.section_images import folder
 
-    gateway, _ = fake_origin
+    gateway, _, _ = fake_origin
     site = "founder-a"
     name = "a" * 32
     asset = "asset_upload_" + name
@@ -91,7 +93,7 @@ def test_gateway_revalidates_only_published_images(fake_origin):
 
 
 def test_https_launch(fake_origin, monkeypatch):
-    gateway, started = fake_origin
+    gateway, started, _ = fake_origin
     origin = gateway.ORIGIN
     with TestClient(gateway.create_app(), base_url=origin, follow_redirects=False) as c:
         assert started == [1]
@@ -161,6 +163,8 @@ def test_https_launch(fake_origin, monkeypatch):
         assert c.get("/v1/sites/founder-a/bookings").status_code == 401
         assert c.get("/sites/founder-b/booking").json() == {"open": False, "sessions": []}
         assert c.get("/sites/founder-b/bookings").status_code == 401
+        assert c.get("/v1/sites/founder-a/catalog/items").status_code == 401
+        assert c.get("/sites/founder-b/catalog").json()["items"] == []
         moved = c.get(origin + "/auth/google/start?site=founder-a")
         assert parse_qs(urlsplit(moved.headers["location"]).query)["site"] == ["founder-a"]
         moved = c.get(origin + "/v1/auth/google/start?entry=landing")
@@ -205,12 +209,23 @@ def test_https_launch(fake_origin, monkeypatch):
             assert conn.execute("SELECT count(*) FROM records WHERE kind='daily-job-count'").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("stage", [False, True])
-@pytest.mark.parametrize("provider", ["google", "kakao"])
+def test_naver_release_requires_its_own_credentials(fake_origin, monkeypatch):
+    gateway, _, _ = fake_origin
+    (gateway.ROOT / ".naver-enabled").write_text("1")
+    monkeypatch.setenv("NAVER_CLIENT_ID", "stale")
+    monkeypatch.setenv("NAVER_CLIENT_SECRET", "stale")
+    with pytest.raises(RuntimeError, match="^OAuth secret unavailable or incomplete$"):
+        gateway.create_app()
+
+
+@pytest.mark.parametrize("stage,provider", [
+    (False, "google"), (False, "kakao"), (False, "naver"),
+    (True, "google"), (True, "kakao"),
+])
 def test_same_origin_two_sessions(fake_origin, monkeypatch, stage, provider):
     from packages import oauth
 
-    gateway, _ = fake_origin
+    gateway, _, credentials = fake_origin
     staging = gateway.staging
     sha = "b" * 40
     if stage:
@@ -221,6 +236,10 @@ def test_same_origin_two_sessions(fake_origin, monkeypatch, stage, provider):
             path.write_text(f'<a data-grigo-stage="{sha}">{app}</a>', encoding="utf8")
         staging.check_exports(gateway.ROOT, seal=True)
     origin = gateway.ORIGIN
+    if stage or provider == "naver":
+        (gateway.ROOT / ".naver-enabled").write_text("1")
+    if provider == "naver":
+        credentials.update(NAVER_CLIENT_ID="test-id", NAVER_CLIENT_SECRET="test-secret")
     monkeypatch.setenv("GRIGO_ENABLE_NAVER", "1")  # stale deployment environment
     monkeypatch.setattr(oauth, "exchange", lambda *args: ("fixture", "Test", None))
     with TestClient(gateway.create_app(), base_url=origin, follow_redirects=False) as client:
@@ -240,8 +259,9 @@ def test_same_origin_two_sessions(fake_origin, monkeypatch, stage, provider):
             assert client.get("https://grigo.site/auth/google/start").status_code == 421
 
         for prefix in ("/v1/auth", "/auth"):
-            assert client.get(prefix + "/naver/start").status_code == 404
-            assert client.get(prefix + "/naver/callback?state=test").status_code == 404
+            if provider != "naver":
+                assert client.get(prefix + "/naver/start").status_code == 404
+                assert client.get(prefix + "/naver/callback?state=test").status_code == 404
             path = f"{prefix}/{provider}"
             suffix = "" if prefix == "/v1/auth" else "?site=founder-b"
             start = path + "/start" + suffix
@@ -255,6 +275,15 @@ def test_same_origin_two_sessions(fake_origin, monkeypatch, stage, provider):
             assert redirect.status_code == 307
             destination = parse_qs(urlsplit(redirect.headers["location"]).query)
             assert destination["redirect_uri"] == [origin + path + "/callback"]
+            if provider == "naver":
+                assert urlsplit(redirect.headers["location"]).hostname == "nid.naver.com"
+                assert destination["client_id"] == ["test-id"]
+                denied = client.get(path + "/callback", params={
+                    "error": "access_denied", "state": destination["state"][0],
+                })
+                assert denied.headers["location"] == origin + "/" + suffix + ("&" if suffix else "?") + "denied=1"
+                assert client.get(prefix + "/me" + suffix).json() == {}
+                destination = parse_qs(urlsplit(client.get(start).headers["location"]).query)
             callback = client.get(path + "/callback", params={"code": "fake", "state": destination["state"][0]})
             assert callback.headers["location"] == origin + "/" + suffix
             for reply in (redirect, callback):

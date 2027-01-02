@@ -152,6 +152,7 @@ def publish(release="v1"):
             "current",
             [
                 {"path": "open", "title": "일정"},
+                {"path": "detail", "title": "상세", "kind": "detail", "pageId": "p_detail", "entries": []},
                 {"path": "hidden", "title": "제외", "hidden": True},
                 {"path": "../else", "title": "잘못된 경로"},
             ],
@@ -270,6 +271,11 @@ def published_catalog(client, release, *pages):
     publish(release)
     with db() as c:
         put(c, "founder-a", "published-pages", "current", list(pages))
+        # Only items still in the site's catalog have a visitor page.
+        for page in pages:
+            for item in page.get("entries") or ():
+                if isinstance(item, dict) and isinstance(item.get("id"), str):
+                    put(c, "founder-a", "catalog-item", item["id"], {"visible": True})
     return client.get(A, headers=AUTH).json()["search"]
 
 
@@ -704,7 +710,8 @@ def test_legacy_metadata_migrates_only_matching_publications(client, old_format)
     assert restored["pages"][1]["reviewRequired"]
 
 
-def test_read_only_preview_and_stale_save_do_not_migrate_metadata(client):
+@pytest.mark.parametrize("with_detail", [False, True], ids=["legacy", "with-detail"])
+def test_read_only_preview_and_stale_save_do_not_migrate_metadata(client, with_detail):
     from packages import trial_connections
 
     publish("current")
@@ -712,11 +719,15 @@ def test_read_only_preview_and_stale_save_do_not_migrate_metadata(client):
     stable = trial_connections._legacy_key(old)
     row = {"releaseId": "source", "path": "open", "listed": False, "title": "개별 제목", "description": "설명"}
     with db() as c:
+        if not with_detail:
+            put(c, "founder-a", "published-pages", "current", [old])
         put(c, "founder-a", "trial-seo", "open", row)
         put(c, "founder-a", "release-history", "1", {"releaseId": "source", "pages": [old]})
         preview = trial_connections.search(c, "founder-a")
         assert preview["pages"][1]["title"] == "개별 제목"
+        assert_search_urls(preview, [""])
         assert get(c, "founder-a", "trial-seo", "open") == row
+        assert get(c, "founder-a", "trial-seo", stable) is None
     assert save_search(client, "source", "open", listed=True).status_code == 409
     with db() as c:
         assert get(c, "founder-a", "trial-seo", "open") == row
@@ -724,7 +735,10 @@ def test_read_only_preview_and_stale_save_do_not_migrate_metadata(client):
     assert client.get(A, headers=AUTH).json()["search"] == preview
     with db() as c:
         assert get(c, "founder-a", "trial-seo", "open") is None
-        assert get(c, "founder-a", "trial-seo", stable) == row
+        # An empty detail template has no search URL, but its published ID
+        # proves it is distinct from the legacy page beside it.
+        expected = row | {"separate": ["id:p_detail"]} if with_detail else row
+        assert get(c, "founder-a", "trial-seo", stable) == expected
 
 
 def test_metadata_dashboard_caches_unmatched_history_until_a_new_archive_entry(client, monkeypatch):
@@ -952,7 +966,7 @@ def test_detail_metadata_is_per_item_and_follows_only_the_public_snapshot(client
         ],
     }
     with db() as c:
-        put(c, "founder-a", "trial-page-item", "draft", {"available": True})
+        put(c, "founder-a", "catalog-item", "draft", {"visible": True})
     search = published_catalog(client, "r1", detail)
     assert_search_urls(
         search, ["", "products?item=item_one", "products?item=" + second["id"]]
@@ -985,6 +999,29 @@ def test_detail_metadata_is_per_item_and_follows_only_the_public_snapshot(client
     assert save_search(client, "r3", "products?item=item_one").status_code == 409
 
 
+@pytest.mark.parametrize("gone", [{"visible": False}, None])
+def test_item_hidden_or_removed_after_publishing_leaves_search(client, gone):
+    detail = {
+        "pageId": "product", "kind": "detail", "path": "products", "title": "상세",
+        "entries": [{"id": "item_one", "name": "가방"}, {"id": "item_two", "name": "운동화"}],
+    }
+    published_catalog(client, "r1", detail)
+    assert save_search(client, "r1", "products?item=item_one", listed=True).status_code == 200
+    with db() as c:
+        if gone:
+            put(c, "founder-a", "catalog-item", "item_one", gone)
+        else:
+            c.execute("DELETE FROM records WHERE kind='catalog-item' AND id='item_one'")
+    search = client.get(A, headers=AUTH).json()["search"]
+    assert_search_urls(search, ["", "products?item=item_two"])
+    assert "item_one" not in json.dumps(search)
+    assert save_search(client, "r1", "products?item=item_one").status_code == 409
+    with db() as c:
+        put(c, "founder-a", "catalog-item", "item_one", {"visible": True})
+    back = client.get(A, headers=AUTH).json()["search"]
+    assert back["pages"][1]["title"] == "저장한 제목"
+
+
 def test_search_routes_do_not_trust_invalid_ids_or_hidden_content():
     from packages.trial_connections import _routes
 
@@ -1008,6 +1045,7 @@ def test_search_routes_do_not_trust_invalid_ids_or_hidden_content():
 def test_search_canonical_matches_the_installed_visitor_api(client):
     from runtime import app as runtime
     from runtime import published_page
+    from test_page_links import catalog_row
 
     from packages import domains
     from packages.sitespec import A as sample
@@ -1037,6 +1075,7 @@ def test_search_canonical_matches_the_installed_visitor_api(client):
             {"releaseId": "r1", "spec": sample["spec"]},
         )
         put(c, "founder-a", "published-pages", "current", catalog)
+        put(c, "founder-a", "catalog-item", "session", catalog_row("오전", 1000))
     search = client.get(A, headers=AUTH).json()["search"]
     assert_search_urls(search, paths)
     visitor = TestClient(runtime)

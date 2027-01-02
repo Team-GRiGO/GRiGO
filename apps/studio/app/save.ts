@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { contentOf, offline } from "@grigo/renderer";
 import {
   DRAFT_CHANGED,
+  PAGE_LINKS_PAUSED,
   detailOf,
   loadDraft,
   saveDraft,
@@ -101,6 +102,7 @@ export function useDraftSave({
   site,
   checking,
   draft,
+  hasUnsavedPages,
   paused,
   onExpired,
   canChoose,
@@ -109,6 +111,7 @@ export function useDraftSave({
   // 로그인 상태를 아직 확인하지 못해 site를 모른다.
   checking: boolean;
   draft?: Draft;
+  hasUnsavedPages?: () => boolean;
   // 생성이나 AI 수정 중에는 저장하지 않는다.
   paused: boolean;
   onExpired: () => void;
@@ -254,6 +257,11 @@ export function useDraftSave({
         halt("stopped");
         return onExpired();
       }
+      if (detailOf(e) === "PAGE_LINKS_NOT_ENABLED") {
+        rejected.current = keyOf(d);
+        rejectedMessage.current = PAGE_LINKS_PAUSED;
+        return tellRejected();
+      }
       const photo = stockPhotoIssue(e);
       if (status === 409 && photo) {
         // 같은 사진으로 반복 저장하지 않고, 다음 편집부터 자동 저장을 이어 간다.
@@ -387,6 +395,8 @@ export function useDraftSave({
     if (!on && (offline || !checking)) return;
     function ask(e: BeforeUnloadEvent) {
       finishWriting();
+      // 추가 페이지 저장은 이미 시작됐다. 메인 초안에 미저장 표시를 남기지 않는다.
+      if (hasUnsavedPages?.()) e.preventDefault();
       if (!unsaved()) return;
       // 저장을 보내기 전에 화면이 사라질 수 있다.
       if (latest.current) markUnsaved(latest.current.jobId);

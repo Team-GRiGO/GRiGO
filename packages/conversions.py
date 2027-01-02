@@ -1,14 +1,21 @@
 import json
 import logging
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from os import getenv
 
+from fastapi import HTTPException
+
+from packages import modules
 from packages.local import db, get, put
+from packages.oauth import real_login
 from packages.sitespec import B
 from packages.usage import INSERT, now, stamp
+from packages.visits import KST
 from packages.workspaces import approved, assignment, demo_sites, owned_ids
 
+# Anyone can start a login and each start leaves a lasting row, so starts over these limits are not recorded.
+STARTS_PER_SENDER, DAILY_STARTS = 20, 2000
 # Ids start with a 32-character time, so a period is a range of the primary key.
 LOGINS = (
     "SELECT COUNT(*), COUNT(success.id), "
@@ -26,7 +33,8 @@ ACCOUNTS = (
 
 
 def enabled():
-    return getenv("GRIGO_CONVERSIONS") == "1"
+    """Real login also needs the visitor's address, or everyone would share the proxy's limit."""
+    return getenv("GRIGO_CONVERSIONS") == "1" and (not real_login(True) or modules.hops() > 0)
 
 
 def period(start, end, at, state_ttl):
@@ -66,16 +74,38 @@ def since(conn, at):
     return datetime.fromisoformat(first) if first else None
 
 
-def login_started(conn, attempt, expires):
+def number_today(conn, at, request):
+    """Which start of the Korean day this is, or 0 when over a limit. The login itself goes on either way."""
+    midnight = at.astimezone(KST).replace(hour=0, minute=0, second=0, microsecond=0)
+    today = conn.execute(
+        "SELECT COUNT(*) FROM records WHERE site='*' AND kind='login-start' AND id>=? AND id<?",
+        (stamp(midnight), stamp(midnight + timedelta(days=1))),
+    ).fetchone()[0]
+    if today >= DAILY_STARTS:  # checked first, so no more addresses are kept in memory
+        return 0
+    try:
+        modules.limit("conversions", "*", modules.sender_of(request), STARTS_PER_SENDER)
+    except HTTPException:
+        return 0
+    return today + 1
+
+
+def login_started(conn, attempt, expires, request):
     if not enabled():
         return
     with recording(conn):
-        at = stamp(now())
+        moment = now()
+        number = number_today(conn, moment, request)
+        if not number:
+            return
+        at = stamp(moment)
         since(conn, at)
         add(conn, "login-start", f"{at}-{attempt}")
         # The callback knows only the attempt, not its start time. Expired logins rows are removed.
         conn.execute("INSERT INTO logins VALUES ('studio', 'landing', ?, '', ?, ?)",
                      (attempt, f"{at}-{attempt}", expires))
+        if number == DAILY_STARTS:  # only the last recorded start warns, so the log cannot flood
+            logging.getLogger(__name__).warning("daily login start limit reached: %s", DAILY_STARTS)
 
 
 def login_succeeded(conn, attempt, founder, *, new, real):
@@ -116,7 +146,9 @@ def has_job(conn, founder, real):
     if real:  # not assignment(): jobs on a shared demo site may be someone else's
         site = get(conn, "studio", "personal-site", user)
     return any(
-        conn.execute("SELECT 1 FROM records WHERE site=? AND kind='job' LIMIT 1", (owned,)).fetchone()
+        conn.execute("SELECT 1 FROM records job WHERE job.site=? AND job.kind='job' "
+                     "AND NOT EXISTS (SELECT 1 FROM records source WHERE source.site=job.site "
+                     "AND source.id=job.id AND source.kind='market-template-job') LIMIT 1", (owned,)).fetchone()
         for owned in owned_ids(conn, user, site)
     )
 

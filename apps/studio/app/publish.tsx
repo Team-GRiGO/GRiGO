@@ -1,4 +1,4 @@
-import { RefObject, useEffect, useRef, useState } from "react";
+import { RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { Landing, Spec } from "@grigo/renderer";
 import {
   ownerUrl,
@@ -10,12 +10,17 @@ import {
   namedAddress,
   validSlug,
   domainPublishing,
+  siteModules,
   type ExtraPage,
+  type ModuleState,
 } from "./api";
 import { opens } from "./forms";
 import { nameOfSite } from "./proposal";
 import { Confirm } from "./confirm";
+import { ModuleList, moduleName } from "./modules";
 import type { Release } from "./release";
+import { sharedFrame } from "./shared-frame";
+import styles from "./page-links.module.css";
 
 const staticPublish = process.env.NEXT_PUBLIC_STATIC_PUBLISH === "1";
 
@@ -29,6 +34,7 @@ export function useTitle() {
 // 공개하기 전에 한 번 더 확인하는 화면. 여기서 다시 눌러야 공개한다.
 export function PublishCheck({
   site,
+  localPages,
   pages,
   spec,
   address,
@@ -40,10 +46,12 @@ export function PublishCheck({
   saving,
   onPublish,
   onForm,
+  onBooking,
   onBack,
   onTakeDown,
 }: {
   site: string;
+  localPages?: boolean;
   pages: ExtraPage[];
   spec?: Spec;
   address: string;
@@ -57,10 +65,14 @@ export function PublishCheck({
   saving: boolean;
   onPublish: (slug?: string) => void;
   onForm: () => void;
+  onBooking: () => void;
   onBack: () => void;
   onTakeDown: () => void;
 }) {
   const [checked, check] = useState(false);
+  const [preview, selectPreview] = useState("");
+  const selected = pages.find((page) => page.path === preview);
+  const visible = useMemo(() => selected && spec ? sharedFrame(spec, selected) : spec, [selected, spec]);
   const [input, setInput] = useState<string>();
   const [attempt, retry] = useState(0);
   const [current, setCurrent] = useState<string>();
@@ -145,7 +157,21 @@ export function PublishCheck({
   useEffect(() => {
     isOpen(site, "booking").then(setBooking, () => {});
   }, [site]);
+  // 템플릿에 꼭 필요한 기능. 불러오지 못하면 막지 않는다. 공개할 때 서버가 다시 확인한다.
+  const [modules, setModules] = useState<ModuleState[]>([]);
+  useEffect(() => {
+    siteModules(site).then(setModules, () => {});
+  }, [site]);
+  // 방금 넣거나 지운 폼은 아직 저장 중일 수 있어 서버의 초안 대신 지금 화면을 따른다.
+  const needs = reopening ? [] : modules.map((m): ModuleState => {
+    if (m.id !== "forms" || m.state === "unsupported") return m;
+    const missing: ModuleState["missing"] = m.missing.filter((what) => what !== "form");
+    if (!spec?.form) missing.unshift("form");
+    return { ...m, missing, state: missing.length ? "setup" : "ready" };
+  });
+  const unmet = needs.some((m) => m.state !== "ready");
   const formless =
+    !needs.some((m) => m.id === "forms") &&
     (domainPublishing || !booking) && !reopening && !!spec && !spec.form && [spec, ...pages.map((p) => p.spec)].some(opens);
   return (
     <div className="g-pub">
@@ -163,16 +189,26 @@ export function PublishCheck({
           ? "마지막으로 공개한 버전을 엽니다. 이후에 수정한 초안은 공개되지 않아요."
           : fresh
             ? "지금 공개 중인 페이지가 이 페이지로 바뀌어요."
-            : "공개하면 주소를 아는 누구나 볼 수 있어요."}
+            : localPages
+              ? "이 컴퓨터의 방문자 화면에서 확인할 수 있어요. 새 도메인은 등록하지 않아요."
+              : "공개하면 주소를 아는 누구나 볼 수 있어요."}
       </p>
       <h2>{spec ? nameOfSite(spec) : "내 사이트"}</h2>
-      {!reopening && spec && (
+      {!reopening && visible && (
         <>
-          <p>
-            {["메인 페이지", ...pages.map((item) => item.title)].join(" · ")}
-          </p>
+          {pages.some((page) => page.pageId) ? (
+            <div className={styles.preview}>
+              <label htmlFor="preview-page">미리 볼 페이지</label>
+              <select id="preview-page" value={preview} onChange={(e) => selectPreview(e.target.value)}>
+                <option value="">메인 페이지</option>
+                {pages.map((page) => <option key={page.path} value={page.path}>
+                  {page.title} (/{page.path})
+                </option>)}
+              </select>
+            </div>
+          ) : <p>{["메인 페이지", ...pages.map((item) => item.title)].join(" · ")}</p>}
           <div className="g-pub-shot" inert>
-            <Landing spec={spec} label="공개할 화면" />
+            <Landing key={preview} spec={visible} label="공개할 화면" />
           </div>
         </>
       )}
@@ -227,10 +263,10 @@ export function PublishCheck({
             <div className="g-pub-address">{namedAddress(slug)}</div>
           )}
           <p>
-            이 주소에서는 신청 폼으로 접수할 수 없어요. 신청을 받으려면 접수용 주소를 공유해 주세요.{" "}
+            신청 접수를 켜면 이 주소의 신청 폼으로 받을 수 있어요. 접수용 주소도 사용할 수 있어요.{" "}
             <a href={addressOf(site)} target="_blank" rel="noopener noreferrer">{addressOf(site)}</a>
           </p>
-          {booking && <p>예약도 접수용 주소에서만 받을 수 있어요.</p>}
+          {booking && <p>예약은 접수용 주소에서만 받을 수 있어요.</p>}
           {current && current !== slug && (
             <p>기존 주소 {current}.grigo.site도 계속 연결됩니다.</p>
           )}
@@ -281,6 +317,29 @@ export function PublishCheck({
           </label>
         </>
       )}
+      {unmet && (
+        <div className="g-pub-form" role="status">
+          <p>이 템플릿에 필요한 기능이 모두 준비되어야 공개할 수 있어요.</p>
+          <ModuleList
+            modules={needs}
+            setup={(m) => (m.missing.includes("form") ? "신청 폼을 만들어 주세요" : "꺼져 있어요")}
+            action={(m) => (
+              <button
+                type="button"
+                className="g-btn"
+                disabled={busy}
+                aria-label={`${moduleName(m.id)} 설정하기`}
+                onClick={m.id === "forms" ? onForm : onBooking}
+              >
+                설정하기
+              </button>
+            )}
+          />
+          {needs.some((m) => m.state === "unsupported") && (
+            <p>지금은 쓸 수 없는 기능이 있어요. 마켓에서 다른 템플릿을 고르거나 새 페이지를 만들어 주세요.</p>
+          )}
+        </div>
+      )}
       {formless && (
         <div className="g-pub-form" role="status">
           <p>
@@ -296,7 +355,7 @@ export function PublishCheck({
           type="button"
           className="g-btn g-btn--xl g-btn--primary"
           disabled={
-            busy || saving || !available || (!again && !reopening && !checked)
+            busy || saving || unmet || !available || (!again && !reopening && !checked)
           }
           onClick={() => onPublish(domainPublishing ? slug : undefined)}
         >
@@ -340,12 +399,14 @@ export function PublishCheck({
 
 export function PublishDone({
   address,
+  localPages,
   url,
   collect,
   requestId,
   onBack,
 }: {
   address: string;
+  localPages?: boolean;
   url: string;
   collect: boolean;
   // 새로고침한 뒤에는 알 수 없어 비어 있다.
@@ -359,7 +420,7 @@ export function PublishDone({
         사이트를 공개했어요
       </h1>
       <p>
-        이제 주소를 알려주면 누구나 볼 수 있어요.
+        {localPages ? "이 컴퓨터에서 ‘사이트 보기’를 눌러 확인하세요." : "이제 주소를 알려주면 누구나 볼 수 있어요."}
         {domainPublishing && (
           <>
             <br />새 주소는 DNS 반영까지 시간이 걸릴 수 있어요.

@@ -58,8 +58,8 @@ type State = {
   mode: "ask" | "review" | "later";
   // 확인하다가 답 하나를 고치는 중
   editing: boolean;
-  // 만들기 전에 묻는 것이면 처음 요청과, 답을 마쳤을 때 부를 함수
-  before?: { first: string; done: (answers: string[]) => void };
+  // 만들기 전에 묻는 것이면 처음 요청
+  before?: { first: string };
 };
 
 // 질문을 하나씩 묻고 답을 모은다. 답은 채팅 입력창(draft)에 쓴다.
@@ -70,6 +70,7 @@ export function useQuestions({
   onFocus,
   onLater,
   onTooLong,
+  onDone,
 }: {
   draft: string;
   setDraft: (value: string) => void;
@@ -78,6 +79,8 @@ export function useQuestions({
   // 처음 닫을 때 한 번만 부른다.
   onLater: () => void;
   onTooLong: () => void;
+  // 만들기 전 질문을 마쳤을 때
+  onDone: (first: string, list: Question[], answers: string[]) => void;
 }) {
   const [state, set] = useState<State>();
   const told = useRef(false);
@@ -110,26 +113,28 @@ export function useQuestions({
         : undefined,
     );
   }
-  // 만들기 전에 묻는다. 모두 답하거나 건너뛰면 답을 돌려준다. 멈추면 끝나지 않는다.
-  function ask(first: string, list: Question[]) {
-    return new Promise<string[]>((done) =>
-      set({
-        list,
-        at: 0,
-        answers: list.map(() => ""),
-        mode: "ask",
-        editing: false,
-        before: { first, done },
-      }),
-    );
+  // 만들기 전에 묻는다. 모두 답하거나 건너뛰면 onDone을 부른다. from은 새로고침하기 전까지의 답이다.
+  function ask(
+    first: string,
+    list: Question[],
+    from: { at?: number; answers?: string[] } = {},
+  ) {
+    set({
+      list,
+      at: from.at ?? 0,
+      answers: from.answers ?? list.map(() => ""),
+      mode: "ask",
+      editing: false,
+      before: { first },
+    });
   }
   function finish(answers: string[]) {
-    const { first, done } = state!.before!;
-    if (withAnswers(first, state!.list, answers).length > LIMIT)
+    const { list, before } = state!;
+    if (withAnswers(before!.first, list, answers).length > LIMIT)
       return onTooLong();
     set(undefined);
     setDraft("");
-    done(answers);
+    onDone(before!.first, list, answers);
   }
   // 질문을 옮기면 입력창에는 그 질문에 써 둔 답을 보여준다.
   function move(at: number, answers: string[], editing = false) {

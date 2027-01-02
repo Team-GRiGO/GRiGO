@@ -176,8 +176,11 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET customers, POST customers | 방문자 로그인을 받을지. 본문은 {"open": true}이고 바로 적용된다. 처음에는 false다. B는 배포 점검에 쓰여 항상 true이고 바꾸면 403이다. 끄면 새 로그인은 403이고 이미 로그인한 방문자도 로그아웃 상태로 본다. 회원 번호는 남는다. 실제 로그인을 쓰는 서버는 GRIGO_CUSTOMERS=1과 GRIGO_FORWARDED_HOPS가 모두 없을 때 켜기가 503이다. Idempotency-Key가 없다 |
 | GET booking, POST booking | 예약을 받을지. 처음에는 false다. 방문자 로그인이 꺼져 있으면 켤 때 409(LOGIN_CLOSED)다. 예약이 켜져 있거나 앞으로의 회차에 예약이 있으면 거꾸로 POST customers로 로그인을 끌 수 없다(409 BOOKING_NEEDS_LOGIN). 실제 로그인을 쓰는 서버는 GRIGO_BOOKING=1과 GRIGO_FORWARDED_HOPS가 모두 없으면 켤 때 503이다 |
 | GET booking/sessions, POST booking/sessions, POST booking/sessions/{sessionId} | 시작 전인 회차 목록, 만들기, 고치기. 본문은 {title, startsAt, endsAt, capacity}이고 closesAt(예약 마감), cancelUntil(취소 기한), open은 선택이다. 시각에는 시간대가 있어야 한다. 만들 때만 Idempotency-Key를 보낸다. 고칠 때는 모든 값을 보낸다. 예약자가 있으면 정원을 예약 수보다 줄이거나 제목·시각·취소 기한을 바꿀 수 없다(409) |
+| POST booking/proposal | {request}에 적은 말에서 AI가 반복 조건을 읽고 서버가 날짜를 계산해 회차를 제안한다. 저장하지 않는다. 말하지 않은 제목은 빈 글자, 끝과 정원은 null이다. 한 번에 60개까지다. 하루 횟수는 폼 제안과 함께 센다. AI 응답을 쓸 수 없으면 502 |
 | GET bookings | 받은 예약을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 회차 내용은 예약할 때 그대로다. cancelledBy는 취소한 쪽(member, founder)이고 취소하지 않았으면 null이다 |
 | POST bookings/{bookingId}/cancel | 창업자의 예약 취소. 방문자의 취소 기한과 상관없이 시작 전까지 되고, 시작했으면 409(SESSION_STARTED)다. 되돌릴 수 없다. 이미 취소한 예약이면 먼저 취소한 결과를 200으로 준다. 예약자에게 알림은 가지 않는다 |
+| GET catalog/items, POST catalog/items, POST catalog/items/{itemId} | 상품·서비스 전체 목록(숨긴 것 포함, 최신순), 만들기, 고치기. 본문은 {name, price}이고 description, category, image, visible은 선택이다. 고치기는 모든 값을 바꾼다. price는 원 단위 정수, image는 POST files?purpose=editor로 올린 사진의 asset_upload_{fileId}다. 만들 때만 Idempotency-Key를 보낸다. 다시 공개하지 않아도 바로 적용된다. 사이트마다 200개까지(409 ITEM_LIMIT)이고, 사진은 페이지 사진과 합쳐 50장까지다 |
+| POST catalog/items/{itemId}/remove | 상품을 완전히 지운다 → 204. 다시 보내도 204다. 잠시 숨기려면 visible을 false로 고친다 |
 | POST submissions/{submissionId} | 신청의 상태를 {status}로 바꾼다. received(접수됨)와 done(처리함)을 오갈 수 있다 |
 | GET submissions | 받은 신청을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 항목 이름은 신청할 때의 폼 그대로다. 폼을 바꾸거나 페이지를 되돌려도 남는다 |
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 이력이 없는 구버전 B도 기존 공개본이 fixtures/legacy-b.json의 v2와 일치하면 해당 예시의 신청 코드 안내 시안을 사용한다. V1 내용을 V3로 복원하면 시안을 다시 조회해 새 baseRelease(v3)와 새 Idempotency-Key로 V4를 적용한다. 이전 V1 기준 요청은 새 키로 보내면 409다. 202 pending 후 live 또는 failed까지 조회 |
@@ -187,7 +190,11 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET /sites/{siteId}/booking | 8001에서 지금 예약할 수 있는 회차와 남은 자리. 예약을 받지 않으면 open이 false다 |
 | POST /sites/{siteId}/bookings | 8001에서 로그인한 뒤 {sessionId, sessionVersion, answers: {name, phone}, consent: true}와 Idempotency-Key → 201. 한 사람이 회차마다 한 자리다. 로그인 안 함 401, 끔 403, 회차 없음 404, 409는 SESSION_FULL·SESSION_CLOSED·SESSION_CHANGED·ALREADY_BOOKED, 틀린 답 422, 10분에 5건 초과 429 |
 | GET /sites/{siteId}/bookings, POST /sites/{siteId}/bookings/{bookingId}/cancel | 8001에서 본인 예약 목록과 취소. 예약이나 공개를 끈 뒤에도 취소할 수 있다. 여러 번 취소해도 결과가 같다. 취소 기한이 지나면 409(CANCEL_CLOSED) |
+| GET /sites/{siteId}/catalog | 8001에서 상품·서비스 검색. q(모든 단어가 이름·설명·분류에 있어야 함), category, minPrice, maxPrice를 함께 적용하고 sort는 new·priceAsc·priceDesc·name이다. 24개씩 주고 더 있으면 next를 offset으로 보낸다. categories는 조건과 상관없이 보이는 상품 전체의 분류다. 숨긴 상품은 개수에도 들어가지 않는다 |
+| GET /sites/{siteId}/catalog/{itemId} | 8001에서 상품 하나. 숨겼거나 지웠거나 다른 사이트의 상품이면 404다. 보이는 상품이 있을 때만 GET /sites/{siteId}에 catalog: true가 온다 |
 | GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료. 세 주소 모두 ?site={siteId}로 사이트를 고르고 없으면 founder-b다. 로그인은 사이트마다 따로다. 공개본이 없는 사이트는 404, 로그인을 끈 사이트는 403, 형식이 틀린 siteId는 422. 브라우저로 연 404와 403은 그 사이트의 ?loginError=1로 돌아간다 |
+
+상품·서비스는 방문자 화면의 `?site={siteId}&products=1`에서 검색하고 `products={itemId}`에서 상세를 본다. 검색 조건도 주소에 남아 링크로 나눌 수 있다. 보이는 상품이 있으면 공개 페이지 메뉴에 `상품·서비스`가 나온다. `*.grigo.site` 정적 공개본에는 아직 없고, 창업자 관리 화면도 아직 없어 위의 관리 API로 등록한다.
 
 화면에서는 Studio 편집 화면의 `예약 받기`(좁은 화면은 채팅의 같은 이름 칩)에서 방문자 로그인과 예약 접수를 켜고, 회차와 예약한 사람을 관리한다. 예약을 켠 사이트의 공개 페이지에는 맨 위 줄에 `예약하기`가 나온다. 신청 폼이 없으면 페이지의 신청 버튼도 예약 창을 연다. 날짜와 시간은 보는 기기와 상관없이 한국 시간이다. 로그인한 방문자는 맨 위 줄의 `내 예약`에서 본인 예약을 보고 취소한다. 예약 접수를 멈춘 사이트에서는 예약한 적이 있는 방문자에게만 나온다. 공개를 내린 사이트에 시작하지 않은 예약이 남아 있으면 GET /sites/{siteId}의 503에 bookings: true가 오고, 점검 중 화면의 `내 예약 확인`으로 로그인해 취소할 수 있다. 창업자는 `예약 받기`의 예약한 사람 목록에서 취소한다.
 
@@ -302,8 +309,8 @@ npm.cmd run dev -w @grigo/studio -- --hostname 127.0.0.1 --port 18211
 | `GET /v1/admin/tasks` | 둘 다 | AI 작업과 공개 작업 목록, 최신순. `siteId`, `kind`(`job`, `release`), `outcome`, `limit`(기본 50, 최대 200) |
 | `POST /v1/admin/controls` | 관리자 | `{target: "ai" 또는 "publish", blocked, siteId, reason}`. `siteId`를 빼면 전체 사이트. `Idempotency-Key` 필요 |
 | `GET /v1/admin/controls` | 둘 다 | 차단·재개 이력, 최신순 |
-| `GET /v1/admin/usage` | 둘 다 | 기간별 AI 토큰 사용량과 작업·호출 건수. `period`(`today`, `month`, `custom`, 기본 `today`), `custom`일 때만 `start`와 `end`(`YYYY-MM-DD`) |
-| `GET /v1/admin/usage/calls` | 둘 다 | 작업 하나의 AI 호출 내역, 호출 순서대로. `taskId`(작업 번호) 필수 |
+| `GET /v1/admin/usage` | 둘 다 | 기간별 AI 토큰 사용량, 추정 비용, 작업·호출 건수. `period`(`today`, `month`, `custom`, 기본 `today`), `custom`일 때만 `start`와 `end`(`YYYY-MM-DD`) |
+| `GET /v1/admin/usage/calls` | 둘 다 | 작업 하나의 AI 호출 내역과 추정 비용, 호출 순서대로. `taskId`(작업 번호) 필수 |
 | `GET /v1/admin/conversions` | 둘 다 | 기간별 로그인 완료율(`login`)과 첫 생성 접수 전환율(`firstGenerationAccepted`). `period`, `start`, `end`는 `GET /v1/admin/usage`와 같음 |
 | `GET /v1/admin/incidents` | 둘 다 | `{asOf, mfaUntil, checkedAt, uncheckedSites, incidents}`. 공개 화면 장애의 상태·사유·복원 대상·처리 이력, 미해결 우선, 그다음 최신 발생순 최대 100건 |
 | `POST /v1/admin/incidents/{id}/restore` | 관리자 | `{version}`으로 마지막 정상본 복원을 승인. `Idempotency-Key`와 5분 이내 MFA 필요. MFA가 없거나 지났으면 428, 상태나 공개본이 달라졌으면 409 |
@@ -315,9 +322,13 @@ npm.cmd run dev -w @grigo/studio -- --hostname 127.0.0.1 --port 18211
 
 로그인하지 않으면 401, 권한이 없으면 403이다. 전체와 사이트 중 하나라도 차단이면 창업자의 새 생성·AI 수정 또는 새 공개(복원 포함)를 503으로 거절한다. 이미 접수된 작업은 모델 호출 전이나 공개 전환 전에 `CANCELLED`, `PUBLISH_CANCELLED`로 끝나며 재개해도 다시 실행하지 않는다. 직접 편집, 공개 중인 페이지, 공개 내리기·다시 열기는 그대로 동작한다.
 
-AI 사용량은 한국 시간 기준으로 오늘, 이번 달, 직접 지정한 기간을 조회한다. 직접 지정할 때는 시작일을 포함하고 종료일을 제외하며 최대 31일이다. `input`에는 캐시 토큰(`cacheRead`, `cacheWrite`)이 이미 들어 있고 `total`은 `input`과 `output`의 합이다. 입력 토큰 수를 확인하지 못한 호출은 확인된 캐시 토큰을 합계의 `input`에 더한다. 호출별 조회의 `input`은 `null`로 남는다. `unconfirmed`는 토큰 수를 일부만 확인했거나 확인하지 못한 호출 수이며, 10분이 지나도 결과가 없는 호출도 포함한다. 확인된 토큰 수는 합계에 더한다. `running`은 아직 결과가 없고 10분이 지나지 않은 호출 수다. `since`는 집계를 시작한 시각이다. DB가 잠겨 저장하지 못한 기록은 서버 메모리에 두었다가 다음 저장이나 조회, 서버 정상 종료 때 저장한다. 그 전에 서버가 강제로 종료되거나 정상 종료할 때도 DB가 잠겨 있으면 사라진다. 이렇게 사라진 기록이 없다면 `since` 이후인데 `days`에 없는 날은 집계할 호출이 없던 날이다. 작업 번호가 없는 호출은 토큰 로그의 `task_id`로 조회한다. 모의 모드와 취소되어 보내지 않은 호출은 집계하지 않는다. 취소된 호출의 기록은 지우지 않고 조회에서만 제외하며, 저장한 기록은 자동으로 삭제하지 않는다.
+AI 사용량은 한국 시간 기준으로 오늘, 이번 달, 직접 지정한 기간을 조회한다. 직접 지정할 때는 시작일을 포함하고 종료일을 제외하며 최대 31일이다. `input`에는 캐시 토큰(`cacheRead`, `cacheWrite`)이 이미 들어 있고 `total`은 `input`과 `output`의 합이다. 입력 토큰 수를 확인하지 못한 호출은 확인된 캐시 토큰을 합계의 `input`에 더한다. 호출별 조회의 `input`은 `null`로 남는다. `unconfirmed`는 토큰 수를 일부만 확인했거나 확인하지 못한 호출 수이며, 10분이 지나도 결과가 없는 호출도 포함한다. 확인된 토큰 수는 합계에 더한다. `running`은 아직 결과가 없고 10분이 지나지 않은 호출 수다. `since`는 집계를 시작한 시각이며, 서버가 여러 대면 그중 가장 이른 시각이다. DB가 잠겨 저장하지 못한 기록은 서버 메모리에 두었다가 다음 저장이나 조회, 서버 정상 종료 때 저장한다. 그 전에 서버가 강제로 종료되거나 정상 종료할 때도 DB가 잠겨 있으면 사라진다. 이렇게 사라진 기록이 없다면 `since` 이후인데 `days`에 없는 날은 집계할 호출이 없던 날이다. 작업 번호가 없는 호출은 토큰 로그의 `task_id`로 조회한다. 모의 모드와 취소되어 보내지 않은 호출은 집계하지 않는다. 취소된 호출의 기록은 지우지 않고 조회에서만 제외하며, 저장한 기록은 자동으로 삭제하지 않는다.
 
-전환율도 한국 시간 기준 같은 기간 규칙으로 조회한다. 기록은 기본으로 꺼져 있고 서버에 `GRIGO_CONVERSIONS=1`을 설정해야 남는다(응답의 `recording`). `entry=landing`이 붙은 로그인 시작 요청마다 지워지지 않는 기록이 생기므로 운영에서는 로그인 시작 주소에 요청 제한을 먼저 둔 뒤 켠다. 꺼져 있던 동안은 집계되지 않으며, 중간에 끄면 그때 진행 중이던 로그인과 계정의 수치가 틀리게 남는다. 로그인 완료율은 랜딩의 로그인 버튼이 보내는 `entry=landing`이 붙은 시작만 시도로 세고, 성공이 기간 뒤에 나도 시작한 날에 넣는다. 배포 점검처럼 `entry`가 없는 요청과 방문자 로그인은 세지 않는다. 첫 생성 접수 전환율은 랜딩에서 시작한 로그인에 처음 성공한 계정 중 168시간 안에 첫 생성이 접수된 계정의 비율이다. 생성 권한이 있고 그 전에 접수된 생성이 없는 계정만 세며, 접수된 요청은 그 뒤 생성이 실패하거나 취소되어도 전환이다. 질문, 수정, 거절된 요청은 전환이 아니다. 집계 전에 가입해 이전 생성 여부를 알 수 없는 계정은 `accounts`에서 빼고 `unknown`으로 따로 센다. `rate`는 0과 1 사이 값이고 분모가 0이면 `null`, `status`는 `none`이다. 조회 기간이 아직 끝나지 않았거나, 결과를 기다리는 로그인(`pending`)이나 168시간이 지나지 않은 계정(`observing`)이 있으면 `status`가 `observing`이며 이때의 비율은 잠정값이다. 모두 정해지면 `final`이다. `since`는 집계를 시작한 시각이고, 기록한 적이 없으면 `null`이다.
+`cost`는 조회할 때 `packages/costs.py`의 공식 단가와 고정 환율로 계산한 추정 비용(`usd`, `krw`)이다. 표준 등급으로 가정하며 세금, 카드사 환율, Fast 등급 요금을 넣지 않아 실제 청구액과 다르다. 토큰 수 네 가지(`input`, `cacheRead`, `cacheWrite`, `output`) 중 하나라도 모르거나, 캐시 토큰이 입력보다 많거나, 단가가 없는 모델의 호출은 금액을 계산하지 않는다. 이런 호출은 호출별 `cost`가 `null`이고 합계의 `unpriced`로 센다. 진행 중인 호출은 `unpriced`에 넣지 않는다. 오류로 끝난 호출도 토큰 수를 모두 알면 계산한다. 계산에 쓴 단가와 환율은 `basis`로 함께 반환한다.
+
+새 환율은 `RATES`에, 새 모델이나 바뀐 단가는 `PRICES`에 날짜와 출처를 적은 줄로 추가한다. 호출한 날(KST)과 같거나 그 전인 줄 중 가장 최근 것을 쓰고, 첫 줄보다 앞선 호출에는 첫 줄을 쓴다. 기존 줄을 고치면 지난 금액이 바뀌므로 고치지 않는다.
+
+전환율도 한국 시간 기준 같은 기간 규칙으로 조회한다. 기록은 기본으로 꺼져 있고 서버에 `GRIGO_CONVERSIONS=1`을 설정해야 남는다(응답의 `recording`). 실제 로그인을 쓰는 서버는 `GRIGO_FORWARDED_HOPS`도 있어야 남는다. `entry=landing`이 붙은 로그인 시작은 지워지지 않는 기록을 만들므로 같은 주소에서 10분에 20건, 전체는 한국 날짜로 하루 2,000건까지만 기록한다. 넘어도 로그인은 막지 않지만 그 시도는 시작과 완료 모두에서 빠지고 첫 생성 집계의 계정으로도 잡히지 않으므로 그런 날의 수치는 실제보다 적다. 하루 한도에 이르면 서버 로그에 경고(`daily login start limit reached`)를 남긴다. 주소별 횟수는 프로세스 메모리에만 있어 재시작하면 초기화되고, 하루 한도는 유지된다. 꺼져 있던 동안은 집계되지 않으며, 중간에 끄면 그때 진행 중이던 로그인과 계정의 수치가 틀리게 남는다. 로그인 완료율은 랜딩의 로그인 버튼이 보내는 `entry=landing`이 붙은 시작만 시도로 세고, 성공이 기간 뒤에 나도 시작한 날에 넣는다. 배포 점검처럼 `entry`가 없는 요청과 방문자 로그인은 세지 않는다. 첫 생성 접수 전환율은 랜딩에서 시작한 로그인에 처음 성공한 계정 중 168시간 안에 첫 생성이 접수된 계정의 비율이다. 생성 권한이 있고 그 전에 접수된 생성이 없는 계정만 세며, 접수된 요청은 그 뒤 생성이 실패하거나 취소되어도 전환이다. 질문, 수정, 거절된 요청은 전환이 아니다. 집계 전에 가입해 이전 생성 여부를 알 수 없는 계정은 `accounts`에서 빼고 `unknown`으로 따로 센다. `rate`는 0과 1 사이 값이고 분모가 0이면 `null`, `status`는 `none`이다. 조회 기간이 아직 끝나지 않았거나, 결과를 기다리는 로그인(`pending`)이나 168시간이 지나지 않은 계정(`observing`)이 있으면 `status`가 `observing`이며 이때의 비율은 잠정값이다. 모두 정해지면 `final`이다. `since`는 집계를 시작한 시각이고, 기록한 적이 없으면 `null`이다.
 
 현황의 `siteBlocked`는 해당 사이트에 직접 설정한 차단 값이고 `blocked`는 전체 차단까지 적용한 실효 값이다. 제어 요청이 같은 키와 내용으로 다시 오면 최초 결과를 반환하며 같은 키로 내용을 바꾸면 409다. 차단 값이 그대로인 요청은 성공해도 변경 이력을 추가하지 않으며 응답의 `before`와 `blocked`가 같다.
 
@@ -327,19 +338,55 @@ AI 사용량은 한국 시간 기준으로 오늘, 이번 달, 직접 지정한 
 
 초안을 공개할 때 서버는 메인 페이지와 추가 페이지의 버튼이 여는 기능을 검사한다. 등록되지 않은 기능이 있으면 422 `UNKNOWN_FEATURE`로 거절하고 기존 공개본은 그대로 둔다. 이전 버전 복원과 다시 열기는 검사하지 않는다. 신청 버튼이 있는데 신청 폼이 없는 것은 막지 않고 Studio의 공개 확인 화면에서 알린다.
 
-새로 공개하거나 다시 연 페이지는 점검 프로그램이 실제 공개 주소를 브라우저로 열어 버전, 각 부분의 표시, 신청 버튼을 확인한다. 자체 주소가 있는 사이트는 추가 페이지도 모두 확인하고 복원할 때 함께 되돌린다. 로컬에서는 서버와 공개 화면을 켠 뒤 `.venv` Python으로 `python -m workers.checks.main --loop`를 실행한다. `--loop`를 빼면 지금 점검할 것만 한 번 확인한다. 설치된 Chrome을 쓰려면 `BROWSER_CHANNEL=chrome`을 설정한다. 점검은 읽기 요청만 보내므로 방문이나 신청으로 기록되지 않는다. 점검 프로그램은 실행 중 약 30초마다 작동 시각(`checkedAt`)을 남기며, 운영자 화면은 이 시각이 없거나 5분 넘게 지나면 정상 대신 `점검 기록 없음`이나 `점검 중단`을 표시한다. 페이지를 열지 못했거나 점검이 5분 넘게 밀린 사이트는 `uncheckedSites`로 세고, 있으면 정상 대신 `N곳 점검 못 함`을 표시한다.
+마켓 템플릿은 필요한 기능을 `modules`에 적는다. 서버가 아는 기능은 `customers`(방문자 로그인), `forms`(신청), `booking`(예약, 방문자 로그인 포함)이다. 마켓 목록의 `requirements`와 `GET /v1/sites/{siteId}/modules`는 기능마다 `ready`, `setup`(창업자가 `missing`의 `form`이나 `open`을 마쳐야 함), `unsupported`(등록되지 않았거나 서버에서 쓸 수 없음)를 알려준다. 받기와 복제는 기능을 켜지 않는다. 복제한 초안과 이를 AI로 수정한 초안은 모두 `ready`여야 공개되며, 아니면 422 `MODULE_NOT_READY`다. 신청이 필수인 템플릿은 신청 폼도 있어야 한다. 새로 생성한 페이지, 이전 버전 복원, 다시 열기에는 적용하지 않는다.
+
+새로 공개하거나 다시 연 페이지는 점검 프로그램이 실제 공개 주소를 브라우저로 열어 버전, 각 부분의 표시, 신청 버튼을 확인한다. 자체 주소가 있는 사이트는 추가 페이지도 모두 확인하고 복원할 때 함께 되돌린다. 로컬에서는 서버와 공개 화면을 켠 뒤 `.venv` Python으로 `python -m workers.checks.main --loop`를 실행한다. `--loop`를 빼면 지금 점검할 것만 한 번 확인한다. 설치된 Chrome을 쓰려면 `BROWSER_CHANNEL=chrome`을 설정한다. 점검은 읽기 요청만 보내므로 방문이나 신청으로 기록되지 않는다. 점검 프로그램은 실행 중 약 30초마다 작동 시각(`checkedAt`)을 남기며, 운영자 화면은 이 시각이 없거나 5분 넘게 지나면 정상 대신 `점검 기록 없음`이나 `점검 중단`을 표시한다. 페이지를 열지 못했거나 점검이 5분 넘게 밀린 사이트는 `uncheckedSites`로 세고, 있으면 정상 대신 `N곳 점검 못 함`을 표시한다. EC2에서는 점검 서비스가 기본으로 꺼져 있으며 켜는 방법은 [EC2 안내](../infra/ec2/README.md#page-checker-181)에 있다.
 
 점검에 실패하면 15초 뒤 다시 확인한다. 자체 주소가 있는 사이트는 DNS와 CDN 변경이 퍼질 시간을 두고 공개 60초 뒤 처음 점검하며, 공개 후 5분 동안은 페이지가 열리지 않거나 이전 버전이 보여도 실패로 세지 않고 1분마다 다시 확인한다. 내용이나 신청 버튼이 깨진 경우는 바로 실패로 센다. 두 번 실패하고 비교용 사이트는 정상이면 승인 대기 장애가 된다. 자동으로 복원하지 않으며, 관리자가 승인하면 점검을 통과한 이전 공개본을 새 세대로 공개하고 다시 확인해야 복구로 끝난다. 점검을 통과한 이전 공개본이 없으면 수동 조치가 필요하다. 복원 중 주소 전환이 5분 넘게 멈추면 점검 프로그램이 사이트마다 1분에 한 번까지 정리를 시도하고, 공개 주소가 바뀌지 않았으면 다시 승인을 기다린다. 이미 바뀌었거나 확인할 수 없으면 되돌리지 않고 수동 조치로 표시하며, `infra/publish/README.md`의 절차로 복구한다. 이 기능 전에 공개한 세대는 점검 기록이 없어 복원 대상이 아니다. 종료된 장애는 90일 뒤 삭제한다. 로컬 ID/PW 로그인에는 MFA가 없어 복원 승인이 항상 428이다.
+
+상세 페이지의 각 항목은 본문과 버튼을 공유한다. 장애 점검은 게시할 때 확정한 항목 순서에서 첫 항목과 마지막 항목의 주소를 각각 독립된 브라우저로 연다. 항목이 하나면 한 번만 열고, 없으면 상세 주소가 없어 건너뛴다. 재점검할 때도 같은 공개본에서는 같은 주소를 사용한다. 홈과 일반 추가 페이지는 계속 모두 확인한다. 홈 한 개와 추가 페이지 12개 중 한 개가 상세 페이지라면 한 차례에 최대 14개 주소를 연다. 실패 후 재점검과 비교 사이트 점검은 별도다. 중간 항목에만 생기는 화면 오류는 이 표본 점검에서 놓칠 수 있다. 게시·복원 대상에는 전체 항목이 유지된다.
 
 ### Operator Cognito login
 
 Use a dedicated Cognito user pool with managed login branding version 2 and support for ACR level 4 and password/TOTP AMR claims, administrator-created users, and required authenticator-app MFA. Disable public registration, other MFA methods, self-service recovery and external identity providers. Create a public app client with the authorization-code grant and the openid scope. Register the exact HTTPS control API callback at /v1/admin/cognito/callback. Studio and the control API need HTTPS origins on the same site for the operations session cookie.
 
-`main`에 병합하기 전에 EC2의 `/etc/grigo/alpha.env`에 `GRIGO_ADMIN_AUTH_MODE=cognito`와 `.env.example`의 풀 ID, 앱 클라이언트 ID, 지정 운영자 `sub`를 설정한다. Control API 역할에 지정 풀·앱 클라이언트·도메인 조회와 풀 MFA 설정 읽기 권한을 부여한다. 콜백 쿼리 문자열은 접근 로그에서 제외한다. 배포 게이트웨이는 창업자 인증을 OAuth로 실행하므로 기존 ID/PW로 운영자 API에 접근할 수 없다.
+`main`에 병합하기 전에 EC2의 `/etc/grigo/alpha.env`에 `GRIGO_ADMIN_AUTH_MODE=cognito`와 `.env.example`의 풀 ID, 앱 클라이언트 ID, 지정 운영자 `sub`를 설정한다. 외부 제작자 마켓플레이스 심사·중단·신고 처리·이의 결정을 수행하는 운영자는 자기 심사 방지를 위해 `GRIGO_ADMIN_FOUNDER_LINKS`에도 반드시 등록해야 한다(`sub1=founderId1|founderId2,sub2=` 형식; 창업자 계정이 없는 운영자는 `sub=`처럼 등호 오른쪽을 비워 적는다). Cognito 모드에서 `GRIGO_ADMIN_FOUNDER_LINKS`에 없는 운영자 `sub`가 심사·중단·신고 처리·이의 결정을 호출하면 `503 OPERATOR_FOUNDER_LINK_REQUIRED`가 반환된다. Control API 역할에 지정 풀·앱 클라이언트·도메인 조회와 풀 MFA 설정 읽기 권한을 부여한다. 콜백 쿼리 문자열은 접근 로그에서 제외한다. 배포 게이트웨이는 창업자 인증을 OAuth로 실행하므로 기존 ID/PW로 운영자 API에 접근할 수 없다.
 
 자동 배포는 새 릴리스의 `/admin` 응답과 Cognito 로그인 시작 요청의 `307` 및 콜백 주소를 확인한 뒤 nginx 트래픽을 전환한다. 확인에 실패하면 기존 릴리스를 유지한다. 병합 전 격리 환경에서 실제 TOTP 로그인과 `/v1/admin/me`, 긴급 중지 상태 조회를 확인하고, 배포 후 운영 주소에서 다시 확인한다.
 
-For account removal or MFA recovery, revoke the approved subject or increment GRIGO_ADMIN_SESSION_GENERATION across the control API before re-enabling access. This invalidates all application sessions. Confirm the affected operator cannot access a protected endpoint with a previously issued cookie. Use the designated administrator for account issuance and recovery.
+For account removal, revoke the approved subject or increment GRIGO_ADMIN_SESSION_GENERATION across the control API before re-enabling access. This invalidates all application sessions. Confirm the affected operator cannot access a protected endpoint with a previously issued cookie. Use the designated administrator for account issuance. For a lost authenticator app, follow the steps below.
+
+#### 운영자 인증 앱 재등록
+
+운영자가 인증 앱을 잃어버리면 지정된 승인자가 직접 만나 본인인지 확인한 뒤 서버에서 초기화한다. 신원 확인 방법은 대면 확인만 허용하며, 승인자는 장애 복원 승인과 별개로 지정한다.
+
+처음 한 번만 준비한다.
+
+1. AWS 관리자가 `bash infra/ec2/aws-operator-audit.sh <인스턴스 ID> <사용자 풀 ID>`를 실행한다. 90일 동안 보관하는 로그 그룹을 만들고 서버 역할에 필요한 권한만 추가한다. 서버 역할은 감사 기록을 쓸 수만 있고 읽거나 지울 수 없다.
+2. `/etc/grigo/alpha.env`에 `GRIGO_ADMIN_AUDIT_LOG_GROUP=/grigo/operator-audit`과 `GRIGO_ADMIN_MFA_APPROVER=<승인자 내부 ID>`를 넣고 웹 서비스를 다시 시작한다. 승인자 ID에 이름이나 이메일을 쓰지 않는다. 이때부터 운영자 로그인 결과도 감사 기록에 남는다.
+
+초기화한 뒤에는 **비밀번호만 알면 누구나 새 인증 앱을 등록할 수 있다**. 운영자가 함께 있는 자리에서 실행하고 바로 등록하게 한다. 비밀번호가 다른 사람에게 알려졌을 수 있으면 비밀번호부터 바꾼다.
+
+서버에서 시스템 관리자가 현재 사용 중인 포트(8010 또는 8011)로 실행한다. RDS로 전환한 뒤에는 `alpha.env` 줄 다음에 `--property=EnvironmentFile=/etc/grigo/rds.env \`를 추가한다.
+
+```sh
+root="/opt/grigo/${PORT:?set active port}"
+systemd-run --pty --wait --collect --uid=ssm-user \
+    --property="WorkingDirectory=$root" --property=UMask=0077 \
+    --property=EnvironmentFile=/etc/grigo/alpha.env \
+    /usr/bin/env "PYTHONPATH=$root" "$root/.venv/bin/python" \
+    -m packages.operator_recovery --approver <승인자 내부 ID> --method in-person
+```
+
+안내를 읽고 `RESET`을 입력하면 시작 기록, 운영자 로그인 모두 종료, 인증 앱 삭제, Cognito 토큰 무효화, 완료 기록을 차례로 처리한다. 시작 기록을 남기지 못하면 아무것도 바꾸지 않는다. 중간에 멈추면 단계별로 끝난 일과 하지 않은 일을 보여 준다. 원인을 해결하고 같은 명령을 다시 실행해도 된다. 다만 그사이 새로 등록한 인증 앱도 지워진다. 중간에 멈추면 잃어버린 인증 앱으로 들어오지 못하도록 운영자 로그인을 최대 10분 동안 막는다.
+
+실행한 뒤 확인한다.
+
+- 이전에 열어 둔 `/admin` 화면이 로그인을 다시 요구한다.
+- 운영자가 `/admin`에서 비밀번호를 입력하고 새 인증 앱을 등록해 로그인한다.
+- AWS 관리자가 콘솔의 CloudWatch > 로그 그룹 > `/grigo/operator-audit`에서 명령이 보여 준 요청 번호로 `started`, `finished`, `re-registered`를 확인한다. `re-registered`는 초기화 뒤 처음 성공한 로그인에서 기록하며, 기록하지 못하면 다음 로그인에서 다시 시도한다. 아직 없으면 새 인증 앱 등록이 확인되지 않은 것이다.
+
+감사 기록은 AWS 관리자만 콘솔에서 읽는다. 시각, 결과, 요청 번호, 운영자와 승인자의 내부 ID, 확인 방법, 처리 개수만 남긴다. 이 서버에서 시작하지 않은 로그인 요청은 감사 기록에 남기지 않고 서버 로그에만 남긴다. 실패한 로그인이 한꺼번에 몰리면 일부는 감사 기록 대신 서버 로그에만 `ADMIN_AUDIT result=skipped`로 남는다. 승인자 확인은 이 명령에서만 한다. 서버 역할을 쓸 수 있는 사람은 명령 없이도 인증 앱을 지울 수 있으므로 서버 접근 권한을 승인자와 AWS 관리자로 제한한다.
 
 ### 창업자 네이버 로그인 (기본 꺼짐)
 

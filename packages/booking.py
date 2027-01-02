@@ -6,8 +6,10 @@ never send them to logs, visits or AI.
 
 import hashlib
 import json
+import sqlite3
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from os import getenv
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -82,6 +84,8 @@ def booking_store(scope="control"):
 
 
 def create_tables(conn):
+    if getenv("GRIGO_STORAGE") == "rds":
+        return
     # infra/postgres/prototype/runtime.sql has the same tables with their permissions.
     conn.execute(
         """CREATE TABLE IF NOT EXISTS booking_sessions (
@@ -118,10 +122,11 @@ def version_of(session):
     return hashlib.sha256(json.dumps(terms, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def read(conn, site, row):
+def read(conn, site, row, booked=None):
     names = ("sessionId", "title", "startsAt", "endsAt", "closesAt", "cancelUntil", "capacity", "open")
     session = dict(zip(names, row, strict=True))
-    booked = taken(conn, site, session["sessionId"])
+    if booked is None:
+        booked = taken(conn, site, session["sessionId"])
     return {**session, "open": bool(session["open"]), "sessionVersion": version_of(session), "booked": booked}
 
 
@@ -137,7 +142,11 @@ def sessions(conn, site):
     rows = conn.execute(
         f"SELECT {COLUMNS} FROM booking_sessions WHERE site=? AND starts>? ORDER BY starts, id", (site, now())
     ).fetchall()
-    return [read(conn, site, row) for row in rows]
+    counts = dict(conn.execute(
+        "SELECT session_id, COUNT(*) FROM bookings WHERE site=? AND status='confirmed' GROUP BY session_id",
+        (site,),
+    ).fetchall())
+    return [read(conn, site, row, counts.get(row[0], 0)) for row in rows]
 
 
 def save(conn, site, body, session=None):
@@ -174,6 +183,11 @@ def offered(conn, site):
         raise HTTPException(404, "no public page")
     if not accepting(conn, site):
         return {"open": False, "sessions": []}
+    # SQLite creates module tables on the first write, not on a visitor's read.
+    if isinstance(conn, sqlite3.Connection) and not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='booking_sessions'"
+    ).fetchone():
+        return {"open": True, "sessions": []}
     at = now()
     shown = ("sessionId", "sessionVersion", "title", "startsAt", "endsAt", "closesAt", "cancelUntil")
     return {"open": True, "sessions": [

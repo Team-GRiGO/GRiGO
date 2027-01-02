@@ -41,6 +41,7 @@
 
 # 개발 소스 폴더가 추가돼도 제외
 .env
+/.naver-enabled
 .env.*
 .aws/
 *.pem

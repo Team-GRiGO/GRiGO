@@ -4,6 +4,7 @@ import { isSections, type Editor, type Part, type Spec } from "@grigo/renderer";
 import { Icon } from "./icons";
 import { Segment } from "./segment";
 import { Appearance } from "./appearance";
+import { framing } from "./shared-frame";
 
 export type Device = "pc" | "phone";
 const DEVICES = [
@@ -267,19 +268,22 @@ export function useEditor({
 export function EditBar({
   on,
   site,
+  sharedPreview,
   tools,
   device,
   onDevice,
 }: {
   on: ReturnType<typeof useEditor>;
   site: string;
+  sharedPreview?: Spec;
   // 편집할 수 없거나 생성·수정·공개 중이면 PC·모바일 전환만 남긴다.
   tools: boolean;
   device: Device;
   onDevice: (device: Device) => void;
 }) {
   const [preview, setPreview] = useState<Spec>();
-  const available = tools && on.spec && isSections(on.spec) && on.spec.blocks.length > 0;
+  const available = tools && on.spec && isSections(on.spec) &&
+    on.spec.blocks.some((b) => !sharedPreview || !framing(b));
   const open = available && preview && preview === on.spec;
   useEffect(() => {
     if (!open) setPreview(undefined);
@@ -356,6 +360,7 @@ export function EditBar({
             key={site}
             site={site}
             original={preview}
+            sharedPreview={sharedPreview}
             selected={on.editor.selected}
             close={() => setPreview(undefined)}
             apply={on.editor.change}

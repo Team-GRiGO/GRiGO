@@ -1,6 +1,7 @@
 """Site-scoped photo selections. Attaching a file alone never publishes it."""
 
 import hashlib
+import json
 import os
 import re
 
@@ -12,6 +13,8 @@ from packages.sitespec import IMAGE_KEYS, ROOT, within_edits
 
 UPLOAD = re.compile(r"asset_upload_([a-f0-9]{32})")
 STOCK = re.compile(r"asset_stock_[A-Za-z0-9_-]+")
+CATALOG = "catalog-item"  # records kind, one row per item of packages/catalog.py
+SHOWN = '%"visible": true%'  # quotes inside values are escaped, so only the real key matches
 MAX_IMAGE = 5_000_000
 MAX_PINNED = 50  # Distinct uploads in the working drafts, across all pages.
 MAX_PINNED_BYTES = MAX_PINNED * MAX_IMAGE  # Includes photos retained only for recovery.
@@ -60,6 +63,24 @@ def visible(*specs):
     return selected(*specs) & selected(*map(public_spec, specs))
 
 
+def catalog_rows(c, site, shown=False):
+    """(id, data) of each catalog item."""
+    rows = c.execute(
+        "SELECT id,data FROM records WHERE site=? AND kind=? AND data LIKE ?",
+        (site, CATALOG, SHOWN if shown else "%"),
+    ).fetchall()
+    return [(key, json.loads(data)) for key, data in rows]
+
+
+def catalog_photos(c, site, shown=False):
+    return {data["image"] for _, data in catalog_rows(c, site, shown) if data["image"]}
+
+
+def keep_photo(c, site, asset):
+    """Pin one uploaded photo outside a page, under the same limits."""
+    require_uploads(c, site, {"schemaVersion": 2, "blocks": [{"props": {"image": asset}}]}, pin=True)
+
+
 def _uploads(c, site):
     return {
         "asset_upload_" + item["fileId"]: item["name"]
@@ -84,6 +105,15 @@ def _read(site, asset, digest):
 
 def image_digest(c, site, asset, *, preview=False):
     """Authorize within the same snapshot as the page, before touching any files."""
+    if not preview and os.getenv("GRIGO_STORAGE") == "rds":
+        # Do not grant the public role access to editor metadata or draft uploads.
+        row = c.execute(
+            "SELECT digest FROM grigo.published_image_digests WHERE site=? AND asset=?",
+            (site, asset),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404)
+        return row[0]
     saved = pinned(c, site).get(asset)
     if saved:
         return saved["digest"]
@@ -128,7 +158,7 @@ def free_unused_pins(c, site, *, incoming=frozenset(), expired=None):
     rows = c.execute(
         "SELECT data FROM records WHERE site=? AND kind IN "
         "('draft','page-drafts','page-originals','job','job-input','active','published-pages',"
-        "'release-history','release-input','proposal','proposal-pages') AND data LIKE ?",
+        "'release-history','release-input','proposal','proposal-pages','catalog-item') AND data LIKE ?",
         (site, "%asset_upload_%"),
     )
     for (data,) in rows:
@@ -165,7 +195,7 @@ def check_pin_limit(c, site, saved, size, *, incoming=None):
         # Job and publication history keep their files, not lifetime editor slots.
         home = get(c, site, "draft", "current") or {}
         pages = get(c, site, "page-drafts", "current") or []
-        editing = selected(home.get("spec", {}), *(page["spec"] for page in pages))
+        editing = selected(home.get("spec", {}), *(page["spec"] for page in pages)) | catalog_photos(c, site)
         if (pending or incoming - editing) and len(editing | incoming) + pending > MAX_PINNED:
             raise HTTPException(409, "SITE_IMAGE_LIMIT")
     if size and size + sum(_stored_size(site, key, item) for key, item in saved.items()) > MAX_PINNED_BYTES:

@@ -32,28 +32,27 @@ def records(conn):
         yield site, kind, key, json.loads(raw)
 
 
-def pages(kind, key, data):
-    """Yield only page slots. Never interpret text fields as nested documents."""
+def page_slots(kind, key, data):
+    """Keep the wrapper that distinguishes stored bodies from complete pages."""
     if data is None or kind == "draft" and key != "current":
         return
     if kind == "page-originals":
-        yield from data.values()
+        for spec in data.values():
+            yield {"spec": spec}
     elif kind in ("page-drafts", "published-pages"):
-        for item in data:
-            yield item["spec"]
+        yield from data
     elif kind == "proposal":
-        yield data["current"]
-        yield data["candidate"]
+        yield {"spec": data["current"]}
+        yield {"spec": data["candidate"]}
     elif kind == "job":
         if data["status"] == "succeeded":
-            yield data["spec"]
+            yield {"spec": data["spec"]}
         if data.get("published") is not None:
-            yield data["published"]
+            yield {"spec": data["published"]}
     else:
-        yield data["spec"]
+        yield {"spec": data["spec"]}
         if kind in ("release-history", "release-input"):
-            for item in data.get("pages", []):
-                yield item["spec"]
+            yield from data.get("pages", [])
 
 
 def links(value):
@@ -98,7 +97,8 @@ def inventory(conn):
     for _, kind, key, data in records(conn):
         if kind == "job" and data and data["status"] not in ("failed", "succeeded"):
             running += 1
-        for page in pages(kind, key, data):
+        for slot in page_slots(kind, key, data):
+            page = slot["spec"]
             total += 1
             if page["schemaVersion"] == 1:
                 continue
@@ -157,6 +157,25 @@ def verify(conn):
         raise ValueError("Latest generation mismatch")
 
 
+def validation_page(conn, site, kind, data, slot):
+    """Expand only for validation. The stored body and its release hash stay compact."""
+    from packages import page_links
+
+    body = slot["spec"]
+    if not slot.get("inheritsHome"):
+        return body
+    if kind == "published-pages":
+        # verify() checks this pair against the active generation's immutable snapshot.
+        data = item(conn, site, "active")
+    elif kind not in ("release-history", "release-input"):
+        raise ValueError("Unexpected shared frame")
+    if not data or data["spec"].get("schemaVersion") != 2 or not slot.get("pageId"):
+        raise ValueError("Missing home for shared frame")
+    if any(key in body for key in page_links.APPEARANCE) or any(map(page_links.framing, body["blocks"])):
+        raise ValueError("Duplicate shared frame")
+    return page_links.expand(data["spec"], slot)["spec"]
+
+
 @contextmanager
 def trial_copy(backup, transform):
     """Only return an in-memory candidate. No path for cutover, apply, or export."""
@@ -175,7 +194,8 @@ def trial_copy(backup, transform):
             changes = []
             for site, kind, key, data in records(conn):
                 changed = False
-                for page in pages(kind, key, data):
+                for slot in page_slots(kind, key, data):
+                    page = slot["spec"]
                     if page["schemaVersion"] != 2:
                         continue
                     blocks = page["blocks"]
@@ -198,7 +218,7 @@ def trial_copy(backup, transform):
                         if not target:
                             raise ValueError("Unresolved section link")
                         link["target"] = target
-                    PAGE.validate_python(page)
+                    PAGE.validate_python(validation_page(conn, site, kind, data, slot))
                     changed = True
                 if not changed:
                     continue

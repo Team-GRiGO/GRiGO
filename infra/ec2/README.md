@@ -127,8 +127,113 @@ limit; the limit of 300 a day per site stays.
 Answers are in the `submissions` table of the same SQLite file. Reverting the app keeps
 the table, but pages that carry a `form` do not load in the older version.
 
+## Login conversion records
+
+With real login nothing is recorded until both `GRIGO_CONVERSIONS=1` and `GRIGO_FORWARDED_HOPS`
+are set. At most 20 login starts per address in ten minutes and 2,000 a day (Korean time) are
+recorded. Logins over a limit still work but are missing from the numbers. The log says
+`daily login start limit reached` when the daily limit is reached.
+
+## Page checker (#181)
+
+`grigo-check@PORT.service` runs `python -m workers.checks.main --loop` next to the web
+release on the same port. It is off until `/etc/grigo/enable-checks` exists. It has not
+run on the EC2 host yet.
+
+Prepare first:
+
+- Node, AWS CLI v2 and a browser with its OS libraries, usable by `ssm-user`. A service does
+  not read the login profile of `ssm-user`, so a Node installed there needs a `PATH` line below.
+- In `alpha.env`, the same `GRIGO_PUBLISH_STACK` and `GRIGO_PUBLISH_ACCOUNT` as the control API.
+- EC2 role: `cloudformation:DescribeStacks`, `route53:GetHostedZone` and
+  `cloudfront-keyvaluestore:GetKey`. The checker also calls `sts:GetCallerIdentity`. Its
+  automatic recovery only reads at AWS, so it needs no write permission.
+
+Choose one browser. Neither has been tested on the host. For an installed Chrome set
+`BROWSER_CHANNEL=chrome`. Otherwise use the Chromium of the release's own Playwright version, in
+the home of `ssm-user` or in `PLAYWRIGHT_BROWSERS_PATH`. Install that Chromium again whenever the
+Playwright version changes, before the deploy.
+
+Write the settings to a draft, one `NAME=value` per line without `$PATH` expansion. An empty
+draft is valid. Then test them as root with the limits of the service. `alpha.env` is not loaded.
+
+```sh
+set -eu
+touch /etc/grigo/enable-checks.draft  # then add PATH, BROWSER_CHANNEL, PLAYWRIGHT_BROWSERS_PATH if needed
+root="/opt/grigo/${PORT:?set the live port}"
+probe() {
+  systemd-run --wait --pipe --collect --uid=ssm-user -p "WorkingDirectory=$root" \
+    -p EnvironmentFile=/etc/grigo/enable-checks.draft -p UMask=0077 -p NoNewPrivileges=yes \
+    -p CPUWeight=50 -p MemoryMax=1G -p OOMPolicy=continue -p OOMScoreAdjust=500 \
+    /usr/bin/env "$@"
+}
+probe node infra/ec2/check-browser.mjs  # BROWSER_OK
+probe aws --version                     # aws-cli/2
+```
+
+Turn it on. The next deploy then starts the checker, or start it now for the live port:
+
+```sh
+mv /etc/grigo/enable-checks.draft /etc/grigo/enable-checks
+install -m 644 "$root/infra/ec2/grigo-check@.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now "grigo-check@$PORT"
+```
+
+After the RDS cutover, first install the drop-in from [the cutover guide](../postgres/web.md).
+Check `systemctl status "grigo-check@$PORT"`, `journalctl -u "grigo-check@$PORT"` and the time
+of the last check on the operator screen.
+
+A deploy moves the checker once the new release is public. A checker that does not start never
+fails the deploy, which prints `Page checker is not running`. Stopping the web service also stops
+its checker, and starting the web again does not bring it back: run `systemctl start
+"grigo-check@$PORT"`. `systemctl restart` of the web restarts both.
+
+Turn it off:
+
+```sh
+rm -f /etc/grigo/enable-checks
+systemctl disable --now grigo-check@8010 grigo-check@8011
+```
+
+The limits are initial values. Confirm them with `systemctl show -p MemoryPeak
+"grigo-check@$PORT"` (if the host's systemd has it) or `systemd-cgtop` while a page is checked.
+
+- `MemoryMax=1G`: the checker opens one browser at a time. A leak must not take the web's memory.
+  `MemoryHigh` is left out on purpose: it stalls the browser, and a stalled page can be recorded as broken.
+- `CPUWeight=50`: half the default share, so the web wins when the CPU is busy.
+- `OOMPolicy=continue`, `OOMScoreAdjust=500`: the kernel kills the largest process, normally the browser. The checker then
+  records a checker error, not a broken page. If Python is killed instead, systemd starts it again.
+
 ## Offline pages on the application host
 
 See [nginx offline pages](nginx/README.md) for the local retry demo, optional
 server setup, deployment hook and rollback. Existing hosts keep their current
 nginx behavior until the operator explicitly installs the include.
+
+## Optional Naver login on grigo.site (#201)
+
+Production releases default to Google and Kakao. Staging stays unchanged.
+Before enabling Naver for **both** Studio and visitors, confirm the rollout
+decision, Naver review status, consent fields and both registered callbacks
+(`https://grigo.site/v1/auth/naver/callback` and `https://grigo.site/auth/naver/callback`).
+
+1. Preserve existing fields in the Secrets Manager JSON referenced by
+   `GRIGO_OAUTH_SECRET_ARN`. Add `NAVER_CLIENT_ID` and `NAVER_CLIENT_SECRET`
+   there only. Never pass credentials to the frontend build.
+2. On the production host, run `sudo touch /etc/grigo/enable-naver` and
+   deploy normally. The build records the public switch in the release's
+   `.naver-enabled` file. Restarting an older release keeps its original setting.
+   Missing credentials or incorrect start redirects block the traffic switch.
+3. Verify that both `/privacy` and `/terms` list the enabled providers.
+   During team-only access, each founder's Naver login has a separate user ID.
+   Follow the existing team approval procedure for approved testers only
+   (`GRIGO_TEAM_USER_IDS` and restart). A valid login alone does not grant
+   Studio access. Do not merge identities or remove the team restriction.
+4. Check sign-in, cancellation and independent logout for both roles with
+   an eligible account. Test Google and Kakao too. Redirect checks alone
+   cannot verify a provider's token exchange.
+
+To disable, remove `/etc/grigo/enable-naver` and redeploy, or switch back to
+a known disabled release for immediate recovery. Keep the secret fields as
+long as any active or rollback release needs them. No schema change is required.

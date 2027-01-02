@@ -1,4 +1,3 @@
-from typing import Annotated, Literal
 import asyncio
 import base64
 import json
@@ -10,34 +9,43 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from threading import Event, Lock, Thread
+from typing import Annotated, Literal
 from uuid import uuid4
 from weakref import WeakKeyDictionary
+
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
-from pydantic import Field, ValidationError
 from files import attached
-from packages import section_images
-from packages.conversions import generation_accepted
-from packages.generation import Notes, checked as checked_notes
-from packages.job_runs import active as execution_active, execution, owns, running
-from packages.login import Founder
-from packages.stock_photos import check_page_changes, check_photo_edit, require_available, require_receipt
-from workers.ai.sections.legacy import needs_migration
-from packages.workspaces import owned_ids
-from packages.local import blocked, db, get, put, once, owner
+from pydantic import Field, ValidationError
 from releases import current_generation, pending_request, proposal_pages, spec_hash
+
+from packages import marketplace, section_images
+from packages.conversions import generation_accepted
+from packages.generation import Notes
+from packages.generation import checked as checked_notes
+from packages.job_runs import active as execution_active
+from packages.job_runs import execution, owns, running
+from packages.local import blocked, db, get, once, owner, put
+from packages.login import Founder
+from packages.page_links import guard_write
 from packages.sitespec import (
+    ID,
+    PAGE,
     A,
     B,
-    ID,
     PickedPart,
     ExistingPage,
     GenerationTimeout,
     InvalidOutput,
     NotPageRequest,
-    PAGE,
     Page,
     Sections,
     Strict,
+)
+from packages.stock_photos import (
+    check_page_changes,
+    check_photo_edit,
+    require_available,
+    require_receipt,
 )
 from packages.visits import (
     collecting,
@@ -47,6 +55,9 @@ from packages.visits import (
     visit_report,
     visit_store,
 )
+from packages.workspaces import owned_ids
+from workers.ai.sections.legacy import needs_migration
+
 
 @asynccontextmanager
 async def lifespan(_):
@@ -225,6 +236,10 @@ def heartbeat(site, job, stopped, token=None):
             logging.getLogger(__name__).exception("job lease renewal failed")
 
 
+def _database_busy(error):
+    return isinstance(error, HTTPException) and error.status_code == 503 and error.detail == "DATABASE_BUSY"
+
+
 def run_job(site, job, *args):
     stopped = Event()
     run = execution.get()
@@ -237,8 +252,13 @@ def run_job(site, job, *args):
         stopped.set()
         if pulse.ident is not None:
             pulse.join()
-        with db() as c:
-            release_lease(c, site, job, token)
+        try:
+            with db() as c:
+                release_lease(c, site, job, token)
+        except HTTPException as error:
+            if not _database_busy(error):
+                raise
+            logging.getLogger(__name__).warning("job lease release deferred: DATABASE_BUSY")
 
 
 def run_owned(token, site, job, *args):
@@ -266,6 +286,7 @@ def discard_input(c, site, job):
 
 def fail_recovery(c, site, job, reason):
     put(c, site, "job", job, dict(jobId=job, status="failed", errorCode="GENERATION_FAILED"))
+    marketplace.settle_ai(c, site, job, "failed")
     meta = get(c, site, "job-meta", job) or {}
     put(c, site, "job-meta", job, {**meta, "recovery": reason})
     discard_input(c, site, job)
@@ -566,6 +587,7 @@ def current(c, site, job):
         if expired(c, site, job, result):
             result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
             put(c, site, "job", job, result)
+            marketplace.settle_ai(c, site, job, result["status"])
         result.pop("startedAt", None)
     until = get(c, site, "job-lease", job)
     if until is not None and until <= time.time():
@@ -639,14 +661,23 @@ def save_draft(c, site, job, spec, *, submitted=None, original=None):
 
 def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), asked=False):
     def stopped():
+        with db(read_only=True) as c:
+            if not execution_active(c):
+                return True
+            result = current(c, site, job)
+            if result["status"] != "running":
+                return True
+            if not blocked(c, site, "ai"):
+                return False
+        # A job accepted before the block must not start another model call.
         with db() as c:
             if not execution_active(c):
                 return True
             result = current(c, site, job)
-            # A job accepted before the block must not start another model call.
             if result["status"] == "running" and blocked(c, site, "ai"):
                 result = dict(jobId=job, status="failed", errorCode="CANCELLED")
                 put(c, site, "job", job, result)
+                marketplace.settle_ai(c, site, job, result["status"])
             return result["status"] != "running"
 
     asks, notices, wants_form = [], [], False
@@ -694,7 +725,10 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 # Code is left out: its 1/2 would read as a date.
                 texts = [text for name, text in files if name.lower().endswith((".txt", ".md"))]
                 asks = questions("\n".join([prompt, *texts]))
+        if edit and edit["spec"].get("links"):
+            raw = {**raw, "links": edit["spec"]["links"]}
         spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
+        guard_write(spec)
         require_available(spec)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         # A prompt, title or attachment cannot authorize a private upload.
@@ -707,6 +741,9 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
         if asks:
             result["questions"] = asks
     except HTTPException as error:
+        if _database_busy(error):
+            logging.getLogger(__name__).warning("job paused on temporary database contention: %s", job)
+            return
         # Keep the job contract closed. Never expose unrelated HTTP details.
         code = "GENERATION_FAILED"
         if error.detail in ("STOCK_PHOTO_UNAVAILABLE", "STOCK_PHOTO_CHECK_FAILED"):
@@ -720,23 +757,34 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
         result = dict(jobId=job, status="failed", errorCode="GENERATION_TIMEOUT")
     except Exception:
         result = dict(jobId=job, status="failed", errorCode="GENERATION_FAILED")
-    with db() as c:
-        # Abandoned or cancelled jobs must not accept late results.
-        if execution_active(c) and current(c, site, job)["status"] == "running":
-            put(c, site, "job", job, {**result, "baseRelease": base_release})
-            discard_input(c, site, job)
-            if result["status"] == "succeeded" and notices:
-                meta = get(c, site, "job-meta", job) or {}
-                put(c, site, "job-meta", job, {**meta, "notes": [note.model_dump() for note in notices]})
-            active = get(c, site, "active", "current")
-            # After another publish this result can no longer be published or saved.
-            # A draft saved while the job ran is newer, so it stays (#103).
-            if (
-                result["status"] == "succeeded"
-                and base_release == (active["releaseId"] if active else None)
-                and draft_base == draft_version(c, site)
-            ):
-                save_draft(c, site, job, result["spec"])
+    for attempt in range(3):
+        try:
+            with db() as c:
+                # Abandoned or cancelled jobs must not accept late results.
+                if execution_active(c) and current(c, site, job)["status"] == "running":
+                    put(c, site, "job", job, {**result, "baseRelease": base_release})
+                    marketplace.settle_ai(c, site, job, result["status"])
+                    discard_input(c, site, job)
+                    if result["status"] == "succeeded" and notices:
+                        meta = get(c, site, "job-meta", job) or {}
+                        put(c, site, "job-meta", job, {**meta, "notes": [note.model_dump() for note in notices]})
+                    active = get(c, site, "active", "current")
+                    # After another publish this result can no longer be published or saved.
+                    # A draft saved while the job ran is newer, so it stays (#103).
+                    if (
+                        result["status"] == "succeeded"
+                        and base_release == (active["releaseId"] if active else None)
+                        and draft_base == draft_version(c, site)
+                    ):
+                        save_draft(c, site, job, result["spec"])
+            return
+        except HTTPException as error:
+            if not _database_busy(error):
+                raise
+            if attempt == 2:
+                logging.getLogger(__name__).warning("job completion deferred on DATABASE_BUSY: %s", job)
+                return
+            time.sleep(0.5)
 
 
 async def wait(job):
@@ -809,6 +857,7 @@ def generate(
         if os.getenv("GRIGO_SECTIONS") == "1":
             require_receipt()
         sites = quota_sites(c, siteId, caller)
+        marketplace.reserve_ai(c, caller, siteId, job)
         claim(c, siteId, job, sites)
         consume_generation(c, siteId, sites=sites)
         result = dict(jobId=job, status="running")
@@ -841,6 +890,7 @@ def edit(
     if siteId == B["siteId"]:
         raise HTTPException(403)
     page = body.spec.model_dump(exclude_none=True)
+    guard_write(page)
 
     def create(new):
         source = current(c, siteId, jobId)
@@ -871,6 +921,7 @@ def edit(
         check_photo_edit(page, body.request, body.selected or body.parts)
         files = attached(c, siteId, body.fileIds or [])
         sites = quota_sites(c, siteId, caller)
+        marketplace.reserve_ai(c, caller, siteId, new)
         claim(c, siteId, new, sites)
         consume_generation(c, siteId, sites=sites)
         result = dict(jobId=new, status="running")
@@ -878,7 +929,10 @@ def edit(
         # Drafts saved before this API have no prompt.
         prompt = get(c, siteId, "job-prompt", jobId) or ""
         put(c, siteId, "job-prompt", new, prompt)
-        put(c, siteId, "job-meta", new, dict(type="edit", createdAt=time.time()))
+        meta = dict(type="edit", createdAt=time.time())
+        if needed := marketplace.required_modules(c, siteId, jobId):
+            meta["modules"] = needed
+        put(c, siteId, "job-meta", new, meta)
         change = dict(spec=page, request=body.request, selected=body.selected)
         if body.parts:
             change["picked"] = body.parts
@@ -948,6 +1002,7 @@ def cancel(siteId: str, jobId: str):
             # dropped. Abort it if real calls show that this lowers the cost.
             job = dict(jobId=jobId, status="failed", errorCode="CANCELLED")
             put(c, siteId, "job", jobId, job)
+            marketplace.settle_ai(c, siteId, jobId, job["status"])
             discard_input(c, siteId, jobId)
         return view(c, siteId, job)
 
@@ -980,12 +1035,24 @@ def draft(siteId: str):
         return saved
 
 
+@router.get("/modules", response_model=list[marketplace.ModuleState])
+def modules(siteId: str):
+    """What the draft's template needs before publishing. Empty for a page without such a template."""
+    with db() as c:
+        saved = saved_draft(c, siteId)
+        if not saved:
+            return []
+        needed = marketplace.required_modules(c, siteId, saved["jobId"])
+        return marketplace.module_states(needed, saved["spec"], c, siteId)
+
+
 @router.post("/draft", response_model=Draft, response_model_exclude_none=True)
 def update_draft(siteId: str, body: DraftSave):
     """Save edits made on the screen. Sending the same content again is safe."""
     if siteId == B["siteId"]:
         raise HTTPException(403)
     page = body.spec.model_dump(exclude_none=True)
+    guard_write(page)
     with db() as c:
         source = current(c, siteId, body.jobId)
         if not source:

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from conversions import router as conversions
+from creator_admin import router as creator_admin
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from incidents import router as incidents
 from jobs import expired
@@ -107,11 +108,14 @@ def blocks(conn, site):
 
 def outcomes(conn, sites=None, *, details=False):
     """Read each selected task once. Finished tasks need no metadata for counts."""
-    query = "SELECT site,kind,id,data FROM records WHERE kind IN ('job','release')"
+    query = ("SELECT task.site,task.kind,task.id,task.data FROM records task "
+             "WHERE task.kind IN ('job','release') AND NOT EXISTS ("
+             "SELECT 1 FROM records source WHERE task.kind='job' AND source.site=task.site "
+             "AND source.id=task.id AND source.kind='market-template-job')")
     if sites is not None:
         if not sites:
             return
-        query += " AND site IN (" + ",".join("?" for _ in sites) + ")"
+        query += " AND task.site IN (" + ",".join("?" for _ in sites) + ")"
     for site, kind, key, data in conn.execute(query, sites or ()):
         item = json.loads(data)
         outcome = item.get("errorCode") or item["status"]
@@ -279,3 +283,4 @@ router.include_router(incidents)
 router.include_router(support_requests)
 router.include_router(usage)
 router.include_router(conversions)
+router.include_router(creator_admin)

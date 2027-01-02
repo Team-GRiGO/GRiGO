@@ -4,6 +4,35 @@
       "AdditionalPage": {
         "additionalProperties": false,
         "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "article",
+                  "list",
+                  "detail",
+                  "feature"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "pageId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pageid"
+          },
           "path": {
             "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
             "title": "Path",
@@ -130,6 +159,72 @@
         "title": "Answer",
         "type": "object"
       },
+      "AppealDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "upheld",
+              "denied"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 500,
+            "minLength": 2,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "note"
+        ],
+        "title": "AppealDecision",
+        "type": "object"
+      },
+      "AppealInput": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 5,
+            "title": "Reason",
+            "type": "string"
+          },
+          "suspendId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suspendid"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "AppealInput",
+        "type": "object"
+      },
       "Approval": {
         "additionalProperties": false,
         "properties": {
@@ -221,6 +316,31 @@
           "available"
         ],
         "title": "Availability",
+        "type": "object"
+      },
+      "Basis": {
+        "additionalProperties": false,
+        "properties": {
+          "prices": {
+            "items": {
+              "$ref": "#/components/schemas/Price"
+            },
+            "title": "Prices",
+            "type": "array"
+          },
+          "rates": {
+            "items": {
+              "$ref": "#/components/schemas/Rate"
+            },
+            "title": "Rates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "prices",
+          "rates"
+        ],
+        "title": "Basis",
         "type": "object"
       },
       "Block": {
@@ -503,6 +623,16 @@
             ],
             "title": "Cachewrite"
           },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "input": {
             "anyOf": [
               {
@@ -599,7 +729,8 @@
           "cacheRead",
           "cacheWrite",
           "output",
-          "latencyMs"
+          "latencyMs",
+          "cost"
         ],
         "title": "Call",
         "type": "object"
@@ -607,12 +738,18 @@
       "Calls": {
         "additionalProperties": false,
         "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/Basis"
+          },
           "calls": {
             "items": {
               "$ref": "#/components/schemas/Call"
             },
             "title": "Calls",
             "type": "array"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/CostTotals"
           },
           "since": {
             "format": "date-time",
@@ -622,7 +759,9 @@
         },
         "required": [
           "since",
-          "calls"
+          "cost",
+          "calls",
+          "basis"
         ],
         "title": "Calls",
         "type": "object"
@@ -818,6 +957,206 @@
         "title": "Conversions",
         "type": "object"
       },
+      "Cost": {
+        "additionalProperties": false,
+        "properties": {
+          "krw": {
+            "title": "Krw",
+            "type": "number"
+          },
+          "usd": {
+            "title": "Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "usd",
+          "krw"
+        ],
+        "title": "Cost",
+        "type": "object"
+      },
+      "CostTotals": {
+        "additionalProperties": false,
+        "properties": {
+          "krw": {
+            "title": "Krw",
+            "type": "number"
+          },
+          "unpriced": {
+            "title": "Unpriced",
+            "type": "integer"
+          },
+          "usd": {
+            "title": "Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "usd",
+          "krw",
+          "unpriced"
+        ],
+        "title": "CostTotals",
+        "type": "object"
+      },
+      "CreatorSubmissionInput": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Author",
+            "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "description": {
+            "maxLength": 300,
+            "minLength": 5,
+            "title": "Description",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "template",
+              "article",
+              "prompt"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "license": {
+            "enum": [
+              "GRiGO 자유 이용",
+              "CC-BY-4.0",
+              "CC0-1.0",
+              "상업적 이용 가능(출처 표시)"
+            ],
+            "title": "License",
+            "type": "string"
+          },
+          "price": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Price",
+            "type": "integer"
+          },
+          "source": {
+            "maxLength": 200,
+            "minLength": 2,
+            "title": "Source",
+            "type": "string"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Landing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 2,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "description",
+          "author",
+          "source",
+          "license"
+        ],
+        "title": "CreatorSubmissionInput",
+        "type": "object"
+      },
+      "CreatorVersionInput": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "description": {
+            "maxLength": 300,
+            "minLength": 5,
+            "title": "Description",
+            "type": "string"
+          },
+          "license": {
+            "enum": [
+              "GRiGO 자유 이용",
+              "CC-BY-4.0",
+              "CC0-1.0",
+              "상업적 이용 가능(출처 표시)"
+            ],
+            "title": "License",
+            "type": "string"
+          },
+          "price": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Price",
+            "type": "integer"
+          },
+          "source": {
+            "maxLength": 200,
+            "minLength": 2,
+            "title": "Source",
+            "type": "string"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Landing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 2,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "source",
+          "license"
+        ],
+        "title": "CreatorVersionInput",
+        "type": "object"
+      },
       "Credentials": {
         "additionalProperties": false,
         "properties": {
@@ -867,6 +1206,9 @@
             "title": "Calls",
             "type": "integer"
           },
+          "cost": {
+            "$ref": "#/components/schemas/CostTotals"
+          },
           "date": {
             "format": "date",
             "title": "Date",
@@ -890,6 +1232,7 @@
         },
         "required": [
           "tokens",
+          "cost",
           "tasks",
           "calls",
           "unconfirmed",
@@ -897,6 +1240,33 @@
           "date"
         ],
         "title": "DayTotals",
+        "type": "object"
+      },
+      "DetailTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Itemid",
+            "type": "string"
+          },
+          "kind": {
+            "const": "item",
+            "title": "Kind",
+            "type": "string"
+          },
+          "pageId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Pageid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "pageId",
+          "itemId"
+        ],
+        "title": "DetailTarget",
         "type": "object"
       },
       "Done": {
@@ -1095,6 +1465,18 @@
           "changed": {
             "title": "Changed",
             "type": "boolean"
+          },
+          "linksEnabled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linksenabled"
           },
           "pages": {
             "items": {
@@ -1474,6 +1856,30 @@
           "blocks"
         ],
         "title": "ExistingPage",
+        "type": "object"
+      },
+      "FeatureTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "feature": {
+            "enum": [
+              "apply",
+              "booking"
+            ],
+            "title": "Feature",
+            "type": "string"
+          },
+          "kind": {
+            "const": "feature",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "feature"
+        ],
+        "title": "FeatureTarget",
         "type": "object"
       },
       "FirstGenerationAccepted": {
@@ -2249,12 +2655,141 @@
         "title": "IncidentFeed",
         "type": "object"
       },
+      "Item": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "itemId": {
+            "title": "Itemid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "integer"
+          },
+          "visible": {
+            "title": "Visible",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "itemId",
+          "name",
+          "description",
+          "price",
+          "category",
+          "image",
+          "visible",
+          "createdAt"
+        ],
+        "title": "Item",
+        "type": "object"
+      },
+      "ItemInput": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "minLength": 1,
+                "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 1000,
+            "pattern": "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]*$",
+            "title": "Description",
+            "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "pattern": "^asset_upload_[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "price": {
+            "maximum": 99999999999.0,
+            "minimum": 0.0,
+            "title": "Price",
+            "type": "integer"
+          },
+          "visible": {
+            "default": true,
+            "title": "Visible",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "price"
+        ],
+        "title": "ItemInput",
+        "type": "object"
+      },
       "Kind": {
         "additionalProperties": false,
         "properties": {
           "calls": {
             "title": "Calls",
             "type": "integer"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/CostTotals"
           },
           "kind": {
             "title": "Kind",
@@ -2278,6 +2813,7 @@
         },
         "required": [
           "tokens",
+          "cost",
           "tasks",
           "calls",
           "unconfirmed",
@@ -2308,6 +2844,21 @@
                 "type": "null"
               }
             ]
+          },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SiteButton"
+                },
+                "maxItems": 12,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links"
           },
           "pageType": {
             "const": "landing",
@@ -2340,6 +2891,20 @@
           "blocks"
         ],
         "title": "Landing",
+        "type": "object"
+      },
+      "Like": {
+        "additionalProperties": false,
+        "properties": {
+          "liked": {
+            "title": "Liked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "liked"
+        ],
+        "title": "Like",
         "type": "object"
       },
       "Live": {
@@ -2430,6 +2995,395 @@
           "open"
         ],
         "title": "LoginSwitch",
+        "type": "object"
+      },
+      "MarketCatalog": {
+        "additionalProperties": false,
+        "properties": {
+          "balance": {
+            "title": "Balance",
+            "type": "integer"
+          },
+          "creditHistory": {
+            "items": {
+              "$ref": "#/components/schemas/MarketCredit"
+            },
+            "title": "Credithistory",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MarketProduct"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "nextOffset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextoffset"
+          },
+          "receipts": {
+            "items": {
+              "$ref": "#/components/schemas/MarketReceipt"
+            },
+            "title": "Receipts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "balance",
+          "creditHistory",
+          "receipts"
+        ],
+        "title": "MarketCatalog",
+        "type": "object"
+      },
+      "MarketCredit": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "integer"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "amount",
+          "reason",
+          "at"
+        ],
+        "title": "MarketCredit",
+        "type": "object"
+      },
+      "MarketItem": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "template",
+              "article",
+              "prompt"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "modules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Modules",
+            "type": "array"
+          },
+          "price": {
+            "title": "Price",
+            "type": "integer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "1": "#/components/schemas/Landing",
+                    "2": "#/components/schemas/Sections"
+                  },
+                  "propertyName": "schemaVersion"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Landing"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Sections"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "kind",
+          "title",
+          "description",
+          "author",
+          "license",
+          "price",
+          "modules"
+        ],
+        "title": "MarketItem",
+        "type": "object"
+      },
+      "MarketProduct": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "template",
+              "article",
+              "prompt"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "liked": {
+            "title": "Liked",
+            "type": "boolean"
+          },
+          "likes": {
+            "title": "Likes",
+            "type": "integer"
+          },
+          "modules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Modules",
+            "type": "array"
+          },
+          "price": {
+            "title": "Price",
+            "type": "integer"
+          },
+          "requirements": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleState"
+            },
+            "title": "Requirements",
+            "type": "array"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "1": "#/components/schemas/Landing",
+                    "2": "#/components/schemas/Sections"
+                  },
+                  "propertyName": "schemaVersion"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Landing"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Sections"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "kind",
+          "title",
+          "description",
+          "author",
+          "license",
+          "price",
+          "modules",
+          "requirements",
+          "likes",
+          "liked"
+        ],
+        "title": "MarketProduct",
+        "type": "object"
+      },
+      "MarketReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "item": {
+            "$ref": "#/components/schemas/MarketItem"
+          },
+          "refunded": {
+            "title": "Refunded",
+            "type": "boolean"
+          },
+          "siteId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Siteid"
+          },
+          "used": {
+            "title": "Used",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "item",
+          "refunded",
+          "used"
+        ],
+        "title": "MarketReceipt",
+        "type": "object"
+      },
+      "ModuleState": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "enum": [
+                "form",
+                "open"
+              ],
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "setup",
+              "unsupported"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "missing"
+        ],
+        "title": "ModuleState",
         "type": "object"
       },
       "NewSite": {
@@ -2618,6 +3572,27 @@
         "title": "PageSave",
         "type": "object"
       },
+      "PageTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "page",
+            "title": "Kind",
+            "type": "string"
+          },
+          "pageId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Pageid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "pageId"
+        ],
+        "title": "PageTarget",
+        "type": "object"
+      },
       "Part": {
         "additionalProperties": false,
         "properties": {
@@ -2655,6 +3630,71 @@
           "status"
         ],
         "title": "Pending",
+        "type": "object"
+      },
+      "Price": {
+        "additionalProperties": false,
+        "properties": {
+          "cacheRead": {
+            "title": "Cacheread",
+            "type": "number"
+          },
+          "cacheWrite": {
+            "title": "Cachewrite",
+            "type": "number"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "input": {
+            "title": "Input",
+            "type": "number"
+          },
+          "longInput": {
+            "title": "Longinput",
+            "type": "number"
+          },
+          "longOutput": {
+            "title": "Longoutput",
+            "type": "number"
+          },
+          "longOver": {
+            "title": "Longover",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "output": {
+            "title": "Output",
+            "type": "number"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "date",
+          "input",
+          "cacheRead",
+          "cacheWrite",
+          "output",
+          "longOver",
+          "longInput",
+          "longOutput",
+          "source",
+          "url"
+        ],
+        "title": "Price",
         "type": "object"
       },
       "Progress": {
@@ -2791,6 +3831,77 @@
           "candidate"
         ],
         "title": "Proposal",
+        "type": "object"
+      },
+      "ProposedSession": {
+        "additionalProperties": false,
+        "properties": {
+          "cancelUntil": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canceluntil"
+          },
+          "capacity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacity"
+          },
+          "closesAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closesat"
+          },
+          "endsAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endsat"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "title": "Startsat",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "startsAt",
+          "endsAt",
+          "capacity",
+          "closesAt",
+          "cancelUntil"
+        ],
+        "title": "ProposedSession",
         "type": "object"
       },
       "Publication": {
@@ -2945,6 +4056,36 @@
         "title": "Question",
         "type": "object"
       },
+      "Rate": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "krw": {
+            "title": "Krw",
+            "type": "number"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "krw",
+          "source",
+          "url"
+        ],
+        "title": "Rate",
+        "type": "object"
+      },
       "Reaction": {
         "additionalProperties": false,
         "description": "Numbers of people on one day. reach follows the page order.",
@@ -2975,6 +4116,21 @@
           }
         },
         "title": "Reaction",
+        "type": "object"
+      },
+      "Receive": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "Receive",
         "type": "object"
       },
       "Received": {
@@ -3354,6 +4510,63 @@
         "title": "ReportDetail",
         "type": "object"
       },
+      "ReportInput": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "maxLength": 500,
+            "minLength": 5,
+            "title": "Detail",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "copyright",
+              "malicious",
+              "spam",
+              "policy",
+              "other"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "detail"
+        ],
+        "title": "ReportInput",
+        "type": "object"
+      },
+      "ReportResolution": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Note",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "resolved",
+              "dismissed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "suspend": {
+            "default": false,
+            "title": "Suspend",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ReportResolution",
+        "type": "object"
+      },
       "Restore": {
         "additionalProperties": false,
         "properties": {
@@ -3389,6 +4602,106 @@
           "targetHash"
         ],
         "title": "Restore",
+        "type": "object"
+      },
+      "ReviewAggregate": {
+        "additionalProperties": false,
+        "properties": {
+          "averageRating": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Averagerating"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "ratingDistribution": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Ratingdistribution",
+            "type": "object"
+          },
+          "tagCounts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Tagcounts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "count",
+          "averageRating",
+          "ratingDistribution",
+          "tagCounts"
+        ],
+        "title": "ReviewAggregate",
+        "type": "object"
+      },
+      "ReviewConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "prompt": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "requireComment": {
+            "default": false,
+            "title": "Requirecomment",
+            "type": "boolean"
+          },
+          "tags": {
+            "items": {
+              "maxLength": 30,
+              "minLength": 1,
+              "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "title": "ReviewConfig",
+        "type": "object"
+      },
+      "ReviewDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "approved",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "ReviewDecision",
         "type": "object"
       },
       "Running": {
@@ -3476,6 +4789,27 @@
         "title": "Section",
         "type": "object"
       },
+      "SectionTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "section",
+            "title": "Kind",
+            "type": "string"
+          },
+          "sectionId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Sectionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "sectionId"
+        ],
+        "title": "SectionTarget",
+        "type": "object"
+      },
       "Sections": {
         "additionalProperties": false,
         "description": "A page made of component sections. workers/ai/sections checks the props.",
@@ -3560,6 +4894,21 @@
                 "type": "null"
               }
             ]
+          },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SiteButton"
+                },
+                "maxItems": 12,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links"
           },
           "pageType": {
             "const": "landing",
@@ -3769,6 +5118,51 @@
         "title": "SessionInput",
         "type": "object"
       },
+      "SessionProposal": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedSession"
+            },
+            "title": "Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions",
+          "reason"
+        ],
+        "title": "SessionProposal",
+        "type": "object"
+      },
+      "SessionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "request": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Request",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request"
+        ],
+        "title": "SessionRequest",
+        "type": "object"
+      },
       "Site": {
         "additionalProperties": false,
         "properties": {
@@ -3789,6 +5183,56 @@
           "siteId"
         ],
         "title": "Site",
+        "type": "object"
+      },
+      "SiteButton": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 60,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Label",
+            "type": "string"
+          },
+          "target": {
+            "discriminator": {
+              "mapping": {
+                "feature": "#/components/schemas/FeatureTarget",
+                "item": "#/components/schemas/DetailTarget",
+                "page": "#/components/schemas/PageTarget",
+                "section": "#/components/schemas/SectionTarget"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SectionTarget"
+              },
+              {
+                "$ref": "#/components/schemas/PageTarget"
+              },
+              {
+                "$ref": "#/components/schemas/DetailTarget"
+              },
+              {
+                "$ref": "#/components/schemas/FeatureTarget"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "target"
+        ],
+        "title": "SiteButton",
         "type": "object"
       },
       "SiteOverview": {
@@ -3852,6 +5296,9 @@
             "title": "Calls",
             "type": "integer"
           },
+          "cost": {
+            "$ref": "#/components/schemas/CostTotals"
+          },
           "running": {
             "title": "Running",
             "type": "integer"
@@ -3881,6 +5328,7 @@
         },
         "required": [
           "tokens",
+          "cost",
           "tasks",
           "calls",
           "unconfirmed",
@@ -4186,6 +5634,115 @@
         "title": "SupportSummary",
         "type": "object"
       },
+      "SurveyAggregate": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "questionCounts": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "title": "Questioncounts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "count",
+          "questionCounts"
+        ],
+        "title": "SurveyAggregate",
+        "type": "object"
+      },
+      "SurveyAnswerDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "rating",
+              "choice",
+              "text",
+              "long"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "type",
+          "value"
+        ],
+        "title": "SurveyAnswerDetail",
+        "type": "object"
+      },
+      "SurveyConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceQuestion"
+            },
+            "maxItems": 8,
+            "title": "Questions",
+            "type": "array"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "title": "SurveyConfig",
+        "type": "object"
+      },
+      "SuspendInput": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 5,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "SuspendInput",
+        "type": "object"
+      },
       "Target": {
         "additionalProperties": false,
         "properties": {
@@ -4325,6 +5882,9 @@
             "title": "Calls",
             "type": "integer"
           },
+          "cost": {
+            "$ref": "#/components/schemas/CostTotals"
+          },
           "running": {
             "title": "Running",
             "type": "integer"
@@ -4343,6 +5903,7 @@
         },
         "required": [
           "tokens",
+          "cost",
           "tasks",
           "calls",
           "unconfirmed",
@@ -4431,6 +5992,9 @@
             "title": "Asof",
             "type": "string"
           },
+          "basis": {
+            "$ref": "#/components/schemas/Basis"
+          },
           "days": {
             "items": {
               "$ref": "#/components/schemas/DayTotals"
@@ -4479,7 +6043,8 @@
           "total",
           "kinds",
           "days",
-          "sites"
+          "sites",
+          "basis"
         ],
         "title": "Usage",
         "type": "object"
@@ -4522,6 +6087,380 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VoiceConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "consentPurpose": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Consentpurpose",
+            "type": "string"
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReviewConfig"
+          },
+          "survey": {
+            "$ref": "#/components/schemas/SurveyConfig"
+          }
+        },
+        "required": [
+          "consentPurpose"
+        ],
+        "title": "VoiceConfig",
+        "type": "object"
+      },
+      "VoiceEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "entryId": {
+            "title": "Entryid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "review",
+              "survey"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "memberId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memberid"
+          },
+          "moderation": {
+            "enum": [
+              "pending",
+              "approved",
+              "hidden"
+            ],
+            "title": "Moderation",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "receivedAt": {
+            "format": "date-time",
+            "title": "Receivedat",
+            "type": "string"
+          },
+          "refinement": {
+            "$ref": "#/components/schemas/VoiceRefinement"
+          },
+          "releaseId": {
+            "title": "Releaseid",
+            "type": "string"
+          },
+          "surveyAnswers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SurveyAnswerDetail"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surveyanswers"
+          },
+          "voiceVersion": {
+            "title": "Voiceversion",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entryId",
+          "receivedAt",
+          "releaseId",
+          "voiceVersion",
+          "kind",
+          "memberId",
+          "moderation",
+          "payload",
+          "refinement"
+        ],
+        "title": "VoiceEntry",
+        "type": "object"
+      },
+      "VoiceEntryList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "title": "VoiceEntryList",
+        "type": "object"
+      },
+      "VoiceModerationUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "moderation": {
+            "enum": [
+              "pending",
+              "approved",
+              "hidden"
+            ],
+            "title": "Moderation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "moderation"
+        ],
+        "title": "VoiceModerationUpdate",
+        "type": "object"
+      },
+      "VoiceQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "required": {
+            "default": true,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "pattern": "^(rating|choice|text|long)$",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "label"
+        ],
+        "title": "VoiceQuestion",
+        "type": "object"
+      },
+      "VoiceRefinement": {
+        "additionalProperties": false,
+        "properties": {
+          "normalizedChoices": {
+            "additionalProperties": true,
+            "title": "Normalizedchoices",
+            "type": "object"
+          },
+          "piiMasked": {
+            "title": "Piimasked",
+            "type": "boolean"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          },
+          "redactedSummary": {
+            "title": "Redactedsummary",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "needs_review",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "redactedSummary",
+          "rating",
+          "normalizedChoices",
+          "piiMasked"
+        ],
+        "title": "VoiceRefinement",
+        "type": "object"
+      },
+      "VoiceSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          },
+          "voiceVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voiceversion"
+          }
+        },
+        "required": [
+          "open",
+          "voiceVersion",
+          "config"
+        ],
+        "title": "VoiceSettings",
+        "type": "object"
+      },
+      "VoiceSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "approvedCount": {
+            "title": "Approvedcount",
+            "type": "integer"
+          },
+          "hiddenCount": {
+            "title": "Hiddencount",
+            "type": "integer"
+          },
+          "pendingCount": {
+            "title": "Pendingcount",
+            "type": "integer"
+          },
+          "releaseId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Releaseid"
+          },
+          "reviews": {
+            "$ref": "#/components/schemas/ReviewAggregate"
+          },
+          "surveyVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surveyversion"
+          },
+          "surveys": {
+            "$ref": "#/components/schemas/SurveyAggregate"
+          },
+          "voiceVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voiceversion"
+          }
+        },
+        "required": [
+          "releaseId",
+          "voiceVersion",
+          "surveyVersion",
+          "approvedCount",
+          "pendingCount",
+          "hiddenCount",
+          "reviews",
+          "surveys"
+        ],
+        "title": "VoiceSummary",
+        "type": "object"
+      },
+      "VoiceSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open"
+        ],
+        "title": "VoiceSwitch",
         "type": "object"
       },
       "jobs__Failed": {
@@ -4970,6 +6909,528 @@
           }
         },
         "summary": "Logout"
+      }
+    },
+    "/v1/admin/marketplace/appeals": {
+      "get": {
+        "operationId": "list_appeals_v1_admin_marketplace_appeals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "open",
+                    "upheld",
+                    "denied"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Appeals"
+      }
+    },
+    "/v1/admin/marketplace/appeals/{item_id}/{appeal_id}": {
+      "post": {
+        "description": "Uphold or deny a creator appeal. Self-review is forbidden.",
+        "operationId": "decide_appeal_v1_admin_marketplace_appeals__item_id___appeal_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "appeal_id",
+            "required": true,
+            "schema": {
+              "title": "Appeal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppealDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Appeal"
+      }
+    },
+    "/v1/admin/marketplace/reports": {
+      "get": {
+        "operationId": "list_reports_v1_admin_marketplace_reports_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "open",
+                    "resolved",
+                    "dismissed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Reports"
+      }
+    },
+    "/v1/admin/marketplace/reports/{item_id}/{report_id}": {
+      "post": {
+        "description": "Resolve or dismiss a report, optionally suspending the item in the same transaction.",
+        "operationId": "resolve_report_v1_admin_marketplace_reports__item_id___report_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportResolution"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Report"
+      }
+    },
+    "/v1/admin/marketplace/submissions": {
+      "get": {
+        "description": "List creator submissions with version summaries (without full spec/content payloads).",
+        "operationId": "list_submissions_v1_admin_marketplace_submissions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "approved",
+                    "rejected",
+                    "suspended"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Submissions"
+      }
+    },
+    "/v1/admin/marketplace/submissions/{item_id}": {
+      "get": {
+        "description": "Return full submission detail including version spec/content, reports, and appeals.",
+        "operationId": "get_submission_v1_admin_marketplace_submissions__item_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Submission"
+      }
+    },
+    "/v1/admin/marketplace/submissions/{item_id}/suspend": {
+      "post": {
+        "description": "Suspend distribution of a creator item; blocks new downloads while keeping existing uses.",
+        "operationId": "suspend_submission_v1_admin_marketplace_submissions__item_id__suspend_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuspendInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Suspend Submission"
+      }
+    },
+    "/v1/admin/marketplace/submissions/{item_id}/versions/{version}": {
+      "get": {
+        "description": "Return a single creator version payload (including spec/content) for operator review.",
+        "operationId": "get_submission_version_v1_admin_marketplace_submissions__item_id__versions__version__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Submission Version"
+      }
+    },
+    "/v1/admin/marketplace/submissions/{item_id}/versions/{version}/review": {
+      "post": {
+        "description": "Approve or reject a pending creator version. Self-approval is forbidden.",
+        "operationId": "review_version_v1_admin_marketplace_submissions__item_id__versions__version__review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Version"
       }
     },
     "/v1/admin/me": {
@@ -5624,6 +8085,597 @@
         "summary": "Start"
       }
     },
+    "/v1/marketplace": {
+      "get": {
+        "operationId": "catalog_v1_marketplace_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketCatalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Catalog"
+      }
+    },
+    "/v1/marketplace/creator/submissions": {
+      "get": {
+        "description": "List the caller's own creator submissions with version summaries and appeals.",
+        "operationId": "my_submissions_v1_marketplace_creator_submissions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "My Submissions"
+      },
+      "post": {
+        "description": "Submit external creator content for review with source, license, and script checks.",
+        "operationId": "create_submission_v1_marketplace_creator_submissions_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatorSubmissionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Submission"
+      }
+    },
+    "/v1/marketplace/creator/submissions/{item_id}": {
+      "get": {
+        "description": "Return full submission detail including version spec/content for the owning creator.",
+        "operationId": "my_submission_detail_v1_marketplace_creator_submissions__item_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "My Submission Detail"
+      }
+    },
+    "/v1/marketplace/creator/submissions/{item_id}/appeals": {
+      "post": {
+        "description": "Submit an appeal for a rejected or suspended creator item.",
+        "operationId": "appeal_submission_v1_marketplace_creator_submissions__item_id__appeals_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppealInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Appeal Submission"
+      }
+    },
+    "/v1/marketplace/creator/submissions/{item_id}/versions": {
+      "post": {
+        "description": "Submit an updated version of an existing creator item for re-review.",
+        "operationId": "create_submission_version_v1_marketplace_creator_submissions__item_id__versions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatorVersionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Submission Version"
+      }
+    },
+    "/v1/marketplace/creator/submissions/{item_id}/versions/{version}": {
+      "get": {
+        "description": "Return a single version payload (including spec/content) for the owning creator.",
+        "operationId": "my_submission_version_v1_marketplace_creator_submissions__item_id__versions__version__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "My Submission Version"
+      }
+    },
+    "/v1/marketplace/items/{item_id}/like": {
+      "post": {
+        "operationId": "like_v1_marketplace_items__item_id__like_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Like"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketProduct"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Like"
+      }
+    },
+    "/v1/marketplace/items/{item_id}/receive": {
+      "post": {
+        "operationId": "receive_v1_marketplace_items__item_id__receive_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Receive"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Receive"
+      }
+    },
+    "/v1/marketplace/items/{item_id}/report": {
+      "post": {
+        "description": "Report a marketplace item for copyright, malicious content, spam, or policy issues.",
+        "operationId": "report_item_v1_marketplace_items__item_id__report_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Item"
+      }
+    },
+    "/v1/marketplace/receipts/{receipt_id}/refund": {
+      "post": {
+        "operationId": "refund_v1_marketplace_receipts__receipt_id__refund_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "receipt_id",
+            "required": true,
+            "schema": {
+              "title": "Receipt Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refund"
+      }
+    },
+    "/v1/marketplace/receipts/{receipt_id}/use": {
+      "post": {
+        "operationId": "use_v1_marketplace_receipts__receipt_id__use_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "receipt_id",
+            "required": true,
+            "schema": {
+              "title": "Receipt Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Use"
+      }
+    },
     "/v1/sites": {
       "get": {
         "operationId": "list_sites_v1_sites_get",
@@ -5808,6 +8860,70 @@
           }
         ],
         "summary": "Update Switch"
+      }
+    },
+    "/v1/sites/{siteId}/booking/proposal": {
+      "post": {
+        "description": "Sessions read from the founder's words, to check and save one by one. Nothing is stored.",
+        "operationId": "propose_sessions_v1_sites__siteId__booking_proposal_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionProposal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests now or today"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          },
+          "502": {
+            "description": "The AI gave no usable times"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Propose Sessions"
       }
     },
     "/v1/sites/{siteId}/booking/sessions": {
@@ -6131,6 +9247,238 @@
           }
         ],
         "summary": "Cancel"
+      }
+    },
+    "/v1/sites/{siteId}/catalog/items": {
+      "get": {
+        "description": "Every item, hidden ones too, the newest first.",
+        "operationId": "items_v1_sites__siteId__catalog_items_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Item"
+                  },
+                  "title": "Response Items V1 Sites  Siteid  Catalog Items Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Catalog unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Items"
+      },
+      "post": {
+        "operationId": "create_v1_sites__siteId__catalog_items_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ItemInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "ITEM_LIMIT, SITE_IMAGE_LIMIT, SITE_IMAGE_STORAGE_LIMIT, SITE_IMAGE_UNAVAILABLE, or the key was used for another item"
+          },
+          "422": {
+            "description": "Invalid request, or UNKNOWN_SITE_IMAGE"
+          },
+          "501": {
+            "description": "Catalog unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create"
+      }
+    },
+    "/v1/sites/{siteId}/catalog/items/{itemId}": {
+      "post": {
+        "description": "Replace every value of the item. Visitors see it at once.",
+        "operationId": "update_v1_sites__siteId__catalog_items__itemId__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "itemId",
+            "required": true,
+            "schema": {
+              "pattern": "^item_[0-9a-f]{32}$",
+              "title": "Itemid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ItemInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown item"
+          },
+          "409": {
+            "description": "ITEM_LIMIT, SITE_IMAGE_LIMIT, SITE_IMAGE_STORAGE_LIMIT, SITE_IMAGE_UNAVAILABLE, or the key was used for another item"
+          },
+          "422": {
+            "description": "Invalid request, or UNKNOWN_SITE_IMAGE"
+          },
+          "501": {
+            "description": "Catalog unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update"
+      }
+    },
+    "/v1/sites/{siteId}/catalog/items/{itemId}/remove": {
+      "post": {
+        "description": "Delete the item for good. Removing it again is also 204.",
+        "operationId": "remove_v1_sites__siteId__catalog_items__itemId__remove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "itemId",
+            "required": true,
+            "schema": {
+              "pattern": "^item_[0-9a-f]{32}$",
+              "title": "Itemid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Catalog unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove"
       }
     },
     "/v1/sites/{siteId}/collect": {
@@ -7211,6 +10559,55 @@
         "summary": "Edit"
       }
     },
+    "/v1/sites/{siteId}/modules": {
+      "get": {
+        "description": "What the draft's template needs before publishing. Empty for a page without such a template.",
+        "operationId": "modules_v1_sites__siteId__modules_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ModuleState"
+                  },
+                  "title": "Response Modules V1 Sites  Siteid  Modules Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Modules"
+      }
+    },
     "/v1/sites/{siteId}/pages": {
       "get": {
         "operationId": "load_pages_v1_sites__siteId__pages_get",
@@ -8083,6 +11480,445 @@
           }
         ],
         "summary": "Unpublish"
+      }
+    },
+    "/v1/sites/{siteId}/voice": {
+      "get": {
+        "operationId": "voice_settings_v1_sites__siteId__voice_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Voice Settings"
+      },
+      "post": {
+        "description": "Create or update survey/review configuration for this site.",
+        "operationId": "save_voice_settings_v1_sites__siteId__voice_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Voice Settings"
+      }
+    },
+    "/v1/sites/{siteId}/voice/entries": {
+      "get": {
+        "operationId": "voice_entries_v1_sites__siteId__voice_entries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "review",
+                    "survey"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "releaseId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Releaseid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "moderation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "approved",
+                    "hidden"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Moderation"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceEntryList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown before"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Voice Entries"
+      }
+    },
+    "/v1/sites/{siteId}/voice/entries/{entryId}": {
+      "post": {
+        "description": "Approve, hide, or return a visitor entry to pending.",
+        "operationId": "moderate_voice_entry_v1_sites__siteId__voice_entries__entryId__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "title": "Entryid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceModerationUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceEntry"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown entry"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Moderate Voice Entry"
+      }
+    },
+    "/v1/sites/{siteId}/voice/open": {
+      "post": {
+        "operationId": "update_voice_open_v1_sites__siteId__voice_open_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSwitch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "VOICE_NOT_CONFIGURED: save voice settings before opening"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          },
+          "503": {
+            "description": "This server may not take voice submissions yet"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Voice Open"
+      }
+    },
+    "/v1/sites/{siteId}/voice/summary": {
+      "get": {
+        "description": "Approved, de-identified aggregates for proposals (B12).",
+        "operationId": "voice_summary_v1_sites__siteId__voice_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "releaseId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Releaseid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "voiceVersion",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Voiceversion"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Voice Summary"
       }
     },
     "/v1/support/chat": {

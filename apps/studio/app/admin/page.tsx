@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { control } from "../api";
 import { Logo } from "../logo";
+import { VisitView } from "./conversions";
 import { checkerPill, Incidents, incidentStatuses, isOpen, returnTabKey, type Feed } from "./incidents";
 import {
   adminRequest, controlLabel, isAccessError, kstDay, localTime, overviewPath, shortTime, SiteStops, Support, WorkControls,
@@ -10,8 +11,9 @@ import {
 } from "./operations";
 import styles from "./page.module.css";
 import { Card, Grid, Icon, Kpi, LookupFailed, More, NoData, Note, Pair, Pill, Shielded, Table, Top, type IconName, type PillKind } from "./ui";
-import { CostView, TaskCalls, TodayCalls, type Period, type Usage } from "./usage";
+import { CostView, TaskCalls, TodayCalls, TodayCost, type Period, type Usage } from "./usage";
 
+const TODAY: Period = { name: "today", start: "", end: "" };
 const menu = [
   { title: "운영 현황", items: [["home", "현황"], ["list", "작업 기록"], ["alert", "장애 관리"]] },
   { title: "서비스 분석", items: [["chart", "방문 및 전환율"], ["coin", "사용량과 비용"]] },
@@ -82,7 +84,7 @@ function StatusView({
             : checker ?? <Pill kind="ok">없음</Pill>} />
         <Kpi icon="bolt" label="오늘 AI 작업" value={jobs === undefined ? null : jobs + (today?.length === taskLimit ? "+" : "")} unit="건"
           onClick={() => onOpen("작업 기록")} sub={<>{!tasks && <LookupFailed />}<TodayCalls usage={usage} /></>} />
-        <Kpi icon="coin" label="AI 추정 비용" value={null} sub={<NoData />} onClick={() => onOpen("사용량과 비용")} />
+        <TodayCost usage={usage} onClick={() => onOpen("사용량과 비용")} />
         <Kpi icon="users" label="지원 요청" value={support ? support.filter((row) => row.status !== "resolved").length : null} unit="건"
           onClick={() => onOpen("고객지원")} sub={support ? "처리 대기 · 진행 중" : <LookupFailed />} />
       </Grid>
@@ -191,42 +193,6 @@ function TaskView({
   );
 }
 
-function VisitView({ canEdit, onRefresh }: ScreenProps) {
-  return (
-    <>
-      <Top title="방문 및 전환율" note="방문과 로그인 기록을 아직 모으지 않아요." state={<Pill kind="off">원천 연결 전</Pill>} onRefresh={onRefresh} />
-      <ReadOnly canEdit={canEdit} />
-      <Grid columns="4">
-        <Kpi icon="home" label="랜딩 조회" value={null} sub={<NoData />} />
-        <Kpi icon="login" label="로그인 시작" value={null} sub={<NoData />} />
-        <Kpi icon="ok" label="로그인 완료율" value={null} sub={<NoData />} />
-        <Kpi icon="bolt" label="첫 생성 접수 전환율" value={null} sub={<NoData />} />
-      </Grid>
-      <Grid columns="21">
-        <Card title="랜딩 조회" note="최근 30일">
-          <div className={styles.empty}><NoData /><p>랜딩 조회 수를 아직 모으지 않아요.</p></div>
-        </Card>
-        <Card title="첫 생성 관찰" note="최초 적격 로그인 기준">
-          <Pair name="최초 적격 계정"><NoData /></Pair>
-          <Pair name="168시간 내 접수"><NoData /></Pair>
-          <Pair name="관찰 중"><NoData /></Pair>
-          <Pair name="기존 이력 미확인"><NoData /></Pair>
-        </Card>
-      </Grid>
-      <Grid>
-        <Card title="집계 기준" note="한국 시간 시작 포함 · 종료 제외">
-          <Note>수집을 시작하면 이 기준으로 집계해요.</Note>
-          <More summary="로그인과 첫 생성 계산식">
-            <Note>로그인 성공 시도 ÷ 랜딩 로그인 시작 시도. 중복 콜백은 제외하고 재시도는 새 시도로 세요. 기간 뒤 성공도 시작일에 반영해요.</Note>
-            <Note>첫 생성은 권한이 있고 접수 이력이 없는 계정의 최초 적격 로그인 후 168시간 이내 접수 비율이에요. 재로그인으로 기간은 늘어나지 않아요.</Note>
-          </More>
-          <Note>캐시를 포함한 정상 랜딩 문서 조회만 집계해요. 창업자 사이트·정적 파일·상태 검사·내부 시험은 제외해요.</Note>
-        </Card>
-      </Grid>
-    </>
-  );
-}
-
 function LoginCard({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className={styles.login}>
@@ -246,7 +212,7 @@ export default function AdminPage() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
-  const [period, setPeriod] = useState<Period>({ name: "today", start: "", end: "" });
+  const [period, setPeriod] = useState(TODAY);
   const [support, setSupport] = useState<SupportRow[] | null>(null);
   const [changes, setChanges] = useState<ControlChange[] | null>(null);
   const [feed, setFeed] = useState<Feed | null>(null);
@@ -490,7 +456,11 @@ export default function AdminPage() {
         {status === "ready" && (
           <>
             {tab === "현황" && overview && (
-              <StatusView {...screen} overview={overview} tasks={tasks} usage={usage} support={support} changes={changes} feed={feed} onOpen={navigate} onAccessError={recheckAccess} />
+              <StatusView {...screen} overview={overview} tasks={tasks} usage={usage} support={support} changes={changes} feed={feed} onOpen={(tab) => {
+                // 현황 카드는 오늘 금액이라 다른 기간을 보던 중이어도 오늘로 연다.
+                if (tab === "사용량과 비용") setPeriod(TODAY);
+                navigate(tab);
+              }} onAccessError={recheckAccess} />
             )}
             {tab === "작업 기록" && tasks && (
               <TaskView {...screen} tasks={tasks} onAccessError={recheckAccess} onControl={(task) => {
@@ -502,7 +472,9 @@ export default function AdminPage() {
               }} />
             )}
             {tab === "장애 관리" && <Incidents canEdit={canEdit} onAccessError={recheckAccess} onOpenCount={updateOpenCount} />}
-            {tab === "방문 및 전환율" && <VisitView {...screen} />}
+            {tab === "방문 및 전환율" && (
+              <VisitView {...screen} period={period} onPeriod={setPeriod} onAccessError={recheckAccess} />
+            )}
             {tab === "사용량과 비용" && (
               <CostView {...screen} period={period} onPeriod={setPeriod} onAccessError={recheckAccess} />
             )}

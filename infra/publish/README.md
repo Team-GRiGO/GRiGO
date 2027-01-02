@@ -82,8 +82,12 @@ An unexpected pointer or changed ownership on the same operation also alerts.
 Automatic checks ignore a stale read when another worker already cleared or
 replaced that operation.
 
-Stop all publishers and drain queued writes. Use the original control database,
-stack, AWS account and region. Preserve the DB and journal until verified.
+Stop all publishers and drain queued writes. On the EC2 host move `/etc/grigo/enable-checks`
+aside and run `systemctl disable --now grigo-check@8010 grigo-check@8011`. Turn the checker on
+again when publishing resumes. Use the original control database, stack, AWS account
+and region. Preserve the DB and journal until verified.
+After RDS cutover, load both environment files through the service manager for
+the checker and recovery commands as described in [the cutover guide](../postgres/web.md).
 Run `python -m packages.edge_recovery SITE_ID --check` to inspect the reservation
 without changing application records or edge pointers.
 

@@ -20,10 +20,9 @@ from sites import (
 )
 from sites import router as sites
 
-from packages import domains, section_images
+from packages import domains, marketplace, page_links, section_images
 from packages.incidents import queue_check, settle
-from packages.local import blocked, db, get, once, owner, put
-from packages.stock_photos import require_available, require_publishable
+from packages.local import blocked, db, get, once, owner, publication_db, put
 from packages.sitespec import (
     ROOT,
     A,
@@ -35,6 +34,7 @@ from packages.sitespec import (
     release_hash,
     spec_hash,
 )
+from packages.stock_photos import require_available, require_publishable
 
 site_releases = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 RELEASE_TTL = 30
@@ -231,6 +231,7 @@ def proposal_base(conn, generation: int, baseline: dict) -> str | None:
 
 @site_releases.get("/releases", response_model=list[HistoryEntry], response_model_exclude_unset=True)
 def history(siteId: str):
+    # May adopt a legacy generation or acknowledge split delivery.
     with db() as conn:
         if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
             pending_request(conn, siteId)
@@ -284,7 +285,7 @@ def forms_sync_lock(site_id: str) -> threading.Lock:
 def _reconcile_static_forms(site, staged_release=None, staged_fv=None):
     """Sync the currently live release's static snapshot if forms changed mid-publish/reopen."""
     with forms_sync_lock(site):
-        with db() as conn:
+        with publication_db() as conn:
             active = get(conn, site, "active", "current")
             if (
                 not active
@@ -316,10 +317,10 @@ def _reconcile_static_forms(site, staged_release=None, staged_fv=None):
         try:
             followup = publish_assets.stage(site, release_id, spec, pages, slugs, **extra)
             if followup is None:
-                with db() as conn:
+                with publication_db() as conn:
                     put(conn, site, "forms-static-sync", "pending", None)
                 return
-            with db() as conn:
+            with publication_db() as conn:
                 active = get(conn, site, "active", "current")
                 if (
                     active
@@ -375,6 +376,10 @@ def edge_switch(conn, site, slugs, operation, send):
         reservation.reset(token)
         if raw is conn:
             conn.execute("BEGIN IMMEDIATE")
+        elif os.getenv("GRIGO_STORAGE") == "rds":
+            from packages.rds import reacquire_after_switch
+
+            reacquire_after_switch(raw)
         else:
             raw.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
         journal = get(conn, site, "edge-switch", "current")
@@ -440,7 +445,7 @@ class PublicationDetails(Publication):
 
 @site_releases.get("/publication", response_model=PublicationDetails, response_model_exclude_unset=True)
 def publication(siteId: str, includeRequest: bool = False):
-    with db() as conn:
+    with db(read_only=True) as conn:
         state = publication_state(conn, siteId)
         if not includeRequest:
             return state.model_dump()
@@ -484,7 +489,13 @@ def change_visibility(site, key, action, slug=None):
             section_images.require_uploads(conn, site, active["spec"], domains.published_pages(conn, site))
         if pending_request(conn, site):
             raise HTTPException(409, "release in progress")
-        require_publishable(get(conn, site, "active", "current"), domains.published_pages(conn, site))
+        existing = get(conn, site, "active", "current")
+        if existing:
+            home = existing["spec"]
+            pages = page_links.prepare(
+                conn, site, home, domains.published_pages(conn, site), restore=True, recovery=True, reopening=True,
+            )
+            require_publishable(home, page_links.visible_pages(home, pages))
         return domains.requested(conn, site, slug)
 
     def change(_):
@@ -514,7 +525,7 @@ def change_visibility(site, key, action, slug=None):
             go_live(conn, site)
         return publication_state(conn, site).model_dump(mode="json")
 
-    with db() as conn:
+    with publication_db() as conn:
         # Return completed retries before doing any network I/O.
         if action == "unpublish" or get(conn, site, "publication-key", key):
             return once(conn, site, "publication", key, payload, change)
@@ -557,7 +568,7 @@ def change_visibility(site, key, action, slug=None):
         return publication_state(conn, site).model_dump(mode="json")
 
     # A competing request may have consumed the same key while we staged.
-    with db() as conn:
+    with publication_db() as conn:
         result = once(conn, site, "publication", key, payload, resume)
     _reconcile_static_forms(site, active["releaseId"], fv)
     return result
@@ -587,7 +598,7 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     # A split-DB receipt only records the worker's completed public switch.
     # A newer photo policy must not prevent that history from catching up.
     if not delivered:
-        require_publishable(spec, pages)
+        require_publishable(spec, page_links.visible_pages(spec, pages))
     if release_hash(spec, pages) != snapshot["specHash"]:
         fail(conn, site, request_id, "HASH_MISMATCH")
         return
@@ -618,6 +629,16 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
         if not draft_job:
             fail(conn, site, request_id, "STALE_BASE")
             return
+    # A feature might have been closed since preflight. Do not switch the
+    # live version or expose the staged data if any target stopped working.
+    # A delivery receipt records a switch that has already happened. A later
+    # closure must not leave the visitor and control copies disagreeing.
+    if not delivered:
+        try:
+            page_links.prepare(conn, site, spec, pages, restore=True, recovery=bool(snapshot.get("incidentId")))
+        except HTTPException:
+            fail(conn, site, request_id, "LINK_TARGET_CHANGED")
+            return
     # The address is checked again under the same writer lock as activation.
     # A competing publication can claim it between acceptance and activation.
     slug = snapshot["source"].get("slug")
@@ -632,8 +653,9 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     domains.bind(conn, site, slugs)
     put(conn, site, "published-pages", "current", pages)
     # Do not roll back a newer tab's edits when publishing an explicit page set.
-    if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)) and pages != current_pages(conn, site):
-        store_pages(conn, site, pages)
+    draft_pages = page_links.visible_pages(spec, pages)
+    if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)) and draft_pages != current_pages(conn, site):
+        store_pages(conn, site, draft_pages, published_home=spec)
     archive(
         conn,
         site,
@@ -700,7 +722,7 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
 def finish_publish(site, request_id):
     try:
         time.sleep(float(os.getenv("GRIGO_PUBLISH_DELAY", "0.3")))
-        with db() as conn:
+        with publication_db() as conn:
             if pending_request(conn, site) != request_id:
                 return
             if blocked(conn, site, "publish"):
@@ -722,7 +744,7 @@ def finish_publish(site, request_id):
 
         pages = snapshot.get("pages", [])
         if release_hash(snapshot["spec"], pages) != snapshot["specHash"]:
-            with db() as conn:
+            with publication_db() as conn:
                 if pending_request(conn, site) == request_id:
                     fail(conn, site, request_id, "HASH_MISMATCH")
             return
@@ -731,7 +753,7 @@ def finish_publish(site, request_id):
             site, snapshot["releaseId"], snapshot["spec"], pages, slugs, **extra
         )
         committed_fv = fv
-        with db() as conn:
+        with publication_db() as conn:
             if pending_request(conn, site) != request_id:
                 return
             if blocked(conn, site, "publish"):
@@ -749,7 +771,7 @@ def finish_publish(site, request_id):
             staged = publish_assets.stage(
                 site, snapshot["releaseId"], snapshot["spec"], pages, slugs, **extra
             )
-            with db() as conn:
+            with publication_db() as conn:
                 if pending_request(conn, site) != request_id:
                     return
                 if blocked(conn, site, "publish"):
@@ -766,7 +788,7 @@ def finish_publish(site, request_id):
             "PUBLISH_FAILED request_id=%s error_type=%s", request_id, type(exc).__name__
         )
         # The activation transaction has rolled back before marking the request failed.
-        with db() as conn:
+        with publication_db() as conn:
             if not get(conn, site, "edge-switch", "current") and pending_request(conn, site) == request_id:
                 taken = isinstance(exc, HTTPException) and exc.detail == "DOMAIN_TAKEN"
                 fail(conn, site, request_id, "DOMAIN_TAKEN" if taken else "PUBLISH_FAILED")
@@ -806,7 +828,8 @@ def preview(siteId: str, generation: int, targetHash: str):
     """Read the approved snapshot without starting a release or changing the draft."""
     with db() as conn:
         spec, pages = verified_snapshot(conn, siteId, generation, targetHash)
-        return ReleasePreview(spec=spec, pages=pages)
+        # Verify the immutable snapshot first. Only the Studio response expands the shared frame.
+        return ReleasePreview(spec=spec, pages=page_links.visible_pages(spec, pages))
 
 
 def confirmed_draft(conn, site, draft):
@@ -836,8 +859,15 @@ def restore_page(conn, site, body: Restore, generation, request_id):
 
 def accept(conn, site, request_id, background, *, spec, pages, source, **fields):
     """Store an approved release and publish it after this transaction."""
-    # This includes owner and incident restores. Never rewrite archived specs or hashes.
-    require_publishable(spec, pages)
+    # Both owner and operator restores already checked the immutable target
+    # generation and hash. Disabling new writes must not strand that history.
+    restore = "targetGeneration" in source
+    if not restore:
+        page_links.guard_write(spec, pages)
+    pages = page_links.prepare(
+        conn, site, spec, pages, restore=restore, recovery=bool(fields.get("incidentId")),
+    )
+    require_publishable(spec, page_links.visible_pages(spec, pages))
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and (
         pages or source.get("slug") or domains.addresses(conn, site)
     ):
@@ -943,6 +973,10 @@ def publish(
             # An apply button without a form is allowed: Studio tells the founder before publishing.
             if has_unknown_feature([spec["blocks"], *(page["spec"]["blocks"] for page in extra_pages)]):
                 raise HTTPException(422, "UNKNOWN_FEATURE")
+            # Restoring an earlier release skips this, as it skips the check above.
+            needed = marketplace.required_modules(c, siteId, body.jobId)
+            if any(m["state"] != "ready" for m in marketplace.module_states(needed, spec, c, siteId)):
+                raise HTTPException(422, "MODULE_NOT_READY")
             version = "a-" + request_id
         else:
             if siteId != B["siteId"]:
@@ -975,7 +1009,7 @@ def publish(
             baseRelease=base, baseGeneration=generation, releaseId=version, **metadata,
         )
 
-    with db() as c:
+    with publication_db() as c:
         fields = body.model_dump()
         if isinstance(body, Restore) and body.draft is None:
             fields.pop("draft")
@@ -991,6 +1025,7 @@ def publish(
 @site_releases.get("/releases/{requestId}", response_model=Pending | Live | Failed)
 def status(siteId: str, requestId: str):
     reconcile(siteId)
+    # Checking a pending request can mark it expired.
     with db() as c:
         pending_request(c, siteId)
         result = get(c, siteId, "release", requestId)

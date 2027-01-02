@@ -147,6 +147,7 @@ export function Home({
   session,
   finding,
   hasDraft,
+  restored = "",
   onRetry,
   onLogin,
   onLogout,
@@ -161,6 +162,8 @@ export function Home({
   // 비어 있지 않으면 서버에 만들던 초안이 있는지 아직 모르는 것이라 보내지 않는다.
   finding: "" | "checking" | "failed";
   hasDraft: boolean;
+  // 다시 로그인하기 전에 보낸 요청. 입력창이 비어 있을 때만 돌려놓는다.
+  restored?: string;
   onRetry: () => Promise<void>;
   onLogin: () => void;
   onLogout: () => Promise<void>;
@@ -184,6 +187,9 @@ export function Home({
     calm.addEventListener("change", sync);
     return () => calm.removeEventListener("change", sync);
   }, []);
+  useEffect(() => {
+    if (restored) setValue((now) => (now.trim() ? now : restored));
+  }, [restored]);
   const known = !!founder || session === "ready";
   const trouble = stuck
     ? LOGOUT_FAILED
@@ -200,6 +206,7 @@ export function Home({
       <header className="g-nav">
         <HomeLink />
         <div className="g-account">
+          <a className="g-btn" href={founder?.siteId ? `/marketplace?site=${encodeURIComponent(founder.siteId)}` : "/marketplace"}>마켓</a>
           {founder ? (
             <AccountMenu
               founder={founder}

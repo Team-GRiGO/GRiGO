@@ -63,7 +63,7 @@ it.each([
 ])("공개 확인 화면 · %s", async (_, last, told) => {
   render(
     <PublishCheck site="s" pages={[]} spec={page(GONE, last)} address="" release="edited" busy={false}
-      notice="" collect={false} onCollect={noop} saving={false} onPublish={noop} onForm={noop}
+      notice="" collect={false} onCollect={noop} saving={false} onPublish={noop} onForm={noop} onBooking={noop}
       onBack={noop} onTakeDown={noop} />,
   );
   await waitFor(() => expect(api.isOpen).toHaveBeenCalled());

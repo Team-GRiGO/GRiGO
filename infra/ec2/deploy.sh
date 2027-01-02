@@ -9,11 +9,16 @@
 #   systemctl enable --now grigo-web@8010 && curl -fsS --retry 15 --retry-connrefused 127.0.0.1:8010 -o /dev/null
 #   grep -rl 127.0.0.1:8011 /etc/nginx | xargs sed -i s/127.0.0.1:8011/127.0.0.1:8010/ && nginx -t && nginx -s reload
 #   sleep 5 && systemctl disable --now grigo-web@8011
+#   systemctl disable --now grigo-check@8011  # Otherwise a reboot starts it again.
+#   test -e /etc/grigo/enable-checks && install -m 644 /opt/grigo/8010/infra/ec2/grigo-check@.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now grigo-check@8010
+# A release without that file is older than the page checker, which then stays off.
 # After the very first deploy the old release is grigo-web-alpha, not grigo-web@8010.
 set -Eeuo pipefail
 rev=$1
 [[ $rev =~ ^[0-9a-f]{40}$ ]]
 origin=https://grigo.site
+naver=0
+if [[ -f /etc/grigo/enable-naver ]]; then naver=1; fi
 exec 9>/run/grigo-deploy.lock
 flock -n 9 || { echo "Another deploy is running"; exit 1; }
 
@@ -76,9 +81,25 @@ rollback() {
   exit 1
 }
 
+move_checker() {  # from one port to another
+  systemctl disable --now "grigo-check@$1" || true  # No unit if the checker was never on.
+  [ -e /etc/grigo/enable-checks ] || return 0
+  # Joined with && because set -e is off inside a function called with ||.
+  install -m 644 "/opt/grigo/$2/infra/ec2/grigo-check@.service" /etc/systemd/system/grigo-check@.service &&
+    systemctl daemon-reload &&
+    systemctl enable --now "grigo-check@$2" &&
+    sleep 5 &&
+    systemctl is-active -q "grigo-check@$2"
+}
+
 # nginx already uses 8011, so an alpha still on 8010 is left over from a killed first deploy.
 if [ "$new" = 8010 ]; then systemctl disable --now grigo-web-alpha 2>/dev/null || true; fi
+# A deploy killed after the switch leaves the checker on the port that is free now. Give it to the live release.
+# First, because stopping the web also stops its checker.
+if systemctl is-active -q "grigo-check@$new"; then move_checker "$new" "$old" >/dev/null 2>&1 || true; fi
+systemctl disable --now "grigo-check@$new" >/dev/null 2>&1 || true
 systemctl stop "grigo-web@$new" 2>/dev/null || true  # No unit yet on the first run.
+if systemctl is-active -q "grigo-check@$new"; then echo "The page checker on port $new did not stop"; exit 1; fi
 if ss -Hltn "sport = :$new" | grep -q .; then echo "Port $new is used by another program"; exit 1; fi
 
 rm -rf "$dir"
@@ -92,7 +113,7 @@ runuser -l ssm-user -s /bin/bash -c "
   .venv/bin/python -m pip install -q uv==0.14.0
   .venv/bin/uv sync -q --frozen --no-dev
   .venv/bin/python scripts/components.py --s3 >components.log 2>&1 || { echo 'Components failed, see $dir/components.log on the server'; exit 1; }
-  GRIGO_CONTROL_ORIGIN=$origin nice -n 19 bash infra/ec2/build.sh >build.log 2>&1 || { echo 'Build failed, see $dir/build.log on the server'; exit 1; }
+  GRIGO_ENABLE_NAVER=$naver GRIGO_CONTROL_ORIGIN=$origin nice -n 19 bash infra/ec2/build.sh >build.log 2>&1 || { echo 'Build failed, see $dir/build.log on the server'; exit 1; }
 "
 # Pages opened before the switch still request the old hashed files.
 # Some older files are readable by root only, so copy as root and then give them to the service user.
@@ -132,7 +153,9 @@ for path in / "/?site=founder-b" /admin; do
   curl -fsS --max-time 10 --retry 15 --retry-delay 2 --retry-connrefused -o /dev/null "http://127.0.0.1:$new$path"
 done
 # Login must return to this site. This also proves that the OAuth secret and the database work.
-for path in /v1/auth/google /v1/auth/kakao /auth/google /auth/kakao; do
+login_paths=(/v1/auth/google /v1/auth/kakao /auth/google /auth/kakao)
+if [[ $naver == 1 ]]; then login_paths+=(/v1/auth/naver /auth/naver); fi
+for path in "${login_paths[@]}"; do
   callback=$(sed 's|:|%3A|g; s|/|%2F|g' <<<"$origin$path/callback")
   first=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new$path/start")
   [[ $first == "307 $origin$path/start?_root=1" ]]
@@ -183,6 +206,9 @@ if [[ -n "$offline_slot" ]]; then
   mv -Tf "$offline_root/next" "$offline_root/current"
 fi
 trap - ERR
+
+# The release is live now. The checker must not fail it, or wait for the old release to stop.
+move_checker "$old" "$new" >/dev/null 2>&1 || echo "Page checker is not running. On the server: journalctl -u grigo-check@$new"
 
 # Let old nginx workers pass on their last requests. The stop then waits for running AI jobs.
 sleep 5

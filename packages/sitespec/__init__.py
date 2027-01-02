@@ -1,9 +1,19 @@
-from typing import Any, Literal, Annotated
-from pydantic import BaseModel, ConfigDict, StringConstraints, Field, TypeAdapter, model_validator
 import hashlib
 import json
 import re
 from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    model_validator,
+)
+
+from packages.page_links import SiteButton, unique_buttons
 
 ROOT = Path(__file__).resolve().parents[2]
 DEMO = json.loads((ROOT / "fixtures/demo.json").read_text(encoding="utf8"))
@@ -106,9 +116,11 @@ class Landing(Strict):
     pageType: Literal["landing"]
     blocks: list[Block] = Field(min_length=1, max_length=20)
     form: FormConfig | None = None
+    links: list[SiteButton] | None = Field(default=None, max_length=12, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def validate_blocks(self):
+        unique_buttons(self)
         targets = {b.id for b in self.blocks if b.type != "button"}
         if len({b.id for b in self.blocks}) != len(self.blocks):
             raise ValueError("duplicate block")
@@ -176,11 +188,13 @@ class Sections(Strict):
         "else": {"properties": {"blocks": {"maxItems": STANDARD_SECTION_LIMIT}}},
     })
     form: FormConfig | None = None
+    links: list[SiteButton] | None = Field(default=None, max_length=12, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def validate_sections(self):
         if len(self.blocks) > section_limit(self.set):
             raise ValueError("more than nine sections requires a set")
+        unique_buttons(self)
         if len({b.id for b in self.blocks}) != len(self.blocks):
             raise ValueError("duplicate section")
         if len(json.dumps([b.props for b in self.blocks])) > 100_000:
@@ -231,7 +245,7 @@ def section_edits(original: dict, spec: dict, *, allow_image=None) -> bool:
     end = [b["id"] for b in old if b["type"].startswith("SiteFooter")]
     ids = [b["id"] for b in new]
     known = {b["id"]: b for b in old}
-    look = lambda page: {k: v for k, v in page.items() if k not in {"blocks", "siteName", "form", "brandColor"}}
+    look = lambda page: {k: v for k, v in page.items() if k not in {"blocks", "siteName", "form", "brandColor", "links"}}
 
     def valid(value, pattern):
         return value is None or (isinstance(value, str) and re.fullmatch(pattern, value) is not None)

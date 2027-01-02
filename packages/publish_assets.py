@@ -327,9 +327,9 @@ def switch(site_id, slugs, payload):
     if json.loads(value)["owner"] != _owner(site_id):
         raise PublishError("Owner changed during upload")
     # Journal the previous pointers before sending the conditional batch.
-    from packages.local import db, get, put
+    from packages.local import get, publication_db, put
 
-    with db() as conn:
+    with publication_db(journal=True) as conn:
         marker = get(conn, site_id, "edge-switch", "current")
         if reservation.get() and (not marker or marker.get("nonce") != reservation.get()):
             raise PublishError("No active publication reservation")
@@ -357,7 +357,7 @@ def switch(site_id, slugs, payload):
             if latest == etag or attempt == 2:
                 if marker:
                     # The CLI rejected the batch and every pointer is unchanged.
-                    with db() as conn:
+                    with publication_db(journal=True) as conn:
                         marker.pop("originals")
                         put(conn, site_id, "edge-switch", "current", marker)
                 raise
@@ -375,7 +375,7 @@ def _stage(directory, specs, site):
     if selected:
         from packages.local import db
 
-        with db() as conn:
+        with db(read_only=True) as conn:
             saved = section_images.pinned(conn, site)
         for asset in selected:
             if asset not in saved:
@@ -456,6 +456,10 @@ def stage(site_id, release_id, spec, pages, slugs, *, form_version=None, forms_a
         ).startswith("https://"):
             raise PublishError("Static runtime directory required")
         return
+    from packages.page_links import visible_items, visible_pages
+
+    items = visible_items(pages)
+    pages = visible_pages(spec, pages)
     build, photos = _stage(directory, [spec, *(p["spec"] for p in pages)], site_id)
     if not os.getenv("GRIGO_PUBLISH_STACK"):
         if os.getenv("GRIGO_PUBLISH_LOCAL") != "1":
@@ -469,6 +473,8 @@ def stage(site_id, release_id, spec, pages, slugs, *, form_version=None, forms_a
         "pages": [{**p, "spec": public_spec(p["spec"])} for p in pages],
         "collect": False,
     }
+    if items:
+        snapshot["items"] = items
     if form_version:
         endpoint = _forms_api(forms_api)
         if not endpoint:
