@@ -48,3 +48,26 @@
 @media (max-width: 480px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
 }
+/* 장바구니와 내 주문 */
+.shop { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 16px; }
+.shop a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; }
+.shop [aria-current] { font-weight: 700; text-decoration: none; }
+.catalog .main { color: var(--apply-ink); background: var(--apply); border-color: var(--apply); }
+.catalog button:disabled { color: #555a64; background: #e9ebef; border-color: #e9ebef; cursor: default; }
+.buy { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.buy select, .row select { width: auto; }
+.buy p { flex-basis: 100%; margin: 0; }
+.soldOut { font-weight: 600; }
+.lines, .orders, .orders ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.lines > li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 16px; padding: 16px 0; border-bottom: 1px solid #e5e7eb; }
+.lines > li > div:last-child { display: grid; gap: 4px; align-content: start; }
+.lines a { display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: 0; font-size: 16px; text-align: left; color: inherit; background: none; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.row p { flex-basis: 100%; margin: 0; }
+.wrong { margin: 0; color: #b42318; }
+.total { margin: 20px 0; text-align: right; }
+.total strong { font-size: 22px; }
+.notice { padding: 12px 16px; background: #fff; border: 1px solid #8b909b; border-radius: 10px; }
+.notice a { color: inherit; }
+.orders { gap: 12px; margin: 12px 0 24px; }
+.orders > li { display: grid; gap: 6px; padding: 16px; background: #fff; border: 1px solid #e5e7eb; border-radius: 14px; }

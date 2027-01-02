@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { actionColors } from "@grigo/renderer";
 import styles from "./catalog.module.css";
+import { AddToCart, Cart, MyOrders, type Ordering, readCart, ShopLinks, useOrdering } from "./orders";
 
-type Item = {
+export type Item = {
   itemId: string;
   name: string;
   description: string;
@@ -16,6 +17,7 @@ const SORTS = { new: "최신순", priceAsc: "낮은 가격순", priceDesc: "높�
 export const won = (price: number) => (price ? price.toLocaleString("ko-KR") + "원" : "무료");
 
 // 조건과 상품을 모두 주소에 둔다. 링크로 나누거나 뒤로 가도 같은 화면이 나온다.
+// item 자리에 cart는 장바구니, orders는 내 주문이다.
 export function catalogHref(site: string, item = "1") {
   return "/?" + new URLSearchParams({ site, products: item });
 }
@@ -35,20 +37,36 @@ function conditions(search: string) {
   };
 }
 
-export function Catalog({ api, site, name, color, photo }: {
+type Shown = {
   api: string;
   site: string;
   name?: string;
   color?: string;
   photo: (asset: string) => string;
-}) {
+  // 방문자 로그인을 받는 사이트만 주문을 받는다.
+  login?: boolean;
+  onLogin?: () => void;
+};
+
+export function Catalog({ login = false, onLogin = () => {}, ...shown }: Shown) {
   const [item] = useState(() => new URLSearchParams(location.search).get("products") || "1");
+  const screen = { api: shown.api, site: shown.site, style: actionColors(shown.color ?? ""), onLogin };
+  if (item === "cart") return <Cart {...screen} color={shown.color} photo={shown.photo} />;
+  if (item === "orders") return <MyOrders {...screen} login={login} />;
+  return <Products {...shown} login={login} item={item} />;
+}
+
+function Products({ api, site, name, color, photo, login, item }: Shown & { login: boolean; item: string }) {
   const at = `${api}/sites/${encodeURIComponent(site)}/catalog`;
+  const [ordering, again] = useOrdering(api, site, login);
+  const [count, recount] = useState(() => readCart(site).length);
   return (
     <main className={styles.catalog} style={actionColors(color ?? "")}>
+      <ShopLinks api={api} site={site} login={login} ordering={ordering.state} count={count} />
       {item === "1"
         ? <List at={at} site={site} photo={photo} />
-        : <Detail at={at} site={site} item={item} name={name} photo={photo} />}
+        : <Detail at={at} site={site} item={item} name={name} photo={photo}
+            ordering={ordering} again={again} onCount={recount} />}
     </main>
   );
 }
@@ -147,12 +165,15 @@ function List({ at, site, photo }: { at: string; site: string; photo: (asset: st
   );
 }
 
-function Detail({ at, site, item, name, photo }: {
+function Detail({ at, site, item, name, photo, ordering, again, onCount }: {
   at: string;
   site: string;
   item: string;
   name?: string;
   photo: (asset: string) => string;
+  ordering: Ordering;
+  again: () => void;
+  onCount: (count: number) => void;
 }) {
   const [found, set] = useState<Item>();
   const [state, move] = useState<"loading" | "failed" | "gone">("loading");
@@ -182,6 +203,7 @@ function Detail({ at, site, item, name, photo }: {
             <h1>{found.name}</h1>
             <strong>{won(found.price)}</strong>
             {found.description && <p>{found.description}</p>}
+            <AddToCart site={site} item={found} ordering={ordering} again={again} onCount={onCount} />
           </div>
         </article>
       ) : (
@@ -197,7 +219,7 @@ function Detail({ at, site, item, name, photo }: {
 }
 
 // 이름이 바로 옆에 있어 사진은 꾸밈으로 둔다. 사진이 없거나 못 읽어도 카드 높이는 같다.
-function Photo({ asset, photo }: { asset: string | null; photo: (asset: string) => string }) {
+export function Photo({ asset, photo }: { asset: string | null; photo: (asset: string) => string }) {
   const [broken, fail] = useState(false);
   return (
     <div className={styles.photo}>

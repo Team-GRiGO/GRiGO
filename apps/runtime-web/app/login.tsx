@@ -22,6 +22,7 @@ export function Login({
   onMine,
   onMember,
   onStart,
+  onLogout,
   bar = true,
 }: {
   api: string;
@@ -40,6 +41,8 @@ export function Login({
   onMember?: () => void;
   // 로그인하러 떠나기 직전
   onStart: () => void;
+  // 로그아웃한 뒤. 본인 정보를 보여주던 화면을 비운다.
+  onLogout?: () => void;
   // false면 로그인한 동안에만 맨 위 줄을 보여준다.
   bar?: boolean;
 }) {
@@ -76,6 +79,7 @@ export function Login({
         if (!res.ok) throw Error();
       }
       set("");
+      onLogout?.();
     } catch {
       say("로그아웃하지 못했어요.\n잠시 후 다시 눌러 주세요.");
     }

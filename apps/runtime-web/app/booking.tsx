@@ -43,8 +43,8 @@ function cameBack(where: string) {
   const params = new URLSearchParams(location.search);
   return !params.has("denied") && !params.has("loginError");
 }
-// 서버의 packages/booking.py CONTACT와 같은 항목이다.
-const FIELDS = [
+// 서버의 packages/booking.py CONTACT와 같은 항목이다. 주문도 같은 항목을 받는다.
+export const FIELDS = [
   { id: "name", type: "text" as const, label: "이름", required: true },
   { id: "phone", type: "phone" as const, label: "연락처", required: true },
 ];

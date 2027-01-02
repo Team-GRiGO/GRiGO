@@ -9,6 +9,7 @@ import { Closed } from "./closed";
 import { TrialCheckout } from "./trial-checkout";
 import { markOwner, useCollect } from "./collect";
 import { Login } from "./login";
+import { keepPlace, placeToReturn } from "./orders";
 import { homeApplyHref, needsApplyLink, PageMenu, type PublicRoutes, readPage } from "./page-links";
 import styles from "./page-links.module.css";
 import { Broken, Loading, Missing } from "./status";
@@ -123,6 +124,8 @@ export default function Runtime() {
     if (process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && !offline && !staticPublish && params.get("checkout") === "trial")
       setTrialSite(id);
     markOwner(id);
+    const back = offline ? "" : placeToReturn(id);
+    if (back) return location.replace(back);
     if (params.has("denied")) say("로그인 동의를 취소했습니다.");
     if (offline) {
       const releaseId = params.get("preview") || "v1";
@@ -331,7 +334,9 @@ export default function Runtime() {
         pop={loginPop}
         bar={!waiting}
         // 예약이나 내 예약 창에서 연 로그인이면 돌아와서 그 창을 다시 연다.
+        onLogout={products ? () => location.reload() : undefined}
         onStart={() => {
+          if (products) keepPlace();
           if (minePop.current?.open) comeBack(member + MINE);
           else if (bookPop.current?.open) comeBack(member);
         }}
@@ -423,7 +428,8 @@ export default function Runtime() {
         {menu}
         {login}
         {message && <p className="section-say" role="status">{message}</p>}
-        <Catalog api={api} site={site.siteId} name={site.spec.siteName} color={site.spec.brandColor} photo={publicPhoto} />
+        <Catalog api={api} site={site.siteId} name={site.spec.siteName} color={site.spec.brandColor} photo={publicPhoto}
+          login={site.login} onLogin={openLogin} />
       </>
     );
   return (
