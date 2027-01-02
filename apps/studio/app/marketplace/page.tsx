@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { Landing, type Spec } from "@grigo/renderer";
-import { control, me, ownedSites, type Founder } from "../api";
+import { control, me, ownedSites, type Founder, type ModuleState } from "../api";
 import { HomeLink } from "../logo";
+import { ModuleList, moduleName } from "../modules";
 import { forget, TAB } from "../tab";
 import styles from "./marketplace.module.css";
 
@@ -15,13 +16,14 @@ type Item = {
   title: string;
   description: string;
   author: string;
+  source?: string;
   license: string;
   price: number;
   modules: string[];
   spec?: Spec;
   content?: string;
 };
-type Product = Item & { likes: number; liked: boolean };
+type Product = Item & { likes: number; liked: boolean; requirements: ModuleState[] };
 type Receipt = {
   id: string;
   item: Item;
@@ -31,6 +33,7 @@ type Receipt = {
 };
 type Market = {
   items: Product[];
+  nextOffset?: number;
   balance: number;
   receipts: Receipt[];
   creditHistory: { id: string; amount: number; reason: string; at: string }[];
@@ -81,7 +84,9 @@ async function api<T>(path = "", body?: object, key?: string): Promise<T> {
             ? "이미 사용한 콘텐츠는 환불할 수 없어요."
             : detail.detail === "MARKET_REFUNDED"
               ? "이미 환불한 콘텐츠예요."
-              : "요청을 완료하지 못했어요. 다시 시도해 주세요.",
+              : detail.detail === "MARKET_ITEM_SUSPENDED"
+                ? "배포가 중단된 콘텐츠예요. 사용하지 않은 유료 콘텐츠는 보관함에서 환불할 수 있어요."
+                : "요청을 완료하지 못했어요. 다시 시도해 주세요.",
     );
   }
   return res.json();
@@ -118,7 +123,15 @@ export default function Marketplace() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function load() {
-    setMarket(await api<Market>());
+    const first = await api<Market>();
+    const items = [...first.items];
+    let next = first.nextOffset;
+    for (let pages = 0; next !== undefined && pages < 20; pages++) {
+      const page = await api<Market>(`?limit=200&offset=${next}`);
+      items.push(...page.items);
+      next = page.nextOffset;
+    }
+    setMarket({ ...first, items, nextOffset: next });
   }
   async function init() {
     setError("");
@@ -258,6 +271,10 @@ export default function Marketplace() {
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
   );
+  // 받은 버전이 지금 상품과 다르면 상태를 알 수 없어 이름만 보여준다.
+  const needs = market?.items.find(
+    (item) => item.id === selected?.id && item.version === selected.version,
+  )?.requirements;
   if (popular) items.sort((a, b) => b.likes - a.likes);
   return (
     <main className={styles.screen}>
@@ -350,18 +367,35 @@ export default function Marketplace() {
                 <p>{selected.description}</p>
                 <dl>
                   <dt>제작자·출처</dt>
-                  <dd>{selected.author}</dd>
+                  <dd>
+                    {selected.source && selected.source !== selected.author
+                      ? `${selected.author} · ${selected.source}`
+                      : selected.author}
+                  </dd>
                   <dt>사용 범위</dt>
                   <dd>{selected.license}</dd>
                   <dt>받은 버전</dt>
                   <dd>{selected.version}</dd>
                   <dt>필요 기능</dt>
-                  <dd>{selected.modules.join(", ") || "없어요"}</dd>
+                  <dd>
+                    {needs?.length ? (
+                      <ModuleList modules={needs} setup={() => "받은 뒤 설정해요"} />
+                    ) : (
+                      selected.modules.map(moduleName).join(", ") || "없어요"
+                    )}
+                  </dd>
                   <dt>가격</dt>
                   <dd>
                     {selected.price ? `${selected.price} 크레딧` : "무료"}
                   </dd>
                 </dl>
+                {!!needs?.length && !received?.used && !received?.refunded && (
+                  <p className={styles.needs}>
+                    {needs.some((m) => m.state === "unsupported")
+                      ? "지금은 쓸 수 없는 기능이 있어 이 템플릿으로 만든 사이트를 공개할 수 없어요. 다른 템플릿을 골라 주세요."
+                      : "받기만 해서는 기능이 켜지지 않고 추가 크레딧도 들지 않아요. 새 초안에서 필요한 기능을 켠 뒤 공개할 수 있어요."}
+                  </p>
+                )}
                 {!received && (
                   <button
                     className="g-btn g-btn--primary"

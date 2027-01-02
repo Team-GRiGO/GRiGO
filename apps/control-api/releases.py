@@ -20,7 +20,7 @@ from sites import (
 )
 from sites import router as sites
 
-from packages import domains, page_links, section_images
+from packages import domains, marketplace, page_links, section_images
 from packages.incidents import queue_check, settle
 from packages.local import blocked, db, get, once, owner, publication_db, put
 from packages.sitespec import (
@@ -493,7 +493,7 @@ def change_visibility(site, key, action, slug=None):
         if existing:
             home = existing["spec"]
             pages = page_links.prepare(
-                conn, site, home, domains.published_pages(conn, site), restore=True, recovery=True,
+                conn, site, home, domains.published_pages(conn, site), restore=True, recovery=True, reopening=True,
             )
             require_publishable(home, page_links.visible_pages(home, pages))
         return domains.requested(conn, site, slug)
@@ -973,6 +973,10 @@ def publish(
             # An apply button without a form is allowed: Studio tells the founder before publishing.
             if has_unknown_feature([spec["blocks"], *(page["spec"]["blocks"] for page in extra_pages)]):
                 raise HTTPException(422, "UNKNOWN_FEATURE")
+            # Restoring an earlier release skips this, as it skips the check above.
+            needed = marketplace.required_modules(c, siteId, body.jobId)
+            if any(m["state"] != "ready" for m in marketplace.module_states(needed, spec, c, siteId)):
+                raise HTTPException(422, "MODULE_NOT_READY")
             version = "a-" + request_id
         else:
             if siteId != B["siteId"]:
