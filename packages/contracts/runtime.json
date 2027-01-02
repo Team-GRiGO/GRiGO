@@ -540,6 +540,25 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "ItemLeft": {
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "title": "Itemid",
+            "type": "string"
+          },
+          "left": {
+            "title": "Left",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "itemId",
+          "left"
+        ],
+        "title": "ItemLeft",
+        "type": "object"
+      },
       "Landing": {
         "additionalProperties": false,
         "properties": {
@@ -608,6 +627,35 @@
           "blocks"
         ],
         "title": "Landing",
+        "type": "object"
+      },
+      "Line": {
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "pattern": "^item_[0-9a-f]{32}$",
+            "title": "Itemid",
+            "type": "string"
+          },
+          "price": {
+            "maximum": 99999999999.0,
+            "minimum": 0.0,
+            "title": "Price",
+            "type": "integer"
+          },
+          "quantity": {
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "itemId",
+          "quantity",
+          "price"
+        ],
+        "title": "Line",
         "type": "object"
       },
       "Maintenance": {
@@ -737,6 +785,190 @@
           "left"
         ],
         "title": "OfferedSession",
+        "type": "object"
+      },
+      "OrderInput": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Answers",
+            "type": "object"
+          },
+          "consent": {
+            "title": "Consent",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Line"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "answers",
+          "consent"
+        ],
+        "title": "OrderInput",
+        "type": "object"
+      },
+      "Ordered": {
+        "additionalProperties": false,
+        "properties": {
+          "cancelledAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelledat"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OrderedItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "orderId": {
+            "title": "Orderid",
+            "type": "string"
+          },
+          "orderedAt": {
+            "format": "date-time",
+            "title": "Orderedat",
+            "type": "string"
+          },
+          "phone": {
+            "title": "Phone",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "waiting",
+              "cancelled",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "orderId",
+          "orderedAt",
+          "expiresAt",
+          "status",
+          "cancelledAt",
+          "items",
+          "total",
+          "name",
+          "phone"
+        ],
+        "title": "Ordered",
+        "type": "object"
+      },
+      "OrderedItem": {
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "title": "Itemid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "integer"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "itemId",
+          "name",
+          "price",
+          "quantity"
+        ],
+        "title": "OrderedItem",
+        "type": "object"
+      },
+      "OrderedList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Ordered"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "title": "OrderedList",
+        "type": "object"
+      },
+      "Ordering": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemLeft"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open",
+          "items"
+        ],
+        "title": "Ordering",
         "type": "object"
       },
       "PageLink": {
@@ -2839,6 +3071,245 @@
           }
         },
         "summary": "Published Image"
+      }
+    },
+    "/sites/{siteId}/ordering": {
+      "get": {
+        "description": "The items a visitor can order, with what is left of each.",
+        "operationId": "ordering_sites__siteId__ordering_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ordering"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No public page"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Orders unavailable in split DB test mode"
+          }
+        },
+        "summary": "Ordering"
+      }
+    },
+    "/sites/{siteId}/orders": {
+      "get": {
+        "description": "The member's own orders, the newest first.",
+        "operationId": "my_orders_sites__siteId__orders_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderedList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in to this site"
+          },
+          "404": {
+            "description": "Unknown before"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Orders unavailable in split DB test mode"
+          }
+        },
+        "summary": "My Orders"
+      },
+      "post": {
+        "description": "Hold the stock for 30 minutes. Sending the same key and order again returns the first one. Takes no payment.",
+        "operationId": "place_order_sites__siteId__orders_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ordered"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in to this site"
+          },
+          "403": {
+            "description": "The founder closed ordering"
+          },
+          "404": {
+            "description": "No public page"
+          },
+          "409": {
+            "description": "ITEM_UNAVAILABLE, PRICE_CHANGED, OUT_OF_STOCK, or the key was used for another order"
+          },
+          "422": {
+            "description": "Invalid request, or detail.fields with a message for each wrong answer"
+          },
+          "429": {
+            "description": "Too many orders from this member"
+          },
+          "501": {
+            "description": "Orders unavailable in split DB test mode"
+          }
+        },
+        "summary": "Place Order"
+      }
+    },
+    "/sites/{siteId}/orders/{orderId}/cancel": {
+      "post": {
+        "description": "Give the stock back. An order already cancelled or expired is returned as it is.",
+        "operationId": "cancel_order_sites__siteId__orders__orderId__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "orderId",
+            "required": true,
+            "schema": {
+              "title": "Orderid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ordered"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in to this site"
+          },
+          "404": {
+            "description": "Not an order of this member"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Orders unavailable in split DB test mode"
+          }
+        },
+        "summary": "Cancel Order"
       }
     },
     "/sites/{siteId}/submissions": {

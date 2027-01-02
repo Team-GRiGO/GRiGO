@@ -5,7 +5,15 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
-from packages import booking, catalog, customers, page_links, section_images, voice
+from packages import (
+    booking,
+    catalog,
+    customers,
+    orders,
+    page_links,
+    section_images,
+    voice,
+)
 from packages.forms import (
     Submission,
     accepting,
@@ -467,6 +475,112 @@ def catalog_item(siteId: str, itemId: catalog.ItemID, response: Response):
 
 
 app.include_router(catalog_router)
+
+
+class ItemLeft(Strict):
+    itemId: str
+    left: int
+
+
+class Ordering(Strict):
+    open: bool
+    # Items missing here are not for sale.
+    items: list[ItemLeft]
+
+
+class OrderedItem(Strict):
+    itemId: str
+    # As they were when ordered.
+    name: str
+    price: int
+    quantity: int
+
+
+class Ordered(Strict):
+    orderId: str
+    orderedAt: datetime
+    # A waiting order holds its stock until then.
+    expiresAt: datetime
+    status: Literal["waiting", "cancelled", "expired"]
+    cancelledAt: datetime | None
+    items: list[OrderedItem]
+    # Won, tax included. The server adds it up.
+    total: int
+    name: str
+    phone: str
+
+
+class OrderedList(Strict):
+    items: list[Ordered]
+    # Send it as before to get the older ones. Null on the last page.
+    next: str | None
+
+
+def ordering_ready():
+    if split():
+        raise HTTPException(501, "Orders are unavailable in split DB test mode")
+
+
+ordering_router = APIRouter(
+    prefix="/sites/{siteId}",
+    dependencies=[Depends(ordering_ready)],
+    responses={501: {"description": "Orders unavailable in split DB test mode"}},
+)
+
+
+@ordering_router.get("/ordering", response_model=Ordering, responses={404: {"description": "No public page"}})
+def ordering(siteId: str, response: Response):
+    """The items a visitor can order, with what is left of each."""
+    response.headers["Cache-Control"] = "no-store"
+    with db("runtime", read_only=True) as c:
+        return orders.offered(c, siteId)
+
+
+@ordering_router.post(
+    "/orders",
+    status_code=201,
+    response_model=Ordered,
+    responses={
+        **LOGIN,
+        403: {"description": "The founder closed ordering"},
+        404: {"description": "No public page"},
+        409: {"description": "ITEM_UNAVAILABLE, PRICE_CHANGED, OUT_OF_STOCK, or the key was used for another order"},
+        422: {"description": "Invalid request, or detail.fields with a message for each wrong answer"},
+        429: {"description": "Too many orders from this member"},
+    },
+)
+def place_order(
+    siteId: str,
+    body: orders.OrderInput,
+    member: MemberId,
+    idempotency_key: str = Header(min_length=1, max_length=100),
+):
+    """Hold the stock for 30 minutes. Sending the same key and order again returns the first one. Takes no payment."""
+    with orders.order_store("runtime") as c:
+        return orders.place(c, siteId, member, idempotency_key, body)
+
+
+@ordering_router.get(
+    "/orders", response_model=OrderedList, responses={**LOGIN, 404: {"description": "Unknown before"}}
+)
+def my_orders(siteId: str, member: MemberId, before: str | None = None):
+    """The member's own orders, the newest first."""
+    with orders.order_store("runtime") as c:
+        return orders.listing(c, siteId, member, before)
+
+
+@ordering_router.post(
+    "/orders/{orderId}/cancel",
+    response_model=Ordered,
+    responses={**LOGIN, 404: {"description": "Not an order of this member"}},
+)
+def cancel_order(siteId: str, orderId: str, member: MemberId):
+    """Give the stock back. An order already cancelled or expired is returned as it is."""
+    with orders.order_store("runtime") as c:
+        return orders.cancel(c, siteId, member, orderId)
+
+
+app.include_router(ordering_router)
 
 
 class VoiceOffered(Strict):

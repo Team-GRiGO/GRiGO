@@ -1,5 +1,7 @@
 """Tests for #191 voice module (surveys & reviews creation, submission, redaction, B12 summary)."""
 
+import copy
+import json
 import logging
 
 import pytest
@@ -548,3 +550,132 @@ def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
     assert no_survey_sum["surveyVersion"] is None
     assert no_survey_sum["surveys"]["count"] == 0
     assert no_survey_sum["surveys"]["questionCounts"] == {}
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """The replies of a fake model, and what it was sent."""
+    from workers.ai import provider
+
+    replies, seen = [], []
+
+    def call(rules, parts, seconds, used):
+        provider.sending(used, "fake")  # leaves the token log line of a real call
+        seen.append(parts)
+        text = json.dumps(replies.pop(0), ensure_ascii=False)
+        return json.dumps({"stopReason": "end_turn", "output": {"message": {"content": [{"text": text}]}}}).encode()
+
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    monkeypatch.setattr(provider, "openai", lambda tokens: call)
+    return replies, seen
+
+
+def propose(control, request="방문자 의견을 받고 싶어요", site=SITE_A, headers=AUTH_A, **extra):
+    body = {"request": request, "spec": A["spec"], **extra}
+    return control.post(f"/v1/sites/{site}/voice/proposal", headers=headers, json=body)
+
+
+def labelled(label):
+    config = copy.deepcopy(CONFIG_CRAFT)
+    config["survey"]["questions"][0]["label"] = label
+    return {"config": config, "reason": None}
+
+
+@pytest.mark.parametrize("saved, drafted", [(CONFIG_CRAFT, CONFIG_FITNESS), (CONFIG_FITNESS, CONFIG_CRAFT)])
+def test_ai_proposes_a_setup_and_changes_nothing(clients, model, caplog, saved, drafted):
+    control, runtime = clients
+    replies, seen = model
+    path = f"/v1/sites/{SITE_A}/voice"
+    version = control.post(path, headers=AUTH_A, json=saved).json()["voiceVersion"]
+    control.post(path + "/open", headers=AUTH_A, json={"open": True})
+    review = {"kind": "review", "voiceVersion": version, "rating": 4, "comment": "방문자가 남긴 글", "consent": True}
+    sent = runtime.post(f"/sites/{SITE_A}/voice/entries", headers={"Idempotency-Key": "k1"}, json=review)
+    assert sent.status_code == 201
+    before = control.get(path, headers=AUTH_A).json()
+
+    replies.append({"config": drafted, "reason": None})
+    with caplog.at_level(logging.INFO):
+        result = propose(control, "방문자 의견을 새로 받고 싶어요", config=saved)
+    assert result.status_code == 200 and result.json() == {"config": drafted}
+    message = json.loads(seen[0][0])
+    assert message["request"] == "방문자 의견을 새로 받고 싶어요" and message["config"] == saved
+    assert A["spec"]["blocks"][0]["text"] in message["page"]
+    assert "방문자가 남긴 글" not in str(seen)
+    assert "kind=voice" in caplog.text and "방문자 의견을 새로 받고 싶어요" not in caplog.text
+    assert control.get(path, headers=AUTH_A).json() == before
+
+
+@pytest.mark.parametrize("label, hint", [
+    ("주민등록번호", "sensitive"), ("주민 등록 번호", "sensitive"), ("97% 만족했나요?", "97"),
+])
+def test_ai_setup_is_checked_and_asked_again_once(clients, model, caplog, label, hint):
+    control, _ = clients
+    replies, seen = model
+    bad = labelled(label)
+    replies.extend([bad, bad])
+    with caplog.at_level(logging.INFO):
+        assert propose(control).status_code == 502
+    assert len(seen) == 2 and hint in seen[1][-1]
+    assert "result=invalid" in caplog.text and "방문자 의견을 받고 싶어요" not in caplog.text
+    replies.extend([bad, {"config": CONFIG_CRAFT, "reason": None}])
+    assert propose(control).json() == {"config": CONFIG_CRAFT}
+
+
+@pytest.mark.parametrize("request_text, options", [
+    ("연령대도 물어봐줘", ["10대", "20대", "30대 이상"]),
+    ("몇 번 왔는지도 물어봐줘", ["1회", "2~3회", "4회 이상"]),
+])
+def test_ai_setup_may_offer_ranges_to_choose_from(clients, model, request_text, options):
+    control, _ = clients
+    replies, _ = model
+    config = copy.deepcopy(CONFIG_CRAFT)
+    config["survey"]["questions"][1]["options"] = options
+    replies.append({"config": config, "reason": None})
+    assert propose(control, request_text).json() == {"config": config}
+
+
+def test_ai_setup_may_be_refused_with_a_reason_and_numbers_come_from_the_request(clients, model):
+    control, _ = clients
+    replies, _ = model
+    for empty in (None, "  "):
+        replies.extend([{"config": None, "reason": empty}, {"config": None, "reason": "결제는 받을 수 없어요."}])
+        assert propose(control).json() == {"reason": "결제는 받을 수 없어요."}
+        replies.clear()
+    # A part that is off is checked too: the founder may turn it on later.
+    hidden = copy.deepcopy(CONFIG_FITNESS)
+    hidden["survey"]["title"] = "97기 설문"
+    replies.extend([{"config": hidden, "reason": None}] * 2)
+    assert propose(control).status_code == 502
+    replies.append({"config": hidden, "reason": None})
+    assert propose(control, "97기 설문을 준비해줘").json() == {"config": hidden}
+    replies.append({"config": hidden, "reason": None})
+    assert propose(control, config=hidden).status_code == 200
+    # A number in a question id is not a fact.
+    numbered = copy.deepcopy(CONFIG_CRAFT)
+    numbered["survey"]["questions"][0]["id"] = "q97"
+    replies.extend([{"config": hidden, "reason": None}] * 2)
+    assert propose(control, config=numbered).status_code == 502
+
+
+def test_setup_proposals_share_the_daily_limit_of_forms(clients, monkeypatch):
+    from packages.voice import VoiceConfig
+    from workers.ai.voice import SAMPLE
+
+    control, _ = clients
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "1")
+    assert VoiceConfig.model_validate(SAMPLE).model_dump(exclude_none=True) == SAMPLE
+    assert propose(control).json() == {"config": SAMPLE}
+    body = {"request": "문의를 받고 싶어요", "spec": A["spec"]}
+    assert control.post(f"/v1/sites/{SITE_A}/forms/proposal", headers=AUTH_A, json=body).status_code == 429
+    assert propose(control).status_code == 429
+
+
+def test_setup_proposal_refusals(clients, monkeypatch):
+    control, _ = clients
+    assert propose(control, "mock:fail").status_code == 502
+    assert propose(control, headers=AUTH_B).status_code == 403
+    assert propose(control, site=SITE_B, headers=AUTH_B).status_code == 403
+    monkeypatch.setenv("GRIGO_ROLE", "be1")
+    assert propose(control).status_code == 502
+    monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "1")
+    assert propose(control).status_code == 501
