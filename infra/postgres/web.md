@@ -38,6 +38,7 @@ runuser -u ssm-user -- test -s /etc/pki/grigo/seoul.pem
    psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/oauth.sql &&
    psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/web_features.sql &&
    psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/web_images.sql &&
+   psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/web_voice.sql &&
    python -m infra.postgres.migrate_web &&
    python -m infra.postgres.migrate_web --apply &&
    python -m infra.postgres.migrate_web
@@ -162,7 +163,7 @@ systemctl start "grigo-web@${PORT:?set active port}"
 
 ### 전환 직전 필수 시험
 
-운영과 분리된 PostgreSQL 17에서 두 로그인 역할을 준비한다. 운영자 시험 전용 빈 DB에는 `web.sql → oauth.sql → web_features.sql → web_images.sql`을 순서대로 적용한다. GRIGO_TEST_PG_PORT, GRIGO_TEST_PG_DB, GRIGO_OAUTH_PG_PORT, PGPASSWORD는 로컬 시험 환경에서만 지정한다.
+운영과 분리된 PostgreSQL 17에서 두 로그인 역할을 준비한다. 운영자 시험 전용 빈 DB에는 `web.sql → oauth.sql → web_features.sql → web_images.sql → web_voice.sql`을 순서대로 적용한다. GRIGO_TEST_PG_PORT, GRIGO_TEST_PG_DB, GRIGO_OAUTH_PG_PORT, PGPASSWORD는 로컬 시험 환경에서만 지정한다.
 
 ```sh
 python -m pytest -q -rs tests/test_rds_admin.py tests/test_rds_oauth.py tests/test_rds_cutover.py tests/test_rds_features.py
@@ -176,7 +177,7 @@ python -m pytest -q -rs tests/test_rds_admin.py tests/test_rds_oauth.py tests/te
 스키마 소유자로 psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/inspect_web.sql 실행. 읽기 전용으로 최상위 테이블 건수와 역할·정책을 확인한다. 오류가 나거나 건수가 다르면 중단한다. 발표 전에는 조회만 허용한다.
 
 * 확인 당시 grigo_web의 grigo.records와 grigo.logins는 각 0건, 로그인 정책은 studio만 관리하고 나머지를 방문자에게 허용하는 구버전이다. accounts, oauth_links, visits는 없었다. 이 결과는 시험용 DB와 구분한다. 재확인 없이 DB를 삭제하거나 web.sql을 다시 실행하지 않는다.
-* 쓰기 중단·백업·소유권 및 양 역할 확인 후 다시 검사한다. 확인 당시와 동일한 빈 기존 스키마라면 web.sql을 건너뛰고 oauth.sql을 적용한다. 이 스크립트가 기존 logins 권한을 회수하고 새 정책과 운영자 실패 파티션을 만든다. 이어 web_features.sql을 한 번 적용한다. 이미 oauth.sql까지 적용한 빈 대상이라면 web_features.sql부터 이어서 적용한다. 마지막으로 web_images.sql을 한 번 적용한다. 초기화와 증분 SQL은 재실행하지 않는다.
+* 쓰기 중단·백업·소유권 및 양 역할 확인 후 다시 검사한다. 확인 당시와 동일한 빈 기존 스키마라면 web.sql을 건너뛰고 oauth.sql을 적용한다. 이 스크립트가 기존 logins 권한을 회수하고 새 정책과 운영자 실패 파티션을 만든다. 이어 web_features.sql을 한 번 적용한다. 이미 oauth.sql까지 적용한 빈 대상이라면 web_features.sql부터 이어서 적용한다. 이어서 web_images.sql과 web_voice.sql을 순서대로 각 한 번 적용한다. 초기화와 증분 SQL은 재실행하지 않는다.
 * web_features.sql은 #120의 방문·시간대 테이블과 인덱스, 공개 역할의 주소·공개 페이지·수집 및 접수 설정 조회, 신청·예약·알림과 기존 운영자 세션을 추가한다. 정책 변경과 권한 설정은 한 트랜잭션에서 처리한다. 앱 역할에 테이블 생성 권한을 부여하지 않는다.
 * web_images.sql은 기존 web_features.sql까지 적용한 대상에도 별도로 적용할 수 있다. 마이그레이션 소유자가 뷰를 만든다. 공개 역할은 현재 공개본에서 실제로 쓰는 업로드 사진의 사이트·자산 ID·해시만 읽는다. 편집 목록·원본 이름·초안 전용 사진은 읽을 수 없다. 게시를 중지하면 해당 사이트의 행은 보이지 않는다. 이관 검사에 실패하면 쓰기 중단을 유지한다. 이전 API로 되돌릴 때는 뷰를 남겨도 된다. 전환 뒤 신규 쓰기가 있으면 별도의 대조와 복구 없이 이전 DB로 돌아가지 않는다.
 * Snoopykid는 합성 사이트에서 대표 이미지와 추가 페이지 사진을 공개한 뒤 양쪽 200, 같은 ETag 재조회 304, 선택하지 않은 사진 404를 확인한다. 공개 중지 뒤 모두 404다. JSZeroDev는 방문자 화면과 기존 버전 복원을 대조한다. 담당자는 `tests/test_rds_features.py`에서 쓰기 중에도 게시 사진 목록이 조회되는지 함께 확인한다.
