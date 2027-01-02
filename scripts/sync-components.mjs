@@ -25,7 +25,12 @@ const site = read("review/site.html");
 const sheets = [...site.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(
   (m) => m[1],
 );
-const local = sheets.filter((x) => x.startsWith("../")).map((x) => x.slice(3));
+// 안내형 템플릿. 이 버전의 site.html은 안내형을 부르지 않아 여기서 더한다. 모두 data-site-set="guide"에만 걸린다.
+const GUIDE = ["guide-set.css", "guide-home.css"].map((name) => "components/" + name);
+const COINS = ["glass-coin-silver", "glass-coin-stack-silver", "glass-coin-drop-silver"];
+const local = [
+  ...new Set([...sheets.filter((x) => x.startsWith("../")).map((x) => x.slice(3)), ...GUIDE]),
+];
 if (local.some((path) => !path.endsWith(".css") || /[\\:]|(^|\/)\.\.?(\/|$)|^\//.test(path)))
   throw new Error("Unexpected public stylesheet");
 // 외부 글꼴이 늦어도 화면이 먼저 나오게 CSS에서 떼어 page.js가 나중에 불러온다.
@@ -37,6 +42,8 @@ const fonts = [
 const scripts = [
   ...site.matchAll(/^ *import \{ (init\w+) \} from '\.\.\/(components\/[\w-]+\.js)';/gm),
 ];
+if (!scripts.some(([, name]) => name === "initGuideSets"))
+  scripts.push(["", "initGuideSets", "components/guide-set.js"]);
 
 // 사람이 직접 고칠 수 있는 글과 그 길이: {섹션: {"cards.title": 20}}
 const catalog = JSON.parse(read("dist/catalog.json"));
@@ -57,6 +64,10 @@ for (const { $ref } of catalog.$defs.Section.anyOf) {
   const name = $ref.split("/").pop();
   measure(catalog.$defs[name].properties.props, [], (lengths[name] = {}));
 }
+
+const guide = JSON.parse(readFileSync(join(root, "workers/ai/sections/guide.json"), "utf8"));
+for (const [name, { props }] of Object.entries(guide.sections))
+  measure({ properties: props }, [], (lengths[name] = {}));
 
 // build.py의 예시 검사(main)만 쓰는 파일이라 가져오지 않는다. 남겨 두면 서버가 build.py를 불러올 때 멈춘다.
 const TOOLS = "import ai_examples\nimport ai_text\n\n";
@@ -125,10 +136,14 @@ for (const topic of Object.values(inventory.topics ?? {}))
   topic.assets = topic.assets.filter((id) => photoIds.has(id));
 files[ai + "photos.json"] = json({ ...inventory, assets: photos, count: photos.length });
 
+const images = {};
 // 여기까지 모두 읽은 뒤에 바꾼다. 새 버전에서 사라진 예시가 남지 않게 폴더를 비운다.
+for (const out of outs)
+  for (const name of COINS)
+    images[`${out}graphics/${name}.png`] = readFileSync(join(repo, `assets/graphic-set/images/${name}.png`));
 for (const path of [ai, ...outs])
   rmSync(join(root, path), { recursive: true, force: true });
-for (const [path, text] of Object.entries(files)) {
+for (const [path, text] of Object.entries({ ...files, ...images })) {
   mkdirSync(dirname(join(root, path)), { recursive: true });
   writeFileSync(join(root, path), text);
 }

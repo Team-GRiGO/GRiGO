@@ -181,6 +181,8 @@ def targets_hero(request, picked):
 
 def usable(page, request, images=(), picked=None):
     """{섹션: [variant]}. 지금 있는 섹션과, 요청에서 말한 섹션. 무엇인지 말하지 않고 더해 달라고 하면 모두 연다."""
+    if page.get("set") == "guide":  # 안내형에서는 안내형 섹션만 그릴 수 있다
+        return {s["type"]: [s["variant"]] for s in page["sections"]}
     heroes = compose.heroes(dict(images))
     swap = targets_hero(request, picked)
     for name in list(heroes):

@@ -26,6 +26,9 @@ BUCKET = f"grigo-{ACCOUNT}-components"
 ARN = f"arn:aws:iam::{ACCOUNT}:role/private"
 
 
+COINS = ("glass-coin-silver", "glass-coin-stack-silver", "glass-coin-drop-silver")
+
+
 def snapshot(folder):
     return {p.relative_to(folder).as_posix(): p.read_bytes()
             for p in folder.rglob("*") if p.is_file()}
@@ -48,6 +51,9 @@ def release(tmp_path, monkeypatch):
     page = tmp_path / "packages/renderer/section-page.js"
     page.parent.mkdir(parents=True)
     page.write_bytes(b"// page\n")
+    guide = tmp_path / "workers/ai/sections/guide.json"
+    guide.parent.mkdir(parents=True)
+    guide.write_text('{"sections": {"GuideBand": {"props": {"title": {"type": "string", "maxLength": 28}}}}}')
     spec = importlib.util.spec_from_file_location("components", scripts / "components.py")
     c = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(c)
@@ -73,6 +79,10 @@ def release(tmp_path, monkeypatch):
                             b"  import { initTabs } from '../components/tabs.js';\n",
         "components/tabs.js": b"export function initTabs() {}\n",
         "review/render.js": b"export function render() {}\n",
+        "components/guide-set.css": b".guide-set {}\n",
+        "components/guide-home.css": b".guide-home {}\n",
+        "components/guide-set.js": b"export function initGuideSets() {}\n",
+        **{f"assets/graphic-set/images/{name}.png": name.encode() for name in COINS},
         "z.css": b"@import url('https://fonts.test/b');\n.z {}\n",
         "a.css": b"@import url('https://fonts.test/c');\n.a {}\n",
         "review/parts.js": b"export const icons={i:1}, graphics={g:2}, socialIcons={s:3};\n",
@@ -201,14 +211,16 @@ def test_sync(release):
     sync(c).check_returncode()
     ui, ai = c.ROOT / UI, c.ROOT / AI
     css = (ui / "site.css").read_text(encoding="utf8")
-    assert css.index(".z {}") < css.index(".a {}")
+    assert css.index(".z {}") < css.index(".a {}") < css.index(".guide-set {}") < css.index(".guide-home {}")
+    assert {name: (ui / f"graphics/{name}.png").read_bytes() for name in COINS} == {name: name.encode() for name in COINS}
     assert "@import" not in css
     assert (ui / "start.js").read_text(encoding="utf8") == (
         'import { initTabs } from "./components/tabs.js";\n'
-        "export const start = [initTabs];\n"
+        'import { initGuideSets } from "./components/guide-set.js";\n'
+        "export const start = [initTabs, initGuideSets];\n"
         'export const fonts = ["https://fonts.test/a","https://fonts.test/b","https://fonts.test/c"];\n'
     )
-    assert (ui / "lengths.js").read_text(encoding="utf8") == 'export default {"Cards":{"items.title":24}};\n'
+    assert (ui / "lengths.js").read_text(encoding="utf8") == 'export default {"Cards":{"items.title":24},"GuideBand":{"title":28}};\n'
     assert (ui / "page.js").read_bytes() == b"// page\n"
     for name in ("review/render.js", "review/parts.js", "components/tabs.js"):
         assert (ui / name).read_bytes() == release.files[name]

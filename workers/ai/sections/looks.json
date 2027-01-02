@@ -11,5 +11,7 @@
       "topics": ["cafe_dessert", "bakery_patisserie", "korean_restaurant_bbq", "japanese_omakase", "western_brunch_dining", "pub_wine_cocktail", "franchise_mealkit_catering"]
     }
   },
+  "guideTopics": ["tax_accounting_patent", "interior_remodeling"],
+  "coinTopics": ["tax_accounting_patent"],
   "menuTopics": ["cafe_dessert", "bakery_patisserie", "korean_restaurant_bbq", "japanese_omakase", "western_brunch_dining", "pub_wine_cocktail"]
 }

@@ -10,9 +10,10 @@ from pathlib import Path
 from packages.sitespec import SITE_NAME
 
 from . import legacy
-from .components.build import FOOTERS, HEADERS, load_json
+from .components.build import FOOTERS, HEADERS, NOT_SECTIONS, find_targets, load_json
 
 COMPONENTS = Path(__file__).resolve().parent / "components"
+GUIDE = load_json(Path(__file__).with_name("guide.json"))  # 안내형 템플릿
 PREFIX = "asset_stock_"  # 공용 사진 ID의 앞부분
 
 RULES = """
@@ -65,6 +66,7 @@ VERBATIM = {
     "ScheduleList": ["items.title", "items.tags.label"],
     "NewsCards": ["cards.title"],
     "CaseCards": ["cards.text", "cards.name", "cards.field"],
+    "GuideReviews": ["quotes.text", "quotes.who"],
 }
 PEOPLE = {"logo", "avatar", "avatars", "instructor"}  # 예비 사진을 쓰면 남의 로고나 얼굴을 우리 것으로 보이게 하는 칸
 
@@ -81,6 +83,25 @@ def catalog():
         del node["x-owner"]
         node["description"] = about
     props("ClassCards")["cards"]["items"]["properties"]["courseId"]["x-owner"] = "server"
+    return add_guide(data)
+
+
+def add_guide(data):
+    """안내형 섹션을 카탈로그에 더한다. 고정한 컴포넌트 버전의 카탈로그에는 없다."""
+    defs, closed = data["$defs"], {"additionalProperties": False}
+    for name, x in GUIDE["sections"].items():
+        defs[name] = {
+            "type": "object", "description": x["description"],
+            "properties": {
+                "id": {"$ref": "#/$defs/ElementId", "x-owner": "server"}, "type": {"const": name},
+                "variant": {"type": "string", "enum": [x["variant"]]},
+                "props": {"type": "object", "properties": x["props"], "required": x["required"], **closed},
+            },
+            "required": ["id", "type", "variant", "props"], **closed,
+        }
+        defs["Section"]["anyOf"].append({"$ref": f"#/$defs/{name}"})
+    defs["SectionTarget"]["enum"] += GUIDE["targets"]
+    data["properties"]["set"]["enum"].append("guide")
     return data
 
 
@@ -183,7 +204,8 @@ MENU = {"AboutSection": "소개", "FeatureCards": "이런 고민", "CategoryCard
                   "NewsCards": "소식", "ServiceTabs": "수업 분야", "TopicCards": "주제", "LinkCards": "바로 가기", "WorkCards": "작업 보기", "CaseCards": "기관 사례", "ContactBand": "신청 안내",
         "AboutSplit": "소개", "ItemCards": "하는 일", "ServiceGrid": "수업 방식", "StepCards": "수업 단계", "PostCards": "읽을거리", "EventCards": "행사",
         "NoticeList": "공지", "ScheduleList": "일정", "ServiceRows": "수업 안내", "PlusCards": "이어 듣기", "FocusTabs": "과정", "PhotoPanels": "주제", "QuickLinks": "바로 가기", "MenuCircles": "자주 찾기", "ServiceBand": "자료실",
-        "MenuBoard": "메뉴", "PriceCards": "가격", "PlaceInfo": "오시는 길", "FaqList": "질문"}
+        "MenuBoard": "메뉴", "PriceCards": "가격", "PlaceInfo": "오시는 길", "FaqList": "질문",
+        "GuideRow": "서비스", "GuideCompare": "비교", "GuideReviews": "이용 후기", "GuideBand": "신청 안내"}
 
 
 def menu_label(target, default=None):
@@ -208,6 +230,20 @@ def short_menu(page, request):
 def place(section):
     """헤더는 맨 위, 푸터는 맨 아래."""
     return -1 if section["type"] in HEADERS else section["type"] in FOOTERS
+
+
+def guide_rules(page):
+    """안내형 페이지의 순서와 이동할 곳. 컴포넌트의 page_rules는 안내형을 모른다."""
+    types = [s["type"] for s in page["sections"]]
+    out = []
+    if types[:2] != ["SiteHeader", "HeroPicks"] or types[-1] != "SiteFooter" or any(types.count(x) > 1 for x in types if x != "GuideRow"):
+        out.append("안내형은 SiteHeader, HeroPicks로 시작해 SiteFooter로 끝나고, GuideRow만 여러 번 쓴다")
+    if other := set(types) - set(GUIDE["order"]):
+        out.append("안내형에 쓸 수 없는 섹션: " + ", ".join(sorted(other)))
+    for target in find_targets([s["props"] for s in page["sections"]]):
+        if target not in NOT_SECTIONS and target not in types:
+            out.append(f"이동할 섹션이 페이지에 없다 ({target})")
+    return out
 
 
 def values(node, path):

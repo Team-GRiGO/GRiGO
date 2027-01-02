@@ -173,7 +173,7 @@ def page_errors(page, facts, assets):
     known = {k: v for k, v in page.items() if k not in STYLE and (k != "set" or k in properties)}
     sections = {**properties["sections"], "maxItems": section_limit(page.get("set"))}
     schema = {**catalog, "properties": {**properties, "sections": sections}}
-    errors = [quote(e, page) for e in validate(schema, known, schema)] + page_rules(known) + parts.errors(page, facts)
+    errors = [quote(e, page) for e in validate(schema, known, schema)] + (parts.guide_rules(known) if page.get("set") == "guide" else page_rules(known)) + parts.errors(page, facts)
     # 별점은 숫자 검사에서 뺀다. 별 그림이나 "별 네 개"로 준 점수를 없는 숫자로 보면 안 된다.
     copy = " ".join(texts([{**s["props"], "cards": [{**c, "score": None} for c in s["props"]["cards"]]} if s["type"] == "ReviewCards" else s["props"] for s in page["sections"]]))
     asset = r"asset_[\w-]+"  # 이미지 ID 속 숫자는 내용이 아니다
@@ -233,17 +233,17 @@ def selection_guide(plan):
     return "\n<섹션선택기준>\n" + json.dumps(selected, ensure_ascii=False) + "\n</섹션선택기준>\n"
 
 
-def finish(data, prompt, images, plan, facts):
+def finish(data, prompt, images, plan, facts, topic=None):
     """AI의 답에 서버가 정하는 값을 붙이고 검사한다."""
     if "set" in data:
         raise ValueError("새 페이지에 set을 지정할 수 없습니다.")
     page = {k: v for k, v in data.items() if k not in ("reason", "notes", *LOCKED)}
     if not follows(page["sections"], plan):
         raise ValueError("구성의 순서, variant, 필수 자리가 맞지 않음. 아래를 지킨다.\n" + outline(plan))
-    page |= SERVER | {"theme": template.THEME, "set": template.SET, "sections": [{**s, "id": f"el_{i:03}"} for i, s in enumerate(page["sections"], 1)]}
+    page |= SERVER | {"theme": template.THEME, "set": template.pick(topic), "sections": [{**s, "id": f"el_{i:03}"} for i, s in enumerate(page["sections"], 1)]}
     page.setdefault("siteName", "우리 수업")
     page = parts.short_menu(parts.fill(page), prompt)
-    template.fill_photos(template.settle(page), images)
+    template.fill_photos(template.settle(page, topic), images)
     if errors := page_errors(page, facts, images):
         raise ValueError("\n".join(errors))
     return page
@@ -278,7 +278,7 @@ def generate(prompt, stopped=lambda: False, files=()):
         notices = data.pop("notes", []) if isinstance(data, dict) else []
         if data == {"pageType": "none"}:  # NOT_PAGE가 시킨 답 그대로일 때만
             raise NotPageRequest("not a page request")
-        page = finish(data, prompt, images, plan, facts)
+        page = finish(data, prompt, images, plan, facts, topic)
         notices = checked_notes(notices)
         return {"page": page, "reason": data.get("reason"),
                 "notes": [note.model_dump() for note in notices]}

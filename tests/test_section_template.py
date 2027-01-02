@@ -16,7 +16,7 @@ from workers.ai.sections import parts, photos, template
 from workers.ai.sections.generate import generate, page_errors, to_page
 
 MENU = ". 아메리카노 4,500원, 라떼 5,500원, 케이크 7천 원"
-CAFE, CODING, TAX = "동네 카페 홈페이지 만들어줘", "코딩 수업 소개 페이지", "세무사 사무실 홈페이지"
+CAFE, CODING, LAW = "동네 카페 홈페이지 만들어줘", "코딩 수업 소개 페이지", "변호사 사무실 홈페이지"
 
 
 def types(request):
@@ -62,7 +62,7 @@ def ask(monkeypatch):
 
 def test_order_follows_the_catalog():
     order = parts.catalog()["x-sets"]["photo"]["order"]
-    for request in (CAFE, CODING, TAX, "동아리 소개"):
+    for request in (CAFE, CODING, LAW, "동아리 소개"):
         names = types(request)
         assert names == [x for x in order if x in names]
         assert {"ItemCards", "MenuBoard"} & set(names) and not {"ItemCards", "MenuBoard"} <= set(names)
@@ -84,8 +84,8 @@ def test_refused_sections_are_left_out():
 
 
 @pytest.mark.parametrize("request_text, color", [
-    (CAFE, "#F04A00"), ("동네 식당 소개", "#F04A00"), (CODING, "#0E1116"), (TAX, "#1A3DFF"),
-    ("동물병원 소개", "#1A3DFF"), ("동아리 소개", "#0E1116"),
+    (CAFE, "#F04A00"), ("동네 식당 소개", "#F04A00"), (CODING, "#0E1116"), (LAW, "#1A3DFF"),
+    ("동물병원 소개", "#1A3DFF"), ("동아리 소개", "#0E1116"), ("세무사 사무실 홈페이지", "#3182F6"), ("인테리어 업체 소개", "#3182F6"),
 ])
 def test_color_by_topic(request_text, color):
     assert template.color(next(iter(photos.match(request_text)), None)) == color
@@ -103,7 +103,7 @@ def test_renderer_knows_every_color():
     assert set(re.findall(r'^  "(#[0-9A-F]{6})":', known, re.MULTILINE)) == {x["color"] for x in template.DATA["looks"].values()}
 
 
-@pytest.mark.parametrize("request_text", [CAFE, CAFE + MENU, CODING, TAX, "동아리 소개", "초등 영어 학원"])
+@pytest.mark.parametrize("request_text", [CAFE, CAFE + MENU, CODING, LAW, "동아리 소개", "초등 영어 학원"])
 def test_same_request_gives_the_same_filled_page(ask, request_text):
     first = generate(request_text)["spec"]
     assert all(generate(request_text)["spec"] == first for _ in range(20))

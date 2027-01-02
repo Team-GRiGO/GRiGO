@@ -162,7 +162,7 @@ class Sections(Strict):
     fill: Literal["gradient", "solid"] | None = None
     space: Literal["narrow", "normal", "wide"] | None = None
     # Keep legacy request hashes unchanged when a set was not selected.
-    set: Literal["photo"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    set: Literal["photo", "guide"] | None = Field(default=None, exclude_if=lambda value: value is None)
     blocks: list[Section] = Field(min_length=1, max_length=PHOTO_SECTION_LIMIT)
     model_config = ConfigDict(json_schema_extra={
         "if": {"required": ["set"], "properties": {"set": {"const": "photo"}}},

@@ -1,6 +1,7 @@
 // 섹션 페이지를 그리는 iframe 안에서 돈다. scripts/sync-components.mjs가 받은 화면 코드 옆(/sections/page.js)에 둔다.
 // sections.tsx가 show()를 부르고, 누르거나 고친 일은 on의 함수로 알려준다.
 import lengths from "./lengths.js";
+import { guideBlock, guidePoint } from "./review/parts.js";
 import { render } from "./review/render.js";
 import { fonts, start } from "./start.js";
 
@@ -39,6 +40,7 @@ function inkOn(hex) {
 }
 function colorsOf(spec) {
   const own = /^#[a-f0-9]{6}$/i.test(spec.brandColor) && spec.brandColor.toUpperCase();
+  if (spec.set === "guide") return false;
   if (spec.set === "photo")
     return {
       ...PHOTO,
@@ -47,6 +49,58 @@ function colorsOf(spec) {
       }),
     };
   return own && COLORS;
+}
+// ---------------------------------------------------------------- 안내형
+const GUIDE_COLOR = "#3182F6"; // 확정한 화면의 색. 이 색이면 대표 색을 따로 입히지 않는다
+const GUIDE_AT = { GuideRow: "row-1", GuideCompare: "compare", GuideReviews: "reviews", GuideBand: "band" };
+const APPLY = { page: "apply" };
+// 주소는 build()가 바꾼다. 여기서 요소를 만들면 바꾸기 전 주소로 사진을 부른다.
+const guidePhoto = (id) => `<img src="assets/${id.replace(/^asset_|[^\w-]/g, "")}.svg" alt="">`;
+const guideDraw = {
+  SiteHeader: (p) => {
+    const hero = spec.blocks.find((b) => b.type === "HeroPicks");
+    return guideBlock.header(
+      {
+        menu: p.menu.map((m) => ({ label: m.label, to: { hash: GUIDE_AT[m.target] } })),
+        button: { label: hero?.props.notice.label ?? "신청하기", to: APPLY },
+      },
+      { siteName: spec.siteName },
+    );
+  },
+  HeroPicks: (p, background) =>
+    guideBlock.notice({ ...p.notice, to: APPLY }) +
+    guideBlock.hero({ ...p, background, cards: p.cards.map((c, i) => ({ ...c, to: { hash: `row-${i + 1}` } })) }),
+  GuideRow: (p, background, at) =>
+    guideBlock.row({ ...p, background, link: { ...p.link, to: APPLY } }, { at, photo: guidePhoto }),
+  GuideCompare: (p, background) =>
+    guideBlock.compare({ ...p, background, cards: p.cards.map((c) => ({ y: 50, ...c, to: APPLY })) }, { photo: guidePhoto }),
+  GuideReviews: (p, background) => guideBlock.reviews({ ...p, background }, { photo: guidePhoto }),
+  GuideBand: (p, background) => guideBlock.band({ ...p, background, to: APPLY }),
+  SiteFooter: (p, background) => {
+    const hero = spec.blocks.find((b) => b.type === "HeroPicks");
+    const names = { terms: "이용약관", privacy: "개인정보처리방침", refund: "환불 규정" };
+    return guideBlock.footer({
+      background,
+      name: spec.siteName,
+      columns: [
+        { title: "서비스", links: (hero?.props.cards ?? []).map((c, i) => ({ label: c.title.replace(/\n/g, " "), to: { hash: `row-${i + 1}` } })) },
+        { title: "문의", links: [{ label: hero?.props.notice.label ?? "신청하기", to: APPLY }] },
+      ],
+      company: p.copyright ?? spec.siteName,
+      info: [p.notice, p.business].filter(Boolean).map((text) => ({ text })),
+      terms: p.links.map((x) => names[x]).filter(Boolean),
+    });
+  },
+};
+function guideSections(blocks) {
+  return blocks
+    .map((b) => {
+      const at = spec.blocks.filter((x) => x.type === "GuideRow").indexOf(b);
+      return guideDraw[b.type](b.props, b.background, Math.max(at, 0));
+    })
+    .join("")
+    .replaceAll("../assets/graphic-set/images/", "/sections/graphics/")
+    .replaceAll('href="#" data-action="open-home"', 'href="#top"');
 }
 const css = document.createElement("style");
 css.textContent = `
@@ -114,6 +168,11 @@ function build() {
   const page = document.createElement("main");
   page.className = "site-page";
   if (spec.set) page.dataset.siteSet = spec.set;
+  if (spec.set === "guide" && spec.brandColor && spec.brandColor.toUpperCase() !== GUIDE_COLOR) {
+    const paint = document.createElement("template");
+    paint.innerHTML = `<i${guidePoint(spec.brandColor)}></i>`;
+    for (const { name, value } of paint.content.firstChild.attributes) page.setAttribute(name, value);
+  }
   if (spec.font) page.dataset.siteFont = spec.font;
   if (spec.fill === "solid") page.style.setProperty("--site-fill-depth", 0);
   if (SPACE[spec.space])
@@ -123,7 +182,8 @@ function build() {
     top.push(block);
     if (block.type.startsWith("SiteHeader")) continue;
     const part = document.createElement("template");
-    part.innerHTML = render({ sections: top, set: spec.set }, spec.siteName);
+    part.innerHTML =
+      spec.set === "guide" ? guideSections(top) : render({ sections: top, set: spec.set }, spec.siteName);
     for (const e of part.content.children) e.dataset.block = block.id;
     const header = part.content.querySelector("header");
     if (header && top.length > 1) header.dataset.block = top[0].id;

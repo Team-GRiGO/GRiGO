@@ -37,6 +37,8 @@ export function paintSections(doc: Document, spec: Spec) {
   const brand = spec.brandColor;
   const page = doc.querySelector<HTMLElement>(".site-page");
   if (!page) return;
+  // 안내형의 대표 색과 섹션 배경은 section-page.js가 안내형 규칙대로 넣는다.
+  if (spec.set === "guide") return;
   // 템플릿의 색은 section-page.js가 시안대로 넣는다.
   if (isHex(brand) && !spec.set) {
     page.style.setProperty("--site-color-on-action", inkFor(brand));

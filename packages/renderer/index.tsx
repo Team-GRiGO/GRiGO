@@ -23,7 +23,7 @@ export type Spec = {
   fill?: string;
   space?: string;
   brandColor?: string;
-  set?: "photo";
+  set?: "photo" | "guide";
   form?: FormConfig;
 };
 // 방문자가 채우는 신청 폼. 형식은 packages/sitespec의 FormConfig다.

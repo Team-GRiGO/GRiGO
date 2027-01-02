@@ -1,7 +1,7 @@
-"""새 페이지의 템플릿(사진형). 섹션 순서, 사진 자리, 색을 코드가 정하고 AI는 글만 쓴다. 같은 요청이면 늘 같은 구성과 모양이 나온다.
+"""새 페이지의 템플릿(사진형, 안내형). 섹션 순서, 사진 자리, 색을 코드가 정하고 AI는 글만 쓴다. 같은 요청이면 늘 같은 구성과 모양이 나온다.
 
-순서와 조건의 원본은 컴포넌트 카탈로그의 x-sets다. 업종별 색과 메뉴판을 쓰는 업종은 looks.json에 둔다.
-shortcut: 템플릿이 사진형 하나라 고르지 않는다. AI가 채울 수 있는 템플릿이 늘면 여기서 고른다.
+템플릿은 업종으로 고른다. 업종마다 쓰는 템플릿, 색, 그림은 looks.json에 둔다.
+사진형의 순서와 조건은 컴포넌트 카탈로그의 x-sets, 안내형은 guide.json이 원본이다.
 """
 
 import re
@@ -11,13 +11,14 @@ from pathlib import Path
 from . import compose, parts
 from .components.build import load_json
 
-SET = "photo"
+SET = "photo"  # 안내형으로 정하지 않은 모든 업종
+GUIDE = "guide"
 THEME = "clean-blue"  # 모서리 모양. 시안과 같은 값이다
 DATA = load_json(Path(__file__).with_name("looks.json"))
 # 배치를 하나로 정한다. 적지 않은 섹션은 카탈로그의 첫 배치를 쓴다. 상담 띠는 사진을 넣을 때 photo로 바꾼다.
 VARIANTS = {"ContactBand": "plain"}
 FRAME = {"SiteHeader", "HeroStats", "SiteFooter"}
-REFUSABLE = {**compose.FREE, **compose.GIVEN, "PriceCards": "가격|요금|수강료|이용료", "PlaceInfo": "오시는 ?길|위치|지도|약도", "FaqList": "자주 ?묻는|질문|FAQ", "MenuBoard": "메뉴판|가격표"}
+REFUSABLE = {**compose.FREE, **compose.GIVEN, "PriceCards": "가격|요금|수강료|이용료", "PlaceInfo": "오시는 ?길|위치|지도|약도", "FaqList": "자주 ?묻는|질문|FAQ", "MenuBoard": "메뉴판|가격표", "GuideCompare": "비교", "GuideReviews": compose.GIVEN["ReviewCards"]}
 LESSON = re.compile("수업|강의|강좌|교육|클래스|학원|배우")
 NO_PHOTO = re.compile("사진 ?(은|을|이|도)? ?(없이|없는(?!데)|필요 ?없|빼(?! ?지)|안 ?넣|(넣|쓰)지 ?(마|말|않))")
 PRICE = re.compile(r"\d ?(천|만)? ?원")
@@ -27,14 +28,23 @@ def rule():
     return parts.catalog()["x-sets"][SET]
 
 
+def pick(topic):
+    """업종에 맞는 템플릿."""
+    return GUIDE if topic in DATA["guideTopics"] else SET
+
+
 def color(topic):
     """업종에 맞는 시안 색. 화면 코드(section-page.js)가 이 값을 보고 나머지 색을 시안대로 넣는다."""
+    if pick(topic) == GUIDE:
+        return parts.GUIDE["color"]
     looks = DATA["looks"]
     return next((x["color"] for x in looks.values() if topic in x["topics"]), looks[DATA["default"]]["color"])
 
 
 def plan(request, topic, facts=""):
     """[{type, variant, required}]. 자료가 있어야 쓰는 섹션은 선택 자리라 자료가 없으면 AI가 뺀다. facts는 첨부까지 더한 받은 글이다."""
+    if pick(topic) == GUIDE:
+        return guide_plan(request)
     template, defs = rule(), parts.catalog()["$defs"]
     board = "MenuBoard" in template["sections"] and not compose.refused(REFUSABLE["MenuBoard"], request) and (
         len(PRICE.findall(facts or request)) >= 3) and (  # 받은 메뉴가 없으면 지어내게 되므로 쓰지 않는다
@@ -48,8 +58,36 @@ def plan(request, topic, facts=""):
     ]
 
 
-def settle(page):
+def guide_plan(request):
+    variants = {"SiteHeader": "menu", "SiteFooter": "basic", **{k: v["variant"] for k, v in parts.GUIDE["sections"].items()}}
+    return [
+        {"type": name, "variant": variants[name], "required": name not in parts.GUIDE["needs"]}
+        for name in parts.GUIDE["order"]
+        if name not in ("GuideCompare", "GuideReviews") or not compose.refused(REFUSABLE[name], request)
+    ]
+
+
+def settle_guide(page, topic):
+    coins = topic in DATA["coinTopics"]
+    for s in page["sections"]:
+        p = s["props"]
+        if s["type"] == "SiteHeader":  # 설명 줄은 세 개라 같은 곳으로 가는 메뉴가 겹칠 수 있다
+            p["menu"] = list({m["target"]: m for m in reversed(p["menu"])}.values())[::-1]
+        if s["type"] == "HeroPicks":
+            p["coins"] = coins
+        if s["type"] == "SiteFooter":
+            p["links"] = ["terms", "privacy", "refund"]
+    arts = iter(parts.GUIDE["sections"]["GuideRow"]["props"]["visual"]["anyOf"][1]["properties"]["art"]["enum"] if coins else ())
+    for i, s in enumerate(s for s in page["sections"] if s["type"] == "GuideRow"):
+        art = next(arts, None) if i else None  # 첫 줄은 사진 자리다
+        s["props"]["visual"] = {"kind": "art", "art": art} if art else {"kind": "none"}
+    return page
+
+
+def settle(page, topic=None):
     """템플릿이 보여 주지 않는 칸을 비우고, 코드가 정하는 값을 넣는다."""
+    if page["set"] == GUIDE:
+        return settle_guide(page, topic)
     types = {s["type"] for s in page["sections"]}
     icons = rule().get("statIcons", {})
     for s in page["sections"]:
@@ -100,8 +138,14 @@ def fill_photos(page, photos):
         return sorted(ready, key=lambda k: use not in photos[k])  # 쓰임이 맞는 사진부터
 
     cards = cycle(first("카드용"))
+    rows = cycle(first("소개용"))
     for s in page["sections"]:
         p, kind = s["props"], s["type"]
+        if kind == "GuideRow" and p["visual"]["kind"] == "none":
+            p["visual"] = {"kind": "photo", "image": next(rows)}
+        if kind == "GuideCompare":
+            for card in p["cards"]:
+                card["image"] = next(cards)
         if kind in ("ItemCards", "MenuBoard"):
             for card in p["cards" if kind == "ItemCards" else "groups"]:
                 card["visual"] = {"kind": "photo", "image": next(cards)}
