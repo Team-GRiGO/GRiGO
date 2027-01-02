@@ -1682,6 +1682,18 @@ def test_photo_retention_notice_corrects_model_explanation(owned, prompt):
     assert not owned.errors
 
 @pytest.mark.parametrize(("prompt", "change_photo"), [
+    ("사진은 삭제하지 말고 더 친근하게 고쳐줘", False),
+    ("사진은 제거하지 말고 더 친근하게 고쳐줘", False),
+    ("사진은 유지하지만 제목은 쉽게 바꿔줘", False),
+    ("Make it friendlier without changing the photos", False),
+    ("Make the title shorter without removing the photos", False),
+    ("로고는 수정 없이 제목만 바꿔줘", False),
+    ("로고는 교체 없이 제목만 바꿔줘", False),
+    ("사진만 바꾸지 말고 제목도 쉽게 바꿔줘", True),
+    ("사진을 그대로 놔두지 말고 바꿔줘", True),
+    ("사진을 지우지 말고 다른 걸로 바꿔줘", True),
+    ("사진을 빼지 말고 다른 걸로 바꿔줘", True),
+    ("사진은 그대로 말고 다른 걸로 바꿔줘", True),
     ("로고는 교체하지 말고 제목만 바꿔줘", False),
     ("아이콘은 변경 없이 제목만 바꿔줘", False),
     ("사진 말고 제목만 바꿔줘", False),
@@ -1734,3 +1746,41 @@ def test_photo_retry_only_recovers_provider_call_failure(owned, monkeypatch, fai
     else:
         with pytest.raises(type(failure), match=str(failure)):
             owned(request, change)
+
+@pytest.mark.parametrize("prompt", [
+    "사진은 유지하지만 제목은 쉽게 바꿔줘", "로고는 수정 없이 제목만 바꿔줘",
+    "로고는 교체 없이 제목만 바꿔줘", "Make the title shorter without removing the photos",
+    "로고는 바꾸지 말고 프로필 설명만 고쳐줘",
+])
+def test_explicit_photo_keep_is_still_copy_only(prompt):
+    from workers.ai.sections.appearance import copy_only
+    assert copy_only(prompt)
+
+
+def test_repeated_photo_expression_not_exponential():
+    from workers.ai.sections.appearance import asks_about_photos
+    assert asks_about_photos("사진 " * 80 + "바꿔줘")
+    assert not asks_about_photos("사진 " * 80 + "유지하고 제목만 바꿔줘")
+
+
+@components
+def test_unfulfilled_copy_edit_with_restored_photo_retries(owned):
+    def change(blocks):
+        blocks["ItemCards"]["props"]["cards"][0]["visual"] = OTHER
+
+    with pytest.raises(ValueError, match="바뀐 내용이 없다"):
+        owned("제목을 쉽게 바꿔줘", change)
+    assert len(owned.errors) == 1
+
+
+@components
+def test_unrequested_hero_swap_reports_photo_loss(owned):
+    from test_photo_sets import catalog_example
+    del owned.page["set"]
+    owned.page["blocks"] = catalog_example("brand-hero")["blocks"]
+    hero = next(b for b in owned.page["blocks"] if b["type"] == "HeroBrand")
+    hero["props"]["visual"].clear()
+    hero["props"]["visual"].update(kind="photo", image=OWNED[0])
+    center = catalog_example("center-hero")["blocks"][0]
+    blocks, reason = owned("첫 화면을 더 친근하게 고쳐줘", lambda blocks: blocks.update({hero["type"]: {**center, "id": hero["id"]}}))
+    assert "HeroCenter" in blocks and "사진 1장" in reason

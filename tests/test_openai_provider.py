@@ -212,12 +212,12 @@ def test_openai_response_error(model_send, caplog, status, code, reason):
     model_send.return_value = json.dumps(reply).encode()
     warning = (f"provider response {status.split()[0]}: code={code or 'unknown'} "
                f"reason={(reason or 'unknown').split()[0]} tokens input=12 output=6")
-    expected = InvalidOutput if status == "incomplete" else RuntimeError
+    expected = InvalidOutput if status == "incomplete" else provider.ProviderCallFailed
     check_failure(caplog, model_send, warning, expected, 1)
 
 
 # O7 세부 정보가 빠지거나 null이어도 상태별 예외와 호출 횟수를 유지한다.
-@pytest.mark.parametrize("status,expected", [("failed", RuntimeError), ("incomplete", InvalidOutput)])
+@pytest.mark.parametrize("status,expected", [("failed", provider.ProviderCallFailed), ("incomplete", InvalidOutput)])
 @pytest.mark.parametrize("details", [{}, {"usage": None, "error": None, "incomplete_details": None}])
 def test_openai_missing_details(model_send, caplog, status, expected, details):
     reply = json.loads(openai_reply("PRIVATE_OUTPUT", status))

@@ -21,12 +21,13 @@ PHOTO = (
     r"(?:사진|이미지|그림|배경|포토|로고|프로필|아바타|아이콘|썸네일|일러스트|갤러리|캡처|스크린샷|"
     r"(?<![a-z])(?:image|photo|picture|background|logo|avatar|icon|thumbnail|illustration|screenshot)s?(?![a-z]))"
 )
-PHOTOS = rf"{PHOTO}(?:들|색)?(?:\s*(?:과|와|이랑|랑|하고|및|,|and)?\s*{PHOTO}(?:들|색)?)*"
+PHOTOS = rf"{PHOTO}(?:들|색)?(?:\s*(?:(?:과|와|이랑|랑|하고|및|,|and)\s*)?{PHOTO}(?:들|색)?)*"
 VISUAL_ACTION = r"바꿔|바꾸|교체|변경|수정|삭제|제거|추가|지워|고쳐"
-NEGATED_KEEP = rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*(?:그대로\s*(?:쓰지|사용하지|두지|유지하지)|유지하지|(?:그냥\s*)?놔두지)\s*말고\s*(?:{VISUAL_ACTION})"
+NEGATED_KEEP = rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*(?:그대로(?:\s*(?:쓰지|사용하지|두지|유지하지|놔두지))?|유지하지|(?:그냥\s*)?놔두지|지우지|빼지)\s*말고\s*(?:다른\s*(?:걸로|것으로)\s*)?(?:{VISUAL_ACTION})"
+NOT_ONLY = rf"{PHOTOS}\s*만\s*(?:바꾸지|수정하지|변경하지)\s*말고[^.!?\n]{{0,40}}?도\s*(?:(?:쉽게|다르게|새로|같이|함께)\s*)?(?:바꿔|바꾸|변경|수정|고쳐)"
 KEEP_PHOTOS = re.compile(
-    rf"{PHOTOS}\s*(?:은|는|을|를|만|도)?\s*(?:(?:절대|그냥)\s*)?(?:{KEEP}|빼지|지우지|교체하지|변경\s*없이|말고)(?!\s*(?:하지|두지|쓰지|사용하지|유지하지|지\s*말고))|"
-    rf"\b(?:keep|preserve|leave|(?:don['’]t|do not) (?:change|touch))\s+(?:(?:the|my|all|these|current)\s+)*{PHOTOS}",
+    rf"{PHOTOS}\s*(?:은|는|을|를|만|도)?\s*(?:(?:절대|그냥)\s*)?(?:{KEEP}|빼지|지우지|(?:삭제|제거|수정|교체|변경)(?:하지|\s*없이)|말고)(?!\s*(?:하지|두지|쓰지|사용하지|유지하지|지)\s*말고)|"
+    rf"\b(?:keep|preserve|leave|(?:don['’]t|do not) (?:change|touch)|without\s+(?:changing|removing|editing|replacing))\s+(?:(?:the|my|all|these|current)\s+)*{PHOTOS}",
     re.IGNORECASE,
 )
 # Quoted replacement text can itself mention a colour or a photo. The apostrophe in "don't" opens no quote.
@@ -38,7 +39,7 @@ def asks_about_photos(request):
     if re.search(NEGATED_KEEP, text, re.IGNORECASE):
         return True
     # "Not only the photo, change the title too" is not a request to keep the photo.
-    if re.search(rf"{PHOTOS}\s*만\s*(?:바꾸지|수정하지|변경하지)\s*말고[^.!?\n]{{0,40}}?도\s*(?:바꿔|바꾸|변경|수정|고쳐)", text, re.IGNORECASE):
+    if re.search(NOT_ONLY, text, re.IGNORECASE):
         return True
     return bool(re.search(PHOTO, KEEP_PHOTOS.sub("", text), re.IGNORECASE))
 
@@ -52,11 +53,13 @@ def copy_only(request):
     # But an explicit visual action must not be overridden by the copy-only guard.
     direct = rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*(?:{VISUAL_ACTION})"
     coordinated = rf"(?:{PHOTOS}\s*(?:와|과|및|랑|이랑)\s*(?:{WORDING})|(?:{WORDING})\s*(?:와|과|및|랑|이랑)\s*{PHOTOS})"
-    if asks_about_photos(request) and re.search(
-        rf"{direct}|{NEGATED_KEEP}|{coordinated}|\b(?:change|replace|remove|delete|add)\s+(?:the\s+)?{PHOTOS}",
-        text, re.IGNORECASE,
+    visual_text = KEEP_PHOTOS.sub("", text)
+    if re.search(NEGATED_KEEP, text, re.IGNORECASE) or re.search(NOT_ONLY, text, re.IGNORECASE) or asks_about_photos(request) and re.search(
+        rf"{direct}|{coordinated}|\b(?:change|replace|remove|delete|add)\s+(?:the\s+)?{PHOTOS}",
+        visual_text, re.IGNORECASE,
     ):
         return False
+    text = visual_text
     # Mixed requests (e.g. title and background) must keep their visual edits.
     return not re.search(
         r"사진|이미지|그림|배경|포토|색|컬러|밝|어둡|어둬|명도|채도|대비|톤|느낌|분위기|디자인|스타일|테마|진하|진한|연하|연한|화사|선명|옅게|"

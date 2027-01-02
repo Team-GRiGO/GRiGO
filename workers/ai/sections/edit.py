@@ -328,6 +328,12 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
 
     wording = copy_only(request)
     keep_photos = wording or not asks_about_photos(request)
+    # Only an explicit request to replace the first screen can bypass its photo-loss notice.
+    explicit_hero_change = not wording and bool(re.fullmatch(
+        r"(?:첫\s*화면|히어로|hero)(?:을|를|만)?\s*(?:다른\s*(?:모양|종류)으로\s*)?"
+        r"(?:바꿔|교체해|변경해|대체해)\s*(?:줘요?|주세요|부탁해요?)?[.!?]*",
+        request.strip(), re.IGNORECASE,
+    ))
     previous = {s["id"]: s for s in page["sections"]}
     attempts, spare = [], []
 
@@ -360,7 +366,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
                     if len(errors) <= len(page_errors(new, facts, images)):
                         block["props"] = kept
                         restored = True
-            if new_hero:
+            if new_hero and explicit_hero_change:
                 continue
             pair = old["props"], block["props"]
             # Another type has other fields, so only its set of photos can be compared.
@@ -382,12 +388,14 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
             errors.append("쓸 수 없는 공용 사진이 남아 있습니다. 승인된 후보로 바꾸거나 제거하세요.")
         if len(types) < 3 or parts.place(new["sections"][0]) != parts.place(page["sections"][0]) or (before[-1] in FOOTERS and types[-1] not in FOOTERS):
             errors.append("맨 위 메뉴와 맨 아래 정보는 지울 수 없다")
+        reason_before_photo_notice = data.get("reason")
         if restored:
             notice = "최종 결과에서는 요청에서 바꾸라고 명시하지 않은 사진을 유지했어요. 사진을 바꾸려면 어느 사진을 어떻게 바꿀지 알려 주세요."
             data["reason"] = " ".join(filter(None, (data.get("reason"), notice)))
         if new == page and "강좌명" in (data.get("reason") or ""):
             errors.append("강좌명을 되묻지 말고 페이지와 요청에서 제목을 정해 수정하세요.")
-        elif new == page and not data.get("reason") and data.get("form") is not True:
+        elif (new == page and not reason_before_photo_notice and (wording or not restored)
+              and data.get("form") is not True):
             errors.append("바뀐 내용이 없다. 요청대로 고치거나 못 하는 이유를 reason에 쓴다")
         if missing:
             notice = f"요청하지 않은 사진 {missing}장이 바뀌거나 빠졌어요. 확인해 주세요."
