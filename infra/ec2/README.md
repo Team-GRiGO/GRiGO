@@ -154,7 +154,12 @@ decision, Naver review status, consent fields and both registered callbacks
    deploy normally. The build records the public switch in the release's
    `.naver-enabled` file. Restarting an older release keeps its original setting.
    Missing credentials or incorrect start redirects block the traffic switch.
-3. Check sign-in, cancellation and independent logout for both roles with
+3. Verify that both `/privacy` and `/terms` list the enabled providers.
+   During team-only access, each founder's Naver login has a separate user ID.
+   Follow the existing team approval procedure for approved testers only
+   (`GRIGO_TEAM_USER_IDS` and restart). A valid login alone does not grant
+   Studio access. Do not merge identities or remove the team restriction.
+4. Check sign-in, cancellation and independent logout for both roles with
    an eligible account. Test Google and Kakao too. Redirect checks alone
    cannot verify a provider's token exchange.
 
