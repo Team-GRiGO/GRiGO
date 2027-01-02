@@ -129,9 +129,13 @@ def test_split_booking_active_release_and_atomic_notice(connected, monkeypatch):
             "UPDATE grigo_delivery.active SET reopen_until=1 WHERE site_id=%s", (SITE,),
         ).rowcount == 1
     assert public.get(URL + "/booking").status_code == 404
-    assert submit(slot, member("next")).status_code == 404
+    other = member("next")
+    assert submit(slot, other).status_code == 404
+    assert public.get(URL + "/bookings", headers=headers).json()["items"] == [accepted.json()]
+    assert public.get(URL + "/bookings", headers=other).json()["items"] == []
     assert submit(slot, headers).json() == accepted.json()
     path = URL + "/bookings/" + accepted.json()["bookingId"] + "/cancel"
+    assert public.post(path, headers=other).status_code == 404
     assert public.post(path, headers=headers).json()["status"] == "cancelled"
 
 
