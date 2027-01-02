@@ -346,7 +346,39 @@ Use a dedicated Cognito user pool with managed login branding version 2 and supp
 
 자동 배포는 새 릴리스의 `/admin` 응답과 Cognito 로그인 시작 요청의 `307` 및 콜백 주소를 확인한 뒤 nginx 트래픽을 전환한다. 확인에 실패하면 기존 릴리스를 유지한다. 병합 전 격리 환경에서 실제 TOTP 로그인과 `/v1/admin/me`, 긴급 중지 상태 조회를 확인하고, 배포 후 운영 주소에서 다시 확인한다.
 
-For account removal or MFA recovery, revoke the approved subject or increment GRIGO_ADMIN_SESSION_GENERATION across the control API before re-enabling access. This invalidates all application sessions. Confirm the affected operator cannot access a protected endpoint with a previously issued cookie. Use the designated administrator for account issuance and recovery.
+For account removal, revoke the approved subject or increment GRIGO_ADMIN_SESSION_GENERATION across the control API before re-enabling access. This invalidates all application sessions. Confirm the affected operator cannot access a protected endpoint with a previously issued cookie. Use the designated administrator for account issuance. For a lost authenticator app, follow the steps below.
+
+#### 운영자 인증 앱 재등록
+
+운영자가 인증 앱을 잃어버리면 지정된 승인자가 직접 만나 본인인지 확인한 뒤 서버에서 초기화한다. 신원 확인 방법은 대면 확인만 허용하며, 승인자는 장애 복원 승인과 별개로 지정한다.
+
+처음 한 번만 준비한다.
+
+1. AWS 관리자가 `bash infra/ec2/aws-operator-audit.sh <인스턴스 ID> <사용자 풀 ID>`를 실행한다. 90일 동안 보관하는 로그 그룹을 만들고 서버 역할에 필요한 권한만 추가한다. 서버 역할은 감사 기록을 쓸 수만 있고 읽거나 지울 수 없다.
+2. `/etc/grigo/alpha.env`에 `GRIGO_ADMIN_AUDIT_LOG_GROUP=/grigo/operator-audit`과 `GRIGO_ADMIN_MFA_APPROVER=<승인자 내부 ID>`를 넣고 웹 서비스를 다시 시작한다. 승인자 ID에 이름이나 이메일을 쓰지 않는다. 이때부터 운영자 로그인 결과도 감사 기록에 남는다.
+
+초기화한 뒤에는 **비밀번호만 알면 누구나 새 인증 앱을 등록할 수 있다**. 운영자가 함께 있는 자리에서 실행하고 바로 등록하게 한다. 비밀번호가 다른 사람에게 알려졌을 수 있으면 비밀번호부터 바꾼다.
+
+서버에서 시스템 관리자가 현재 사용 중인 포트(8010 또는 8011)로 실행한다. RDS로 전환한 뒤에는 `alpha.env` 줄 다음에 `--property=EnvironmentFile=/etc/grigo/rds.env \`를 추가한다.
+
+```sh
+root="/opt/grigo/${PORT:?set active port}"
+systemd-run --pty --wait --collect --uid=ssm-user \
+    --property="WorkingDirectory=$root" --property=UMask=0077 \
+    --property=EnvironmentFile=/etc/grigo/alpha.env \
+    /usr/bin/env "PYTHONPATH=$root" "$root/.venv/bin/python" \
+    -m packages.operator_recovery --approver <승인자 내부 ID> --method in-person
+```
+
+안내를 읽고 `RESET`을 입력하면 시작 기록, 운영자 로그인 모두 종료, 인증 앱 삭제, Cognito 토큰 무효화, 완료 기록을 차례로 처리한다. 시작 기록을 남기지 못하면 아무것도 바꾸지 않는다. 중간에 멈추면 단계별로 끝난 일과 하지 않은 일을 보여 준다. 원인을 해결하고 같은 명령을 다시 실행해도 된다. 다만 그사이 새로 등록한 인증 앱도 지워진다. 중간에 멈추면 잃어버린 인증 앱으로 들어오지 못하도록 운영자 로그인을 최대 10분 동안 막는다.
+
+실행한 뒤 확인한다.
+
+- 이전에 열어 둔 `/admin` 화면이 로그인을 다시 요구한다.
+- 운영자가 `/admin`에서 비밀번호를 입력하고 새 인증 앱을 등록해 로그인한다.
+- AWS 관리자가 콘솔의 CloudWatch > 로그 그룹 > `/grigo/operator-audit`에서 명령이 보여 준 요청 번호로 `started`, `finished`, `re-registered`를 확인한다. `re-registered`는 초기화 뒤 처음 성공한 로그인에서 기록하며, 기록하지 못하면 다음 로그인에서 다시 시도한다. 아직 없으면 새 인증 앱 등록이 확인되지 않은 것이다.
+
+감사 기록은 AWS 관리자만 콘솔에서 읽는다. 시각, 결과, 요청 번호, 운영자와 승인자의 내부 ID, 확인 방법, 처리 개수만 남긴다. 이 서버에서 시작하지 않은 로그인 요청은 감사 기록에 남기지 않고 서버 로그에만 남긴다. 실패한 로그인이 한꺼번에 몰리면 일부는 감사 기록 대신 서버 로그에만 `ADMIN_AUDIT result=skipped`로 남는다. 승인자 확인은 이 명령에서만 한다. 서버 역할을 쓸 수 있는 사람은 명령 없이도 인증 앱을 지울 수 있으므로 서버 접근 권한을 승인자와 AWS 관리자로 제한한다.
 
 ### 창업자 네이버 로그인 (기본 꺼짐)
 
