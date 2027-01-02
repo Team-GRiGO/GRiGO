@@ -5023,9 +5023,17 @@ for (const outcome of ["success", "changed", "failed", "stopped"] as const) {
     const { open } = await savedDraft(page);
     const other = await open();
     const title = other.locator('[data-block="title"]');
-    await other.getByLabel("바꾸고 싶은 점").fill("다른 창의 새 AI 제목");
-    await other.getByLabel("바꾸고 싶은 점").press("Enter");
-    await expect(title).toContainText("다른 창의 새 AI 제목");
+    if (outcome === "failed" || outcome === "stopped") {
+      await title.dblclick();
+      await other.getByLabel("제목", { exact: true }).fill("다른 창이 같은 작업에 저장한 제목");
+      const saved = other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
+      await other.keyboard.press("Enter");
+      await saved;
+    } else {
+      await other.getByLabel("바꾸고 싶은 점").fill("다른 창의 새 AI 제목");
+      await other.getByLabel("바꾸고 싶은 점").press("Enter");
+      await expect(title).toContainText("다른 창의 새 AI 제목");
+    }
     await publish(other);
     await page.reload();
     await expect(page.getByRole("alertdialog", { name: "다른 창에서 공개한 내용이 있어요" })).toBeVisible();
