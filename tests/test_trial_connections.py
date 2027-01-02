@@ -705,7 +705,8 @@ def test_legacy_metadata_migrates_only_matching_publications(client, old_format)
     assert restored["pages"][1]["reviewRequired"]
 
 
-def test_read_only_preview_and_stale_save_do_not_migrate_metadata(client):
+@pytest.mark.parametrize("with_detail", [False, True], ids=["legacy", "with-detail"])
+def test_read_only_preview_and_stale_save_do_not_migrate_metadata(client, with_detail):
     from packages import trial_connections
 
     publish("current")
@@ -713,11 +714,15 @@ def test_read_only_preview_and_stale_save_do_not_migrate_metadata(client):
     stable = trial_connections._legacy_key(old)
     row = {"releaseId": "source", "path": "open", "listed": False, "title": "개별 제목", "description": "설명"}
     with db() as c:
+        if not with_detail:
+            put(c, "founder-a", "published-pages", "current", [old])
         put(c, "founder-a", "trial-seo", "open", row)
         put(c, "founder-a", "release-history", "1", {"releaseId": "source", "pages": [old]})
         preview = trial_connections.search(c, "founder-a")
         assert preview["pages"][1]["title"] == "개별 제목"
+        assert_search_urls(preview, [""])
         assert get(c, "founder-a", "trial-seo", "open") == row
+        assert get(c, "founder-a", "trial-seo", stable) is None
     assert save_search(client, "source", "open", listed=True).status_code == 409
     with db() as c:
         assert get(c, "founder-a", "trial-seo", "open") == row
@@ -725,7 +730,10 @@ def test_read_only_preview_and_stale_save_do_not_migrate_metadata(client):
     assert client.get(A, headers=AUTH).json()["search"] == preview
     with db() as c:
         assert get(c, "founder-a", "trial-seo", "open") is None
-        assert get(c, "founder-a", "trial-seo", stable) == row
+        # An empty detail template has no search URL, but its published ID
+        # proves it is distinct from the legacy page beside it.
+        expected = row | {"separate": ["id:p_detail"]} if with_detail else row
+        assert get(c, "founder-a", "trial-seo", stable) == expected
 
 
 def test_metadata_dashboard_caches_unmatched_history_until_a_new_archive_entry(client, monkeypatch):
