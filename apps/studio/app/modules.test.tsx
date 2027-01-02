@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Spec } from "@grigo/renderer";
 import type { ModuleState } from "./api";
+import Marketplace from "./marketplace/page";
 import { PublishCheck } from "./publish";
 
 const api = vi.hoisted(() => ({ siteModules: vi.fn(), isOpen: vi.fn(), me: vi.fn() }));
@@ -60,6 +61,46 @@ it("방금 넣은 신청 폼이 서버에 저장되기 전이어도 막지 않�
   check("edited", withForm);
   await waitFor(() => expect(api.siteModules).toHaveBeenCalledTimes(2));
   expect(button("다시 공개하기").disabled).toBe(false);
+});
+
+it("방금 지운 신청 폼은 서버의 초안에 남아 있어도 필요하다고 알린다", async () => {
+  api.siteModules.mockResolvedValue([{ id: "forms", state: "ready", missing: [] }]);
+  check();
+  expect(await screen.findByText("신청 폼을 만들어 주세요")).toBeTruthy();
+  expect(button("다시 공개하기").disabled).toBe(true);
+});
+
+it("마켓은 받기 전에 필요한 기능을 알리고 환불한 상품에는 받기 안내를 하지 않는다", async () => {
+  api.me.mockResolvedValue({ userId: "u" });
+  const item = (id: string, title: string, state: ModuleState["state"]) => ({
+    id, title, version: 1, kind: "template", description: "", author: "팀", license: "", price: 1,
+    modules: ["booking"], likes: 0, liked: false,
+    requirements: [{ id: "booking", state, missing: state === "setup" ? ["open"] : [] }],
+  });
+  const items = [item("a", "공방", "setup"), item("b", "상담소", "unsupported")];
+  const { requirements: _, ...kept } = items[0];
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    items, balance: 1, creditHistory: [],
+    receipts: [{ id: "r", item: kept, refunded: true, used: false },
+      { id: "old", item: { ...kept, version: 0 }, refunded: false, used: false }],
+  })));
+  render(<Marketplace />);
+  fireEvent.click(await screen.findByRole("button", { name: /상담소 *$/ }));
+  expect(screen.getByText("지금은 쓸 수 없어요")).toBeTruthy();
+  expect(screen.getByText(/공개할 수 없어요/)).toBeTruthy();
+  fireEvent.click(button("← 목록"));
+  fireEvent.click(screen.getByRole("button", { name: /공방 *$/ }));
+  expect(screen.getByText("받은 뒤 설정해요")).toBeTruthy();
+  expect(screen.getByText(/받기만 해서는/)).toBeTruthy();
+  fireEvent.click(button("내 보관함"));
+  fireEvent.click(button("공방 · v1"));
+  expect(screen.getByText("환불한 상품이에요.")).toBeTruthy();
+  expect(screen.queryByText(/받기만 해서는/)).toBeNull();
+  // 지금 상품과 버전이 다르면 이름만 보여준다.
+  fireEvent.click(button("내 보관함"));
+  fireEvent.click(button("공방 · v0"));
+  expect(screen.getByText("예약 받기")).toBeTruthy();
+  expect(screen.queryByText("받은 뒤 설정해요")).toBeNull();
 });
 
 it("쓸 수 없는 기능은 설정 버튼 대신 다른 방법을 알려준다", async () => {

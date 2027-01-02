@@ -373,7 +373,7 @@ export default function Marketplace() {
                     {selected.price ? `${selected.price} 크레딧` : "무료"}
                   </dd>
                 </dl>
-                {!!needs?.length && !received?.used && (
+                {!!needs?.length && !received?.used && !received?.refunded && (
                   <p className={styles.needs}>
                     {needs.some((m) => m.state === "unsupported")
                       ? "지금은 쓸 수 없는 기능이 있어 이 템플릿으로 만든 사이트를 공개할 수 없어요. 다른 템플릿을 골라 주세요."
