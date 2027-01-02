@@ -677,7 +677,7 @@ export async function setTakesForms(site: string, open: boolean): Promise<boolea
   if (offline) return open;
   const timeout = domainPublishing ? AbortSignal.timeout(240_000) : patience();
   const sent = call(site, "forms", { open }, undefined, timeout);
-  turning = sent.catch(() => {});
+  turning = Promise.allSettled([turning, sent]);
   return (await sent).open;
 }
 // 방문자 로그인과 예약. 모의 실행에는 이 API가 없어 꺼져 있고, 바꾸려 하면 아직 켤 수 없는 서버처럼 답한다.
@@ -712,16 +712,22 @@ export type ModuleState = {
   state: "ready" | "setup" | "unsupported";
   missing: ("form" | "open")[];
 };
-export const siteModules = async (site: string): Promise<ModuleState[]> =>
-  offline ? [] : call(site, "modules", undefined, undefined, patience());
+export async function siteModules(site: string): Promise<ModuleState[]> {
+  if (offline) return [];
+  await turning;
+  return call(site, "modules", undefined, undefined, patience());
+}
 // customers는 방문자 로그인, booking은 예약 접수다.
 export type VisitorSwitch = "customers" | "booking";
 const live = (site: string, path: string, body?: unknown, key?: string) =>
   offline ? Promise.reject(new ApiError(503)) : call(site, path, body, key, patience());
 export const isOpen = async (site: string, what: VisitorSwitch): Promise<boolean> =>
   !offline && (await live(site, what)).open;
-export const setOpen = async (site: string, what: VisitorSwitch, open: boolean): Promise<boolean> =>
-  (await live(site, what, { open })).open;
+export async function setOpen(site: string, what: VisitorSwitch, open: boolean): Promise<boolean> {
+  const sent = live(site, what, { open });
+  turning = Promise.allSettled([turning, sent]);
+  return (await sent).open;
+}
 export const bookingSessions = async (site: string): Promise<BookingSession[]> =>
   offline ? [] : live(site, "booking/sessions");
 // id가 없으면 새로 만든다. 같은 key로 다시 보내면 하나만 생긴다.
