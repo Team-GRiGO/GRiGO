@@ -335,9 +335,11 @@ AWS 실제 비용은 Cost Explorer의 `UnblendedCost`(USD)를 매일 09:00 KST(0
 
 초안을 공개할 때 서버는 메인 페이지와 추가 페이지의 버튼이 여는 기능을 검사한다. 등록되지 않은 기능이 있으면 422 `UNKNOWN_FEATURE`로 거절하고 기존 공개본은 그대로 둔다. 이전 버전 복원과 다시 열기는 검사하지 않는다. 신청 버튼이 있는데 신청 폼이 없는 것은 막지 않고 Studio의 공개 확인 화면에서 알린다.
 
-새로 공개하거나 다시 연 페이지는 점검 프로그램이 실제 공개 주소를 브라우저로 열어 버전, 각 부분의 표시, 신청 버튼을 확인한다. 자체 주소가 있는 사이트는 추가 페이지도 모두 확인하고 복원할 때 함께 되돌린다. 로컬에서는 서버와 공개 화면을 켠 뒤 `.venv` Python으로 `python -m workers.checks.main --loop`를 실행한다. `--loop`를 빼면 지금 점검할 것만 한 번 확인한다. 설치된 Chrome을 쓰려면 `BROWSER_CHANNEL=chrome`을 설정한다. 점검은 읽기 요청만 보내므로 방문이나 신청으로 기록되지 않는다. 점검 프로그램은 실행 중 약 30초마다 작동 시각(`checkedAt`)을 남기며, 운영자 화면은 이 시각이 없거나 5분 넘게 지나면 정상 대신 `점검 기록 없음`이나 `점검 중단`을 표시한다. 페이지를 열지 못했거나 점검이 5분 넘게 밀린 사이트는 `uncheckedSites`로 세고, 있으면 정상 대신 `N곳 점검 못 함`을 표시한다.
+새로 공개하거나 다시 연 페이지는 점검 프로그램이 실제 공개 주소를 브라우저로 열어 버전, 각 부분의 표시, 신청 버튼을 확인한다. 자체 주소가 있는 사이트는 추가 페이지도 모두 확인하고 복원할 때 함께 되돌린다. 로컬에서는 서버와 공개 화면을 켠 뒤 `.venv` Python으로 `python -m workers.checks.main --loop`를 실행한다. `--loop`를 빼면 지금 점검할 것만 한 번 확인한다. 설치된 Chrome을 쓰려면 `BROWSER_CHANNEL=chrome`을 설정한다. 점검은 읽기 요청만 보내므로 방문이나 신청으로 기록되지 않는다. 점검 프로그램은 실행 중 약 30초마다 작동 시각(`checkedAt`)을 남기며, 운영자 화면은 이 시각이 없거나 5분 넘게 지나면 정상 대신 `점검 기록 없음`이나 `점검 중단`을 표시한다. 페이지를 열지 못했거나 점검이 5분 넘게 밀린 사이트는 `uncheckedSites`로 세고, 있으면 정상 대신 `N곳 점검 못 함`을 표시한다. EC2에서는 점검 서비스가 기본으로 꺼져 있으며 켜는 방법은 [EC2 안내](../infra/ec2/README.md#page-checker-181)에 있다.
 
 점검에 실패하면 15초 뒤 다시 확인한다. 자체 주소가 있는 사이트는 DNS와 CDN 변경이 퍼질 시간을 두고 공개 60초 뒤 처음 점검하며, 공개 후 5분 동안은 페이지가 열리지 않거나 이전 버전이 보여도 실패로 세지 않고 1분마다 다시 확인한다. 내용이나 신청 버튼이 깨진 경우는 바로 실패로 센다. 두 번 실패하고 비교용 사이트는 정상이면 승인 대기 장애가 된다. 자동으로 복원하지 않으며, 관리자가 승인하면 점검을 통과한 이전 공개본을 새 세대로 공개하고 다시 확인해야 복구로 끝난다. 점검을 통과한 이전 공개본이 없으면 수동 조치가 필요하다. 복원 중 주소 전환이 5분 넘게 멈추면 점검 프로그램이 사이트마다 1분에 한 번까지 정리를 시도하고, 공개 주소가 바뀌지 않았으면 다시 승인을 기다린다. 이미 바뀌었거나 확인할 수 없으면 되돌리지 않고 수동 조치로 표시하며, `infra/publish/README.md`의 절차로 복구한다. 이 기능 전에 공개한 세대는 점검 기록이 없어 복원 대상이 아니다. 종료된 장애는 90일 뒤 삭제한다. 로컬 ID/PW 로그인에는 MFA가 없어 복원 승인이 항상 428이다.
+
+상세 페이지의 각 항목은 본문과 버튼을 공유한다. 장애 점검은 게시할 때 확정한 항목 순서에서 첫 항목과 마지막 항목의 주소를 각각 독립된 브라우저로 연다. 항목이 하나면 한 번만 열고, 없으면 상세 주소가 없어 건너뛴다. 재점검할 때도 같은 공개본에서는 같은 주소를 사용한다. 홈과 일반 추가 페이지는 계속 모두 확인한다. 홈 한 개와 추가 페이지 12개 중 한 개가 상세 페이지라면 한 차례에 최대 14개 주소를 연다. 실패 후 재점검과 비교 사이트 점검은 별도다. 중간 항목에만 생기는 화면 오류는 이 표본 점검에서 놓칠 수 있다. 게시·복원 대상에는 전체 항목이 유지된다.
 
 ### Operator Cognito login
 
@@ -347,7 +349,39 @@ Use a dedicated Cognito user pool with managed login branding version 2 and supp
 
 자동 배포는 새 릴리스의 `/admin` 응답과 Cognito 로그인 시작 요청의 `307` 및 콜백 주소를 확인한 뒤 nginx 트래픽을 전환한다. 확인에 실패하면 기존 릴리스를 유지한다. 병합 전 격리 환경에서 실제 TOTP 로그인과 `/v1/admin/me`, 긴급 중지 상태 조회를 확인하고, 배포 후 운영 주소에서 다시 확인한다.
 
-For account removal or MFA recovery, revoke the approved subject or increment GRIGO_ADMIN_SESSION_GENERATION across the control API before re-enabling access. This invalidates all application sessions. Confirm the affected operator cannot access a protected endpoint with a previously issued cookie. Use the designated administrator for account issuance and recovery.
+For account removal, revoke the approved subject or increment GRIGO_ADMIN_SESSION_GENERATION across the control API before re-enabling access. This invalidates all application sessions. Confirm the affected operator cannot access a protected endpoint with a previously issued cookie. Use the designated administrator for account issuance. For a lost authenticator app, follow the steps below.
+
+#### 운영자 인증 앱 재등록
+
+운영자가 인증 앱을 잃어버리면 지정된 승인자가 직접 만나 본인인지 확인한 뒤 서버에서 초기화한다. 신원 확인 방법은 대면 확인만 허용하며, 승인자는 장애 복원 승인과 별개로 지정한다.
+
+처음 한 번만 준비한다.
+
+1. AWS 관리자가 `bash infra/ec2/aws-operator-audit.sh <인스턴스 ID> <사용자 풀 ID>`를 실행한다. 90일 동안 보관하는 로그 그룹을 만들고 서버 역할에 필요한 권한만 추가한다. 서버 역할은 감사 기록을 쓸 수만 있고 읽거나 지울 수 없다.
+2. `/etc/grigo/alpha.env`에 `GRIGO_ADMIN_AUDIT_LOG_GROUP=/grigo/operator-audit`과 `GRIGO_ADMIN_MFA_APPROVER=<승인자 내부 ID>`를 넣고 웹 서비스를 다시 시작한다. 승인자 ID에 이름이나 이메일을 쓰지 않는다. 이때부터 운영자 로그인 결과도 감사 기록에 남는다.
+
+초기화한 뒤에는 **비밀번호만 알면 누구나 새 인증 앱을 등록할 수 있다**. 운영자가 함께 있는 자리에서 실행하고 바로 등록하게 한다. 비밀번호가 다른 사람에게 알려졌을 수 있으면 비밀번호부터 바꾼다.
+
+서버에서 시스템 관리자가 현재 사용 중인 포트(8010 또는 8011)로 실행한다. RDS로 전환한 뒤에는 `alpha.env` 줄 다음에 `--property=EnvironmentFile=/etc/grigo/rds.env \`를 추가한다.
+
+```sh
+root="/opt/grigo/${PORT:?set active port}"
+systemd-run --pty --wait --collect --uid=ssm-user \
+    --property="WorkingDirectory=$root" --property=UMask=0077 \
+    --property=EnvironmentFile=/etc/grigo/alpha.env \
+    /usr/bin/env "PYTHONPATH=$root" "$root/.venv/bin/python" \
+    -m packages.operator_recovery --approver <승인자 내부 ID> --method in-person
+```
+
+안내를 읽고 `RESET`을 입력하면 시작 기록, 운영자 로그인 모두 종료, 인증 앱 삭제, Cognito 토큰 무효화, 완료 기록을 차례로 처리한다. 시작 기록을 남기지 못하면 아무것도 바꾸지 않는다. 중간에 멈추면 단계별로 끝난 일과 하지 않은 일을 보여 준다. 원인을 해결하고 같은 명령을 다시 실행해도 된다. 다만 그사이 새로 등록한 인증 앱도 지워진다. 중간에 멈추면 잃어버린 인증 앱으로 들어오지 못하도록 운영자 로그인을 최대 10분 동안 막는다.
+
+실행한 뒤 확인한다.
+
+- 이전에 열어 둔 `/admin` 화면이 로그인을 다시 요구한다.
+- 운영자가 `/admin`에서 비밀번호를 입력하고 새 인증 앱을 등록해 로그인한다.
+- AWS 관리자가 콘솔의 CloudWatch > 로그 그룹 > `/grigo/operator-audit`에서 명령이 보여 준 요청 번호로 `started`, `finished`, `re-registered`를 확인한다. `re-registered`는 초기화 뒤 처음 성공한 로그인에서 기록하며, 기록하지 못하면 다음 로그인에서 다시 시도한다. 아직 없으면 새 인증 앱 등록이 확인되지 않은 것이다.
+
+감사 기록은 AWS 관리자만 콘솔에서 읽는다. 시각, 결과, 요청 번호, 운영자와 승인자의 내부 ID, 확인 방법, 처리 개수만 남긴다. 이 서버에서 시작하지 않은 로그인 요청은 감사 기록에 남기지 않고 서버 로그에만 남긴다. 실패한 로그인이 한꺼번에 몰리면 일부는 감사 기록 대신 서버 로그에만 `ADMIN_AUDIT result=skipped`로 남는다. 승인자 확인은 이 명령에서만 한다. 서버 역할을 쓸 수 있는 사람은 명령 없이도 인증 앱을 지울 수 있으므로 서버 접근 권한을 승인자와 AWS 관리자로 제한한다.
 
 ### 창업자 네이버 로그인 (기본 꺼짐)
 

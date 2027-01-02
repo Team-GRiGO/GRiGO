@@ -66,25 +66,30 @@ def create_app():
     from fastapi import FastAPI
     from files import router as files
     from jobs import router as jobs
+    from marketplace import router as marketplace
     from releases import router as releases
     from submissions import router as submissions
     from support_chat import router as support_chat
+    from voice import router as voice
 
     from packages.login import login_router
 
     app = FastAPI(openapi_url=None)
     app.include_router(login_router(founder=True))
     app.include_router(jobs)
+    app.include_router(marketplace)
     app.include_router(files)
     app.include_router(releases)
     app.include_router(submissions)
     app.include_router(customers)
     app.include_router(booking)
+    app.include_router(voice)
     app.include_router(admin)
     app.include_router(support_chat)
     app.include_router(login_router(founder=False))
     app.include_router(runtime.host_router)
     app.include_router(runtime.booking_router)
+    app.include_router(runtime.voice_router)
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
     app.get("/sites/{siteId}/images/{assetId}", response_class=runtime.Response)(runtime.published_image)
     app.post("/sites/{siteId}/events", status_code=204)(runtime.events)
@@ -168,6 +173,10 @@ def create_app():
     @app.api_route("/privacy", methods=["GET", "HEAD"], include_in_schema=False)
     def privacy_page():
         return FileResponse(studio / "privacy.html")
+
+    @app.api_route("/marketplace", methods=["GET", "HEAD"], include_in_schema=False)
+    def marketplace_page():
+        return FileResponse(studio / "marketplace.html")
 
     @app.api_route("/terms", methods=["GET", "HEAD"], include_in_schema=False)
     def terms_page():

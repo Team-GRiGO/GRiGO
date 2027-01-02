@@ -12,6 +12,9 @@ if role in ("all", "be1"):
     from jobs import router as jobs
 
     app.include_router(jobs)
+    from marketplace import router as marketplace
+
+    app.include_router(marketplace)
     from files import router as files
 
     app.include_router(files)
@@ -28,6 +31,9 @@ if role in ("all", "be1"):
     from booking import router as booking
 
     app.include_router(booking)
+    from voice import router as voice
+
+    app.include_router(voice)
 
     if trial_available("GRIGO_TRIAL_PAYMENTS", "packages.trial_checkout"):
         from packages.trial_checkout import management

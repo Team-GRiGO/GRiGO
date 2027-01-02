@@ -14,6 +14,7 @@ export type Block = {
 export type Spec = {
   blocks: Block[];
   schemaVersion: number;
+  links?: SiteLink[];
   pageType?: string;
   siteName?: string;
   // 섹션 페이지에만 있다.
@@ -26,6 +27,17 @@ export type Spec = {
   set?: "photo";
   form?: FormConfig;
 };
+export type PageKind = "article" | "list" | "detail" | "feature";
+export type LinkTarget =
+  | { kind: "section"; sectionId: string }
+  | { kind: "page"; pageId: string }
+  | { kind: "item"; pageId: string; itemId: string }
+  | { kind: "feature"; feature: "apply" | "booking" };
+export type SiteLink = { id: string; label: string; target: LinkTarget };
+// 서버의 추가 페이지 경로 규칙과 맞춘다. xn-- 접두사 제한은 호스트명에만 적용한다.
+export const validPagePath = (path: string) => typeof path === "string" &&
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(path) &&
+  !["assets", "sections", "api", "static", "sites", "v1", "auth"].includes(path);
 // 방문자가 채우는 신청 폼. 형식은 packages/sitespec의 FormConfig다.
 export type FormConfig = {
   title: string;
@@ -56,6 +68,12 @@ export const contentOf = (s: Spec) =>
       [s.form.title, s.form.purpose, s.form.submitLabel, s.form.doneMessage],
       s.form.fields.map((f) => [f.id, f.type, f.label, f.required, f.options]),
     ],
+    ...(s.links?.length ? [s.links.map(({ id, label, target }) => [
+      id, label, target.kind,
+      target.kind === "section" ? target.sectionId :
+        target.kind === "feature" ? target.feature : target.pageId,
+      target.kind === "item" ? target.itemId : undefined,
+    ])] : []),
   ]);
 // 방문 집계와 같은 순서로 섹션 제목을 찾고 두 줄은 공백으로 잇는다.
 export function textOf(b: Block) {
@@ -74,6 +92,8 @@ export function textOf(b: Block) {
 export const offline = process.env.NEXT_PUBLIC_OFFLINE === "1";
 // 제작 화면에서만 넘긴다. 없으면 공개 화면처럼 보여주기만 한다.
 export type Editor = {
+  // 메인 페이지의 메뉴와 하단 정보를 이어받은 페이지에서는 본문만 편집한다.
+  sharedFrame?: boolean;
   selected: string;
   editing: string;
   change: (spec: Spec) => void;

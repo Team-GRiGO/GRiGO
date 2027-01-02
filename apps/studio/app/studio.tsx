@@ -14,7 +14,7 @@ import { TrialDomains } from "./trial-domains";
 import { TrialHosting } from "./trial-hosting";
 import { PromptBox } from "./prompt";
 import { TrialPayments } from "./trial-payments";
-import type { Release } from "./release";
+import { LINK_TARGET_CHANGED, type Release } from "./release";
 import { offline as mockStudio } from "@grigo/renderer";
 import { Inbox } from "./inbox";
 import { SupportRequests } from "./support-requests";
@@ -516,6 +516,7 @@ export function SiteCard({ founder, name, onTab }: {
               {info.result?.status === "failed" && (
                 <p role="status">
                   {info.result.errorCode === "DOMAIN_TAKEN" ? "이미 사용 중인 주소예요."
+                    : info.result.errorCode === "LINK_TARGET_CHANGED" ? LINK_TARGET_CHANGED
                     : info.result.errorCode === "PUBLISH_CANCELLED" ? "공개 요청이 취소됐어요."
                     : info.result.errorCode === "PUBLISH_TIMEOUT" ? "공개 처리 시간이 초과됐어요."
                     : "마지막 공개 요청이 실패했어요."}
@@ -566,6 +567,7 @@ export function Account({
   return (
     <div className="g-account-page">
       <h1>계정</h1>
+        <a className="g-btn" href={founder.siteId ? `/marketplace?site=${encodeURIComponent(founder.siteId)}` : "/marketplace"} target="_blank" rel="noopener">마켓과 보관함 ↗</a>
       {process.env.NEXT_PUBLIC_TRIAL_BRIEFING === "1" && founder.siteId && (
         <TrialBriefing key={founder.userId + ":" + founder.siteId} site={founder.siteId} />
       )}

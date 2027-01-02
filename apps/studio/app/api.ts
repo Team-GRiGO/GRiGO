@@ -1,4 +1,4 @@
-import { type FormConfig, offline, Spec } from "@grigo/renderer";
+import { type FormConfig, offline, type PageKind, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
 import { heldLocation } from "./held-photos";
 import { ANSWERS, Note, Question } from "./questions";
@@ -381,6 +381,8 @@ export const saveDraft = (
   call(site, "draft", draft, undefined, patience(), true);
 // 서버가 다른 탭의 저장 때문에 거절했을 때의 이유. 다른 공개나 오래된 revision과 구분한다.
 export const DRAFT_CHANGED = "draft changed elsewhere";
+export const PAGE_LINKS_PAUSED =
+  "지금은 페이지 연결을 저장하거나 공개할 수 없어요. 수정한 내용을 따로 보관하고 기능이 다시 켜지면 새로고침해 주세요.";
 // site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
 export async function uploadFile(
   site: string,
@@ -836,7 +838,8 @@ export async function reopen(site: string, slug?: string, key?: string) {
     if (now.status !== "live") throw Error("사이트를 다시 열지 못했습니다.");
     return "";
   } catch (error) {
-    if (statusOf(error) !== 409 || detailOf(error) === "DOMAIN_TAKEN" || stockPhotoIssue(error)) throw error;
+    if (statusOf(error) !== 409 || ["DOMAIN_TAKEN", "PAGE_LINKS_NOT_ENABLED"].includes(detailOf(error)) || stockPhotoIssue(error))
+      throw error;
     // 기한 만료와 게시 진행 중 모두 409다. 다른 탭에서 이미 열었을 수도 있다.
     const now = await checkPublication(site);
     if (now.status === "live") return "";
@@ -847,12 +850,22 @@ export async function reopen(site: string, slug?: string, key?: string) {
 
 export const domainPublishing =
   !offline && process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1";
+// 로컬 다중 페이지는 기존 방문자 주소를 쓴다. 도메인 등록·조회는 켜지 않는다.
+export const localPageLinks =
+  !offline && !domainPublishing && process.env.NEXT_PUBLIC_PAGE_LINKS === "1";
 export const namedAddress = (slug: string) => "https://" + slug + ".grigo.site/";
 export const validSlug = (slug: string) =>
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) && !slug.startsWith("xn--");
 export type Workspace = { siteId: string; name: string };
-export type ExtraPage = { title: string; path: string; spec: Spec };
-type PageList = { version: number; pages: ExtraPage[]; changed: boolean };
+export type ExtraPage = {
+  title: string;
+  path: string;
+  spec: Spec;
+  // 예전 주소는 화면을 여는 것만으로 바꾸거나 저장하지 않는다.
+  pageId?: string;
+  kind?: PageKind;
+};
+type PageList = { version: number; pages: ExtraPage[]; changed: boolean; linksEnabled?: true };
 
 export const ownedSites = (): Promise<Workspace[]> =>
   call(null, "", undefined, undefined, patience());

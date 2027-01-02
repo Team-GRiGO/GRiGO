@@ -14,7 +14,7 @@ from main import app
 from runtime import app as runtime
 
 from infra.smoke.retired_sections import RETIRED, inventory, readonly, trial_copy
-from packages import domains
+from packages import domains, page_links
 from packages.incidents import good_version
 from packages.local import db, get, put
 from packages.sitespec import B, Sections, release_hash, spec_hash
@@ -164,6 +164,114 @@ def test_copy_only_migration_preserves_the_backup_and_restores_both_pages(backup
         assert history[0]["restoredFrom"] == 1 and history[0]["specHash"] == approved["specHash"]
     assert (source.read_bytes(), backup.read_bytes()) == untouched
     print("synthetic backup intact | affected pages 14 -> 0 | stale hash 409 | restore 202 | generations 3,2,1")
+
+
+@pytest.fixture
+def framed_backup(monkeypatch, tmp_path):
+    """Two synthetic releases with distinct shared settings, plus a later draft."""
+    for name in ("GRIGO_PUBLISH_STACK", "GRIGO_PUBLISH_DIR", "GRIGO_CONTROL_ORIGIN", "GRIGO_SPLIT_DB_TEST",
+                 "GRIGO_PAGE_LINKS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GRIGO_STORAGE", "sqlite")
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "original"))
+    with db() as conn:
+        for generation, kind in enumerate(("ToolCards", "ServiceTiles"), 1):
+            version = f"v{generation}"
+            home = dict(example(kind), siteName=f"Name {generation}", brandColor=f"#{generation}23456")
+            home["blocks"][0]["id"] = "header_" + version
+            home["blocks"][-1] = {
+                "id": "footer_" + version, "type": "SiteFooter", "variant": "basic",
+                "props": {"note": version},
+            }
+            child = example("OverviewBand")
+            child["blocks"][-1] = {**home["blocks"][-1], "id": "old_footer"}
+            child["links"] = [{"id": "go", "label": "End", "target": {"kind": "section", "sectionId": "old_footer"}}]
+            pages = [page_links.compact(home, {
+                "pageId": "p_news", "path": "news", "title": "News", "kind": "article", "spec": child,
+            })]
+            releases.archive(conn, SITE, generation, version, home, pages=pages)
+            put(conn, SITE, "release-input", version, {
+                "spec": home, "pages": pages, "specHash": release_hash(home, pages), "source": {"jobId": "demo"},
+            })
+        put(conn, SITE, "active", "current", {"siteId": SITE, "releaseId": version, "spec": home})
+        put(conn, SITE, "published-pages", "current", pages)
+        put(conn, SITE, "draft", "current", {"spec": {**home, "siteName": "Draft only"}})
+        domains.bind(conn, SITE, ["sample"])
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "candidate"))
+    return tmp_path / "original/mock.sqlite"
+
+
+def test_compact_copy_keeps_each_generations_frame_and_restores_it(framed_backup, tmp_path):
+    untouched = framed_backup.read_bytes()
+    with readonly(framed_backup) as original, trial_copy(original, substitute) as candidate:
+        assert inventory(candidate)["affectedPages"] == 0
+        for generation in (1, 2):
+            version = f"v{generation}"
+            archived = get(candidate, SITE, "release-history", str(generation))
+            request = get(candidate, SITE, "release-input", version)
+            assert request["pages"] == archived["pages"]
+            assert request["specHash"] == archived["specHash"] == release_hash(archived["spec"], archived["pages"])
+            assert archived["mainSpecHash"] == spec_hash(archived["spec"])
+            [saved] = archived["pages"]
+            assert saved["inheritsHome"] and saved["pageId"] == "p_news"
+            assert not set(saved["spec"]).intersection(page_links.APPEARANCE)
+            assert len(saved["spec"]["blocks"]) == 10
+            assert not any(map(page_links.framing, saved["spec"]["blocks"]))
+            assert saved["spec"]["blocks"][0]["type"] == "CategoryCards"
+            assert saved["spec"]["links"][0]["target"]["sectionId"] == "footer_" + version
+        assert get(candidate, SITE, "published-pages", "current") == archived["pages"]
+        old = get(candidate, SITE, "release-history", "1")
+        previous_hash = get(original, SITE, "release-history", "1")["specHash"]
+        (tmp_path / "candidate").mkdir()
+        with closing(sqlite3.connect(tmp_path / "candidate/mock.sqlite")) as dest:
+            candidate.backup(dest)
+
+    with TestClient(app) as control, TestClient(runtime) as public:
+        def check_frame(generation):
+            spec = public.get("/hosts/sample/news").json()["spec"]
+            assert (spec["siteName"], spec["brandColor"]) == (f"Name {generation}", f"#{generation}23456")
+            assert spec["set"] == "photo" and len(spec["blocks"]) == 12
+            header, *body, footer = spec["blocks"]
+            assert header["id"] == f"header_v{generation}" and header["props"]["menu"][0]["target"] == "CategoryCards"
+            assert footer["id"] == f"footer_v{generation}" == spec["links"][0]["target"]["sectionId"]
+            assert body[0]["type"] == "CategoryCards"
+
+        check_frame(2)
+        headers = {**AUTH, "Idempotency-Key": "restore-frame"}
+        body = {"expectedGeneration": 2, "targetGeneration": 1, "targetHash": previous_hash}
+        assert control.post(API + "releases", headers=headers, json=body).status_code == 409
+        check_frame(2)
+        body["targetHash"] = old["specHash"]
+        assert control.post(API + "releases", headers=headers, json=body).status_code == 202
+        check_frame(1)
+        with db() as conn:
+            restored = get(conn, SITE, "release-history", "3")
+            assert restored["pages"] == old["pages"] and restored["specHash"] == old["specHash"]
+            assert restored["restoredFrom"] == 1
+            assert get(conn, SITE, "draft", "current")["spec"]["siteName"] == "Draft only"
+    assert framed_backup.read_bytes() == untouched
+
+
+@pytest.mark.parametrize(("kind", "key"), [("release-history", "1"), ("release-input", "v1")])
+def test_compact_body_must_fit_its_own_home_not_the_current_set(framed_backup, kind, key):
+    with closing(sqlite3.connect(framed_backup)) as conn, conn:
+        entry = get(conn, SITE, kind, key)
+        home = entry["spec"]
+        # The older home fits in nine slots, but its body and frame need twelve.
+        # Borrowing the current release's photo set would approve a broken restore.
+        home.pop("set")
+        home["blocks"] = [*home["blocks"][:2], home["blocks"][-1]]
+        if kind == "release-history":
+            entry["mainSpecHash"] = spec_hash(home)
+        entry["specHash"] = release_hash(home, entry["pages"])
+        put(conn, SITE, kind, key, entry)
+    untouched = framed_backup.read_bytes()
+    with readonly(framed_backup) as original, pytest.raises(ValueError, match="more than nine sections"), trial_copy(
+        original, substitute
+    ):
+        pass
+    assert framed_backup.read_bytes() == untouched
 
 
 @pytest.mark.parametrize("kind,field", [

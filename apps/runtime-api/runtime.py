@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from packages import booking, customers, section_images
+from packages import booking, customers, page_links, section_images, voice
 from packages.forms import (
     Submission,
     accepting,
@@ -44,7 +44,7 @@ async def static_submissions_cors(request: Request, call_next):
     return await call_next(request)
 
 
-class Public(Strict):
+class PublicContent(Strict):
     siteId: str
     releaseId: str
     spec: Page | ExistingPage
@@ -54,6 +54,19 @@ class Public(Strict):
     formVersion: str | None = None
     # Whether visitors can sign in here. Left out while they cannot.
     login: Literal[True] | None = None
+
+
+class RuntimePage(Strict):
+    title: str
+    path: str
+    pageId: page_links.LinkID | None = None
+    kind: page_links.Kind | None = None
+    spec: Page
+
+
+class Public(PublicContent):
+    pages: list[RuntimePage] | None = None
+    items: list[page_links.PublicItem] | None = None
 
 
 class Accepted(Strict):
@@ -72,8 +85,13 @@ class PageLink(Strict):
     title: str
 
 
-class PublishedPage(Public):
+    pageId: page_links.LinkID | None = None
+    kind: page_links.Kind | None = None
+
+
+class PublishedPage(PublicContent):
     pages: list[PageLink]
+    item: page_links.PublicItem | None = None
 
 
 host_router = APIRouter()
@@ -81,7 +99,7 @@ host_router = APIRouter()
 
 @host_router.get("/hosts/{slug}", response_model=PublishedPage, response_model_exclude_none=True)
 @host_router.get("/hosts/{slug}/{path}", response_model=PublishedPage, response_model_exclude_none=True)
-def published_page(slug: str, response: Response, path: str = ""):
+def published_page(slug: str, response: Response, path: str = "", item: page_links.LinkID | None = None):
     """Read the address, navigation and page from one published generation."""
     from packages.domains import published_pages, resolve
 
@@ -101,12 +119,21 @@ def published_page(slug: str, response: Response, path: str = ""):
         active = get(conn, site, "active", "current")
         if not active:
             raise HTTPException(404)
-        pages = published_pages(conn, site)
+        stored = published_pages(conn, site)
         spec = active["spec"]
+        pages = page_links.visible_pages(spec, stored)
+        selected = None
         if path:
-            spec = next((page["spec"] for page in pages if page["path"] == path), None)
-            if spec is None:
+            matched = next((page for page in stored if page["path"] == path), None)
+            if matched is None:
                 raise HTTPException(404)
+            if matched.get("kind") == "detail":
+                selected = next((entry for entry in matched.get("entries", []) if entry["id"] == item), None)
+                if not selected:
+                    raise HTTPException(404)
+            spec = page_links.expand(spec, matched)["spec"]
+        if item and selected is None:
+            raise HTTPException(404)
         form = spec.get("form") if not path else None
         return PublishedPage(
             formVersion=form_version(form) if form and accepting(conn, site) else None,
@@ -115,7 +142,9 @@ def published_page(slug: str, response: Response, path: str = ""):
             releaseId=active["releaseId"],
             spec=spec,
             collect=collecting(conn, site),
-            pages=[PageLink(path=p["path"], title=p["title"]) for p in pages],
+            pages=[PageLink(path=p["path"], title=p["title"], pageId=p.get("pageId"), kind=p.get("kind"))
+                   for p in pages],
+            item=selected,
         )
 
 
@@ -183,6 +212,12 @@ def public(siteId: str, response: Response):
             active = live_page(c, siteId)
             if active:
                 active["collect"] = collecting(c, siteId)
+                pages = get(c, siteId, "published-pages", "current") or []
+                if page_links.managed(pages):
+                    active["pages"] = page_links.visible_pages(active["spec"], pages)
+                    entries = page_links.visible_items(pages)
+                    if entries:
+                        active["items"] = entries
                 form = active["spec"].get("form")
                 if form and accepting(c, siteId):
                     active["formVersion"] = form_version(form)
@@ -359,6 +394,74 @@ def cancel(siteId: str, bookingId: str, member: MemberId):
 
 
 app.include_router(booking_router)
+
+
+class VoiceOffered(Strict):
+    open: bool
+    voiceVersion: str | None
+    config: voice.VoiceConfig | None
+
+
+class VoiceAccepted(Strict):
+    entryId: str
+    kind: Literal["review", "survey"]
+    releaseId: str
+    receivedAt: datetime
+    refinementStatus: Literal["ready", "needs_review", "failed"]
+
+
+def voice_ready():
+    if split():
+        raise HTTPException(501, "Voice is unavailable in split DB test mode")
+
+
+voice_router = APIRouter(
+    prefix="/sites/{siteId}",
+    dependencies=[Depends(voice_ready)],
+    responses={501: {"description": "Voice unavailable in split DB test mode"}},
+)
+
+
+@voice_router.get("/voice", response_model=VoiceOffered, responses={404: {"description": "No public page"}})
+def voice_offered(siteId: str, response: Response):
+    """Active survey/review settings for visitors."""
+    response.headers["Cache-Control"] = "no-store"
+    with db("runtime", read_only=True) as c:
+        return voice.offered(c, siteId)
+
+
+@voice_router.post(
+    "/voice/entries",
+    status_code=201,
+    response_model=VoiceAccepted,
+    responses={
+        403: {"description": "Voice or this kind is closed"},
+        404: {"description": "No public page"},
+        409: {"description": "VOICE_CHANGED, or the key was used for another submission"},
+        422: {"description": "Invalid request, or detail.fields with a message for each wrong answer"},
+        429: {"description": "Too many voice submissions"},
+    },
+)
+def submit_voice(
+    siteId: str,
+    body: voice.VoiceSubmission,
+    request: Request,
+    idempotency_key: str = Header(min_length=1, max_length=100),
+):
+    """Submit a survey response or review. Anonymous allowed; attaches memberId when signed in."""
+    member = member_session(request, siteId)
+    with voice.voice_store("runtime") as c:
+        return voice.receive(
+            c,
+            siteId,
+            idempotency_key,
+            body,
+            sender_of(request),
+            member.memberId if member else None,
+        )
+
+
+app.include_router(voice_router)
 
 if trial_available("GRIGO_TRIAL_PAYMENTS", "packages.trial_checkout"):
     from packages.trial_checkout import checkout

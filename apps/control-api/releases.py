@@ -20,10 +20,9 @@ from sites import (
 )
 from sites import router as sites
 
-from packages import domains, section_images
+from packages import domains, page_links, section_images
 from packages.incidents import queue_check, settle
 from packages.local import blocked, db, get, once, owner, publication_db, put
-from packages.stock_photos import require_available, require_publishable
 from packages.sitespec import (
     ROOT,
     A,
@@ -35,6 +34,7 @@ from packages.sitespec import (
     release_hash,
     spec_hash,
 )
+from packages.stock_photos import require_available, require_publishable
 
 site_releases = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
 RELEASE_TTL = 30
@@ -489,7 +489,13 @@ def change_visibility(site, key, action, slug=None):
             section_images.require_uploads(conn, site, active["spec"], domains.published_pages(conn, site))
         if pending_request(conn, site):
             raise HTTPException(409, "release in progress")
-        require_publishable(get(conn, site, "active", "current"), domains.published_pages(conn, site))
+        existing = get(conn, site, "active", "current")
+        if existing:
+            home = existing["spec"]
+            pages = page_links.prepare(
+                conn, site, home, domains.published_pages(conn, site), restore=True, recovery=True,
+            )
+            require_publishable(home, page_links.visible_pages(home, pages))
         return domains.requested(conn, site, slug)
 
     def change(_):
@@ -592,7 +598,7 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     # A split-DB receipt only records the worker's completed public switch.
     # A newer photo policy must not prevent that history from catching up.
     if not delivered:
-        require_publishable(spec, pages)
+        require_publishable(spec, page_links.visible_pages(spec, pages))
     if release_hash(spec, pages) != snapshot["specHash"]:
         fail(conn, site, request_id, "HASH_MISMATCH")
         return
@@ -623,6 +629,16 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
         if not draft_job:
             fail(conn, site, request_id, "STALE_BASE")
             return
+    # A feature might have been closed since preflight. Do not switch the
+    # live version or expose the staged data if any target stopped working.
+    # A delivery receipt records a switch that has already happened. A later
+    # closure must not leave the visitor and control copies disagreeing.
+    if not delivered:
+        try:
+            page_links.prepare(conn, site, spec, pages, restore=True, recovery=bool(snapshot.get("incidentId")))
+        except HTTPException:
+            fail(conn, site, request_id, "LINK_TARGET_CHANGED")
+            return
     # The address is checked again under the same writer lock as activation.
     # A competing publication can claim it between acceptance and activation.
     slug = snapshot["source"].get("slug")
@@ -637,8 +653,9 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     domains.bind(conn, site, slugs)
     put(conn, site, "published-pages", "current", pages)
     # Do not roll back a newer tab's edits when publishing an explicit page set.
-    if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)) and pages != current_pages(conn, site):
-        store_pages(conn, site, pages)
+    draft_pages = page_links.visible_pages(spec, pages)
+    if snapshot.get("draftPagesHash") == spec_hash(current_pages(conn, site)) and draft_pages != current_pages(conn, site):
+        store_pages(conn, site, draft_pages, published_home=spec)
     archive(
         conn,
         site,
@@ -811,7 +828,8 @@ def preview(siteId: str, generation: int, targetHash: str):
     """Read the approved snapshot without starting a release or changing the draft."""
     with db() as conn:
         spec, pages = verified_snapshot(conn, siteId, generation, targetHash)
-        return ReleasePreview(spec=spec, pages=pages)
+        # Verify the immutable snapshot first. Only the Studio response expands the shared frame.
+        return ReleasePreview(spec=spec, pages=page_links.visible_pages(spec, pages))
 
 
 def confirmed_draft(conn, site, draft):
@@ -841,8 +859,15 @@ def restore_page(conn, site, body: Restore, generation, request_id):
 
 def accept(conn, site, request_id, background, *, spec, pages, source, **fields):
     """Store an approved release and publish it after this transaction."""
-    # This includes owner and incident restores. Never rewrite archived specs or hashes.
-    require_publishable(spec, pages)
+    # Both owner and operator restores already checked the immutable target
+    # generation and hash. Disabling new writes must not strand that history.
+    restore = "targetGeneration" in source
+    if not restore:
+        page_links.guard_write(spec, pages)
+    pages = page_links.prepare(
+        conn, site, spec, pages, restore=restore, recovery=bool(fields.get("incidentId")),
+    )
+    require_publishable(spec, page_links.visible_pages(spec, pages))
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and (
         pages or source.get("slug") or domains.addresses(conn, site)
     ):
