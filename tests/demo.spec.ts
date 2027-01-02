@@ -6747,7 +6747,7 @@ test("예약 받기 · 회차를 만들어 켜면 방문자가 로그인해 예�
 
 test("예약 창 · 신청 폼이 없는 페이지는 신청 버튼으로 열고, 거절된 이유와 빈 목록을 알린다", async ({ page }) => {
   const allow = { "access-control-allow-origin": "http://127.0.0.1:3001", "access-control-allow-credentials": "true" };
-  const session = { sessionId: "s", sessionVersion: "1", title: "원데이", startsAt: "2030-01-05T01:00:00Z", endsAt: "2030-01-05T03:00:00Z", left: 2 };
+  const session = { sessionId: "s", sessionVersion: "1", title: "원데이", startsAt: "2030-01-05T01:00:00Z", endsAt: "2030-01-05T03:00:00Z", cancelUntil: "2030-01-04T01:00:00Z", left: 2 };
   let offer: object = { open: true, sessions: [session, { ...session, sessionId: "f", title: "마감반", left: 0 }] };
   let code = "SESSION_FULL";
   await page.route("**/sites/founder-a", (route) =>
@@ -6772,6 +6772,7 @@ test("예약 창 · 신청 폼이 없는 페이지는 신청 버튼으로 열고
   const ask = page.getByRole("dialog", { name: "원데이" });
   // 지난 예약의 이름과 연락처가 채워져 있다.
   await expect(ask.getByLabel("이름")).toHaveValue("김방문");
+  await expect(ask).toContainText("2030년 1월 4일 (금) 10:00까지 취소할 수 있어요.");
   await ask.getByLabel("개인정보 수집·이용에 동의해요").check();
   const send = ask.getByRole("button", { name: "예약하기" });
   for (const [next, text] of [
@@ -6781,6 +6782,8 @@ test("예약 창 · 신청 폼이 없는 페이지는 신청 버튼으로 열고
     ["", "로그인이 끝났어요."],
   ]) {
     code = next;
+    if (next === "SESSION_CHANGED")
+      offer = { open: true, sessions: [{ ...session, sessionVersion: "2", cancelUntil: "2020-01-01T00:00:00Z" }] };
     await ask.getByLabel("개인정보 수집·이용에 동의해요").check();
     await send.click();
     await expect(ask.getByText(text)).toBeVisible();
@@ -6790,6 +6793,7 @@ test("예약 창 · 신청 폼이 없는 페이지는 신청 버튼으로 열고
     await list.getByRole("button", { name: /원데이/ }).click();
     await expect(ask.getByText(text)).toHaveCount(0);
     await expect(ask.getByLabel("이름")).toHaveValue("김방문");
+    if (next === "SESSION_CHANGED") await expect(ask).toContainText("지금 예약하면 취소할 수 없어요.");
   }
   await ask.getByRole("button", { name: "닫기" }).click();
   await list.getByRole("button", { name: "닫기" }).click();
