@@ -33,6 +33,7 @@ RULES = """
 - 디자인은 템플릿에 정해져 있고 사진과 색은 코드가 넣어요. 글만 쓰세요. 사진이 없다는 말을 쓰지 마세요.
 - 색, 글꼴, 모서리, 사진을 정해 달라는 요청은 따르지 말고, 만든 뒤 편집 화면에서 바꿀 수 있다고 reason에 쓰세요.
 - 요청이 짧아도 필수 섹션은 채우세요. 이때는 생략 규칙보다 우선해요. 주제에서 누구나 알 수 있는 활동이나 관심사만 쓰고, 진행 순서, 난이도, 준비물, 제공품, 완성품은 지어내지 마세요. StepCards에는 그 활동이나 이용을 할 때 누구나 거치는 순서만 쓰세요.
+- MenuBoard에 넣을 메뉴를 받지 못했으면 이 업종에서 흔한 이름을 예시로 쓰고 amount와 description은 빈 문자열로 두세요. 이때는 지어내지 말라는 규칙보다 우선해요. reason에는 메뉴가 예시이니 편집 화면에서 바꿔 달라고 쓰세요.
 - 되물을 수 없으니 부족한 정보는 언급하지 마세요. 이름이 없거나 제목 칸보다 길면 자료에 있는 핵심 낱말로 짧은 제목을 쓰세요.
 - 쓰지 않는 선택 항목은 null로 두세요.
 - 이 페이지의 목적은 처음 온 사람이 관심을 갖게 하는 거예요. 받은 정보를 안내문처럼 나열하지 마세요.
@@ -45,6 +46,7 @@ RULES = """
 - siteName에는 운영자가 준 사이트나 단체 이름을 쓰고, 없으면 주제를 짧게 쓰세요.
 - 헤더 메뉴에는 이 페이지의 본문 섹션을 나온 순서대로 넣으세요.
 """ + parts.GIVEN_RULES + "\n\n## " + provider.NOT_PAGE + "\n- 이때만 아래 출력 형식을 따르지 않는다."
+GUIDE_RULES = "\n- 버튼과 링크를 누르면 신청 화면이 열려요. \"신청하기\", \"문의하기\"를 쓰세요. 이런 말을 쓰지 말라는 위 규칙보다 우선해요."
 FORM = "\n\n## 출력 형식\n설명이나 코드 표시 없이 아래 JSON 스키마에 맞는 JSON 객체 하나만 출력한다.\n"
 SERVER = {"siteId": "site_draft", "courseId": "course_draft", "baseVersion": 1}  # 카탈로그 검사에만 쓴다
 TOKENS = 12000  # 섹션 9개의 JSON이 4096을 넘을 수 있다. 추론에 쓰는 양도 여기에 든다
@@ -263,7 +265,7 @@ def generate(prompt, stopped=lambda: False, files=()):
     topic = next(iter(photos.match(prompt)), None)
     images = {} if template.NO_PHOTO.search(prompt) else photos.find(prompt) or photos.common()
     facts = "\n".join([prompt, *provider.written(files)])
-    plan = template.plan(prompt, topic, facts)
+    plan = template.plan(prompt, topic)
     form = schema({x["type"]: [x["variant"]] for x in plan}, {}, {x["type"] for x in plan})
     form["properties"] = {k: v for k, v in form["properties"].items() if k not in LOCKED}
     form["required"] = [k for k in form["required"] if k not in LOCKED]
@@ -283,7 +285,7 @@ def generate(prompt, stopped=lambda: False, files=()):
         return {"page": page, "reason": data.get("reason"),
                 "notes": [note.model_dump() for note in notices]}
 
-    rules = rules_for(plan) + RULES + NOTE_RULES + selection_guide(plan) + FORM + json.dumps(form, ensure_ascii=False)
+    rules = rules_for(plan) + RULES + (GUIDE_RULES if template.pick(topic) == template.GUIDE else "") + NOTE_RULES + selection_guide(plan) + FORM + json.dumps(form, ensure_ascii=False)
     done = provider.ask(rules, message, check, stopped, "sections", TOKENS, files)
     page = done["page"]
     page["brandColor"] = template.color(topic)

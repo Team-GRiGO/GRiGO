@@ -76,6 +76,7 @@ def test_template_comes_out_whole(ask, request_text, coins):
     images = dict.fromkeys(re.findall(r"asset_[\w-]+", str(spec)), "")
     assert page_errors(to_page(spec), request_text, images) == []
     assert "asset_stock" not in ask["rules"] + ask["message"]
+    assert "버튼과 링크를 누르면 신청 화면이 열려요" in ask["rules"]
 
 
 def test_reviews_only_when_given(ask):
