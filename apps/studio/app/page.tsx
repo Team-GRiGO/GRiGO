@@ -833,7 +833,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const retry = () => (founder ? find(founder, true) : verify());
   // 다른 탭이 저장한 초안을 불러온다. 되돌리기 기록은 이 초안에서 다시 시작한다.
   function openSaved(d: SavedDraft, baseRelease = d.baseRelease) {
-    setMade({ ...draftOf(d), baseRelease });
+    const next = { ...draftOf(d), baseRelease };
+    setMade(next);
+    // 답하는 동안에는 초안을 탭에 남기지 않는다. 지금 남겨야 새로고침한 뒤 옛 초안이 새 번호로 덮어쓰지 않는다.
+    keepDraft({ ...next, prompt: keptDraft()?.prompt ?? "" });
+    sessionStorage.setItem(TAB.job, d.jobId);
     setForm(undefined);
     setId(d.jobId);
     editing.reset();

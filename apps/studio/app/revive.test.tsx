@@ -435,6 +435,37 @@ for (const [name, mine, shipped] of [
     expect(creations()).toEqual([]);
   });
 
+it("답하는 중 다른 창의 내용을 새로 불러오면 또 새로고침해도 옛 초안으로 덮지 않는다", async () => {
+  withDraft();
+  sessionStorage.setItem(TAB.ask, JSON.stringify(asked));
+  // 다른 창이 먼저 저장해 서버의 초안은 2번이다.
+  const server = { ...ok, spec: other, version: 2 };
+  reply = (path, method) => {
+    if (path.endsWith("/generations/old")) return Promise.resolve(oldJob());
+    if (!path.endsWith("/draft")) return;
+    if (method !== "POST") return Promise.resolve(Response.json(server));
+    const body = saves().at(-1)!.body as { version: number };
+    return Promise.resolve(
+      body.version === server.version
+        ? Response.json({ ...body, version: 3 })
+        : Response.json({ detail: "draft changed elsewhere" }, { status: 409 }),
+    );
+  };
+  const { unmount } = render(<Page />);
+  fireEvent.click(await screen.findByRole("button", { name: "새로 불러오기" }, { timeout: 3000 }));
+  await waitFor(() => expect(sessionStorage.getItem(TAB.version)).toBe("2"));
+  await pause(100);
+  const before = saves().length;
+  unmount();
+  render(<Page />);
+  const box = (await screen.findByLabelText("대상 답")) as HTMLTextAreaElement;
+  expect(box.value).toBe("퇴근한");
+  await pause(1500);
+  for (const { body } of saves().slice(before)) expect(body).toMatchObject({ spec: other });
+  expect(JSON.parse(sessionStorage.getItem(TAB.draft)!)).toMatchObject({ spec: other, prompt: "이전 요청" });
+  expect(keptAsk()).toEqual(asked);
+});
+
 it("남겨 둔 요청은 그 뒤에 보낸 고치기보다 먼저 되살아나지 않는다", async () => {
   withDraft();
   const starting = answerLater();
