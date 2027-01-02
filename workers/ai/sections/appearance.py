@@ -41,9 +41,21 @@ KEEP_PHOTOS = re.compile(
 QUOTED = re.compile(r"""(?<![A-Za-z])["'“‘][^"'”’\n]+["'”’]""")
 
 
+# Mask only a noun modifying copy, leaving other coordinated visual targets intact.
+COPY_MODIFIER = re.compile(
+    rf"(?:로고|프로필|아이콘)\s*(?=문구|설명|제목|텍스트)|"
+    r"\b(?:logo|profile|icon)\s+(?=(?:text|description|title|wording)\b)", re.IGNORECASE,
+)
+# Scope the alternative to the named object, not to a later clause about another object.
+PHOTO_ALTERNATIVE = re.compile(
+    rf"{PHOTO}\s*(?:은|는|을|를)?\s*(?:말고\s*단색으로\s*(?:바꿔|바꾸|변경)|"
+    r"(?:바꾸지|교체하지|변경하지)\s*말고\s*(?:삭제해|제거해|지워))"
+)
+
+
 def asks_about_photos(request):
-    text = QUOTED.sub("", request)
-    if re.search(NEGATED_KEEP, text, re.IGNORECASE):
+    text = COPY_MODIFIER.sub("", QUOTED.sub("", request))
+    if PHOTO_ALTERNATIVE.search(text) or re.search(NEGATED_KEEP, text, re.IGNORECASE):
         return True
     # "Not only the photo, change the title too" is not a request to keep the photo.
     if re.search(NOT_ONLY, text, re.IGNORECASE):
@@ -53,7 +65,7 @@ def asks_about_photos(request):
 
 def copy_only(request):
     """Ambiguous requests are left to the model and the normal section checks."""
-    text = QUOTED.sub("", request)
+    text = COPY_MODIFIER.sub("", QUOTED.sub("", request))
     if not re.search(WORDING, text, re.IGNORECASE) or KEEP_WORDING.search(text):
         return False
     # A photo noun can qualify copy ("logo text"), without asking to alter the logo.
@@ -61,7 +73,7 @@ def copy_only(request):
     direct = rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*{REPLACEMENT}(?:{VISUAL_ACTION})"
     coordinated = rf"(?:{PHOTOS}\s*(?:와|과|및|랑|이랑)\s*(?:{WORDING})|(?:{WORDING})\s*(?:와|과|및|랑|이랑)\s*{PHOTOS})"
     visual_text = KEEP_PHOTOS.sub("", text)
-    if re.search(NEGATED_KEEP, text, re.IGNORECASE) or re.search(NOT_ONLY, text, re.IGNORECASE) or asks_about_photos(request) and re.search(
+    if PHOTO_ALTERNATIVE.search(text) or re.search(NEGATED_KEEP, text, re.IGNORECASE) or re.search(NOT_ONLY, text, re.IGNORECASE) or asks_about_photos(request) and re.search(
         rf"{direct}|{coordinated}|\b(?:change|replace|remove|delete|add)\s+(?:(?:the|my|all|these|current)\s+)*{PHOTOS}",
         visual_text, re.IGNORECASE,
     ):
@@ -130,13 +142,17 @@ def lost_photos(old, new, person=False):
                         result[key] = None if key in result else item
                 return result
 
+            def non_copy_fields(card):
+                fields = {k: v for k, v in card.items() if k not in {"title", "label", "description", "courseId"}}
+                button = fields.get("button")
+                if isinstance(button, dict) and isinstance(button.get("label"), str):
+                    fields["button"] = {k: v for k, v in button.items() if k != "label"}
+                return fields
+
             before, after = by_photos(old, matched), by_photos(new, taken)
             for key, item in after.items():
                 original = before.get(key)
-                if item is not None and original is not None and (
-                    {k: v for k, v in item.items() if k not in {"title", "label", "description", "courseId"}}
-                    == {k: v for k, v in original.items() if k not in {"title", "label", "description", "courseId"}}
-                ):
+                if item is not None and original is not None and non_copy_fields(item) == non_copy_fields(original):
                     matched[id(original)] = item
                     taken.add(id(item))
         rest = Counter(p for item in new if id(item) not in taken for p in owner_photos(item))

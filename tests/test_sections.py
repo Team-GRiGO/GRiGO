@@ -1830,3 +1830,31 @@ def test_delete_first_course_and_rename_surviving_course(owned, reply):
     blocks, reason = owned("첫 번째 수업을 삭제하고 두 번째 수업 제목을 바꿔줘", change)
     assert [card["photo"] for card in blocks["ClassCards"]["props"]["cards"]] == OWNED[1:3]
     assert (reason, owned.errors) == (None, [])
+
+
+@pytest.mark.parametrize(("request_text", "photo", "wording"), [
+    ("사진 말고 단색으로 바꿔줘", True, False),
+    ("사진을 바꾸지 말고 삭제해줘", True, False),
+    ("사진 말고 제목만 바꿔줘", False, True),
+    ("Change the logo text", False, True),
+    ("제목과 로고 문구를 바꿔줘", False, True),
+    ("제목과 프로필 설명을 쉽게 바꿔줘", False, True),
+    ("Replace my logo and update the title", True, False),
+    ("로고 문구와 사진을 교체해줘", True, False),
+])
+def test_visual_target_vs_modifier(request_text, photo, wording):
+    from workers.ai.sections.appearance import asks_about_photos, copy_only
+    assert asks_about_photos(request_text) is photo
+    assert copy_only(request_text) is wording
+
+
+def test_renamed_survivor_with_new_button_copy_only():
+    from workers.ai.sections.appearance import lost_photos
+    old = [{"title": title, "photo": photo, "button": {"label": "자세히", "action": "open-apply"}}
+           for title, photo in zip("AB", OWNED)]
+    updated = dict(old[1], title="새 수업", button=dict(old[1]["button"], label="신청하기"))
+    assert not list(lost_photos(old, [updated]))
+    for field in ("role", "id", "name", "who", "key", "opaque"):
+        assert list(lost_photos(old, [dict(updated, **{field: "changed"})]))
+    assert list(lost_photos(old, [dict(updated, button=dict(updated["button"], action="other"))]))
+    assert list(lost_photos([dict(old[0], photo=old[1]["photo"]), old[1]], [updated]))
