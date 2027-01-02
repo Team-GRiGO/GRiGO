@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import StringConstraints, model_validator
 
-from packages.local import TestPostgresConnection, db, get, put
+from packages.local import db, get, put
 from packages.sitespec import ID, B, Strict
 
 KST = timezone(timedelta(hours=9))
@@ -47,8 +47,14 @@ def split():
     return os.getenv("GRIGO_SPLIT_DB_TEST") == "1"
 
 
-class _RuntimeVisits(TestPostgresConnection):
+class _RuntimeVisits:
     """Reuse the reporting queries on one RLS-scoped, pre-provisioned schema."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def execute(self, query, params=()):
+        return self.conn.execute(query.replace("?", "%s"), params)
 
 
 @contextmanager

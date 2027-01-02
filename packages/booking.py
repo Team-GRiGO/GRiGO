@@ -13,7 +13,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pydantic import AwareDatetime, Field, model_validator
 
-from packages import customers, forms, modules, split_booking, split_runtime
+from packages import customers, forms, modules
 from packages.forms import stamp
 from packages.local import once
 from packages.sitespec import Strict, plain
@@ -66,18 +66,31 @@ def enabled():
 
 
 def ready(*, owner):
-    if split() and not split_runtime.configured(MODULE, owner=owner):
+    if not split():
+        return
+    from packages import split_runtime
+
+    if not split_runtime.configured(MODULE, owner=owner):
         raise HTTPException(501, "Booking is unavailable in split DB test mode")
 
 
+def _split_connection(conn):
+    # Ordinary bundles do not ship the disposable PostgreSQL adapter.
+    if not split():
+        return False
+    from packages.split_booking import Connection
+
+    return isinstance(conn, Connection)
+
+
 def accepting(conn, site):
-    if isinstance(conn, split_booking.Connection):
+    if _split_connection(conn):
         return enabled() and conn.accepting(site)
     return modules.accepting(conn, MODULE, site) and customers.accepting(conn, site)
 
 
 def set_open(conn, site, on):
-    if isinstance(conn, split_booking.Connection):
+    if _split_connection(conn):
         return conn.set_open(site, on)
     if on and not customers.accepting(conn, site):
         raise HTTPException(409, "LOGIN_CLOSED")
@@ -87,6 +100,8 @@ def set_open(conn, site, on):
 @contextmanager
 def booking_store(scope="control", *, site=None, member=None):
     if split():
+        from packages import split_booking
+
         with split_booking.store(site, scope, member) as conn:
             yield conn
         return
@@ -116,7 +131,7 @@ def now():
 
 
 def taken(conn, site, session):
-    if isinstance(conn, split_booking.Connection):
+    if _split_connection(conn):
         return conn.taken(site, session)
     return conn.execute(
         "SELECT COUNT(*) FROM bookings WHERE site=? AND session_id=? AND status='confirmed'", (site, session)
@@ -152,7 +167,7 @@ def sessions(conn, site):
 
 def create(conn, site, body, key):
     fields = body.model_dump(mode="json")
-    if isinstance(conn, split_booking.Connection):
+    if _split_connection(conn):
         return conn.create_once(site, key, fields, lambda: save(conn, site, body))
     return once(conn, site, "booking-session", key, fields, lambda _: save(conn, site, body))
 
@@ -186,7 +201,7 @@ def save(conn, site, body, session=None):
 
 
 def live(conn, site):
-    if isinstance(conn, split_booking.Connection):
+    if _split_connection(conn):
         return conn.live(site)
     return live_page(conn, site)
 

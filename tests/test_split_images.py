@@ -94,6 +94,41 @@ def test_target_checks_every_asset_before_switch_and_reopen(shared, manual_draft
     assert public.get(address).content == expected
 
 
+def test_damaged_copy_releases_the_pending_lock_and_new_request_repairs_it(shared, manual_draft):  # noqa: F811
+    root, urls = shared
+    image = upload_image()
+    select_photo(manual_draft, image)
+    assert save(manual_draft).status_code == 200
+    expected = section_images.photo_path(OWNER, image).read_bytes()
+    first = post("releases", manual_draft)
+    assert first.status_code == 202
+    status = SITE + "releases/" + first.json()["requestId"]
+    stored, = root.glob("*.webp")
+    stored.write_bytes(b"damaged")
+
+    def target(name):
+        return psycopg.connect(urls[name])
+
+    with psycopg.connect(urls["control"], autocommit=True) as worker:
+        for attempt in range(3):
+            worker.execute("UPDATE grigo_delivery.outbox SET next_attempt_at=clock_timestamp()")
+            assert run_once(worker, target) == (0, 1)
+            if attempt < 2:
+                assert control.get(status, headers=AUTH).json()["status"] == "pending"
+        failed = control.get(status, headers=AUTH).json()
+        assert (failed["status"], failed["errorCode"]) == ("failed", "SITE_IMAGE_UNAVAILABLE")
+        worker.execute("UPDATE grigo_delivery.outbox SET next_attempt_at=clock_timestamp()")
+        assert run_once(worker, target) == (0, 0)
+        assert public.get("/sites/" + OWNER).status_code == 404
+        repair = control.post(SITE + "releases", headers=AUTH | {"Idempotency-Key": "repair"}, json=manual_draft)
+        assert repair.status_code == 202
+        assert stored.read_bytes() == expected
+        assert run_once(worker, target) == (1, 0)
+    assert control.get(status, headers=AUTH).json() == failed
+    assert control.get(SITE + "releases/" + repair.json()["requestId"], headers=AUTH).json()["status"] == "live"
+    assert public.get("/sites/" + OWNER + "/images/" + image).content == expected
+
+
 def test_manifest_cannot_publish_other_assets(shared, page):  # noqa: F811
     _, urls = shared
     image = "asset_upload_" + uuid4().hex

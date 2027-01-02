@@ -407,9 +407,10 @@ def pending_request(conn, site):
             "SELECT delivered,last_error FROM grigo_delivery.outbox WHERE request_id=?", (request_id,),
         ).fetchone()
         if queued:
-            if not queued[0] and queued[1] == "AddressTaken":
+            if not queued[0] and queued[1] in {"AddressTaken", "ImageUnavailable"}:
                 _release_address(conn, site, get(conn, site, "release-input", request_id))
-                fail(conn, site, request_id, "DOMAIN_TAKEN")
+                code = "DOMAIN_TAKEN" if queued[1] == "AddressTaken" else "SITE_IMAGE_UNAVAILABLE"
+                fail(conn, site, request_id, code)
                 return None
             if not queued[0]:
                 return request_id

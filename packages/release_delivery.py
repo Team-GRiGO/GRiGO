@@ -15,6 +15,7 @@ from pydantic import Field, model_validator
 
 from packages.domains import AdditionalPage, Pages, invalid_slug
 from packages.sitespec import ExistingPage, Page, Strict
+from packages.split_images import ImageUnavailable
 
 
 class ReleaseEvent(Strict):
@@ -126,11 +127,38 @@ def deliver(control: psycopg.Connection, runtime: psycopg.Connection, request_id
     """Apply before acknowledging; a crash between steps can be retried."""
     if control.info.transaction_status != TransactionStatus.IDLE:
         raise RuntimeError("control connection must not have an open transaction")
-    row = control.execute("SELECT payload,digest FROM grigo_delivery.outbox WHERE request_id=%s", (request_id,)).fetchone()
-    if not row:
-        raise LookupError("release not found")
-    event = ReleaseEvent.model_validate(row[0])
-    if event.request_id != request_id:
-        raise ValueError("request id mismatch")
-    apply(runtime, event, row[1], target=target)
-    control.execute("UPDATE grigo_delivery.outbox SET delivered=true WHERE request_id=%s AND digest=%s", (request_id, row[1]))
+    error = None
+    # Serialize acknowledgements and terminal decisions across worker processes.
+    # A retry after a target commit still verifies the existing receipt in apply().
+    with control.transaction():
+        row = control.execute(
+            "SELECT payload,digest,last_error,attempts FROM grigo_delivery.outbox "
+            "WHERE request_id=%s FOR UPDATE", (request_id,),
+        ).fetchone()
+        if not row:
+            raise LookupError("release not found")
+        if row[2] == "AddressTaken":
+            raise AddressTaken("address already claimed")
+        if row[2] == "ImageUnavailable":
+            raise ImageUnavailable("image retries exhausted")
+        event = ReleaseEvent.model_validate(row[0])
+        if event.request_id != request_id:
+            raise ValueError("request id mismatch")
+        try:
+            apply(runtime, event, row[1], target=target)
+        except (AddressTaken, ImageUnavailable) as failure:
+            error = failure
+            retry = isinstance(failure, ImageUnavailable) and row[3] < 2
+            control.execute(
+                "UPDATE grigo_delivery.outbox SET attempts=attempts+1, last_error=%s, "
+                "next_attempt_at=CASE WHEN %s THEN clock_timestamp()+interval '2 seconds' "
+                "ELSE 'infinity'::timestamptz END WHERE request_id=%s AND NOT delivered",
+                ("ImageRetry" if retry else type(failure).__name__, retry, request_id),
+            )
+        else:
+            control.execute(
+                "UPDATE grigo_delivery.outbox SET delivered=true,last_error=NULL "
+                "WHERE request_id=%s AND digest=%s", (request_id, row[1]),
+            )
+    if error is not None:
+        raise error

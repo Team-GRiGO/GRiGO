@@ -15,6 +15,10 @@ from packages import section_images
 from packages.split_runtime import session
 
 
+class ImageUnavailable(ValueError):
+    """An incomplete image release requires a new, explicit publish request."""
+
+
 def store():
     root = os.getenv("GRIGO_TEST_IMAGE_DIR", "")
     if not root:
@@ -67,7 +71,13 @@ def stage(conn, site, spec, pages, target):
             data = section_images._read(site, asset, digest)
             if len(data) > section_images.MAX_IMAGE:
                 raise HTTPException(409, "SITE_IMAGE_UNAVAILABLE")
-            if not path.exists():
+            # A prior attempt may have left a damaged copy. Never reuse it or
+            # follow a symlink. Replace only with bytes matching the pinned hash.
+            if path.is_symlink():
+                raise HTTPException(409, "SITE_IMAGE_UNAVAILABLE")
+            try:
+                _bytes(site, digest, target)
+            except HTTPException:
                 with tempfile.TemporaryDirectory(dir=path.parent) as folder:
                     temporary = Path(folder) / "staged"
                     temporary.write_bytes(data)
@@ -97,8 +107,11 @@ def verify_event(event):
         event.spec.model_dump(exclude_none=True), *(p.spec.model_dump(exclude_none=True) for p in pages)
     )
     if set(images) != selected:
-        raise ValueError("Release image list does not match the selected images")
-    verify(event.site_id, images, event.target)
+        raise ImageUnavailable("Release image list does not match the selected images")
+    try:
+        verify(event.site_id, images, event.target)
+    except HTTPException:
+        raise ImageUnavailable("Release image copy is unavailable") from None
 
 
 def serve(site, asset, if_none_match):
