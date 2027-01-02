@@ -578,9 +578,12 @@ def test_forms_switch_and_publish_sync_static_host_snapshot(monkeypatch):
     assert staged_calls[-1][3] == forms.form_version(JOIN)
 
 
-def test_runtime_static_host_submissions_cors():
+@pytest.mark.parametrize("data_dir", ["plain", "project #1", "reports%23 2"])
+def test_runtime_static_host_submissions_cors(tmp_path, monkeypatch, data_dir):
     from packages import domains
 
+    # SQLite parses the file name as a URI for the read-only origin check.
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / data_dir))
     live(QUOTE, on=True)
     with db() as conn:
         domains.bind(conn, "founder-a", ["my-shop"])

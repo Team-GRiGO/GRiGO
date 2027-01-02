@@ -7,7 +7,8 @@
 <p align="center">
   <a href="https://grigo.site">서비스 바로가기</a> ·
   <a href="#내-컴퓨터에서-실행하기">내 컴퓨터에서 실행하기</a> ·
-  <a href="docs/development.md">개발 안내</a>
+  <a href="docs/development.md">개발 안내</a> ·
+  <a href="#grigo-features">기능별 검증 기준</a>
 </p>
 
 ## GRiGO란
@@ -83,6 +84,72 @@ OPENAI_API_KEY=발급받은_키
 ## 개발에 참여하기
 
 구조, API, 시험 방법은 [개발 안내](docs/development.md)에, 화면 규칙은 [디자인 가이드](DESIGN.md)에 있습니다. 오류나 제안은 [이슈](https://github.com/Team-GRiGO/GRiGO/issues)에 남겨 주세요.
+
+<!-- grigo-feature-matrix -->
+<a id="grigo-features"></a>
+
+## 기능별 구현 범위와 검증 기준
+
+공개 서비스와 개발 중인 기능의 범위는 다를 수 있습니다. 다음은 `develop`에서 확인할 수 있는 코드와 앞으로 확인할 동작입니다.
+
+- **로그인** · 창업자와 방문자의 [배포용 로그인 경로](infra/ec2/gateway.py)는 Google과 카카오 OAuth를 사용합니다. 운영자 인증은 별도 권한으로 관리합니다.
+- **사이트 제작과 공개** · [관리 API](packages/contracts/control.json)에서 사이트, 추가 페이지, 주소, 공개 상태를 관리합니다. [공개 배포 안내](infra/publish/README.md)에 따라 발행 스택과 정적 방문자 빌드를 준비하고 관리 API에 연결합니다. 이 구성이 끝난 환경에서만 [Studio](apps/studio/app/api.ts)를 빌드하세요. 배포 안내의 Studio 빌드 변수 `NEXT_PUBLIC_DOMAIN_PUBLISH=1`, `NEXT_PUBLIC_STATIC_PUBLISH=1`, `NEXT_PUBLIC_FOUNDER_AUTH_MODE=oauth`와 관리 API 주소를 모두 설정합니다. 화면 설정만으로는 공개 주소가 연결되지 않습니다. 실제 주소 전환과 장애 복구는 [#218](https://github.com/Team-GRiGO/GRiGO/issues/218)에서 확인합니다.
+- **신청과 예약** · [공개 API](packages/contracts/runtime.json)에서 신청을 접수하고 예약을 생성·취소합니다. 관리 API에서 접수 내역을 조회할 수 있습니다. 예약은 Studio가 안내하는 접수용 주소에서 확인하세요. `이름.grigo.site`의 정적 공개 페이지에서는 예약을 받지 않습니다. [방문자의 내역 관리](https://github.com/Team-GRiGO/GRiGO/issues/205)와 [창업자의 상태 변경](https://github.com/Team-GRiGO/GRiGO/issues/189)은 각각 별도로 추적합니다.
+- **주문과 결제** · 현재 두 API 명세에 주문·결제 경로가 없습니다. [상품 목록](https://github.com/Team-GRiGO/GRiGO/issues/206)과 [주문·재고](https://github.com/Team-GRiGO/GRiGO/issues/207)를 연결한 뒤 시험 결제의 승인과 취소를 확인합니다. 실결제와 유상 정산은 후속 작업입니다.
+
+### 변경을 확인하는 방법
+
+1. [페이지 구조](packages/contracts/landing.json)와 두 API 명세를 대조합니다. 다른 계정으로 같은 사이트에 접근했을 때 초안·첨부·접수 내역이 보이지 않는지 확인합니다.
+2. Studio에서 초안을 수정해 공개하고 방문자 화면에서 같은 주소를 새로 엽니다. 신청 버튼을 누른 횟수와 서버가 저장한 신청 건수를 구분합니다. 화면 변경은 PC와 모바일에서 빈 목록, 오류, 재시도까지 확인합니다.
+3. [일반 CI](.github/workflows/ci.yml)는 GitHub Actions에서 브라우저 시험을 세 그룹으로 나눠 실행합니다. [AWS E2E smoke](.github/workflows/aws-e2e.yml)는 격리 환경의 배포 커밋과 첫 화면을 CodeBuild로 확인하는 수동 검사입니다. 일반 회귀 시험은 [#160](https://github.com/Team-GRiGO/GRiGO/issues/160), AWS 준비와 실행은 [#212](https://github.com/Team-GRiGO/GRiGO/issues/212)에서 추적합니다.
+4. 해당 이슈에 커밋, 시험 환경, 기대한 동작과 실제 결과를 남깁니다. 실패하거나 생략한 항목에는 이유와 담당자를 적습니다. 인증 정보와 고객의 입력 원문은 제외합니다.
+
+<details>
+<summary>기능별 검증 목표와 담당 이슈 37개 보기</summary>
+
+아래는 각 이슈에서 확인할 목표입니다. 구현 진행 상황과 실제로 통과한 항목은 연결된 이슈와 PR에서 확인하세요.
+
+| ID | 기능 | 확인할 결과 | 이슈 |
+|---|---|---|---|
+| 01 | 사이트별 데이터 격리와 동적 기능 모듈 | 필수 모듈이 없으면 공개를 막는다. 같은 요청을 3회 보내도 환경은 하나만 생긴다. 페이지와 모듈의 버전이 일치하고 다른 사이트를 중지해도 동작한다. 이전 결과와 복원 절차를 확인한다. | [#124](https://github.com/Team-GRiGO/GRiGO/issues/124) |
+| 02 | 공개 버전 전환과 사이트 주소 | 같은 요청은 한 번만 반영하고 필수 파일이 빠지면 마지막 정상본을 유지한다. 주소 중복과 호스트별 캐시 분리를 확인한다. 월 이용 주소와 별도 도메인 구매를 구분하고 응답 유실 시 등록 결과를 다시 조회한다. | [#108](https://github.com/Team-GRiGO/GRiGO/issues/108) |
+| 03 | 방문 경로를 근거로 개선안을 승인하고 효과 측정 | 방문 3회, 노출 2회, 클릭 1회라면 도달률은 2/3, 노출 후 클릭률은 1/2이다. 동의한 방문만 익명으로 집계하고 미리보기·중복을 제외한다. 조건이 다른 기간이나 표본이 부족한 경우 판정을 보류한다. | [#175](https://github.com/Team-GRiGO/GRiGO/issues/175) |
+| 04 | 업종별 페이지 구성과 AI 생성 결과의 품질 검증 | 기존 페이지를 다시 열 수 있다. 빈칸·넘침·겹침·허위 정보를 검사하고 한 번 재생성 후 실패하면 차단한다. 같은 요청의 익명 비교에서 새 결과 선택률 70% 이상과 이전 방식 복원을 확인한다. | [#176](https://github.com/Team-GRiGO/GRiGO/issues/176) |
+| 05 | 팀 운영자 인증과 트래픽·토큰·비용 집계 | 조회 전용 계정의 변경을 막고 주 DB 장애 시에도 운영자 접근을 확인한다. 5분 단위 지표와 매일 한국 시각 오전 9시의 비용을 원천 기록과 대조한다. 미확인 비용을 0원과 구분하고 첫 생성은 로그인 후 168시간 경계를 확인한다. | [#177](https://github.com/Team-GRiGO/GRiGO/issues/177) |
+| 06 | 첫 제작부터 공개까지 이어지는 사용 안내 | 닫은 환영 카드를 반복 표시하지 않는다. 새로고침 후 이어지고 실제 공개 성공 후에만 완료된다. PC·모바일에서 자동 검사와 사용자 확인을 기록한다. | [#178](https://github.com/Team-GRiGO/GRiGO/issues/178) |
+| 07 | 마켓 탐색·복제·좋아요와 무상 크레딧 구매 | 템플릿·글·프롬프트를 하나씩 복제해도 기존 초안과 받은 버전이 유지되고 AI 호출·서버 생성·과금은 없다. 좋아요를 동시에 10회 보내도 한 건만 남는다. 잔액 경합과 반복 환불에도 차감·복구는 각각 한 번이다. | [#179](https://github.com/Team-GRiGO/GRiGO/issues/179) |
+| 08 | AI 작업 원가와 체험·소진·재사용 정책 | 직접 편집·조회·기존안 승인은 무료다. 중복 요청은 한 번만 차감하고 저장 전 실패·취소는 전액 복구한다. 잔액이 없어도 공개와 보고를 유지하고 시험용 크레딧으로 다시 사용할 수 있다. | [#180](https://github.com/Team-GRiGO/GRiGO/issues/180) |
+| 09 | 공개 장애를 감지하고 승인한 정상본으로 복원 | 게시 직후 15초 간격으로 두 번 점검한다. 승인과 최근 추가 인증을 확인하고 그사이 공개 버전이 바뀌면 복원을 막는다. 복원 후 같은 주소에서 핵심 동작과 다른 사이트·초안 보존을 확인한다. | [#181](https://github.com/Team-GRiGO/GRiGO/issues/181) |
+| 10 | 업종별 정책 브리핑과 근거 기반 사이트 수정 제안 | 근거가 만료·철회되면 추천을 갱신한다. 외부 검색이 느려도 화면을 열 수 있고 요건이 불분명하면 먼저 질문한다. 가격·환불·약관 변경은 승인 후 반영한다. | [#182](https://github.com/Team-GRiGO/GRiGO/issues/182) |
+| 11 | 관리 서비스 장애 중에도 공개 사이트와 업무 유지 | 관리 API와 AI가 중단돼도 공개 사이트의 로그인·조회·접수가 관리 서비스 호출 없이 동작한다. 중단한 게시를 한 번만 반영하고 장애별 중단 시간·유실·중복을 기록한다. | [#183](https://github.com/Team-GRiGO/GRiGO/issues/183) |
+| QR | 사이트 QR 코드 발급과 이력 | AWS에서 Chromium으로 QR을 읽어 해당 사이트 주소와 대조한다. 생성 시각·사이트·주소·성공 여부를 기록하고 공개 전 초안을 노출하지 않는다. | [#184](https://github.com/Team-GRiGO/GRiGO/issues/184) |
+| PAGE | 여러 페이지와 공통 메뉴 편집 | 저장·재진입·게시 후 순서와 메뉴가 같다. 삭제된 페이지의 참조를 검사하고 충돌 시 기존 초안을 보존한다. 세 업종과 미등록 업종 하나를 확인한다. | [#185](https://github.com/Team-GRiGO/GRiGO/issues/185) |
+| FORM | 방문자 문의·신청 접수와 제출 결과 | 같은 신청을 격리 환경에 10회 다시 보내도 한 건만 저장된다. 접수를 끄면 이미 연 탭에서도 제출이 거절된다. 공개본을 복원한 뒤에도 이전 신청과 제출 당시 질문을 조회할 수 있다. | [#116](https://github.com/Team-GRiGO/GRiGO/issues/116) |
+| BOOK | 회원 기반 예약·정원·취소 | 다른 사이트로 세션이 넘어가지 않는다. 마지막 한 자리에 50명이 요청해 한 명만 확정되고 반복 취소해도 한 자리만 복구된다. | [#186](https://github.com/Team-GRiGO/GRiGO/issues/186) |
+| PG | 테스트 PG로 주문 승인과 취소 연결 | 서버가 주문번호·금액·통화를 대조하고 시험 승인·취소 결과가 결제사 조회와 일치한다. 중복 통지와 응답 유실에도 한 번만 반영되고 실제 청구와 운영 매출은 발생하지 않는다. | [#187](https://github.com/Team-GRiGO/GRiGO/issues/187) |
+| LIVE | 운영 가맹점과 실결제·취소·환불 | 시험 키로 운영 전환을 차단한다. 환불 합계가 승인액을 넘지 않고 중복 통지와 결제사 변경 후에도 원거래 내역이 일치한다. 실제 거래는 별도 승인 후 검증한다. | [#188](https://github.com/Team-GRiGO/GRiGO/issues/188) |
+| DASH | 창업자 계정과 여러 사이트 관리 | 본인 소유 사이트만 보이고 새로고침 후 공개 상태가 서버와 일치한다. 계정 변경 시 이전 사이트 정보가 남지 않는다. | [#68](https://github.com/Team-GRiGO/GRiGO/issues/68) |
+| ORDER | 신청·예약·주문 관리와 상태 변경 | 다른 사이트의 기록을 볼 수 없다. 중복 취소나 실패 후 새로고침해도 화면의 상태·재고·결제 내역이 서버와 일치한다. | [#189](https://github.com/Team-GRiGO/GRiGO/issues/189) |
+| CHAT | 방문자 상담 챗봇과 문의 이력 | 다른 방문자와 매장 이력의 접근을 막고 재접속 후 본인 문의만 이어진다. 수집 동의와 보관 기준을 기록한다. | [#190](https://github.com/Team-GRiGO/GRiGO/issues/190) |
+| VOICE | 설문·리뷰 작성부터 창업자 조회와 운영자 정제까지 | 같은 제출 ID의 원본과 정제 결과를 대조한다. 권한별 표시와 중복 방지, 개선안 근거 반영을 확인하고 민감한 원문을 운영 로그에서 제외한다. | [#191](https://github.com/Team-GRiGO/GRiGO/issues/191) |
+| INT | 알림·지도·검색 등록 연결 | 연결 해제와 제공자 장애 시 다른 사이트가 정상 동작한다. 미인증 발송을 차단하고 지도 실패 시 주소를 표시한다. 제출 상태와 실제 검색 노출을 구분한다. | [#192](https://github.com/Team-GRiGO/GRiGO/issues/192) |
+| CREATOR | 외부 제작자 제출과 심사·신고·이의 제기 | 자기 작품 승인 차단, 변경본 재심사, 신고 이력과 배포 중단 후 신규 다운로드 차단을 확인한다. | [#193](https://github.com/Team-GRiGO/GRiGO/issues/193) |
+| CASH | 유상 충전·현금 환불·제작자 정산 | 역순·중복 알림에도 충전은 한 번이고 지급·취소 기록과 원천의 차이는 0원이다. 실거래 승인은 따로 기록한다. | [#194](https://github.com/Team-GRiGO/GRiGO/issues/194) |
+| PRIV | 방문 기록·상담·첨부의 보관과 삭제 정책 | 보관 만료와 복원 후 삭제 대상의 재노출이 없고 본인과 관리자의 권한 범위를 확인한다. | [#195](https://github.com/Team-GRiGO/GRiGO/issues/195) |
+| BACK | 마켓 호환 모듈과 사이트 기능 연결 | 미지원 모듈이 있으면 수신 전 표시하고 활성화를 거절한다. 수신만으로 환경 생성과 크레딧 차감이 발생하지 않는다. | [#196](https://github.com/Team-GRiGO/GRiGO/issues/196) |
+| SITE | 사이트 생성과 수정에서 업종 고정 문구 제거 | 서로 다른 업종 3개와 미등록 업종 1개에 같은 계약을 적용한다. 자료가 없으면 해당 블록은 숨기거나 확인 질문으로 전환한다. | [#197](https://github.com/Team-GRiGO/GRiGO/issues/197) |
+| FILE | 사이트별 첨부·템플릿 이미지 영속 저장 | 서버 교체 후 과거 공개 이미지가 열리고 다른 매장의 비공개 파일 조회는 0건이다. 미승인 파일을 모델에 전달하지 않는다. | [#128](https://github.com/Team-GRiGO/GRiGO/issues/128) |
+| AB | 공개 버전별 무작위 실험과 결과 판정 | 목표와 분모, 기간과 최소 효과를 먼저 등록한다. 표본 비율 이상·표본 부족·목표 변경은 판정 보류로 표시한다. 승인 후 유지·복원·추가 관찰 중 하나를 기록한다. | [#198](https://github.com/Team-GRiGO/GRiGO/issues/198) |
+| SITEOPS | 창업자용 연결 상태·데이터·사이트 운영 화면 | 테스트와 운영이 구분되고 다른 사이트로 전환했을 때 이전 매장의 연결 상태가 남지 않는다. 재시도는 같은 요청 키로 처리한다. | [#199](https://github.com/Team-GRiGO/GRiGO/issues/199) |
+| AUTH | 창업자 소유권과 로그인 계정 연결 | 계정 두 개가 독립된 사이트를 만들고 다른 계정의 사이트를 관리하려 하면 403을 받는다. 기존 사이트의 주소와 소유권이 유지된다. | [#77](https://github.com/Team-GRiGO/GRiGO/issues/77) |
+| EXIT | 회원탈퇴와 계정 데이터 보관 정책 | 중복 요청이 한 건이며 세션과 소유권 재접근을 차단한다. 보관·삭제 정책과 회복 가능 여부를 표시한다. | [#32](https://github.com/Team-GRiGO/GRiGO/issues/32) |
+| RESTORE | 공개 이력에서 정상 버전 복원과 재적용 | 미리보기만으로 공개되지 않는다. 기존 세대 변경을 거절하고 동일 URL에서 복원본과 새 버전 이력을 확인한다. | [#111](https://github.com/Team-GRiGO/GRiGO/issues/111) |
+| TOKEN | 호출별 토큰 원천 기록과 운영 집계 연동 | 호출 3건 중 2건에서 입력 1,600토큰과 출력 400토큰이 확인되면 합계 2,000토큰과 미확인 1건을 표시한다. 프롬프트와 인증값은 저장하지 않는다. | [#71](https://github.com/Team-GRiGO/GRiGO/issues/71) |
+| ADMIN | 팀 운영자 Cognito 인증과 권한 확인 | 일반 창업자 세션과 모의 로그인으로는 운영자 화면에 들어갈 수 없다. 운영자 추가 인증을 마치지 않았거나 예전 로그인 방식을 사용하면 접근을 막는다. | [#155](https://github.com/Team-GRiGO/GRiGO/issues/155) |
+| AIENV | 생성 부하와 모델별 비용 한도 확인 | 5개와 10개 계정의 대기 시간과 중복 비용을 비교한다. 실제 모델을 호출하기 전에 사용 모델과 비용 상한, 중단 기준을 확인하고 예산 승인 기록을 남긴다. | [#109](https://github.com/Team-GRiGO/GRiGO/issues/109) |
+| OPS | 관리자 작업 제어와 지원 요청 처리 | 읽기 전용의 변경은 거절되고 동시 요청은 한 번만 처리된다. 고객 원문은 집계와 감사 로그에서 제외한다. | [#200](https://github.com/Team-GRiGO/GRiGO/issues/200) |
+
+</details>
 
 ## 라이선스
 

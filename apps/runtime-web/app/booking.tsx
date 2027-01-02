@@ -1,5 +1,5 @@
 import { RefObject, useEffect, useId, useRef, useState } from "react";
-import { Apply, moment, when } from "@grigo/renderer";
+import { actionColors, Apply, moment, when } from "@grigo/renderer";
 
 type Session = {
   sessionId: string;
@@ -118,7 +118,7 @@ export function Booking({
         ref={pop}
         className="apply"
         aria-labelledby={id}
-        style={{ "--apply": color } as React.CSSProperties}
+        style={actionColors(color)}
       >
         <header>
           <h2 id={id}>예약하기</h2>
@@ -320,7 +320,7 @@ export function MyBookings({
       ref={pop}
       className="apply"
       aria-labelledby={id}
-      style={{ "--apply": color } as React.CSSProperties}
+      style={actionColors(color)}
     >
       <header>
         <h2 id={id}>내 예약</h2>

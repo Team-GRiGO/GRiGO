@@ -81,7 +81,8 @@ def static_origin_allowed(site_id: str, origin: str | None) -> bool:
                 return False
             # Read-only lookup with a short timeout so untrusted Origin headers never
             # acquire BEGIN IMMEDIATE or block the event loop / writers.
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
+            # Encode literal '#' and '%' in directory names before adding SQLite options.
+            conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=1)
             try:
                 return slug in domains.addresses(conn, site_id)
             except sqlite3.OperationalError:

@@ -1,12 +1,15 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import { Apply, Landing, Brand, isSections, offline, Sections, Spec } from "@grigo/renderer";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Apply, Landing, isSections, offline, Sections, Spec } from "@grigo/renderer";
+import { stagingRevision } from "../../../packages/renderer/staging-mark";
 import demo from "../../../fixtures/demo.json";
 import { Booking, comeBack, MINE, MyBookings } from "./booking";
 import { Closed } from "./closed";
+import { TrialCheckout } from "./trial-checkout";
 import { markOwner, useCollect } from "./collect";
 import { Login } from "./login";
-import { Broken, Missing } from "./status";
+import { Broken, Loading, Missing } from "./status";
+import { TrialAddress } from "./trial-address";
 const api = (
   process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001"
 ).replace(/\/$/, "");
@@ -69,7 +72,12 @@ function PageMenu({ site }: { site?: PublicSite }) {
 }
 
 export default function Runtime() {
+  const [trialSite, setTrialSite] = useState("");
   const [site, set] = useState<PublicSite>();
+  const publicPhoto = useCallback((id: string) => staticPublish
+    ? "/sections/photos/" + id.slice(6) + ".webp"
+    : api + "/sites/" + encodeURIComponent(site?.siteId ?? "") + "/images/" + id,
+  [site?.siteId]);
   const form = useRef<HTMLDialogElement>(null),
     loginPop = useRef<HTMLDialogElement>(null),
     bookPop = useRef<HTMLDialogElement>(null),
@@ -98,7 +106,9 @@ export default function Runtime() {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const host = /^([a-z0-9-]+)[.]grigo[.]site$/.exec(location.hostname)?.[1];
-    if (!staticPublish && host && !["api", "www", "origin", "studio"].includes(host)) {
+    const staging = host === "staging" && api === "https://staging.grigo.site"
+      && location.origin === api && stagingRevision();
+    if (!staticPublish && !staging && host && !["api", "www", "origin", "studio"].includes(host)) {
       show("missing");
       return;
     }
@@ -143,6 +153,8 @@ export default function Runtime() {
       show("missing");
       return;
     }
+    if (process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && !offline && !staticPublish && params.get("checkout") === "trial")
+      setTrialSite(id);
     markOwner(id);
     if (params.has("denied")) say("로그인 동의를 취소했습니다.");
     if (offline) {
@@ -223,7 +235,7 @@ export default function Runtime() {
     if (site?.formVersion) form.current?.showModal();
     // 신청 폼이 없는 사이트는 신청 버튼으로 예약을 받는다.
     else if (booking && !site?.spec.form) book((n) => n + 1);
-    else say(site?.spec.form ? "지금은 신청을 받지 않아요." : isDemo ? "신청 기능은 후속 범위입니다." : "지금은 신청할 수 없어요.");
+    else say(site?.spec.form ? "지금은 신청을 받지 않아요." : "지금은 온라인 신청을 받지 않고 있어요.");
   }
   // 신청하는 사이에 폼이 바뀌었을 때 새 폼을 받는다. 더는 받지 않으면 보던 폼을 그대로 둔다.
   async function renew() {
@@ -242,6 +254,9 @@ export default function Runtime() {
     return !!found.formVersion;
   }
   const submitOrigin = formsOrigin(site?.formsApi);
+  const checkout = process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && !offline && !staticPublish && site && (
+    <TrialCheckout key={site.siteId} api={api} site={site.siteId} color={site.spec.brandColor} />
+  );
   const dialog = site?.formVersion && site.spec.form && (
     <Apply
       pop={form}
@@ -258,6 +273,10 @@ export default function Runtime() {
       renew={renew}
     />
   );
+  const directions = process.env.NEXT_PUBLIC_TRIAL_CONNECTIONS === "1" &&
+    !realLogin && !staticPublish && !offline && site && (
+      <TrialAddress key={site.siteId} site={site.siteId} api={api} color={site.spec.brandColor} />
+    );
   const openLogin = () => loginPop.current?.showModal();
   const member = site?.login ? site.siteId : waiting;
   const login = member && (
@@ -317,17 +336,27 @@ export default function Runtime() {
           )}
           {waiting && message && <p role="status">{message}</p>}
         </Closed>
+        {trialSite && <TrialCheckout key={trialSite} api={api} site={trialSite} />}
       </>
     );
   if (instead === "missing") return <Missing />;
   if (instead === "broken") return <Broken />;
-  const isDemo = !staticPublish && site?.current === undefined && !realLogin;
+  // 모의 모드는 기다리지 않는다. 편집본을 읽지 못하면 아래에서 그 안내만 보여준다.
+  if (!site && !offline) return <Loading />;
   if (site && sections)
     return (
       <>
         <PageMenu site={site} />
+        {checkout}
         {login}
-        <Sections spec={site.spec} full onApply={apply} onReady={ready} />
+        {directions}
+        <Sections
+          spec={site.spec}
+          full
+          onApply={apply}
+          onReady={ready}
+          photoSource={publicPhoto}
+        />
         {dialog}
         {message && (
           <p className="section-say" role="status">
@@ -339,24 +368,18 @@ export default function Runtime() {
   return (
     <>
       <PageMenu site={site} />
+      {checkout}
       {login}
-      {site?.current === undefined && !staticPublish && site && (
-        <nav>
-          <Brand />
-          <small>
-            {isDemo ? site.siteId + " / " + site.releaseId : site.spec.siteName}
-          </small>
-        </nav>
-      )}
       <main>
         <div className="center">
           {site && (
             <Landing
               spec={site.spec}
-              label={isDemo ? site.releaseId : site.spec.siteName || ""}
+              label=""
               onApply={apply}
             />
           )}
+          {directions}
           {dialog}
           {message && (
             <p role="status" style={{ whiteSpace: "pre-line" }}>

@@ -39,6 +39,7 @@ const { result } = concurrently(
     command: commands[name],
     env: {
       GRIGO_ROLE: role,
+      GRIGO_DEV_STUDIO_PUBLIC: "1",
       NEXT_PUBLIC_OFFLINE: role === "fe" ? "1" : "0",
       NEXT_TELEMETRY_DISABLED: "1",
     },

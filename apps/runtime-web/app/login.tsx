@@ -1,5 +1,5 @@
 import { RefObject, useEffect, useId, useState } from "react";
-import { offline } from "@grigo/renderer";
+import { actionColors, offline } from "@grigo/renderer";
 
 const NAMES: Record<string, string> = {
   kakao: "카카오",
@@ -122,7 +122,7 @@ export function Login({
         ref={pop}
         className="apply"
         aria-labelledby={id}
-        style={{ "--apply": color } as React.CSSProperties}
+        style={actionColors(color)}
       >
         <header>
           <h2 id={id}>로그인</h2>

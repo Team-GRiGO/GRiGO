@@ -11,15 +11,19 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from threading import Event, Lock, Thread
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
+from packages import section_images
 from packages.generation import Notes, checked as checked_notes
 from packages.job_runs import active as execution_active, execution, owns, running
 from packages.login import Founder
+from packages.stock_photos import check_page_changes, check_photo_edit, require_available, require_receipt
+from workers.ai.sections.legacy import needs_migration
 from packages.workspaces import owned_ids
 from packages.local import blocked, db, get, put, once, owner
-from releases import current_generation, proposal_pages, spec_hash
+from releases import current_generation, pending_request, proposal_pages, spec_hash
 from packages.sitespec import (
     A,
     B,
@@ -30,8 +34,8 @@ from packages.sitespec import (
     NotPageRequest,
     PAGE,
     Page,
+    Sections,
     Strict,
-    within_edits,
 )
 from packages.visits import (
     collecting,
@@ -44,6 +48,12 @@ from packages.visits import (
 
 @asynccontextmanager
 async def lifespan(_):
+    # Check before starting even the recovery worker. EC2 keeps its team-only
+    # default. This also protects a future rollout that removes the restriction.
+    try:
+        generation_limits()
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
     stopped = Event()
     worker = Thread(target=recover_loop, args=(stopped,), name="ai-recovery", daemon=True)
     worker.start()
@@ -72,6 +82,8 @@ POOL = ThreadPoolExecutor(JOBS, "ai-job")
 # Jobs holding a thread. A cancelled job holds its thread until the model answers, so
 # stored jobs cannot tell whether POOL is full.
 WORKING: set[Future] = set()
+# Never keep a future alive just to remember which owner it counts against.
+WORKER_IDS: WeakKeyDictionary[Future, tuple[str, str]] = WeakKeyDictionary()
 LEASE_SECONDS = 45
 RECOVERIES = 3  # Bound work that repeatedly kills a worker before it can finish.
 ACCEPTING = Lock()
@@ -90,31 +102,53 @@ def quota_sites(c, site, caller):
     return owned_ids(c, caller.userId, caller.siteId)
 
 
-def consume_generation(c, site, counter="", *, sites=None):
-    """Limit new model jobs in the same transaction as the idempotency key.
+def generation_limits():
+    """A live model behind unrestricted founder OAuth requires both caps."""
+    from workers.ai.provider import LIVE
 
-    This local SQLite implementation is not a distributed production quota.
-    """
+    required = (
+        os.getenv("GRIGO_AI_MODE") in LIVE
+        and os.getenv("GRIGO_FOUNDER_AUTH_MODE") == "oauth"
+        and "GRIGO_TEAM_USER_IDS" not in os.environ
+    )
+
+    def limit(name):
+        raw = os.getenv(name)
+        if raw is None and not required:
+            return None
+        if not raw or not raw.isascii() or not raw.isdecimal():
+            raise ValueError(f"Set {name} to a non-negative daily request limit")
+        return int(raw)
+
+    return limit("GRIGO_DAILY_JOB_LIMIT"), limit("GRIGO_DAILY_TOTAL_JOB_LIMIT")
+
+
+def consume_generation(c, site, counter="", *, sites=None):
+    """Reserve one new request under the same writer lock as the idempotency key."""
     if blocked(c, site, "ai"):
         raise HTTPException(503, "AI requests are paused by operators")
-    configured = os.getenv("GRIGO_DAILY_JOB_LIMIT")
-    if configured is None:
-        return
     try:
-        limit = int(configured)
-        if limit < 0:
-            raise ValueError()
+        limit, total = generation_limits()
     except ValueError:
         raise HTTPException(503, "Invalid generation limit") from None
+    if limit is None and total is None:
+        return
+
     day = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
-    day += counter
-    counts = {
-        owned: get(c, owned, "daily-job-count", day) or 0
-        for owned in sites or [site]
-    }
-    if sum(counts.values()) >= limit:
+    key = day + counter
+    if total is not None:
+        # Count the same rows as the previous version, including its writes
+        # during a rolling deploy. Questions and forms also use this shared cap.
+        rows = c.execute(
+            "SELECT data FROM records WHERE kind='daily-job-count' AND id IN (?,?,?)",
+            (day, day + "-questions", day + "-forms"),
+        )
+        if sum(json.loads(data) for (data,) in rows) >= total:
+            raise HTTPException(429, "Daily service generation limit reached")
+    counts = {owned: get(c, owned, "daily-job-count", key) or 0 for owned in sites or [site]}
+    if limit is not None and sum(counts.values()) >= limit:
         raise HTTPException(429, "Daily generation limit reached")
-    put(c, site, "daily-job-count", day, counts[site] + 1)
+    put(c, site, "daily-job-count", key, counts[site] + 1)
 
 
 @contextmanager
@@ -142,9 +176,26 @@ def accepting(background):
                 with db() as c:
                     release_lease(c, args[0], args[1], token)
                 raise
-            WORKING.add(job)
-            job.add_done_callback(WORKING.discard)
+            track(job, args[0], args[1])
             background.add_task(wait, job)
+
+
+def track(future, site, job):
+    # Both normal dispatch and recovery register under ACCEPTING.
+    WORKER_IDS[future] = site, job
+    WORKING.add(future)
+    future.add_done_callback(WORKING.discard)
+
+
+def executing_slots(c):
+    # A missed heartbeat revokes the right to save, not an in-flight model
+    # call. Count it once alongside the DB lease, even after another process
+    # prunes running-jobs. A queued or completed future adds no local slot.
+    slots = {WORKER_IDS[f] for f in WORKING.copy() if f in WORKER_IDS and f.running()}
+    leases = c.execute("SELECT site,id,data FROM records WHERE kind='job-lease'")
+    now = time.time()
+    slots.update((site, job) for site, job, data in leases if json.loads(data) > now)
+    return slots
 
 
 def release_lease(c, site, job, token=None):
@@ -224,8 +275,8 @@ def recover_jobs():
     with ACCEPTING:
         waiting = []
         with db() as c:
-            leases = c.execute("SELECT data FROM records WHERE kind='job-lease'").fetchall()
-            available = min(JOBS - len(WORKING), JOBS - sum(json.loads(row[0]) > time.time() for row in leases))
+            executing = executing_slots(c)
+            available = JOBS - max(len(WORKING), len(executing))
             rows = c.execute("SELECT site,id FROM records WHERE kind='job-input' ORDER BY site,id").fetchall()
             for site, job in rows:
                 c.execute("SAVEPOINT recover_job")
@@ -236,7 +287,7 @@ def recover_jobs():
                         if (get(c, site, "job-lease", job) or 0) <= time.time():
                             release_lease(c, site, job)
                         continue
-                    if available <= 0 or (get(c, site, "job-lease", job) or 0) > time.time():
+                    if available <= 0 or (site, job) in executing:
                         continue
                     snapshot = get(c, site, "job-input", job)
                     if snapshot["settings"] != job_settings():
@@ -270,8 +321,7 @@ def recover_jobs():
                 with db() as c:
                     release_lease(c, site, job, token)
                 raise
-            WORKING.add(future)
-            future.add_done_callback(WORKING.discard)
+            track(future, site, job)
 
 
 def recover_loop(stopped):
@@ -291,9 +341,8 @@ def holding_slot(c, site, job):
     )
 
 
-def reserved_slots(c):
-    leases = c.execute("SELECT site,id,data FROM records WHERE kind='job-lease'").fetchall()
-    reserved = {(site, job) for site, job, data in leases if json.loads(data) > time.time()}
+def reserved_slots(c, executing):
+    reserved = executing.copy()
     rows = c.execute(
         "SELECT snapshot.site,snapshot.id,job.data FROM records AS snapshot "
         "JOIN records AS job ON job.site=snapshot.site AND job.id=snapshot.id AND job.kind='job' "
@@ -310,14 +359,16 @@ def claim(c, site, job, sites=None):
     A cancelled job still holds its slot until the worker releases its lease.
     """
     # A job waiting for a thread would use up its time limit before it starts.
-    if len(WORKING) >= JOBS or reserved_slots(c) >= JOBS:
+    executing = executing_slots(c)
+    if len(WORKING) >= JOBS or reserved_slots(c, executing) >= JOBS:
         raise HTTPException(429, "Too many running jobs on the service")
     running = 0
     draining = False
     local_ids = []
     for owned in sites or [site]:
         ids = get(c, owned, "running-jobs", "current") or []
-        active = [i for i in ids if holding_slot(c, owned, i)]
+        active = [i for i in ids if (owned, i) in executing or holding_slot(c, owned, i)]
+        active.extend(i for s, i in executing if s == owned and i not in ids)
         draining |= any(
             (get(c, owned, "job", i) or {}).get("errorCode") == "CANCELLED"
             for i in active
@@ -357,6 +408,8 @@ class Asked(Strict):
 
 class Done(Strict):
     notes: Notes | None = None
+    restoredRevision: int | None = None
+    restoredBase: str | None = None
     conflict: PublishedDraft | None = None
     jobId: str
     status: Literal["succeeded"]
@@ -376,6 +429,8 @@ class Failed(Strict):
     errorCode: Literal[
         "GENERATION_FAILED",
         "INVALID_OUTPUT",
+        "STOCK_PHOTO_UNAVAILABLE",
+        "STOCK_PHOTO_CHECK_FAILED",
         "GENERATION_TIMEOUT",
         "CANCELLED",
         "NOT_PAGE_REQUEST",
@@ -459,8 +514,8 @@ class Proposal(Strict):
     candidateHash: str
     proposalId: str
     baseRelease: str
-    current: ExistingPage
-    candidate: ExistingPage
+    current: ExistingPage | Sections
+    candidate: ExistingPage | Sections
     # Only when the AI wrote it: what to do, the counted fact and a guess at the cause.
     title: str | None = None
     reason: str | None = None
@@ -531,13 +586,45 @@ def draft_version(c, site):
     return (get(c, site, "draft", "current") or dict(version=0))["version"]
 
 
-def save_draft(c, site, job, spec):
-    """Replace the site's only draft. The same content keeps its version."""
-    draft = get(c, site, "draft", "current") or dict(version=0)
-    if (draft.get("jobId"), draft.get("spec")) != (job, spec):
-        now = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
-        draft = dict(jobId=job, spec=spec, version=draft["version"] + 1, savedAt=now)
-        put(c, site, "draft", "current", draft)
+def saved_draft(c, site):
+    draft = get(c, site, "draft", "current")
+    if not draft:
+        return None
+    draft["revision"] = get(c, site, "job", draft["jobId"])["revision"]
+    # A new draft changes version. Publishing the same job changes revision.
+    choice = get(c, site, "draft", "confirmation")
+    if choice and all(choice[key] == draft[key] for key in ("jobId", "version", "revision")):
+        draft["baseRelease"] = choice["baseRelease"]
+    return draft
+
+
+def save_draft(c, site, job, spec, *, submitted=None, original=None):
+    """A confirmed change of publication base counts as a draft change."""
+    # A new AI job only needs the previous version, never the previous choice.
+    old = (saved_draft(c, site) if submitted else get(c, site, "draft", "current")) or dict(version=0)
+    base = submitted.baseRelease if submitted else None
+    replay = (old.get("jobId"), old.get("spec"), old.get("baseRelease")) == (job, spec, base)
+    if submitted:
+        # A stale tab must reload before it can reason about a photo which
+        # may have been replaced. Exact retries still verify the receipt.
+        if not replay and submitted.version != old["version"]:
+            raise HTTPException(409, "draft changed elsewhere")
+        saved = old.get("spec") if old.get("jobId") == job else None
+        if not section_images.editable(c, site, original, spec, saved_draft=saved):
+            raise HTTPException(422, "unexpected edit")
+        check_page_changes(saved, spec)
+    if replay:
+        return old
+    now = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
+    draft = dict(jobId=job, spec=spec, version=old["version"] + 1, savedAt=now)
+    # Keep the original strict draft record readable by a rolled-back API.
+    put(c, site, "draft", "current", draft)
+    if submitted:
+        section_images.free_unused_pins(c, site)
+    if base is not None:
+        choice = dict(jobId=job, version=draft["version"], revision=submitted.revision, baseRelease=base)
+        put(c, site, "draft", "confirmation", choice)
+        draft["baseRelease"] = base
     return draft
 
 
@@ -599,13 +686,23 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 texts = [text for name, text in files if name.lower().endswith((".txt", ".md"))]
                 asks = questions("\n".join([prompt, *texts]))
         spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
+        require_available(spec)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
+        # A prompt, title or attachment cannot authorize a private upload.
+        if section_images.selected(spec) - section_images.selected(edit["spec"] if edit else {}):
+            raise InvalidOutput("unselected upload")
         if reason:
             result["reason"] = reason
         if wants_form:
             result["form"] = True
         if asks:
             result["questions"] = asks
+    except HTTPException as error:
+        # Keep the job contract closed. Never expose unrelated HTTP details.
+        code = "GENERATION_FAILED"
+        if error.detail in ("STOCK_PHOTO_UNAVAILABLE", "STOCK_PHOTO_CHECK_FAILED"):
+            code = error.detail
+        result = dict(jobId=job, status="failed", errorCode=code)
     except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
     except NotPageRequest:
@@ -699,6 +796,8 @@ def generate(
 
     def create(job):
         files = attached(c, siteId, body.fileIds or [])
+        if os.getenv("GRIGO_SECTIONS") == "1":
+            require_receipt()
         sites = quota_sites(c, siteId, caller)
         claim(c, siteId, job, sites)
         consume_generation(c, siteId, sites=sites)
@@ -745,10 +844,16 @@ def edit(
             or (body.baseRelease or source.get("baseRelease")) != base_release
         ):
             raise HTTPException(409, "invalid job or revision")
-        if not within_edits(source["spec"], page):
+        if not section_images.editable(c, siteId, source["spec"], page):
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
+        if page["schemaVersion"] == 2 and needs_migration(page["blocks"]):
+            raise HTTPException(409, "RETIRED_SECTION_MIGRATION_REQUIRED")
+        # A draft may predate the stock-photo review. Let the owner replace
+        # a withheld image. A missing receipt instead needs an operator fix:
+        # stop before the job consumes quota or sends anything to the model.
+        check_photo_edit(page, body.request, body.selected)
         files = attached(c, siteId, body.fileIds or [])
         sites = quota_sites(c, siteId, caller)
         claim(c, siteId, new, sites)
@@ -790,6 +895,11 @@ def status(siteId: str, jobId: str):
                 if generation
                 else None
             )
+            if latest and latest.get("restoredFrom") and latest["releaseId"] != job.get("baseRelease"):
+                # A restore has no generation job to offer as the current public page.
+                job["restoredBase"] = latest["releaseId"]
+            if get(c, siteId, "restore-revision", jobId) == job["revision"]:
+                job["restoredRevision"] = job["revision"]
             if (
                 latest
                 and latest.get("jobId")
@@ -834,7 +944,7 @@ class DraftSave(DraftFields):
     baseRelease: str | None = Field(default=None, min_length=1)
 
 
-class Draft(DraftFields):
+class Draft(DraftSave):
     savedAt: datetime
 
 
@@ -844,10 +954,10 @@ def draft(siteId: str):
     if siteId == B["siteId"]:
         raise HTTPException(403)
     with db() as c:
-        saved = get(c, siteId, "draft", "current")
+        saved = saved_draft(c, siteId)
         if not saved:
             raise HTTPException(404)
-        return {**saved, "revision": get(c, siteId, "job", saved["jobId"])["revision"]}
+        return saved
 
 
 @router.post("/draft", response_model=Draft, response_model_exclude_none=True)
@@ -868,14 +978,8 @@ def update_draft(siteId: str, body: DraftSave):
             != (active["releaseId"] if active else None)
         ):
             raise HTTPException(409, "invalid job or revision")
-        if not within_edits(source["spec"], page):
-            raise HTTPException(422, "unexpected edit")
-        saved = get(c, siteId, "draft", "current") or dict(version=0)
-        same = (saved.get("jobId"), saved.get("spec")) == (body.jobId, page)
-        if not same and body.version != saved["version"]:
-            raise HTTPException(409, "draft changed elsewhere")
         return {
-            **save_draft(c, siteId, body.jobId, page),
+            **save_draft(c, siteId, body.jobId, page, submitted=body, original=source["spec"]),
             "revision": source["revision"],
         }
 
@@ -974,6 +1078,8 @@ def proposal(siteId: str, reportId: str, caller: Caller):
 def comparison_base(c) -> str:
     """Studio labels a comparison by its base and the following release."""
     site = B["siteId"]
+    if split():
+        pending_request(c, site)
     active = get(c, site, "active", "current")
     if not active:
         return B["baseRelease"]
