@@ -95,7 +95,7 @@ OPENAI_API_KEY=발급받은_키
 - **로그인** · 창업자와 방문자의 [배포용 로그인 경로](infra/ec2/gateway.py)는 Google과 카카오 OAuth를 사용합니다. 운영자 인증은 별도 권한으로 관리합니다.
 - **사이트 제작과 공개** · [관리 API](packages/contracts/control.json)에서 사이트, 추가 페이지, 주소, 공개 상태를 관리합니다. [공개 배포 안내](infra/publish/README.md)에 따라 발행 스택과 정적 방문자 빌드를 준비하고 관리 API에 연결합니다. 이 구성이 끝난 환경에서만 [Studio](apps/studio/app/api.ts)를 빌드하세요. 배포 안내의 Studio 빌드 변수 `NEXT_PUBLIC_DOMAIN_PUBLISH=1`, `NEXT_PUBLIC_STATIC_PUBLISH=1`, `NEXT_PUBLIC_FOUNDER_AUTH_MODE=oauth`와 관리 API 주소를 모두 설정합니다. 화면 설정만으로는 공개 주소가 연결되지 않습니다. 실제 주소 전환과 장애 복구는 [#218](https://github.com/Team-GRiGO/GRiGO/issues/218)에서 확인합니다.
 - **신청과 예약** · [공개 API](packages/contracts/runtime.json)에서 신청을 접수하고 예약을 생성·취소합니다. 관리 API에서 접수 내역을 조회할 수 있습니다. 예약은 Studio가 안내하는 접수용 주소에서 확인하세요. `이름.grigo.site`의 정적 공개 페이지에서는 예약을 받지 않습니다. [방문자의 내역 관리](https://github.com/Team-GRiGO/GRiGO/issues/205)와 [창업자의 상태 변경](https://github.com/Team-GRiGO/GRiGO/issues/189)은 각각 별도로 추적합니다.
-- **주문과 결제** · 현재 두 API 명세에 주문·결제 경로가 없습니다. [상품 목록](https://github.com/Team-GRiGO/GRiGO/issues/206)과 [주문·재고](https://github.com/Team-GRiGO/GRiGO/issues/207)를 연결한 뒤 시험 결제의 승인과 취소를 확인합니다. 실결제와 유상 정산은 후속 작업입니다.
+- **주문과 결제** · 상품을 장바구니에 담아 주문하고 취소할 수 있습니다. 결제는 아직 없어 주문은 30분 뒤 자동으로 취소됩니다. [상품 목록](https://github.com/Team-GRiGO/GRiGO/issues/206)과 [주문·재고](https://github.com/Team-GRiGO/GRiGO/issues/207)를 연결한 뒤 시험 결제의 승인과 취소를 확인합니다. 실결제와 유상 정산은 후속 작업입니다.
 
 ### 변경을 확인하는 방법
 
