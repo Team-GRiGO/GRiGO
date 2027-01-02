@@ -81,6 +81,7 @@ export type Job = {
   errorCode?: string;
 };
 type Edit = {
+  version?: number;
   baseRelease?: string;
   revision: number;
   spec: Spec;
@@ -410,7 +411,7 @@ export async function uploadFile(
 export const start = (
   site: string,
   // asked는 만들기 전에 물어봤다는 표시다. 만든 뒤에 다시 묻지 않는다.
-  body: { prompt: string; asked?: true; fileIds?: string[] },
+  body: { prompt: string; asked?: true; fileIds?: string[]; version?: number },
   key: string,
 ): Promise<Job> =>
   offline

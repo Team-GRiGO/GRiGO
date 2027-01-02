@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from main import app
 from packages.local import db, put
-from packages.sitespec import A
+from packages.sitespec import PAGE, A
 
 control = TestClient(app)
 a = "/v1/sites/founder-a/"
@@ -130,6 +130,115 @@ def test_generated_page_is_the_first_draft():
     draft = load().json()
     assert datetime.fromisoformat(draft.pop("savedAt")).utcoffset() is not None
     assert draft == {"jobId": job, "revision": 1, "spec": A["spec"], "version": 1}
+
+
+@pytest.mark.parametrize("kind", ["edit", "generation"])
+def test_stale_ai_request_preserves_other_tab_without_consuming_quota(monkeypatch, kind):
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "2")
+    make()
+    old = load().json()
+    saved = save(old, spec=reworded(old, "다른 탭의 저장")).json()
+    calls = []
+
+    def run(*args, **kwargs):
+        calls.append(args)
+        return {"spec": A["spec"], "reason": None} if kind == "edit" else A["spec"]
+
+    monkeypatch.setattr("workers.ai.edit.edit" if kind == "edit" else "workers.ai.provider.generate", run)
+    path = a + (f"generations/{old['jobId']}/edits" if kind == "edit" else "generations")
+    body = ({"spec": old["spec"], "revision": old["revision"], "request": "짧게"}
+            if kind == "edit" else {"prompt": "새 사이트"})
+    with db() as c:
+        before = c.execute("SELECT * FROM records ORDER BY site,kind,id").fetchall()
+    response = post(path, {**body, "version": old["version"]}, "stale")
+    assert response.status_code == 409 and response.json()["detail"] == "draft changed elsewhere"
+    assert load().json() == saved and calls == []
+    with db() as c:
+        assert c.execute("SELECT * FROM records ORDER BY site,kind,id").fetchall() == before
+    # A rejected request left no key, slot, usage charge or job behind.
+    assert post(path, {**body, "version": saved["version"]}, "stale").status_code == 202
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("other_job", [False, True])
+def test_publication_conflict_precedes_stale_edit_version_without_side_effects(monkeypatch, other_job):
+    make()
+    mine = load().json()
+    if other_job:
+        make("other-tab")
+    other = load().json()
+    saved = save(other, spec=reworded(other, "다른 창이 저장하고 공개한 내용")).json()
+    publish(saved)
+    calls = []
+
+    def run(*args, **kwargs):
+        calls.append(kwargs)
+        return {"spec": A["spec"], "reason": None}
+
+    monkeypatch.setattr("workers.ai.edit.edit", run)
+    body = {
+        "revision": mine["revision"], "spec": mine["spec"],
+        "request": "짧게", "version": mine["version"],
+    }
+    before_draft = load().json()
+    assert before_draft["version"] > mine["version"]
+    with db() as c:
+        before = c.execute("SELECT * FROM records ORDER BY site,kind,id").fetchall()
+    response = post(a + f"generations/{mine['jobId']}/edits", body, "stale-published")
+    assert response.status_code == 409
+    assert response.json()["detail"] == "invalid job or revision"
+    assert calls == []
+    assert load().json() == before_draft
+    with db() as c:
+        assert c.execute("SELECT * FROM records ORDER BY site,kind,id").fetchall() == before
+
+
+
+@pytest.mark.parametrize("kind", ["edit", "generation"])
+def test_accepted_ai_retry_returns_original_job_despite_newer_draft(kind):
+    make()
+    old = load().json()
+    path = a + (f"generations/{old['jobId']}/edits" if kind == "edit" else "generations")
+    body = ({"spec": old["spec"], "revision": old["revision"], "request": "짧게"}
+            if kind == "edit" else {"prompt": "새 사이트"})
+    body["version"] = old["version"]
+    response = post(path, body, "accepted")
+    assert response.status_code == 202
+    current = load().json()
+    saved = save(current, spec=reworded(current, "접수 뒤 다른 탭 저장")).json()
+    replay = post(path, body, "accepted")
+    assert replay.status_code == 202 and replay.json() == response.json()
+    assert load().json() == saved
+    assert post(path, body, "new-key").status_code == 409
+
+
+@pytest.mark.parametrize("kind", ["edit", "generation"])
+def test_legacy_ai_requests_and_explicit_null_keep_old_idempotency_digest(kind):
+    import hashlib
+    import json
+
+    make()
+    old = load().json()
+    path = a + (f"generations/{old['jobId']}/edits" if kind == "edit" else "generations")
+    body = ({"spec": old["spec"], "revision": old["revision"], "request": "짧게"}
+            if kind == "edit" else {"prompt": "새 사이트"})
+    digest_body = {"jobId": old["jobId"], **body, "selected": None} if kind == "edit" else body
+    if kind == "edit":
+        digest_body["spec"] = PAGE.validate_python(old["spec"]).model_dump()
+    digest = hashlib.sha256(json.dumps(digest_body, sort_keys=True).encode()).hexdigest()
+    original = {"jobId": "legacy-job", "status": "running"}
+    with db() as c:
+        put(c, "founder-a", "job-key", "legacy", {"digest": digest, "result": original})
+    for supplied in ({}, {"version": None}):
+        replay = post(path, {**body, **supplied}, "legacy")
+        assert replay.status_code == 202 and replay.json() == original
+    # Omitting the guard also preserves the previous acceptance behavior.
+    assert post(path, body, "legacy-new").status_code == 202
+
+
+def test_first_generation_accepts_zero_and_rejects_negative_versions():
+    assert post(a + "generations", {"prompt": "첫 사이트", "version": 0}).status_code == 202
+    assert post(a + "generations", {"prompt": "다음 사이트", "version": -1}, "negative").status_code == 422
 
 
 def test_saved_edit_survives_a_reload():

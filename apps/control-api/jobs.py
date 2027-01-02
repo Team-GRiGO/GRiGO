@@ -528,11 +528,13 @@ class Prompt(Strict):
 
 
 class Generate(Prompt):
+    version: int | None = Field(default=None, ge=0)
     # The questions were asked before this request, so the result asks nothing more.
     asked: bool = False
 
 
 class Edit(Strict):
+    version: int | None = Field(default=None, ge=0)
     baseRelease: str | None = Field(default=None, min_length=1)
     revision: int = Field(ge=1)
     spec: Page
@@ -582,8 +584,11 @@ def view(c, site, result):
     return result
 
 
-def draft_version(c, site):
-    return (get(c, site, "draft", "current") or dict(version=0))["version"]
+def draft_version(c, site, expected=None):
+    version = (get(c, site, "draft", "current") or dict(version=0))["version"]
+    if expected is not None and expected != version:
+        raise HTTPException(409, "draft changed elsewhere")
+    return version
 
 
 def saved_draft(c, site):
@@ -795,6 +800,7 @@ def generate(
         raise HTTPException(403)
 
     def create(job):
+        draft_base = draft_version(c, siteId, body.version)
         files = attached(c, siteId, body.fileIds or [])
         if os.getenv("GRIGO_SECTIONS") == "1":
             require_receipt()
@@ -808,7 +814,6 @@ def generate(
         put(c, siteId, "job-meta", job, dict(type="generate", createdAt=time.time()))
         active = get(c, siteId, "active", "current")
         base_release = active["releaseId"] if active else None
-        draft_base = draft_version(c, siteId)
         start(siteId, job, body.prompt, base_release, draft_base, None, files, body.asked)
         return result
 
@@ -844,6 +849,9 @@ def edit(
             or (body.baseRelease or source.get("baseRelease")) != base_release
         ):
             raise HTTPException(409, "invalid job or revision")
+        # Publication conflicts must use the publication-choice flow.
+        # Check the draft version before claiming a slot or charging usage.
+        draft_base = draft_version(c, siteId, body.version)
         if not section_images.editable(c, siteId, source["spec"], page):
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
@@ -865,7 +873,6 @@ def edit(
         put(c, siteId, "job-prompt", new, prompt)
         put(c, siteId, "job-meta", new, dict(type="edit", createdAt=time.time()))
         change = dict(spec=page, request=body.request, selected=body.selected)
-        draft_base = draft_version(c, siteId)
         start(siteId, new, prompt, base_release, draft_base, change, files)
         return result
 
@@ -876,6 +883,8 @@ def edit(
             fields.pop("baseRelease")
         if body.fileIds is None:
             fields.pop("fileIds")
+        if body.version is None:
+            fields.pop("version")
         key_body = {"jobId": jobId, **fields}
         return once(c, siteId, "job", idempotency_key, key_body, create)
 
