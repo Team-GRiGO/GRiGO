@@ -130,22 +130,23 @@ if [ "$old_unit" = grigo-web-alpha ]; then
 fi
 systemctl daemon-reload
 systemctl enable --now "grigo-web@$new"
+check="X-GRIGO-Internal: 1"  # keeps these checks out of the traffic counts
 for path in / "/?site=founder-b" /admin; do
-  curl -fsS --max-time 10 --retry 15 --retry-delay 2 --retry-connrefused -o /dev/null "http://127.0.0.1:$new$path"
+  curl -fsS -H "$check" --max-time 10 --retry 15 --retry-delay 2 --retry-connrefused -o /dev/null "http://127.0.0.1:$new$path"
 done
 # Login must return to this site. This also proves that the OAuth secret and the database work.
 login_paths=(/v1/auth/google /v1/auth/kakao /auth/google /auth/kakao)
 if [[ $naver == 1 ]]; then login_paths+=(/v1/auth/naver /auth/naver); fi
 for path in "${login_paths[@]}"; do
   callback=$(sed 's|:|%3A|g; s|/|%2F|g' <<<"$origin$path/callback")
-  first=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new$path/start")
+  first=$(curl -sS -H "$check" --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new$path/start")
   [[ $first == "307 $origin$path/start?_root=1" ]]
-  reply=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new$path/start?_root=1")
+  reply=$(curl -sS -H "$check" --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new$path/start?_root=1")
   [[ $reply == "307 https://"*"redirect_uri=$callback"* ]]
 done
 # Keep the existing release live if Cognito settings, policy or IAM access are missing.
 callback=$(sed 's|:|%3A|g; s|/|%2F|g' <<<"$origin/v1/admin/cognito/callback")
-if ! reply=$(curl -s --max-time 75 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new/v1/admin/cognito/start") ||
+if ! reply=$(curl -s -H "$check" --max-time 75 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new/v1/admin/cognito/start") ||
    [[ $reply != "307 https://"*.auth.*.amazoncognito.com/oauth2/authorize\?*"&redirect_uri=$callback&"* ]]; then
   echo "Operator Cognito preflight failed. Check alpha.env, the Cognito pool and the EC2 role."
   false  # The ERR trap preserves the old release.

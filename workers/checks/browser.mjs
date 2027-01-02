@@ -92,7 +92,10 @@ try {
   const context = await browser.newContext({ serviceWorkers: "block", reducedMotion: "reduce" });
   // Nothing may be submitted, and the check must not count as a visit.
   await context.route("**/*", (route) =>
-    SAFE.has(route.request().method()) ? route.continue() : route.abort());
+    !SAFE.has(route.request().method()) ? route.abort()
+      // Keeps the check out of the traffic counts. Another origin could refuse the extra header.
+      : route.continue(new URL(route.request().url()).origin === new URL(job.url).origin
+        ? { headers: { ...route.request().headers(), "x-grigo-internal": "1" } } : {}));
   const reasons = await inspect(await context.newPage(), job);
   // A browser that died is not a broken page.
   if (!browser.isConnected()) throw new Error("browser closed");

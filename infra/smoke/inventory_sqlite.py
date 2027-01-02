@@ -13,7 +13,7 @@ KNOWN = (
     "login-start", "login-success", "member",
     "personal-site", "proposal", "publication", "publication-key",
     "release", "release-generation", "release-history", "release-input",
-    "release-key", "release-pending", "running-jobs",
+    "release-key", "release-pending", "running-jobs", "traffic-since",
 )
 
 

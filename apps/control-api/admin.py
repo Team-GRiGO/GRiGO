@@ -13,6 +13,7 @@ from jobs import expired
 from pydantic import Field, StringConstraints
 from releases import RELEASE_TTL, Publication, active_version, publication_state
 from support_requests import router as support_requests
+from traffic import router as traffic
 from usage import router as usage
 
 from packages.admin_login import Operator, operator
@@ -279,3 +280,4 @@ router.include_router(incidents)
 router.include_router(support_requests)
 router.include_router(usage)
 router.include_router(conversions)
+router.include_router(traffic)

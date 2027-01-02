@@ -306,6 +306,7 @@ npm.cmd run dev -w @grigo/studio -- --hostname 127.0.0.1 --port 18211
 | `GET /v1/admin/usage` | 둘 다 | 기간별 AI 토큰 사용량, 추정 비용, 작업·호출 건수. `period`(`today`, `month`, `custom`, 기본 `today`), `custom`일 때만 `start`와 `end`(`YYYY-MM-DD`) |
 | `GET /v1/admin/usage/calls` | 둘 다 | 작업 하나의 AI 호출 내역과 추정 비용, 호출 순서대로. `taskId`(작업 번호) 필수 |
 | `GET /v1/admin/conversions` | 둘 다 | 기간별 로그인 완료율(`login`)과 첫 생성 접수 전환율(`firstGenerationAccepted`). `period`, `start`, `end`는 `GET /v1/admin/usage`와 같음 |
+| `GET /v1/admin/traffic` | 둘 다 | 기간별·날짜별 랜딩 조회 수와 서비스별 API 요청 수, 수집 상태. `period`, `start`, `end`는 `GET /v1/admin/usage`와 같음 |
 | `GET /v1/admin/incidents` | 둘 다 | `{asOf, mfaUntil, checkedAt, uncheckedSites, incidents}`. 공개 화면 장애의 상태·사유·복원 대상·처리 이력, 미해결 우선, 그다음 최신 발생순 최대 100건 |
 | `POST /v1/admin/incidents/{id}/restore` | 관리자 | `{version}`으로 마지막 정상본 복원을 승인. `Idempotency-Key`와 5분 이내 MFA 필요. MFA가 없거나 지났으면 428, 상태나 공개본이 달라졌으면 409 |
 | `POST /v1/support/requests` | 로그인한 창업자 | `{message, requestId}`로 직접 접수하고 요청 1건을 반환 |
@@ -323,6 +324,10 @@ AI 사용량은 한국 시간 기준으로 오늘, 이번 달, 직접 지정한 
 새 환율은 `RATES`에, 새 모델이나 바뀐 단가는 `PRICES`에 날짜와 출처를 적은 줄로 추가한다. 호출한 날(KST)과 같거나 그 전인 줄 중 가장 최근 것을 쓰고, 첫 줄보다 앞선 호출에는 첫 줄을 쓴다. 기존 줄을 고치면 지난 금액이 바뀌므로 고치지 않는다.
 
 전환율도 한국 시간 기준 같은 기간 규칙으로 조회한다. 기록은 기본으로 꺼져 있고 서버에 `GRIGO_CONVERSIONS=1`을 설정해야 남는다(응답의 `recording`). 실제 로그인을 쓰는 서버는 `GRIGO_FORWARDED_HOPS`도 있어야 남는다. `entry=landing`이 붙은 로그인 시작은 지워지지 않는 기록을 만들므로 같은 주소에서 10분에 20건, 전체는 한국 날짜로 하루 2,000건까지만 기록한다. 넘어도 로그인은 막지 않지만 그 시도는 시작과 완료 모두에서 빠지고 첫 생성 집계의 계정으로도 잡히지 않으므로 그런 날의 수치는 실제보다 적다. 하루 한도에 이르면 서버 로그에 경고(`daily login start limit reached`)를 남긴다. 주소별 횟수는 프로세스 메모리에만 있어 재시작하면 초기화되고, 하루 한도는 유지된다. 꺼져 있던 동안은 집계되지 않으며, 중간에 끄면 그때 진행 중이던 로그인과 계정의 수치가 틀리게 남는다. 로그인 완료율은 랜딩의 로그인 버튼이 보내는 `entry=landing`이 붙은 시작만 시도로 세고, 성공이 기간 뒤에 나도 시작한 날에 넣는다. 배포 점검처럼 `entry`가 없는 요청과 방문자 로그인은 세지 않는다. 첫 생성 접수 전환율은 랜딩에서 시작한 로그인에 처음 성공한 계정 중 168시간 안에 첫 생성이 접수된 계정의 비율이다. 생성 권한이 있고 그 전에 접수된 생성이 없는 계정만 세며, 접수된 요청은 그 뒤 생성이 실패하거나 취소되어도 전환이다. 질문, 수정, 거절된 요청은 전환이 아니다. 집계 전에 가입해 이전 생성 여부를 알 수 없는 계정은 `accounts`에서 빼고 `unknown`으로 따로 센다. `rate`는 0과 1 사이 값이고 분모가 0이면 `null`, `status`는 `none`이다. 조회 기간이 아직 끝나지 않았거나, 결과를 기다리는 로그인(`pending`)이나 168시간이 지나지 않은 계정(`observing`)이 있으면 `status`가 `observing`이며 이때의 비율은 잠정값이다. 모두 정해지면 `final`이다. `since`는 집계를 시작한 시각이고, 기록한 적이 없으면 `null`이다.
+
+랜딩 조회와 API 요청은 운영 게이트웨이(`infra/ec2/gateway.py`)에서만 세고 CloudWatch에 저장한다. 로컬 관리 API에서는 세지 않는다. 기본으로 꺼져 있고 서버에 `GRIGO_TRAFFIC_METRICS=1`을 설정해야 켜진다. 랜딩 조회는 `/`의 랜딩 문서가 200으로 열린 횟수이며 새로고침도 한 번으로 센다. 창업자 사이트, 정적 파일, HEAD, 로그인한 창업자, `X-GRIGO-Internal` 헤더가 붙은 요청(배포 점검, 장애 점검)은 세지 않는다. 창업자 세션 쿠키가 있는데 세션을 확인하지 못하면 세지 않는다. API 요청은 거절되거나 실패한 것도 포함하고 OPTIONS, HEAD, 정적 파일, 게시된 이미지는 뺀다. `services`는 `control`(관리 API), `public`(공개 API), `login`(창업자와 방문자 로그인), `admin`(운영자 API) 네 가지다.
+
+서버는 1분마다 값과 작동 신호를 함께 보내고 조회는 5분 단위로 합한다(62일 전에 시작하는 기간은 1시간 단위). 작동 신호가 있는 구간만 0으로 볼 수 있다. 끝난 지 3분이 지난 구간만 판단하며 같은 기간의 결과는 2분 동안 다시 쓴다. `status`는 정상 `ok`, 최근 한 구간이 빠진 `delayed`, 두 구간 이상 연속으로 빠진 `failed`, 조회 오류로 이전 값을 보여 주는 `stale`, 이전 값도 없는 `unavailable`, 아직 판단할 구간이 없는 `waiting`, 꺼진 `off`다. `missingMinutes`는 값이 빠진 시간이며 0으로 채우지 않는다. 기간이 끝나지 않았으면 마지막으로 모은 시각(`collectedAt`) 뒤의 빈 구간은 여기에 넣지 않고 `status`로 알린다. 늦게 도착한 값은 원래 시각에 더해져 누락이 줄어든다. 모은 구간이 없으면 값은 `null`이다.
 
 현황의 `siteBlocked`는 해당 사이트에 직접 설정한 차단 값이고 `blocked`는 전체 차단까지 적용한 실효 값이다. 제어 요청이 같은 키와 내용으로 다시 오면 최초 결과를 반환하며 같은 키로 내용을 바꾸면 409다. 차단 값이 그대로인 요청은 성공해도 변경 이력을 추가하지 않으며 응답의 `before`와 `blocked`가 같다.
 
