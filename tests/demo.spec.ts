@@ -7,7 +7,7 @@ const demo = JSON.parse(readFileSync("fixtures/demo.json", "utf8"));
 const started: Promise<string>[] = [];
 test.afterEach(async ({ request }) => {
   const headers = { Authorization: "Bearer dev-a" };
-  for (const id of await Promise.all(started.splice(0)))
+  for (const id of new Set(await Promise.all(started.splice(0))))
     await expect
       .poll(async () => {
         const url = "http://127.0.0.1:8000/v1/sites/founder-a/generations/" + id;
@@ -4002,6 +4002,21 @@ test("초안 저장 · 저장이 계속 실패하면 닫을 때 묻는다", asyn
   await expect(title).toContainText("저장하지 못한 제목");
 });
 
+// 응답 헤더만 보고 새로고침하면 응답 본문을 수집하던 signIn이 작업 번호를 놓칠 수 있다.
+// Studio가 이어서 고칠 번호를 기록한 뒤 새로고침하고, 실제 작업은 afterEach에서 끝까지 기다린다.
+async function startEditBeforeReload(page: Page, send: (text: string) => Promise<void>) {
+  const sent = page.waitForResponse((r) => EDITS.test(r.url()) && r.request().method() === "POST");
+  await send("더 짧은 제목");
+  const response = await sent;
+  expect(response.status()).toBe(202);
+  const { jobId } = await response.json();
+  expect(jobId).toBeTruthy();
+  started.push(Promise.resolve(jobId));
+  await expect.poll(() => page.evaluate(() =>
+    JSON.parse(sessionStorage.getItem("grigo-edit") || "null")?.job,
+  )).toBe(jobId);
+}
+
 test("초안 저장 · 새로고침한 뒤에도 저장이 다시 실패하면 닫을 때 묻는다", async ({ page }) => {
   const { retitle, send, ask, title } = await savedDraft(page);
   await page.route(DRAFT, (route) =>
@@ -4012,9 +4027,7 @@ test("초안 저장 · 새로고침한 뒤에도 저장이 다시 실패하면 �
     route.fulfill(answer({ jobId: "held", status, errorCode: "GENERATION_FAILED" })),
   );
   await retitle("저장하지 못한 제목");
-  const sent = page.waitForResponse((r) => EDITS.test(r.url()) && r.request().method() === "POST");
-  await send("더 짧은 제목");
-  await sent;
+  await startEditBeforeReload(page, send);
   // 고치는 중에 새로고침하면 고치기 전 초안을 되살린다. 수정이 실패하면 그 초안을 그대로 다시 저장한다.
   await page.reload();
   await expect(page.getByRole("button", { name: "고치기 멈추기" })).toBeVisible();
@@ -4032,9 +4045,7 @@ test("초안 저장 · AI가 고치는 중에 새로고침하면 묻지 않는�
   const done = saved();
   await retitle("고치기 전 제목");
   await done;
-  const sent = page.waitForResponse((r) => EDITS.test(r.url()) && r.request().method() === "POST");
-  await send("더 짧은 제목");
-  await sent;
+  await startEditBeforeReload(page, send);
   const asked = dialogs(page);
   await page.reload();
   await expect(page.getByRole("button", { name: "고치기 멈추기" })).toBeVisible();
