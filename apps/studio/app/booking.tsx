@@ -51,11 +51,9 @@ const offerOf = (s: ProposedSession): Draft => ({
   open: true,
   offer: crypto.randomUUID(),
 });
-// 시작한 날의 그 시각. 시작보다 이르면 다음 날이다.
-const endAt = (startsAt: string, time: string) => {
-  const at = startsAt.slice(0, 11) + time;
-  return at > startsAt ? at : toInput(new Date(Date.parse(fromInput(at)) + 24 * 3600_000).toISOString());
-};
+// 한 번에 채운 시각이 시작보다 늦지 않으면 비워 둔다. 다음 날로 넘기면 하루 가까운 회차가 모르게 생긴다.
+const endAt = (startsAt: string, time: string) =>
+  time > startsAt.slice(11, 16) ? startsAt.slice(0, 11) + time : "";
 const draftOf = (s: BookingSession): Draft => ({
   ...s,
   startsAt: toInput(s.startsAt),
@@ -256,6 +254,10 @@ export function BookingSetup({
     }
   }
   async function add() {
+    if (filled.some((o) => !o.endsAt)) {
+      say("끝나는 시각이 시작보다 늦지 않은 시간이 있어요. 비어 있는 시간은 고치기에서 끝나는 날짜와 시각을 적어 주세요.");
+      return;
+    }
     lock(true);
     say("");
     let fresh: typeof filled;

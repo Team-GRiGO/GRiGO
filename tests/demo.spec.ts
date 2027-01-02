@@ -6910,6 +6910,32 @@ test("예약 AI · 말한 시간을 제안받아 빈 값을 채우고, 고치고
   await expect(saved).toHaveCount(count);
 });
 
+test("예약 AI · 한 번에 채운 끝나는 시각은 시작보다 늦은 시간에만 쓴다", async ({ page }) => {
+  await signIn(page);
+  await make(page);
+  const sheet = page.getByRole("region", { name: "미리보기" });
+  await expect(page.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  await sheet.getByRole("button", { name: "예약 받기", exact: true }).click();
+  const at = (hour: string) => ({
+    title: "끝 없는 수업", startsAt: `2099-01-03T${hour}:00:00+09:00`, endsAt: null, capacity: 8, closesAt: null, cancelUntil: null,
+  });
+  await page.route("**/booking/proposal", (route) => route.fulfill({ json: { sessions: [at("10"), at("14")], reason: null } }));
+  let sent = 0;
+  await page.route("**/booking/sessions", (route) => {
+    if (route.request().method() === "POST") sent++;
+    return route.fallback();
+  });
+  await sheet.getByLabel("AI에게 시간을 말해 주세요").fill("1월 3일 10시, 14시 수업");
+  await sheet.getByRole("button", { name: "AI로 만들기" }).click();
+  const offers = sheet.getByRole("form", { name: "AI가 만든 시간" });
+  await offers.getByLabel("비어 있는 끝나는 시각").fill("12:00");
+  await expect(offers.getByRole("listitem").first()).toContainText("10:00~12:00");
+  await expect(offers.getByRole("listitem").last()).toContainText("끝나는 시각 비어 있음");
+  await offers.getByRole("button", { name: "2개 넣기" }).click();
+  await expect(sheet.getByText("끝나는 시각이 시작보다 늦지 않은 시간이 있어요.")).toBeVisible();
+  expect(sent).toBe(0);
+});
+
 test("초안 버전 · 저장 응답만 끊겨도 같은 내용이면 버전을 맞춰 AI 수정을 이어 간다", async ({ page }) => {
   const { retitle, send } = await savedDraft(page);
   await page.route(DRAFT, async (route) => {
