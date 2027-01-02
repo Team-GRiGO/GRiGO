@@ -7,16 +7,17 @@ import { ReleaseHistory } from "./release-history";
 const api = vi.hoisted(() => ({
   releaseHistory: vi.fn(), publication: vi.fn(), releasePreview: vi.fn(), publish: vi.fn(),
 }));
-vi.mock("./api", () => ({
+vi.mock("./api", async (original) => ({
+  ...await original<typeof import("./api")>(),
   ...api,
   imageMessages: {},
   DRAFT_CHANGED: "draft changed elsewhere",
   ownerUrl: (url: string) => url,
   PAGE_LINKS_PAUSED: "페이지 연결을 확인해 주세요.",
-  statusOf: (error: {status?: number}) => error.status,
-  detailOf: (error: {detail?: string}) => error.detail ?? "",
+  statusOf: (error: { status?: number }) => error.status,
+  detailOf: (error: { detail?: string }) => error.detail ?? "",
 }));
-vi.mock("@grigo/renderer", () => ({ Landing: () => null }));
+vi.mock("@grigo/renderer", () => ({ Landing: () => null, offline: false }));
 
 const draft = { jobId: "draft-1", revision: 7, version: 11 };
 const history = [
@@ -50,10 +51,11 @@ async function preview() {
   return await screen.findByRole("button", { name: "이 버전으로 복원" });
 }
 
-it.each(["pending", "lost"] as const)(
+it.each(["pending", "lost", "unknown503"] as const)(
   "keeps other edits locked but retries the identical restore after %s",
   async outcome => {
     if (outcome === "pending") api.publish.mockResolvedValueOnce({ status: "pending" });
+    else if (outcome === "unknown503") api.publish.mockRejectedValueOnce({ status: 503, detail: "unknown" });
     else api.publish.mockRejectedValueOnce(new TypeError("response lost"));
     let finish!: (result: object) => void;
     api.publish.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
@@ -100,6 +102,24 @@ it.each([
   expect(restored).not.toHaveBeenCalled();
   expect(api.publish).toHaveBeenCalledTimes(1);
   expect(await screen.findByRole("button", { name: "1번 버전 미리보기" })).toBeTruthy();
+});
+
+it.each([
+  [409, "STOCK_PHOTO_UNAVAILABLE", /사용할 수 없는 공용 사진.*승인된 사진/],
+  [409, "STOCK_PHOTO_UNAVAILABLE:about:1,3", /\/about 페이지 1, 3번째 섹션.*사용할 수 없는 공용 사진/],
+  [503, "STOCK_PHOTO_CHECK_FAILED", /공용 사진의 승인 상태.*복원하지 않았어요.*잠시 후/],
+] as const)("사진 때문에 복원이 거절되면 %s %s 안내 후 편집 잠금을 푼다", async (status, detail, reason) => {
+  api.publish.mockRejectedValueOnce({ status, detail });
+  render(<Harness />);
+  fireEvent.click(await preview());
+  fireEvent.click(screen.getByRole("button", { name: "복원 승인" }));
+  expect((await screen.findByRole("alert")).textContent).toMatch(reason);
+  expect(screen.queryByRole("button", { name: "같은 요청 다시 확인" })).toBeNull();
+  expect((screen.getByRole("button", { name: "다른 편집" }) as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "목록으로" }));
+  expect(await screen.findByRole("button", { name: "2번 버전 미리보기" })).toBeTruthy();
+  expect(api.publish).toHaveBeenCalledOnce();
+  expect(restored).not.toHaveBeenCalled();
 });
 
 it("does not start a new restore while another operation holds the lock", async () => {

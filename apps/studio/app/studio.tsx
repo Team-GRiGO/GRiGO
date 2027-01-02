@@ -18,6 +18,7 @@ import { LINK_TARGET_CHANGED, type Release } from "./release";
 import { offline as mockStudio } from "@grigo/renderer";
 import { Inbox } from "./inbox";
 import { SupportRequests } from "./support-requests";
+import { TrialRetention } from "./trial-retention";
 import {
   LATER,
   lines,
@@ -614,6 +615,7 @@ export function Account({
           <dd>{site}</dd>
         </div>
       </dl>
+      {founder.siteId && <TrialRetention />}
       {process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && founder.siteId && (
         <TrialPayments key={founder.userId + "/" + founder.siteId} site={founder.siteId} />
       )}

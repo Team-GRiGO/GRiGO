@@ -11,6 +11,7 @@ import {
   siteImageIssue,
   detailOf,
   statusOf,
+  stockPhotoIssue,
   type ExtraPage,
   type Founder,
   type Workspace,
@@ -156,6 +157,17 @@ function identifyBeforeMove(before: ExtraPage[], next: ExtraPage[]) {
     : page);
 }
 
+const pageConflict = "다른 창에서 페이지를 변경했어요. 현재 편집 내용을 따로 보관하고 새로고침해 주세요.";
+
+// 서버가 객체의 키 순서를 바꿀 수 있다. 페이지와 섹션의 순서, 모든 필드의 값은 같아야 한다.
+function pageContent(pages: ExtraPage[]) {
+  return JSON.stringify(pages, (_, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+      : value,
+  );
+}
+
 export function usePages(
   site: string,
   page: number,
@@ -211,9 +223,26 @@ export function usePages(
     setPages(next);
     mark(true);
     setWriting(true);
+    const changedInAnotherTab = new Error(pageConflict);
     async function send(batch: ExtraPage[]) {
+      const recovering = batch === unconfirmed.current;
       unconfirmed.current = batch;
-      const result = await sitePages(site, batch, version.current);
+      let result;
+      try {
+        result = await sitePages(site, batch, version.current);
+      } catch (error) {
+        if (!recovering || statusOf(error) !== 409 || !stockPhotoIssue(error)) throw error;
+        // 저장 뒤 승인 해제로 재전송이 거절되면 내 저장 한 건만 확인하고 버전을 이어간다.
+        result = await sitePages(site);
+        if (result.version !== version.current &&
+            (result.version !== version.current + 1 || pageContent(result.pages) !== pageContent(batch))) {
+          unconfirmed.current = undefined;
+          throw changedInAnotherTab;
+        }
+        version.current = result.version;
+        confirmed.current = result.pages;
+        if (batch === next) throw error;
+      }
       unconfirmed.current = undefined;
       version.current = result.version;
       confirmed.current = result.pages;
@@ -252,13 +281,18 @@ export function usePages(
           fail(PAGE_LINKS_PAUSED);
           return false;
         }
+        const photo = stockPhotoIssue(error);
+        if (photo) {
+          fail("페이지를 저장하지 못했어요. " + photo);
+          return false;
+        }
         const image = siteImageIssue(error);
         if (image) {
           fail("추가 페이지를 저장하지 못했어요. " + image);
           return false;
         }
-        if (detailOf(error) === "PAGES_CHANGED") {
-          fail("다른 창에서 페이지를 변경했어요. 현재 편집 내용을 따로 보관하고 새로고침해 주세요.");
+        if (error === changedInAnotherTab || detailOf(error) === "PAGES_CHANGED") {
+          fail(pageConflict);
           return false;
         }
         fail("페이지를 저장하지 못했어요. 내용을 확인하고 다시 저장해 주세요.");

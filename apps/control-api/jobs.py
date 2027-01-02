@@ -15,9 +15,9 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from files import attached
 from pydantic import Field, ValidationError
-from packages import section_images
 from releases import current_generation, pending_request, proposal_pages, spec_hash
 
+from packages import section_images
 from packages.generation import Notes
 from packages.generation import checked as checked_notes
 from packages.job_runs import active as execution_active
@@ -38,6 +38,12 @@ from packages.sitespec import (
     Sections,
     Strict,
 )
+from packages.stock_photos import (
+    check_page_changes,
+    check_photo_edit,
+    require_available,
+    require_receipt,
+)
 from packages.visits import (
     collecting,
     set_collecting,
@@ -47,6 +53,7 @@ from packages.visits import (
     visit_store,
 )
 from packages.workspaces import owned_ids
+from workers.ai.sections.legacy import needs_migration
 
 
 @asynccontextmanager
@@ -413,6 +420,8 @@ class Failed(Strict):
     errorCode: Literal[
         "GENERATION_FAILED",
         "INVALID_OUTPUT",
+        "STOCK_PHOTO_UNAVAILABLE",
+        "STOCK_PHOTO_CHECK_FAILED",
         "GENERATION_TIMEOUT",
         "CANCELLED",
         "NOT_PAGE_REQUEST",
@@ -580,15 +589,23 @@ def saved_draft(c, site):
     return draft
 
 
-def save_draft(c, site, job, spec, *, submitted=None):
+def save_draft(c, site, job, spec, *, submitted=None, original=None):
     """A confirmed change of publication base counts as a draft change."""
     # A new AI job only needs the previous version, never the previous choice.
     old = (saved_draft(c, site) if submitted else get(c, site, "draft", "current")) or dict(version=0)
     base = submitted.baseRelease if submitted else None
-    if (old.get("jobId"), old.get("spec"), old.get("baseRelease")) == (job, spec, base):
+    replay = (old.get("jobId"), old.get("spec"), old.get("baseRelease")) == (job, spec, base)
+    if submitted:
+        # A stale tab must reload before it can reason about a photo which
+        # may have been replaced. Exact retries still verify the receipt.
+        if not replay and submitted.version != old["version"]:
+            raise HTTPException(409, "draft changed elsewhere")
+        saved = old.get("spec") if old.get("jobId") == job else None
+        if not section_images.editable(c, site, original, spec, saved_draft=saved):
+            raise HTTPException(422, "unexpected edit")
+        check_page_changes(saved, spec)
+    if replay:
         return old
-    if submitted and submitted.version != old["version"]:
-        raise HTTPException(409, "draft changed elsewhere")
     now = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
     draft = dict(jobId=job, spec=spec, version=old["version"] + 1, savedAt=now)
     # Keep the original strict draft record readable by a rolled-back API.
@@ -663,6 +680,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
             raw = {**raw, "links": edit["spec"]["links"]}
         spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
         guard_write(spec)
+        require_available(spec)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         # A prompt, title or attachment cannot authorize a private upload.
         if section_images.selected(spec) - section_images.selected(edit["spec"] if edit else {}):
@@ -673,6 +691,12 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
             result["form"] = True
         if asks:
             result["questions"] = asks
+    except HTTPException as error:
+        # Keep the job contract closed. Never expose unrelated HTTP details.
+        code = "GENERATION_FAILED"
+        if error.detail in ("STOCK_PHOTO_UNAVAILABLE", "STOCK_PHOTO_CHECK_FAILED"):
+            code = error.detail
+        result = dict(jobId=job, status="failed", errorCode=code)
     except (ValidationError, InvalidOutput):
         result = dict(jobId=job, status="failed", errorCode="INVALID_OUTPUT")
     except NotPageRequest:
@@ -766,6 +790,8 @@ def generate(
 
     def create(job):
         files = attached(c, siteId, body.fileIds or [])
+        if os.getenv("GRIGO_SECTIONS") == "1":
+            require_receipt()
         sites = quota_sites(c, siteId, caller)
         claim(c, siteId, job, sites)
         consume_generation(c, siteId, sites=sites)
@@ -817,6 +843,12 @@ def edit(
             raise HTTPException(422, "unexpected edit")
         if body.selected and body.selected not in {b["id"] for b in page["blocks"]}:
             raise HTTPException(422, "unknown selected block")
+        if page["schemaVersion"] == 2 and needs_migration(page["blocks"]):
+            raise HTTPException(409, "RETIRED_SECTION_MIGRATION_REQUIRED")
+        # A draft may predate the stock-photo review. Let the owner replace
+        # a withheld image. A missing receipt instead needs an operator fix:
+        # stop before the job consumes quota or sends anything to the model.
+        check_photo_edit(page, body.request, body.selected)
         files = attached(c, siteId, body.fileIds or [])
         sites = quota_sites(c, siteId, caller)
         claim(c, siteId, new, sites)
@@ -942,10 +974,8 @@ def update_draft(siteId: str, body: DraftSave):
             != (active["releaseId"] if active else None)
         ):
             raise HTTPException(409, "invalid job or revision")
-        if not section_images.editable(c, siteId, source["spec"], page):
-            raise HTTPException(422, "unexpected edit")
         return {
-            **save_draft(c, siteId, body.jobId, page, submitted=body),
+            **save_draft(c, siteId, body.jobId, page, submitted=body, original=source["spec"]),
             "revision": source["revision"],
         }
 
