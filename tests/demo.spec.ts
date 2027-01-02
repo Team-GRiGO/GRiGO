@@ -6202,6 +6202,8 @@ function creations(page: Page) {
 }
 // 30초 동안 다시 확인한 뒤에야 알린다.
 async function giveUp(page: Page, notice: Locator) {
+  // 가짜 시계는 요청의 제한 시간도 앞당긴다. 로그인 확인이 끝나기 전에 돌리면 그 요청이 끊긴다.
+  await expect(page.getByText(FINDING)).toBeVisible();
   await page.clock.runFor(20_000);
   await expect(notice).toHaveCount(0);
   await expect(async () => {
