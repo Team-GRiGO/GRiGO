@@ -706,6 +706,14 @@ export type BookingRecord = {
   name: string;
   phone: string;
 };
+// 템플릿에 필요한 기능의 상태. missing의 form은 신청 폼, open은 켜기가 남았다는 뜻이다.
+export type ModuleState = {
+  id: string;
+  state: "ready" | "setup" | "unsupported";
+  missing: ("form" | "open")[];
+};
+export const siteModules = async (site: string): Promise<ModuleState[]> =>
+  offline ? [] : call(site, "modules", undefined, undefined, patience());
 // customers는 방문자 로그인, booking은 예약 접수다.
 export type VisitorSwitch = "customers" | "booking";
 const live = (site: string, path: string, body?: unknown, key?: string) =>

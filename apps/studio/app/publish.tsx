@@ -10,11 +10,14 @@ import {
   namedAddress,
   validSlug,
   domainPublishing,
+  siteModules,
   type ExtraPage,
+  type ModuleState,
 } from "./api";
 import { opens } from "./forms";
 import { nameOfSite } from "./proposal";
 import { Confirm } from "./confirm";
+import { ModuleList, moduleName } from "./modules";
 import type { Release } from "./release";
 import { sharedFrame } from "./shared-frame";
 import styles from "./page-links.module.css";
@@ -43,6 +46,7 @@ export function PublishCheck({
   saving,
   onPublish,
   onForm,
+  onBooking,
   onBack,
   onTakeDown,
 }: {
@@ -61,6 +65,7 @@ export function PublishCheck({
   saving: boolean;
   onPublish: (slug?: string) => void;
   onForm: () => void;
+  onBooking: () => void;
   onBack: () => void;
   onTakeDown: () => void;
 }) {
@@ -152,7 +157,15 @@ export function PublishCheck({
   useEffect(() => {
     isOpen(site, "booking").then(setBooking, () => {});
   }, [site]);
+  // 템플릿에 꼭 필요한 기능. 불러오지 못하면 막지 않는다. 공개할 때 서버가 다시 확인한다.
+  const [modules, setModules] = useState<ModuleState[]>([]);
+  useEffect(() => {
+    siteModules(site).then(setModules, () => {});
+  }, [site]);
+  const needs = reopening ? [] : modules;
+  const unmet = needs.some((m) => m.state !== "ready");
   const formless =
+    !needs.some((m) => m.id === "forms") &&
     (domainPublishing || !booking) && !reopening && !!spec && !spec.form && [spec, ...pages.map((p) => p.spec)].some(opens);
   return (
     <div className="g-pub">
@@ -298,6 +311,29 @@ export function PublishCheck({
           </label>
         </>
       )}
+      {unmet && (
+        <div className="g-pub-form" role="status">
+          <p>이 템플릿에 필요한 기능이 모두 준비되어야 공개할 수 있어요.</p>
+          <ModuleList
+            modules={needs}
+            setup={(m) => (m.missing.includes("form") ? "신청 폼을 만들어 주세요" : "꺼져 있어요")}
+            action={(m) => (
+              <button
+                type="button"
+                className="g-btn"
+                disabled={busy}
+                aria-label={`${moduleName(m.id)} 설정하기`}
+                onClick={m.id === "forms" ? onForm : onBooking}
+              >
+                설정하기
+              </button>
+            )}
+          />
+          {needs.some((m) => m.state === "unsupported") && (
+            <p>지금은 쓸 수 없는 기능이 있어요. 마켓에서 다른 템플릿을 고르거나 새 페이지를 만들어 주세요.</p>
+          )}
+        </div>
+      )}
       {formless && (
         <div className="g-pub-form" role="status">
           <p>
@@ -313,7 +349,7 @@ export function PublishCheck({
           type="button"
           className="g-btn g-btn--xl g-btn--primary"
           disabled={
-            busy || saving || !available || (!again && !reopening && !checked)
+            busy || saving || unmet || !available || (!again && !reopening && !checked)
           }
           onClick={() => onPublish(domainPublishing ? slug : undefined)}
         >

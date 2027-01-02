@@ -1,0 +1,26 @@
+.list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+}
+.list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.list b {
+  font-weight: 600;
+}
+.list span {
+  color: var(--g-mute);
+}
+.list span[data-state="unsupported"] {
+  color: var(--g-error-text);
+}
+.list button {
+  margin-left: auto;
+}

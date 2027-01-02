@@ -8,7 +8,7 @@ from main import app
 from packages.conversions import has_job
 from packages.local import db, get
 from packages.login import Founder, digest, login_store
-from packages.marketplace import CATALOG, balance, reserve_ai, settle_ai
+from packages.marketplace import CATALOG, MODULES, balance, reserve_ai, settle_ai
 
 
 def signed(name):
@@ -324,6 +324,9 @@ def test_required_booking_is_shown_first_and_checked_when_publishing(monkeypatch
     items = {item["id"]: item for item in shown["items"]}
     assert items["needs"]["requirements"] == setup
     assert items["portfolio"]["requirements"] == []
+    assert items["class-booking"]["requirements"] == setup
+    # A team template never asks for something no server can run.
+    assert all(set(item.get("modules", [])) <= set(MODULES) for item in CATALOG.values())
     # Receiving and copying switch nothing on, create no environment and cost nothing more.
     assert [row["amount"] for row in shown["creditHistory"]] == [5]
     assert client.get(site + "/modules").json() == setup

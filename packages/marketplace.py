@@ -95,6 +95,19 @@ CATALOG = {
             "제공하는 서비스와 장점을 소개해 주세요.",
         ),
     },
+    "class-booking": {
+        "version": 1,
+        "kind": "template",
+        "title": "수업 예약",
+        "description": "수업을 소개하고 시간별로 예약받는 웹사이트",
+        "price": 0,
+        "modules": ["booking"],
+        "spec": template(
+            "수업 예약",
+            "원하는 시간에 수업을 예약하세요",
+            "수업 내용과 준비물을 소개해 주세요. 방문자는 로그인한 뒤 남은 자리를 보고 예약해요.",
+        ),
+    },
     "launch-guide": {
         "version": 1,
         "kind": "article",
