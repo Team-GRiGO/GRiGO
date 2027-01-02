@@ -4,6 +4,35 @@
       "AdditionalPage": {
         "additionalProperties": false,
         "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "article",
+                  "list",
+                  "detail",
+                  "feature"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "pageId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pageid"
+          },
           "path": {
             "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
             "title": "Path",
@@ -990,6 +1019,33 @@
         "title": "DayTotals",
         "type": "object"
       },
+      "DetailTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Itemid",
+            "type": "string"
+          },
+          "kind": {
+            "const": "item",
+            "title": "Kind",
+            "type": "string"
+          },
+          "pageId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Pageid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "pageId",
+          "itemId"
+        ],
+        "title": "DetailTarget",
+        "type": "object"
+      },
       "Done": {
         "additionalProperties": false,
         "properties": {
@@ -1186,6 +1242,18 @@
           "changed": {
             "title": "Changed",
             "type": "boolean"
+          },
+          "linksEnabled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linksenabled"
           },
           "pages": {
             "items": {
@@ -1547,6 +1615,30 @@
           "blocks"
         ],
         "title": "ExistingPage",
+        "type": "object"
+      },
+      "FeatureTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "feature": {
+            "enum": [
+              "apply",
+              "booking"
+            ],
+            "title": "Feature",
+            "type": "string"
+          },
+          "kind": {
+            "const": "feature",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "feature"
+        ],
+        "title": "FeatureTarget",
         "type": "object"
       },
       "FirstGenerationAccepted": {
@@ -2386,6 +2478,21 @@
               }
             ]
           },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SiteButton"
+                },
+                "maxItems": 12,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links"
+          },
           "pageType": {
             "const": "landing",
             "title": "Pagetype",
@@ -3019,6 +3126,27 @@
           "version"
         ],
         "title": "PageSave",
+        "type": "object"
+      },
+      "PageTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "page",
+            "title": "Kind",
+            "type": "string"
+          },
+          "pageId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Pageid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "pageId"
+        ],
+        "title": "PageTarget",
         "type": "object"
       },
       "Part": {
@@ -3975,6 +4103,82 @@
         "title": "Restore",
         "type": "object"
       },
+      "ReviewAggregate": {
+        "additionalProperties": false,
+        "properties": {
+          "averageRating": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Averagerating"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "ratingDistribution": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Ratingdistribution",
+            "type": "object"
+          },
+          "tagCounts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Tagcounts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "count",
+          "averageRating",
+          "ratingDistribution",
+          "tagCounts"
+        ],
+        "title": "ReviewAggregate",
+        "type": "object"
+      },
+      "ReviewConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "prompt": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "requireComment": {
+            "default": false,
+            "title": "Requirecomment",
+            "type": "boolean"
+          },
+          "tags": {
+            "items": {
+              "maxLength": 30,
+              "minLength": 1,
+              "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "title": "ReviewConfig",
+        "type": "object"
+      },
       "Running": {
         "additionalProperties": false,
         "properties": {
@@ -4039,6 +4243,27 @@
           "props"
         ],
         "title": "Section",
+        "type": "object"
+      },
+      "SectionTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "section",
+            "title": "Kind",
+            "type": "string"
+          },
+          "sectionId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Sectionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "sectionId"
+        ],
+        "title": "SectionTarget",
         "type": "object"
       },
       "Sections": {
@@ -4125,6 +4350,21 @@
                 "type": "null"
               }
             ]
+          },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SiteButton"
+                },
+                "maxItems": 12,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links"
           },
           "pageType": {
             "const": "landing",
@@ -4399,6 +4639,56 @@
           "siteId"
         ],
         "title": "Site",
+        "type": "object"
+      },
+      "SiteButton": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 60,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Label",
+            "type": "string"
+          },
+          "target": {
+            "discriminator": {
+              "mapping": {
+                "feature": "#/components/schemas/FeatureTarget",
+                "item": "#/components/schemas/DetailTarget",
+                "page": "#/components/schemas/PageTarget",
+                "section": "#/components/schemas/SectionTarget"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SectionTarget"
+              },
+              {
+                "$ref": "#/components/schemas/PageTarget"
+              },
+              {
+                "$ref": "#/components/schemas/DetailTarget"
+              },
+              {
+                "$ref": "#/components/schemas/FeatureTarget"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "target"
+        ],
+        "title": "SiteButton",
         "type": "object"
       },
       "SiteOverview": {
@@ -4800,6 +5090,99 @@
         "title": "SupportSummary",
         "type": "object"
       },
+      "SurveyAggregate": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "questionCounts": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "title": "Questioncounts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "count",
+          "questionCounts"
+        ],
+        "title": "SurveyAggregate",
+        "type": "object"
+      },
+      "SurveyAnswerDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "rating",
+              "choice",
+              "text",
+              "long"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "type",
+          "value"
+        ],
+        "title": "SurveyAnswerDetail",
+        "type": "object"
+      },
+      "SurveyConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceQuestion"
+            },
+            "maxItems": 8,
+            "title": "Questions",
+            "type": "array"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "title": "SurveyConfig",
+        "type": "object"
+      },
       "Target": {
         "additionalProperties": false,
         "properties": {
@@ -5144,6 +5527,380 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VoiceConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "consentPurpose": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Consentpurpose",
+            "type": "string"
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReviewConfig"
+          },
+          "survey": {
+            "$ref": "#/components/schemas/SurveyConfig"
+          }
+        },
+        "required": [
+          "consentPurpose"
+        ],
+        "title": "VoiceConfig",
+        "type": "object"
+      },
+      "VoiceEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "entryId": {
+            "title": "Entryid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "review",
+              "survey"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "memberId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memberid"
+          },
+          "moderation": {
+            "enum": [
+              "pending",
+              "approved",
+              "hidden"
+            ],
+            "title": "Moderation",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "receivedAt": {
+            "format": "date-time",
+            "title": "Receivedat",
+            "type": "string"
+          },
+          "refinement": {
+            "$ref": "#/components/schemas/VoiceRefinement"
+          },
+          "releaseId": {
+            "title": "Releaseid",
+            "type": "string"
+          },
+          "surveyAnswers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SurveyAnswerDetail"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surveyanswers"
+          },
+          "voiceVersion": {
+            "title": "Voiceversion",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entryId",
+          "receivedAt",
+          "releaseId",
+          "voiceVersion",
+          "kind",
+          "memberId",
+          "moderation",
+          "payload",
+          "refinement"
+        ],
+        "title": "VoiceEntry",
+        "type": "object"
+      },
+      "VoiceEntryList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "title": "VoiceEntryList",
+        "type": "object"
+      },
+      "VoiceModerationUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "moderation": {
+            "enum": [
+              "pending",
+              "approved",
+              "hidden"
+            ],
+            "title": "Moderation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "moderation"
+        ],
+        "title": "VoiceModerationUpdate",
+        "type": "object"
+      },
+      "VoiceQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "required": {
+            "default": true,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "pattern": "^(rating|choice|text|long)$",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "label"
+        ],
+        "title": "VoiceQuestion",
+        "type": "object"
+      },
+      "VoiceRefinement": {
+        "additionalProperties": false,
+        "properties": {
+          "normalizedChoices": {
+            "additionalProperties": true,
+            "title": "Normalizedchoices",
+            "type": "object"
+          },
+          "piiMasked": {
+            "title": "Piimasked",
+            "type": "boolean"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          },
+          "redactedSummary": {
+            "title": "Redactedsummary",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "needs_review",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "redactedSummary",
+          "rating",
+          "normalizedChoices",
+          "piiMasked"
+        ],
+        "title": "VoiceRefinement",
+        "type": "object"
+      },
+      "VoiceSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          },
+          "voiceVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voiceversion"
+          }
+        },
+        "required": [
+          "open",
+          "voiceVersion",
+          "config"
+        ],
+        "title": "VoiceSettings",
+        "type": "object"
+      },
+      "VoiceSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "approvedCount": {
+            "title": "Approvedcount",
+            "type": "integer"
+          },
+          "hiddenCount": {
+            "title": "Hiddencount",
+            "type": "integer"
+          },
+          "pendingCount": {
+            "title": "Pendingcount",
+            "type": "integer"
+          },
+          "releaseId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Releaseid"
+          },
+          "reviews": {
+            "$ref": "#/components/schemas/ReviewAggregate"
+          },
+          "surveyVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surveyversion"
+          },
+          "surveys": {
+            "$ref": "#/components/schemas/SurveyAggregate"
+          },
+          "voiceVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voiceversion"
+          }
+        },
+        "required": [
+          "releaseId",
+          "voiceVersion",
+          "surveyVersion",
+          "approvedCount",
+          "pendingCount",
+          "hiddenCount",
+          "reviews",
+          "surveys"
+        ],
+        "title": "VoiceSummary",
+        "type": "object"
+      },
+      "VoiceSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open"
+        ],
+        "title": "VoiceSwitch",
         "type": "object"
       },
       "jobs__Failed": {
@@ -8974,6 +9731,445 @@
           }
         ],
         "summary": "Unpublish"
+      }
+    },
+    "/v1/sites/{siteId}/voice": {
+      "get": {
+        "operationId": "voice_settings_v1_sites__siteId__voice_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Voice Settings"
+      },
+      "post": {
+        "description": "Create or update survey/review configuration for this site.",
+        "operationId": "save_voice_settings_v1_sites__siteId__voice_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Voice Settings"
+      }
+    },
+    "/v1/sites/{siteId}/voice/entries": {
+      "get": {
+        "operationId": "voice_entries_v1_sites__siteId__voice_entries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "review",
+                    "survey"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "releaseId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Releaseid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "moderation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "approved",
+                    "hidden"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Moderation"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceEntryList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown before"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Voice Entries"
+      }
+    },
+    "/v1/sites/{siteId}/voice/entries/{entryId}": {
+      "post": {
+        "description": "Approve, hide, or return a visitor entry to pending.",
+        "operationId": "moderate_voice_entry_v1_sites__siteId__voice_entries__entryId__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "title": "Entryid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceModerationUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceEntry"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown entry"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Moderate Voice Entry"
+      }
+    },
+    "/v1/sites/{siteId}/voice/open": {
+      "post": {
+        "operationId": "update_voice_open_v1_sites__siteId__voice_open_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSwitch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "VOICE_NOT_CONFIGURED: save voice settings before opening"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          },
+          "503": {
+            "description": "This server may not take voice submissions yet"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Voice Open"
+      }
+    },
+    "/v1/sites/{siteId}/voice/summary": {
+      "get": {
+        "description": "Approved, de-identified aggregates for proposals (B12).",
+        "operationId": "voice_summary_v1_sites__siteId__voice_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "releaseId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Releaseid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "voiceVersion",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Voiceversion"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Voice Summary"
       }
     },
     "/v1/support/chat": {

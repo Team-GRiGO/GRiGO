@@ -5,11 +5,12 @@ import os
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Literal
+from urllib.parse import urlencode
 
 from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
 
-from packages import domains, stock_photos
+from packages import domains, page_links, stock_photos
 from packages.edge_recovery import GRACE
 from packages.local import get, put
 from packages.sitespec import ExistingPage, Page, Strict, release_hash
@@ -236,19 +237,39 @@ def flag_interrupted(conn, site):
 
 
 def views(conn, site):
-    """Every public page of the site: its address, delivery path, release and content."""
+    """Check each public page, sampling item URLs that share a detail template."""
     page = live_page(conn, site)
     pages = [("", page["spec"])]
     static = static_address(conn, site)
     if static:
         url = domains.url(domains.addresses(conn, site)[0])
-        pages += [(p["path"], p["spec"]) for p in domains.published_pages(conn, site)]
     else:
-        # Additional pages open only at the site's own address.
         origin = os.getenv("GRIGO_PUBLIC_ORIGIN", "http://127.0.0.1:3001").removesuffix("/")
         url = f"{origin}/?site={site}"
+    extra = domains.published_pages(conn, site)
+    # The site API only returns pages with managed routing. Legacy additional
+    # pages remain reachable on a site's own address, never via ?site= alone.
+    if not static and not page_links.managed(extra):
+        extra = []
+    for stored in extra:
+        spec = page_links.expand(page["spec"], stored)["spec"]
+        if stored.get("kind") == "detail":
+            # Blocks and CTAs are shared. Probe both ends of the published
+            # snapshot so retries cover the same URLs even if the catalog changes.
+            # An empty template has no public URL.
+            entries = stored.get("entries", [])
+            if len(entries) > 2:
+                entries = (entries[0], entries[-1])
+            items = [entry["id"] for entry in entries]
+        else:
+            items = [None]
+        for item in items:
+            path = stored["path"] if static else "&" + urlencode({"page": stored["path"]})
+            if item is not None:
+                path += ("?" if static else "&") + urlencode({"item": item})
+            pages.append((path, spec))
     return [
-        {"url": url + path, "static": static, "releaseId": page["releaseId"], "spec": spec}
+        {"url": url + path, "static": static, "home": not path, "releaseId": page["releaseId"], "spec": spec}
         for path, spec in pages
     ]
 
@@ -322,7 +343,7 @@ def comparison(conn, site, failed):
 
 
 def good_version(conn, site, generation):
-    """The newest intact checked version whose stock photos can still be used."""
+    """The newest intact checked version with usable photos and links."""
     for number in range(generation - 1, 0, -1):
         entry = get(conn, site, "release-history", str(number))
         check = get(conn, site, CHECK, str(number))
@@ -336,12 +357,16 @@ def good_version(conn, site, generation):
         ):
             continue
         try:
-            for spec in (entry["spec"], *(p["spec"] for p in entry.get("pages", []))):
+            visible = page_links.visible_pages(entry["spec"], entry.get("pages", []))
+            for spec in (entry["spec"], *(p["spec"] for p in visible)):
                 PAGES.validate_python(spec)
         except ValidationError:
             continue
         try:
+            page_links.prepare(conn, site, entry["spec"], entry.get("pages", []), restore=True, recovery=True)
             stock_photos.require_available(entry["spec"], entry.get("pages", []))
+        except page_links.LinkUnavailable:
+            continue
         except HTTPException as error:
             if error.status_code == 409 and error.detail == "STOCK_PHOTO_UNAVAILABLE":
                 continue
@@ -402,9 +427,9 @@ def photo_check_failed(conn, incident, check, error):
         change(conn, incident, "checker_error", status="checking", reason=None, target=None)
 
 
-def refresh_after_photo_rejection(conn, incident, error):
+def refresh_after_target_rejection(conn, incident, error):
     """A replacement target requires its own version and a fresh approval."""
-    if error.status_code == 409:
+    if error.status_code == 409 or isinstance(error, page_links.LinkUnavailable):
         try:
             judge(conn, incident, (), True, before=incident["target"]["generation"])
             return error

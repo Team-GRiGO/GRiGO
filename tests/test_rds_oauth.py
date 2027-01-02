@@ -58,6 +58,7 @@ def install(open_db):
         owner.execute((ROOT / "oauth.sql").read_text(encoding="utf8"))
         owner.execute((ROOT / "web_features.sql").read_text(encoding="utf8"))
         owner.execute((ROOT / "web_images.sql").read_text(encoding="utf8"))
+        owner.execute((ROOT / "web_voice.sql").read_text(encoding="utf8"))
 
 
 @pytest.mark.parametrize("existing", ["session", "member"])

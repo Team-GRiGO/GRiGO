@@ -9,6 +9,7 @@ import { paintSections } from "../../../packages/renderer/appearance";
 import { type EditorImage, editorImages, editorPhoto, uploadEditorImage } from "./api";
 import { canPick, photoSlots, Photos, replacePhoto, StudioPhotos } from "./editor-images";
 import { type Draft, EditBar, useEditor } from "./editor";
+import { sharedFrame } from "./shared-frame";
 
 const card: Block = {
   id: "card", type: "Cards", text: "", props: { title: "수업 안내" },
@@ -30,16 +31,62 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function TestBar({ initial = original }: { initial?: Spec }) {
+function TestBar({ initial = original, home }: { initial?: Spec; home?: Spec }) {
   const [draft, setDraft] = useState<Draft | undefined>({
     jobId: "j", revision: 1, spec: initial,
   });
   const on = useEditor({ draft, setDraft, busy: false, say: vi.fn(), onAsk: vi.fn() });
+  const sharedPreview = home && sharedFrame(home, {
+    pageId: "p_info", title: "안내", path: "info", spec: draft!.spec,
+  });
   return <>
-    <EditBar site="a" on={on} tools device="pc" onDevice={vi.fn()} />
+    <EditBar site="a" on={on} sharedPreview={sharedPreview} tools device="pc" onDevice={vi.fn()} />
     <output>{JSON.stringify(draft!.spec)}</output>
   </>;
 }
+it.each(["#0059AF", undefined])(
+  "공통 영역을 쓰는 추가 페이지는 메인 대표 색 %s과 공통 메뉴를 미리 보고 본문만 저장한다",
+  (brandColor) => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const header: Block = { id: "h", type: "SiteHeaderNav", text: "", background: "white" };
+    const footer: Block = { id: "f", type: "SiteFooterLinks", text: "", background: "gray" };
+    const extra = { ...original, brandColor: "#AABBCC", blocks: [header, card, footer] };
+    const home: Spec = { ...original, brandColor, blocks: [
+      { ...header, id: card.id, background: "gray" },
+      { ...footer, id: "end", background: "white" },
+    ] };
+    render(<TestBar initial={extra} home={home} />);
+    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    const value = () => JSON.parse(document.querySelector("output")!.textContent!);
+    click("색과 사진 바꾸기");
+    expect(screen.getByText(/메인 페이지에서 바꿔/)).toBeTruthy();
+    expect(screen.queryByLabelText("대표 색")).toBeNull();
+    expect(screen.getAllByRole("option").map((option) => option.getAttribute("value"))).toEqual([card.id]);
+    const frame = document.querySelector("dialog iframe")!;
+    const show = vi.fn();
+    Object.assign((frame as HTMLIFrameElement).contentWindow!, { show });
+    fireEvent(frame, new Event("ready"));
+    click("옅은 대표 색");
+    const body = { ...card, background: "tint" };
+    const [preview] = show.mock.lastCall! as [Spec];
+    expect(preview.brandColor).toBe(brandColor);
+    expect(preview.blocks).toEqual([{ ...home.blocks[0], id: "shared_1" }, body, home.blocks[1]]);
+    expect((screen.getByLabelText("섹션 배경") as HTMLInputElement).value)
+      .toBe(backgroundOf("tint", brandColor)?.toUpperCase());
+    expect(value()).toEqual(extra);
+    click("적용");
+    expect(value()).toEqual({ ...extra, blocks: [header, body, footer] });
+    click("되돌리기");
+    expect(value()).toEqual(extra);
+  },
+);
+
+it("공통 영역만 남은 추가 페이지에는 색과 사진 도구를 열지 않는다", () => {
+  const empty = { ...original, blocks: [{ id: "h", type: "SiteHeader", text: "" }] };
+  render(<TestBar initial={empty} home={original} />);
+  expect(screen.queryByRole("button", { name: "색과 사진 바꾸기" })).toBeNull();
+});
+
 it("시안 취소는 초안을 보존하고 적용은 한 번에 되돌리거나 다시 할 수 있다", () => {
   render(<TestBar />);
   const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
