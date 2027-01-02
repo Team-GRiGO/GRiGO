@@ -172,10 +172,7 @@ def groups(rows, field):
     return [{field: key, **totals(grouped[key])} for key in sorted(grouped, key=lambda key: key or "")]
 
 
-@router.get("", response_model=Usage)
-def summary(period: Literal["today", "month", "custom"] = "today",
-            start: Day = None, end: Day = None):
-    at = usage.now()
+def period_range(period, start, end, at):
     today = at.astimezone(KST).date()
     try:
         if period == "custom":
@@ -195,6 +192,14 @@ def summary(period: Literal["today", "month", "custom"] = "today",
         raise HTTPException(422, "Invalid usage period") from None
     start_at = datetime(first.year, first.month, first.day, tzinfo=KST)
     end_at = datetime(last.year, last.month, last.day, tzinfo=KST)
+    return start_at, end_at
+
+
+@router.get("", response_model=Usage)
+def summary(period: Literal["today", "month", "custom"] = "today",
+            start: Day = None, end: Day = None):
+    at = usage.now()
+    start_at, end_at = period_range(period, start, end, at)
     counting, rows = usage.period(start_at, end_at)
     price(rows, at)
     for row in rows:

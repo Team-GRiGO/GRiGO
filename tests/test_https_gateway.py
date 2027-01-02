@@ -23,7 +23,7 @@ def fake_origin(tmp_path, monkeypatch):
                 "GRIGO_AI_MODE", "GRIGO_ROLE", "GRIGO_ENABLE_NAVER",
                 "GRIGO_CONTROL_ORIGIN", "GRIGO_RUNTIME_ORIGIN", "GRIGO_PUBLIC_ORIGIN",
                 "GRIGO_STUDIO_ORIGIN", "GRIGO_STAGE_SHA", "GRIGO_FORMS_API_ORIGIN",
-                "GRIGO_SECTIONS", "GRIGO_PUBLISH_STACK"):
+                "GRIGO_SECTIONS", "GRIGO_PUBLISH_STACK", "GRIGO_TRAFFIC_METRICS"):
         monkeypatch.setenv(key, "")
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("GRIGO_STORAGE", "sqlite")

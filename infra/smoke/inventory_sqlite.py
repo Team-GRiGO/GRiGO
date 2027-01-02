@@ -16,7 +16,7 @@ KNOWN = (
     "login-start", "login-success", "market-receipt-meta", "member", "mfa-recovery", "orders",
     "personal-site", "proposal", "publication", "publication-key",
     "release", "release-generation", "release-history", "release-input",
-    "release-key", "release-pending", "running-jobs", "voice",
+    "release-key", "release-pending", "running-jobs", "traffic-since", "voice",
 )
 
 

@@ -288,6 +288,10 @@ export type PeriodProps = {
   onAccessError: () => void;
 };
 
+// 직접 지정하는 기간을 아직 정하지 않았으면 null
+export const periodQuery = (period: Period) => period.name !== "custom" ? "period=" + period.name
+  : period.start && period.end ? `period=custom&start=${period.start}&end=${period.end}` : null;
+
 // 기간을 골라 집계를 조회하는 화면의 공통 틀. children은 조회 결과와 관계없이 늘 보인다.
 export function PeriodView<T extends { asOf: string; start: string; end: string }>({
   title, path, subject, state, detail, children, canEdit, period, onPeriod, onRefresh, onAccessError,
@@ -300,8 +304,7 @@ export function PeriodView<T extends { asOf: string; start: string; end: string 
   detail: (found: T) => ReactNode;
   children: ReactNode;
 }) {
-  const query = period.name !== "custom" ? "period=" + period.name
-    : period.start && period.end ? `period=custom&start=${period.start}&end=${period.end}` : null;
+  const query = periodQuery(period);
   // 어느 기간의 결과인지 함께 두어 기간을 바꾼 직후 이전 합계가 보이지 않게 한다.
   const [result, setResult] = useState<{ query: string; found: T | null } | null>(null);
   const [retry, setRetry] = useState(0);
