@@ -2,10 +2,10 @@ import os
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
-from packages import booking, customers, page_links, section_images, voice
+from packages import booking, catalog, customers, page_links, section_images, voice
 from packages.forms import (
     Submission,
     accepting,
@@ -54,6 +54,8 @@ class PublicContent(Strict):
     formVersion: str | None = None
     # Whether visitors can sign in here. Left out while they cannot.
     login: Literal[True] | None = None
+    # Whether GET catalog has anything to show. Left out while it has not.
+    catalog: Literal[True] | None = None
 
 
 class RuntimePage(Strict):
@@ -128,7 +130,7 @@ def published_page(slug: str, response: Response, path: str = "", item: page_lin
             if matched is None:
                 raise HTTPException(404)
             if matched.get("kind") == "detail":
-                selected = next((entry for entry in matched.get("entries", []) if entry["id"] == item), None)
+                selected = next((entry for entry in page_links.live_entries(conn, site, matched) if entry["id"] == item), None)
                 if not selected:
                     raise HTTPException(404)
             spec = page_links.expand(spec, matched)["spec"]
@@ -138,6 +140,7 @@ def published_page(slug: str, response: Response, path: str = "", item: page_lin
         return PublishedPage(
             formVersion=form_version(form) if form and accepting(conn, site) else None,
             login=customers.accepting(conn, site) or None,
+            catalog=catalog.showing(conn, site) or None,
             siteId=site,
             releaseId=active["releaseId"],
             spec=spec,
@@ -165,11 +168,11 @@ IMAGE_HEADERS = {"ETag": {"schema": {"type": "string"}, "description": "Quoted W
     responses={
         200: {**section_images.WEBP, "headers": IMAGE_HEADERS},
         304: {"description": "Public image unchanged", "headers": IMAGE_HEADERS},
-        404: {"description": "Image not in the current public release or unavailable"},
+        404: {"description": "Image not in the current public release or catalog, or unavailable"},
     },
 )
 def published_image(siteId: str, assetId: str, if_none_match: str = Header(default="")):
-    """Only photos referenced by the current public generation are visible."""
+    """Only photos of the current public generation and of shown catalog items are visible."""
     from packages.domains import published_pages
 
     if split():
@@ -179,7 +182,8 @@ def published_image(siteId: str, assetId: str, if_none_match: str = Header(defau
         if not active:
             raise HTTPException(404)
         pages = published_pages(conn, siteId)
-        if assetId not in section_images.selected(active["spec"], *(p["spec"] for p in pages)):
+        if (assetId not in section_images.selected(active["spec"], *(p["spec"] for p in pages))
+                and assetId not in section_images.catalog_photos(conn, siteId, shown=True)):
             raise HTTPException(404)
         digest = section_images.image_digest(conn, siteId, assetId)
     return section_images.serve(siteId, assetId, digest, if_none_match=if_none_match)
@@ -212,10 +216,11 @@ def public(siteId: str, response: Response):
             active = live_page(c, siteId)
             if active:
                 active["collect"] = collecting(c, siteId)
+                active["catalog"] = catalog.showing(c, siteId) or None
                 pages = get(c, siteId, "published-pages", "current") or []
                 if page_links.managed(pages):
                     active["pages"] = page_links.visible_pages(active["spec"], pages)
-                    entries = page_links.visible_items(pages)
+                    entries = [e for page in pages for e in page_links.live_entries(c, siteId, page)]
                     if entries:
                         active["items"] = entries
                 form = active["spec"].get("form")
@@ -394,6 +399,74 @@ def cancel(siteId: str, bookingId: str, member: MemberId):
 
 
 app.include_router(booking_router)
+
+
+class CatalogItem(Strict):
+    itemId: str
+    name: str
+    description: str
+    price: int
+    category: str | None
+    # Served by GET images/{image}.
+    image: str | None
+
+
+class CatalogPage(Strict):
+    items: list[CatalogItem]
+    # How many match, over all pages.
+    total: int
+    # Send it as offset to get the following ones. Null on the last page.
+    next: int | None
+    categories: list[str]
+
+
+def catalog_ready():
+    if split():
+        raise HTTPException(501, "The catalog is unavailable in split DB test mode")
+
+
+catalog_router = APIRouter(
+    prefix="/sites/{siteId}/catalog",
+    dependencies=[Depends(catalog_ready)],
+    responses={501: {"description": "Catalog unavailable in split DB test mode"}},
+)
+Price = Annotated[int | None, Query(ge=0, le=catalog.MAX_PRICE)]
+
+
+def public_item(item):
+    return {key: item[key] for key in CatalogItem.model_fields}
+
+
+@catalog_router.get("", response_model=CatalogPage, responses={404: {"description": "No public page"}})
+def search_catalog(
+    siteId: str,
+    response: Response,
+    q: Annotated[str, Query(max_length=100)] = "",
+    category: Annotated[str | None, Query(max_length=30)] = None,
+    minPrice: Price = None,
+    maxPrice: Price = None,
+    sort: catalog.Order = "new",
+    offset: Annotated[int, Query(ge=0, le=catalog.MOST)] = 0,
+):
+    """The shown items that meet every condition. Hidden items are never counted or returned."""
+    response.headers["Cache-Control"] = "no-store"
+    with db("runtime", read_only=True) as c:
+        found = catalog.search(c, siteId, q=q, category=category, low=minPrice, high=maxPrice,
+                               order=sort, offset=offset)
+    return {**found, "items": [public_item(i) for i in found["items"]]}
+
+
+@catalog_router.get(
+    "/{itemId}", response_model=CatalogItem,
+    responses={404: {"description": "No public page, or no such item to show"}},
+)
+def catalog_item(siteId: str, itemId: catalog.ItemID, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    with db("runtime", read_only=True) as c:
+        return public_item(catalog.detail(c, siteId, itemId))
+
+
+app.include_router(catalog_router)
 
 
 class VoiceOffered(Strict):

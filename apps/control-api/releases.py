@@ -493,7 +493,7 @@ def change_visibility(site, key, action, slug=None):
         if existing:
             home = existing["spec"]
             pages = page_links.prepare(
-                conn, site, home, domains.published_pages(conn, site), restore=True, recovery=True,
+                conn, site, home, domains.published_pages(conn, site), restore=True, recovery=True, reopening=True,
             )
             require_publishable(home, page_links.visible_pages(home, pages))
         return domains.requested(conn, site, slug)

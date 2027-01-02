@@ -7,7 +7,8 @@ from pathlib import Path
 
 KNOWN = (
     "ai-call", "ai-call-since", "ai-task-call",
-    "active", "booking", "booking-session-key", "collect", "control", "control-key", "control-log",
+    "active", "booking", "booking-session-key", "catalog-item", "catalog-item-key",
+    "collect", "control", "control-key", "control-log",
     "conversion-account", "conversion-since", "creator-appeal", "creator-item",
     "creator-report", "creator-report-key", "creator-report-open", "creator-submit-key",
     "creator-version", "creator-version-key", "customers", "daily-job-count", "draft",

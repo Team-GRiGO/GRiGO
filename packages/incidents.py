@@ -254,10 +254,9 @@ def views(conn, site):
     for stored in extra:
         spec = page_links.expand(page["spec"], stored)["spec"]
         if stored.get("kind") == "detail":
-            # Blocks and CTAs are shared. Probe both ends of the published
-            # snapshot so retries cover the same URLs even if the catalog changes.
-            # An empty template has no public URL.
-            entries = stored.get("entries", [])
+            # Blocks and CTAs are shared. Probe both ends of what visitors can open now:
+            # a hidden item is a 404, not a broken page. An empty template has no public URL.
+            entries = page_links.live_entries(conn, site, stored)
             if len(entries) > 2:
                 entries = (entries[0], entries[-1])
             items = [entry["id"] for entry in entries]
