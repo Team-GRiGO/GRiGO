@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Apply, Landing, Brand, isSections, offline, Sections, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
-import { Booking, comeBack } from "./booking";
+import { Booking, comeBack, MINE, MyBookings } from "./booking";
 import { Closed } from "./closed";
 import { markOwner, useCollect } from "./collect";
 import { Login } from "./login";
@@ -72,10 +72,16 @@ export default function Runtime() {
   const [site, set] = useState<PublicSite>();
   const form = useRef<HTMLDialogElement>(null),
     loginPop = useRef<HTMLDialogElement>(null),
-    bookPop = useRef<HTMLDialogElement>(null);
+    bookPop = useRef<HTMLDialogElement>(null),
+    minePop = useRef<HTMLDialogElement>(null);
   // 예약을 받고 있는지와, 예약하기를 누른 횟수
   const [booking, setBooking] = useState(false),
-    [asked, book] = useState(0);
+    [asked, book] = useState(0),
+    // 로그인한 방문자의 예약이 있는지와, 내 예약을 누른 횟수
+    [has, setHas] = useState(false),
+    [askedMine, mine] = useState(0),
+    // 공개를 내렸지만 앞으로의 예약이 남은 사이트
+    [waiting, wait] = useState("");
   const [message, say] = useState(""),
     // 사이트 대신 보여줄 화면
     [instead, show] = useState<"" | "closed" | "missing" | "broken">("");
@@ -188,6 +194,10 @@ export default function Runtime() {
         if (r.status === 503)
           return r.json().then((e) => {
             if (e.errorCode !== "SITE_UNPUBLISHED") throw Error();
+            if (e.bookings) {
+              wait(id);
+              if (params.has("loginError")) say("로그인을 완료하지 못했어요. 다시 로그인해 주세요.");
+            }
             show("closed");
           });
         if (!r.ok) throw Error();
@@ -248,32 +258,67 @@ export default function Runtime() {
       renew={renew}
     />
   );
-  const login = site?.login && (
+  const openLogin = () => loginPop.current?.showModal();
+  const member = site?.login ? site.siteId : waiting;
+  const login = member && (
     <>
       <Login
         api={api}
-        site={site.siteId}
-        color={site.spec.brandColor}
+        site={member}
+        color={site?.spec.brandColor}
         real={realLogin}
         say={say}
         pop={loginPop}
-        // 예약 창에서 연 로그인이면 돌아와서 예약을 잇는다.
-        onStart={() => bookPop.current?.open && comeBack(site.siteId)}
+        bar={!waiting}
+        // 예약이나 내 예약 창에서 연 로그인이면 돌아와서 그 창을 다시 연다.
+        onStart={() => {
+          if (minePop.current?.open) comeBack(member + MINE);
+          else if (bookPop.current?.open) comeBack(member);
+        }}
+        onMember={() =>
+          !offline &&
+          fetch(api + "/sites/" + member + "/bookings", { credentials: "include", cache: "no-store" })
+            .then((res) => (res.ok ? res.json() : { items: [] }))
+            .then(({ items }) => setHas(items.length > 0))
+            .catch(() => {})
+        }
+        onMine={booking || has ? () => mine((n) => n + 1) : undefined}
         onBook={booking ? () => book((n) => n + 1) : undefined}
       />
-      {booking && (
+      <MyBookings
+        api={api}
+        site={member}
+        color={site?.spec.brandColor}
+        asked={askedMine}
+        pop={minePop}
+        onLogin={openLogin}
+      />
+      {booking && site && (
         <Booking
           api={api}
           site={site.siteId}
           color={site.spec.brandColor}
           asked={asked}
           pop={bookPop}
-          onLogin={() => loginPop.current?.showModal()}
+          onLogin={openLogin}
         />
       )}
     </>
   );
-  if (instead === "closed") return <Closed />;
+  if (instead === "closed")
+    return (
+      <>
+        {login}
+        <Closed>
+          {waiting && (
+            <button type="button" onClick={() => mine((n) => n + 1)}>
+              내 예약 확인
+            </button>
+          )}
+          {waiting && message && <p role="status">{message}</p>}
+        </Closed>
+      </>
+    );
   if (instead === "missing") return <Missing />;
   if (instead === "broken") return <Broken />;
   const isDemo = !staticPublish && site?.current === undefined && !realLogin;

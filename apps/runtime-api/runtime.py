@@ -63,6 +63,8 @@ class Accepted(Strict):
 
 class Maintenance(Strict):
     errorCode: Literal["SITE_UNPUBLISHED"] = "SITE_UNPUBLISHED"
+    # Someone booked ahead, so visitors can still sign in to see or cancel it. Left out otherwise.
+    bookings: Literal[True] | None = None
 
 
 class PageLink(Strict):
@@ -92,7 +94,7 @@ def published_page(slug: str, response: Response, path: str = ""):
             raise HTTPException(404)
         if get(conn, site, "publication", "reopenUntil") is not None:
             return JSONResponse(
-                Maintenance().model_dump(),
+                Maintenance().model_dump(exclude_none=True),
                 status_code=503,
                 headers={"Cache-Control": "no-store"},
             )
@@ -137,8 +139,9 @@ def public(siteId: str, response: Response):
             active = {"siteId": siteId, "releaseId": row[0], "spec": row[1]} if row else None
         else:
             if get(c, siteId, "publication", "reopenUntil") is not None:
+                waiting = (customers.accepting(c, siteId) and booking.ahead(c, siteId)) or None
                 return JSONResponse(
-                    Maintenance().model_dump(),
+                    Maintenance(bookings=waiting).model_dump(exclude_none=True),
                     status_code=503,
                     headers={"Cache-Control": "no-store"},
                 )
@@ -223,6 +226,8 @@ class Booked(Strict):
     bookedAt: datetime
     status: Literal["confirmed", "cancelled"]
     cancelledAt: datetime | None
+    # Who cancelled it. Null while it is confirmed.
+    cancelledBy: Literal["member", "founder"] | None
     sessionId: str
     # As it was when booked.
     title: str

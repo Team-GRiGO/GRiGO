@@ -4851,14 +4851,57 @@ test("예약 받기 · 회차를 만들어 켜면 방문자가 로그인해 예�
   await expect(sheet.getByText("예약을 받고 있거나 앞으로의 예약이 남아 있어 로그인을 끌 수 없어요.")).toBeVisible();
   await expect(login).toBeChecked();
 
-  // 다른 시험에 남지 않게 되돌린다.
-  const own = await (await visitor.request.get("http://127.0.0.1:8001/sites/founder-a/bookings")).json();
-  await visitor.request.post(`http://127.0.0.1:8001/sites/founder-a/bookings/${own.items[0].bookingId}/cancel`);
+  // 공개를 내리고 로그인이 끝나도 점검 중 화면에서 로그인해 본인 예약을 취소한다.
+  const turn = (action: string) => request.post(API + action, { headers: { ...headers, "Idempotency-Key": action + run }, data: {} });
+  expect((await turn("unpublish")).ok()).toBe(true);
+  await visitor.clearCookies();
+  await shop.goto("http://127.0.0.1:3001/?site=founder-a");
+  const mine = shop.getByRole("dialog", { name: "내 예약" }),
+    held = mine.getByRole("listitem").filter({ hasText: name });
+  await expect(shop.getByRole("heading", { name: "잠시 점검 중이에요" })).toBeVisible();
+  await expect(shop.getByRole("button", { name: "로그인", exact: true })).toHaveCount(0);
+  await shop.getByRole("button", { name: "내 예약 확인" }).click();
+  await mine.getByRole("button", { name: "로그인하고 내 예약 보기" }).click();
+  await shop.getByRole("button", { name: "카카오 로그인" }).click();
+  await expect(held).toContainText("까지 취소할 수 있어요");
+  await held.getByRole("button", { name: /예약 취소/ }).click();
+  await held.getByRole("button", { name: "그대로 두기" }).click();
+  await held.getByRole("button", { name: /예약 취소/ }).click();
+  await held.getByRole("button", { name: "취소하기" }).click();
+  await expect(mine.getByText("예약을 취소했어요.")).toBeVisible();
+  await expect(held).toContainText("취소했어요");
+  await expect(held.getByRole("button")).toHaveCount(0);
+  expect(await shop.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await shop.reload();
+  await expect(shop.getByRole("heading", { name: "잠시 점검 중이에요" })).toBeVisible();
+  await expect(shop.getByRole("button", { name: "내 예약 확인" })).toHaveCount(0);
+  expect((await turn("reopen")).ok()).toBe(true);
+
+  // 다시 예약하면 창업자가 취소하고, 방문자는 사이트에서 취소했다는 것을 본다.
+  await shop.reload();
+  await shop.getByRole("button", { name: "예약하기", exact: true }).click();
+  await seat.click();
+  await ask.getByLabel("개인정보 수집·이용에 동의해요").check();
+  await ask.getByRole("button", { name: "예약하기" }).click();
+  await expect(ask.getByText("예약했어요")).toBeVisible();
+  await sheet.getByRole("button", { name: "편집 화면으로 가기" }).click();
+  await enter.click();
+  const guest = sheet.getByRole("listitem").filter({ hasText: "김방문" }).filter({ hasText: name });
+  await guest.first().getByRole("button", { name: /예약 취소/ }).click();
+  await page.getByRole("alertdialog", { name: "예약을 취소할까요?" }).getByRole("button", { name: "예약 취소하기" }).click();
+  await expect(sheet.getByText("예약한 사람에게 직접 알려 주세요.")).toBeVisible();
+  await expect(guest.first()).toContainText("내가 취소함");
+  await expect(guest.nth(1)).toContainText("예약자가 취소함");
+  await expect(row.first()).toContainText("예약 0명 / 정원 2명");
+
+  // 예약 접수를 멈춘 뒤에도 내 예약은 볼 수 있다. 다른 시험에 남지 않게 되돌린다.
   await taking.click();
   await expect(taking).not.toBeChecked();
   await shop.reload();
   await expect(shop.getByRole("button", { name: "로그인", exact: true }).or(shop.getByRole("button", { name: "로그아웃" }))).toBeVisible();
   await expect(shop.getByRole("button", { name: "예약하기", exact: true })).toHaveCount(0);
+  await shop.getByRole("button", { name: "내 예약", exact: true }).click();
+  await expect(held.first()).toContainText("사이트에서 취소했어요");
   await login.click();
   await expect(login).not.toBeChecked();
   const off = await request.get(API + "customers", { headers });
@@ -4917,4 +4960,47 @@ test("예약 창 · 신청 폼이 없는 페이지는 신청 버튼으로 열고
   offer = { open: true, sessions: [] };
   await page.getByRole("button", { name: "예약하기", exact: true }).click();
   await expect(list.getByText("지금 예약할 수 있는 시간이 없어요.")).toBeVisible();
+});
+
+test("내 예약 · 취소할 수 없는 예약과 거절, 끊긴 응답, 끝난 로그인을 알리고 더 불러온다", async ({ page }) => {
+  const allow = { "access-control-allow-origin": "http://127.0.0.1:3001", "access-control-allow-credentials": "true" };
+  const one = { bookingId: "a", sessionId: "s", status: "confirmed", cancelledBy: null, title: "원데이", startsAt: "2030-01-05T01:00:00Z", endsAt: "2030-01-05T03:00:00Z", cancelUntil: "2030-01-04T01:00:00Z", name: "김방문", phone: "010-1" };
+  let status = 409, more = 500, signed = true;
+  await page.route("**/sites/founder-a", (route) =>
+    route.fulfill({ json: { siteId: "founder-a", releaseId: "v1", spec: demo.b.current, login: true }, headers: allow }),
+  );
+  await page.route("**/auth/me?*", (route) => route.fulfill({ json: { provider: "google" }, headers: allow }));
+  await page.route("**/sites/founder-a/booking", (route) => route.fulfill({ json: { open: false, sessions: [] }, headers: allow }));
+  await page.route("**/sites/founder-a/bookings", (route) =>
+    signed
+      ? route.fulfill({ json: { items: [one, { ...one, bookingId: "b", title: "기한 지난 반", cancelUntil: "2020-01-01T00:00:00Z" }], next: "b" }, headers: allow })
+      : route.fulfill({ status: 401, json: {}, headers: allow }),
+  );
+  await page.route("**/sites/founder-a/bookings?before=b", (route) =>
+    route.fulfill({ status: more, json: { items: [{ ...one, bookingId: "c", title: "지난 반", startsAt: "2020-01-01T00:00:00Z", endsAt: "2020-01-01T01:00:00Z", cancelUntil: "2020-01-01T00:00:00Z" }], next: null }, headers: allow }),
+  );
+  await page.route("**/bookings/a/cancel", (route) => (status ? route.fulfill({ status, json: {}, headers: allow }) : route.abort()));
+  await page.goto("http://127.0.0.1:3001/?site=founder-a");
+  // 예약을 받지 않아도 예약한 적이 있으면 버튼이 있다.
+  await page.getByRole("button", { name: "내 예약", exact: true }).click();
+  const mine = page.getByRole("dialog", { name: "내 예약" });
+  await expect(mine.getByRole("listitem").filter({ hasText: "원데이" })).toContainText("2030년 1월 4일 (금) 10:00까지 취소할 수 있어요");
+  const late = mine.getByRole("listitem").filter({ hasText: "기한 지난 반" });
+  await expect(late).toContainText("취소할 수 있는 시간이 지났어요");
+  await expect(late.getByRole("button")).toHaveCount(0);
+  await mine.getByRole("button", { name: "더 보기" }).click();
+  await expect(mine.getByText("예약을 더 불러오지 못했어요.")).toBeVisible();
+  more = 200;
+  await mine.getByRole("button", { name: "더 보기" }).click();
+  await expect(mine.getByRole("listitem").filter({ hasText: "지난 예약이에요" })).toHaveCount(1);
+  for (const [next, text] of [[409, "취소할 수 있는 시간이 지났어요."], [0, "취소됐는지 확인하지 못했어요."]] as const) {
+    status = next;
+    await mine.getByRole("button", { name: /^원데이 .* 예약 취소$/ }).click();
+    await mine.getByRole("button", { name: "취소하기" }).click();
+    await expect(mine.getByText(text, { exact: next === 409 }).last()).toBeVisible();
+  }
+  signed = false;
+  await mine.getByRole("button", { name: "닫기" }).click();
+  await page.getByRole("button", { name: "내 예약", exact: true }).click();
+  await expect(mine.getByRole("button", { name: "로그인하고 내 예약 보기" })).toBeVisible();
 });

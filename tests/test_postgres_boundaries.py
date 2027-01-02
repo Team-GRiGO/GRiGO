@@ -303,10 +303,12 @@ def test_delivery_role_permissions(isolated_databases):
             public.execute(book, ("site-a", "b2", "k2", "0" * 64))
         public.execute("UPDATE grigo_booking.bookings SET status='cancelled', cancelled='2027-01-02' WHERE id='b1'")
         public.execute(book, ("site-a", "b2", "k2", "0" * 64))
+        assert public.execute("SELECT count(*) FROM grigo_booking.booking_founder_cancels").fetchone()[0] == 0
         for denied, values in (("SELECT answers FROM grigo_forms.submissions", ()),
                                ("UPDATE grigo_booking.booking_sessions SET capacity=9", ()),
                                ("UPDATE grigo_booking.bookings SET answers='{}'", ()),
                                ("DELETE FROM grigo_booking.bookings", ()),
+                               ("INSERT INTO grigo_booking.booking_founder_cancels VALUES ('site-a','b1')", ()),
                                (book, ("site-b", "b3", "k3", "0" * 64)),
                                ("UPDATE grigo_modules.module_notices SET state='sent'", ()),
                                ("DELETE FROM grigo_forms.submissions", ()),

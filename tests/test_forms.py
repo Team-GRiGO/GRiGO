@@ -171,6 +171,19 @@ def test_list_pages_do_not_skip_or_repeat(monkeypatch):
     assert found == ids[::-1]
 
 
+def test_founder_marks_a_submission_done_and_back():
+    live()
+    sent = send().json()["submissionId"]
+    path = f"submissions/{sent}"
+    before = manage().json()["items"][0]
+    assert manage(path, owner="b", json={"status": "done"}).status_code == 403
+    assert manage(path, site="b", json={"status": "done"}).status_code == 404
+    assert manage(path, json={"status": "cancelled"}).status_code == 422
+    for status in ("done", "done", "received"):
+        marked = manage(path, json={"status": status})
+        assert marked.json() == before | {"status": status} == manage().json()["items"][0]
+
+
 def test_real_login_server_needs_both_settings(monkeypatch):
     live()
     monkeypatch.setenv("GRIGO_AUTH_MODE", "oauth")

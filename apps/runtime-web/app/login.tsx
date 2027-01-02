@@ -19,7 +19,10 @@ export function Login({
   say,
   pop,
   onBook,
+  onMine,
+  onMember,
   onStart,
+  bar = true,
 }: {
   api: string;
   site: string;
@@ -31,8 +34,14 @@ export function Login({
   pop: RefObject<HTMLDialogElement | null>;
   // 예약을 받는 동안만 있다.
   onBook?: () => void;
+  // 로그인한 방문자에게만 보인다. 예약을 받은 적이 없는 사이트에는 없다.
+  onMine?: () => void;
+  // 로그인한 방문자임을 확인했을 때
+  onMember?: () => void;
   // 로그인하러 떠나기 직전
   onStart: () => void;
+  // false면 로그인한 동안에만 맨 위 줄을 보여준다.
+  bar?: boolean;
 }) {
   const id = useId();
   // 로그인한 제공자. 확인하기 전에는 undefined, 로그아웃 상태면 빈 글자
@@ -46,7 +55,10 @@ export function Login({
         if (!r.ok) throw Error();
         return r.json();
       })
-      .then((m) => set(m.provider || ""))
+      .then((m) => {
+        set(m.provider || "");
+        if (m.provider) onMember?.();
+      })
       .catch(() => {
         set("");
         say("로그인 상태를 확인하지 못했어요.");
@@ -80,10 +92,15 @@ export function Login({
 
   return (
     <>
-      <div className="login-bar">
+      {(bar || member) && <div className="login-bar">
         {onBook && (
           <button type="button" className="login-book" onClick={onBook}>
             예약하기
+          </button>
+        )}
+        {member && onMine && (
+          <button type="button" className="login-mine" onClick={onMine}>
+            내 예약
           </button>
         )}
         {member ? (
@@ -100,7 +117,7 @@ export function Login({
             </button>
           )
         )}
-      </div>
+      </div>}
       <dialog
         ref={pop}
         className="apply"

@@ -506,6 +506,7 @@ export type SessionInput = Omit<BookingSession, "sessionId" | "booked" | "closes
 export type BookingRecord = {
   bookingId: string;
   status: "confirmed" | "cancelled";
+  cancelledBy: "member" | "founder" | null;
   title: string;
   startsAt: string;
   endsAt: string;
@@ -534,6 +535,9 @@ export const bookingRecords = async (
   before?: string,
 ): Promise<{ items: BookingRecord[]; next: string | null }> =>
   offline ? { items: [], next: null } : live(site, "bookings" + (before ? "?before=" + before : ""));
+// 되돌릴 수 없다. 다시 보내도 처음 취소한 결과가 온다.
+export const cancelBooking = (site: string, id: string): Promise<BookingRecord> =>
+  live(site, "bookings/" + id + "/cancel", {});
 // AI가 쓴 폼. 저장하지 않으므로 창업자가 확인하고 페이지에 넣는다. 서버는 AI의 답을 25초까지 기다린다.
 export const proposeForm = (
   site: string,

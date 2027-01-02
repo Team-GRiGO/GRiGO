@@ -1,5 +1,5 @@
 import { RefObject, useEffect, useId, useRef, useState } from "react";
-import { Apply, when } from "@grigo/renderer";
+import { Apply, moment, when } from "@grigo/renderer";
 
 type Session = {
   sessionId: string;
@@ -9,15 +9,38 @@ type Session = {
   endsAt: string;
   left: number;
 };
-type Mine = { sessionId: string; status: string; name: string; phone: string };
-// 로그인하러 다녀온 뒤 예약 창을 다시 연다. 값은 사이트 번호다.
+type Mine = {
+  bookingId: string;
+  sessionId: string;
+  status: "confirmed" | "cancelled";
+  cancelledBy: "member" | "founder" | null;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  cancelUntil: string;
+  name: string;
+  phone: string;
+};
+// 로그인하러 다녀온 뒤 열려 있던 창을 다시 연다. 값은 사이트 번호이고, 내 예약 창이면 뒤에 MINE을 붙인다.
 const BACK = "grigo-booking";
-export function comeBack(site: string) {
+export const MINE = " mine";
+export function comeBack(where: string) {
   try {
-    sessionStorage.setItem(BACK, site);
+    sessionStorage.setItem(BACK, where);
   } catch {
     // 저장할 수 없는 브라우저에서는 방문자가 다시 누른다.
   }
+}
+function cameBack(where: string) {
+  try {
+    if (sessionStorage.getItem(BACK) !== where) return false;
+    sessionStorage.removeItem(BACK);
+  } catch {
+    return false;
+  }
+  // 로그인하지 못하고 돌아왔으면 그 안내를 가리지 않는다.
+  const params = new URLSearchParams(location.search);
+  return !params.has("denied") && !params.has("loginError");
 }
 // 서버의 packages/booking.py CONTACT와 같은 항목이다.
 const FIELDS = [
@@ -78,16 +101,7 @@ export function Booking({
     if (!pop.current?.open) pop.current?.showModal();
   }
   useEffect(() => {
-    let back: string | null = null;
-    try {
-      back = sessionStorage.getItem(BACK);
-      sessionStorage.removeItem(BACK);
-    } catch {
-      // 위와 같다.
-    }
-    // 로그인하지 못하고 돌아왔으면 그 안내를 가리지 않는다.
-    const params = new URLSearchParams(location.search);
-    if (back === site && !params.has("denied") && !params.has("loginError")) show();
+    if (cameBack(site)) show();
   }, []);
   useEffect(() => {
     if (asked) show();
@@ -203,5 +217,182 @@ export function Booking({
         />
       )}
     </>
+  );
+}
+
+// 로그인한 방문자의 예약 목록과 취소. 예약을 그만 받거나 공개를 내린 뒤에도 쓴다.
+export function MyBookings({
+  api,
+  site,
+  color = "#17181c",
+  asked,
+  pop,
+  onLogin,
+}: {
+  api: string;
+  site: string;
+  color?: string;
+  // 내 예약을 누른 횟수
+  asked: number;
+  pop: RefObject<HTMLDialogElement | null>;
+  onLogin: () => void;
+}) {
+  const id = useId();
+  const [state, set] = useState<"loading" | "failed" | "signedOut" | "ready">("loading"),
+    [items, setItems] = useState<Mine[]>([]),
+    [next, setNext] = useState<string | null>(null),
+    // 취소할지 묻고 있는 예약
+    [asking, ask] = useState(""),
+    [busy, lock] = useState(false),
+    [said, say] = useState("");
+  const at = `${api}/sites/${site}/bookings`;
+
+  async function load(before = "") {
+    try {
+      const res = await fetch(at + (before && "?before=" + before), {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (res.status === 401) return set("signedOut");
+      if (!res.ok) throw Error();
+      const found: { items: Mine[]; next: string | null } = await res.json();
+      setItems((now) => (before ? [...now, ...found.items] : found.items));
+      setNext(found.next);
+      set("ready");
+    } catch {
+      if (before) say("예약을 더 불러오지 못했어요. 다시 눌러 주세요.");
+      else set("failed");
+    }
+  }
+  function show() {
+    set("loading");
+    ask("");
+    say("");
+    void load();
+    if (!pop.current?.open) pop.current?.showModal();
+  }
+  async function more() {
+    lock(true);
+    say("");
+    await load(next!);
+    lock(false);
+  }
+  async function cancel(booking: string) {
+    lock(true);
+    say("");
+    try {
+      const res = await fetch(`${at}/${booking}/cancel`, { method: "POST", credentials: "include" });
+      if (res.status === 401) return set("signedOut");
+      if (res.status === 409) say("취소할 수 있는 시간이 지났어요.");
+      else if (!res.ok) throw Error();
+      else {
+        const done: Mine = await res.json();
+        setItems((now) => now.map((b) => (b.bookingId === booking ? done : b)));
+        say(done.cancelledBy === "founder" ? "이미 사이트에서 취소한 예약이에요." : "예약을 취소했어요.");
+      }
+    } catch {
+      say("취소됐는지 확인하지 못했어요. 다시 눌러도 한 번만 취소돼요.");
+    } finally {
+      ask("");
+      lock(false);
+    }
+  }
+  useEffect(() => {
+    if (cameBack(site + MINE)) show();
+  }, []);
+  useEffect(() => {
+    if (asked) show();
+  }, [asked]);
+
+  const past = (time: string) => Date.parse(time) <= Date.now();
+  const stateOf = (b: Mine) =>
+    b.status === "cancelled"
+      ? b.cancelledBy === "founder"
+        ? "사이트에서 취소했어요"
+        : "취소했어요"
+      : past(b.startsAt)
+        ? "지난 예약이에요"
+        : past(b.cancelUntil)
+          ? "예약했어요 · 취소할 수 있는 시간이 지났어요"
+          : `예약했어요 · ${moment(b.cancelUntil)}까지 취소할 수 있어요`;
+  return (
+    <dialog
+      ref={pop}
+      className="apply"
+      aria-labelledby={id}
+      style={{ "--apply": color } as React.CSSProperties}
+    >
+      <header>
+        <h2 id={id}>내 예약</h2>
+        <button type="button" aria-label="닫기" onClick={() => pop.current?.close()}>
+          ✕
+        </button>
+      </header>
+      {state === "signedOut" ? (
+        <>
+          <p className="apply-note">예약을 보려면 먼저 로그인해 주세요.</p>
+          <button type="button" className="apply-send" onClick={onLogin}>
+            로그인하고 내 예약 보기
+          </button>
+        </>
+      ) : state === "ready" && items.length > 0 ? (
+        <ul className="booking-list">
+          {items.map((b) => (
+            <li key={b.bookingId} className="booking-mine">
+              <b>{b.title}</b>
+              <span>{when(b.startsAt, b.endsAt)}</span>
+              <small>{stateOf(b)}</small>
+              {b.status === "confirmed" && !past(b.cancelUntil) && (
+                <div>
+                  {asking === b.bookingId ? (
+                    <>
+                      <p>취소하면 자리가 바로 비어요. 취소할까요?</p>
+                      <button type="button" disabled={busy} autoFocus onClick={() => ask("")}>
+                        그대로 두기
+                      </button>
+                      <button type="button" disabled={busy} onClick={() => void cancel(b.bookingId)}>
+                        {busy ? "취소하는 중…" : "취소하기"}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-label={`${b.title} ${when(b.startsAt, b.endsAt)} 예약 취소`}
+                      onClick={() => ask(b.bookingId)}
+                    >
+                      예약 취소
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="apply-done" role="status">
+          <p>
+            {state === "loading"
+              ? "내 예약을 불러오고 있어요."
+              : state === "failed"
+                ? "내 예약을 불러오지 못했어요."
+                : "아직 예약이 없어요."}
+          </p>
+          {state === "failed" && (
+            <button type="button" className="apply-send" onClick={show}>
+              다시 불러오기
+            </button>
+          )}
+        </div>
+      )}
+      {state === "ready" && next && (
+        <button type="button" className="booking-more" disabled={busy} onClick={() => void more()}>
+          더 보기
+        </button>
+      )}
+      <p className="booking-said" role="status">
+        {said}
+      </p>
+    </dialog>
   );
 }

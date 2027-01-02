@@ -305,6 +305,21 @@
             ],
             "title": "Cancelledat"
           },
+          "cancelledBy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "member",
+                  "founder"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelledby"
+          },
           "endsAt": {
             "format": "date-time",
             "title": "Endsat",
@@ -345,6 +360,7 @@
           "bookedAt",
           "status",
           "cancelledAt",
+          "cancelledBy",
           "sessionId",
           "title",
           "startsAt",
@@ -2253,6 +2269,24 @@
         "title": "Pending",
         "type": "object"
       },
+      "Progress": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "received",
+              "done"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "Progress",
+        "type": "object"
+      },
       "Prompt": {
         "additionalProperties": false,
         "properties": {
@@ -2516,7 +2550,10 @@
             "type": "string"
           },
           "status": {
-            "const": "received",
+            "enum": [
+              "received",
+              "done"
+            ],
             "title": "Status",
             "type": "string"
           },
@@ -5314,6 +5351,69 @@
         "summary": "Bookings"
       }
     },
+    "/v1/sites/{siteId}/bookings/{bookingId}/cancel": {
+      "post": {
+        "description": "Cancel a visitor's booking, even after their own deadline. Nobody tells the visitor.\n\nRepeating it, or cancelling what the visitor cancelled, returns the first result.",
+        "operationId": "cancel_v1_sites__siteId__bookings__bookingId__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bookingId",
+            "required": true,
+            "schema": {
+              "title": "Bookingid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booking"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown booking"
+          },
+          "409": {
+            "description": "SESSION_STARTED"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel"
+      }
+    },
     "/v1/sites/{siteId}/collect": {
       "get": {
         "operationId": "collect_v1_sites__siteId__collect_get",
@@ -6946,6 +7046,76 @@
           }
         ],
         "summary": "Submissions"
+      }
+    },
+    "/v1/sites/{siteId}/submissions/{submissionId}": {
+      "post": {
+        "description": "Mark it done, or received again. Repeating it changes nothing.",
+        "operationId": "mark_submission_v1_sites__siteId__submissions__submissionId__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "submissionId",
+            "required": true,
+            "schema": {
+              "title": "Submissionid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Progress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Received"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown submission"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Forms unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark Submission"
       }
     },
     "/v1/sites/{siteId}/unpublish": {
