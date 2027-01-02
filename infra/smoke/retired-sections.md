@@ -15,7 +15,7 @@
 개발 의존성을 설치한 저장소 루트에서 실행한다.
 
 ```sh
-python -m pytest -q -s tests/test_retired_sections.py tests/test_section_compose.py tests/test_sections.py
+python -m pytest -q -s tests/test_retired_sections.py tests/test_section_template.py tests/test_sections.py
 ```
 
 통과한 실행에서 다음 줄을 찾는다.

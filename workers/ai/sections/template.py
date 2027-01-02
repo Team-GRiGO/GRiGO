@@ -17,9 +17,10 @@ DATA = load_json(Path(__file__).with_name("looks.json"))
 # 배치를 하나로 정한다. 적지 않은 섹션은 카탈로그의 첫 배치를 쓴다. 상담 띠는 사진을 넣을 때 photo로 바꾼다.
 VARIANTS = {"ContactBand": "plain"}
 FRAME = {"SiteHeader", "HeroStats", "SiteFooter"}
-REFUSABLE = {**compose.FREE, **compose.GIVEN, "PriceCards": "가격|요금|수강료|이용료", "PlaceInfo": "오시는 ?길|위치|지도|약도", "FaqList": "자주 ?묻는|질문|FAQ", "MenuBoard": "메뉴판"}
-LESSON = re.compile("수업|강의|강좌|교육|클래스|배우")
-NO_PHOTO = re.compile("사진 ?(은|을)? ?(없이|빼|넣지)")
+REFUSABLE = {**compose.FREE, **compose.GIVEN, "PriceCards": "가격|요금|수강료|이용료", "PlaceInfo": "오시는 ?길|위치|지도|약도", "FaqList": "자주 ?묻는|질문|FAQ", "MenuBoard": "메뉴판|가격표"}
+LESSON = re.compile("수업|강의|강좌|교육|클래스|학원|배우")
+NO_PHOTO = re.compile("사진 ?(은|을|이|도)? ?(없이|없는(?!데)|필요 ?없|빼(?! ?지)|안 ?넣|(넣|쓰)지 ?(마|말|않))")
+PRICE = re.compile(r"\d ?(천|만)? ?원")
 
 
 def rule():
@@ -32,11 +33,12 @@ def color(topic):
     return next((x["color"] for x in looks.values() if topic in x["topics"]), looks[DATA["default"]]["color"])
 
 
-def plan(request, topic):
-    """[{type, variant, required}]. 자료가 있어야 쓰는 섹션은 선택 자리라 자료가 없으면 AI가 뺀다."""
+def plan(request, topic, facts=""):
+    """[{type, variant, required}]. 자료가 있어야 쓰는 섹션은 선택 자리라 자료가 없으면 AI가 뺀다. facts는 첨부까지 더한 받은 글이다."""
     template, defs = rule(), parts.catalog()["$defs"]
     board = "MenuBoard" in template["sections"] and not compose.refused(REFUSABLE["MenuBoard"], request) and (
-        bool(re.search("메뉴판|가격표", request)) or topic in DATA["menuTopics"] and not LESSON.search(request))
+        len(PRICE.findall(facts or request)) >= 3) and (  # 받은 메뉴가 없으면 지어내게 되므로 쓰지 않는다
+        bool(re.search(REFUSABLE["MenuBoard"], request)) or topic in DATA["menuTopics"] and not LESSON.search(request))
     skip = set(template["sections"]["MenuBoard"]["replaces"]) if board else {"MenuBoard"}
     skip |= {name for name, words in REFUSABLE.items() if name not in FRAME and compose.refused(words, request)}
     return [

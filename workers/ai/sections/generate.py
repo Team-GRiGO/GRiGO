@@ -262,7 +262,8 @@ def generate(prompt, stopped=lambda: False, files=()):
         return {"spec": to_spec(parts.fill(page)), "reason": None}
     topic = next(iter(photos.match(prompt)), None)
     images = {} if template.NO_PHOTO.search(prompt) else photos.find(prompt) or photos.common()
-    plan = template.plan(prompt, topic)
+    facts = "\n".join([prompt, *provider.written(files)])
+    plan = template.plan(prompt, topic, facts)
     form = schema({x["type"]: [x["variant"]] for x in plan}, {}, {x["type"] for x in plan})
     form["properties"] = {k: v for k, v in form["properties"].items() if k not in LOCKED}
     form["required"] = [k for k in form["required"] if k not in LOCKED]
@@ -271,8 +272,6 @@ def generate(prompt, stopped=lambda: False, files=()):
     form.setdefault("$defs", {}).update(notes_schema.pop("$defs", {}))
     form["properties"]["notes"] = notes_schema
     message = "\n\n".join([f"<구성>\n{outline(plan)}\n</구성>", f"<요청>\n{prompt}\n</요청>"])
-
-    facts = "\n".join([prompt, *provider.written(files)])
 
     def check(raw):
         data = answer(raw)

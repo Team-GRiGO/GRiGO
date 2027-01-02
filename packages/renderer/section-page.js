@@ -30,13 +30,20 @@ const PHOTO_LOOKS = {
   "#1A3DFF": { band: "#1A3DFF", action: "#1A3DFF", "head-1": "#1A3DFF", "head-3": "#0E1116", banner: "#EEF1FF", "hero-action": "#1A3DFF", "on-hero-action": "#FFFFFF" },
   "#F04A00": { action: "#F04A00", "head-3": "#F04A00", banner: "#FFE1D6", "hero-action": "#F04A00", "on-hero-action": "#FFFFFF" },
 };
+// 쨍한 색과 짙은 색 위에는 흰 글자, 흰 글자가 안 보이는 밝은 색 위에는 검은 글자를 쓴다.
+function inkOn(hex) {
+  const [r, g, b] = [1, 3, 5]
+    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) >= 3 ? "#FFFFFF" : PHOTO.text;
+}
 function colorsOf(spec) {
   const own = /^#[a-f0-9]{6}$/i.test(spec.brandColor) && spec.brandColor.toUpperCase();
   if (spec.set === "photo")
     return {
       ...PHOTO,
       ...(PHOTO_LOOKS[own || "#0E1116"] ?? {
-        action: own, "head-1": own, "head-3": own, "hero-action": own, "on-hero-action": "#FFFFFF",
+        action: own, "head-1": own, "head-3": own, "hero-action": own, "on-action": inkOn(own), "on-hero-action": inkOn(own),
       }),
     };
   return own && COLORS;

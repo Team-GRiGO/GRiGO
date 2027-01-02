@@ -15,6 +15,7 @@ from workers.ai import provider
 from workers.ai.sections import parts, photos, template
 from workers.ai.sections.generate import generate, page_errors, to_page
 
+MENU = ". 아메리카노 4,500원, 라떼 5,500원, 케이크 7천 원"
 CAFE, CODING, TAX = "동네 카페 홈페이지 만들어줘", "코딩 수업 소개 페이지", "세무사 사무실 홈페이지"
 
 
@@ -68,8 +69,9 @@ def test_order_follows_the_catalog():
 
 
 @pytest.mark.parametrize("request_text, board", [
-    (CAFE, True), ("동네 식당 소개", True), ("미용실 가격표를 보여줘", True),
-    ("제빵 원데이 클래스", False), (CODING, False), ("동네 카페, 메뉴판은 빼줘", False),
+    (CAFE + MENU, True), ("동네 식당 소개" + MENU, True), ("미용실 가격표를 보여줘. 커트 2만 원, 펌 8만 원, 염색 7만 원", True),
+    (CAFE, False), ("미용실 가격표를 보여줘", False),
+    ("제빵 원데이 클래스" + MENU, False), ("카페 학원" + MENU, False), (CODING, False), ("동네 카페, 메뉴판은 빼줘" + MENU, False),
 ])
 def test_menu_board(request_text, board):
     names = types(request_text)
@@ -101,7 +103,7 @@ def test_renderer_knows_every_color():
     assert set(re.findall(r'^  "(#[0-9A-F]{6})":', known, re.MULTILINE)) == {x["color"] for x in template.DATA["looks"].values()}
 
 
-@pytest.mark.parametrize("request_text", [CAFE, CODING, TAX, "동아리 소개", "초등 영어 학원"])
+@pytest.mark.parametrize("request_text", [CAFE, CAFE + MENU, CODING, TAX, "동아리 소개", "초등 영어 학원"])
 def test_same_request_gives_the_same_filled_page(ask, request_text):
     first = generate(request_text)["spec"]
     assert all(generate(request_text)["spec"] == first for _ in range(20))
@@ -133,6 +135,23 @@ def test_only_rules_for_this_page_are_sent(ask):
     generate(CODING)
     assert "HeroFull" not in ask["rules"] and "ClassCards" not in ask["rules"]
     assert "StepCards" in ask["rules"]
+
+
+@pytest.mark.parametrize("words, without", [
+    ("사진 없이", True), ("사진 없는 페이지", True), ("사진은 필요 없어", True), ("사진은 빼줘", True), ("사진 넣지 마", True),
+    ("사진은 빼지 말고 크게 넣어줘", False), ("올릴 사진 없는데 만들어줘", False), ("사진을 많이 넣어줘", False),
+])
+def test_no_photo_words(words, without):
+    assert bool(template.NO_PHOTO.search(words)) is without
+
+
+def test_refused_price_list_stays_out():
+    assert not {"MenuBoard", "PriceCards"} & set(types("미용실, 가격표는 빼줘" + MENU))
+
+
+def test_menu_in_an_attachment_counts(ask):
+    spec = generate(CAFE, files=[("menu.txt", MENU)])["spec"]
+    assert "MenuBoard" in [b["type"] for b in spec["blocks"]]
 
 
 def test_no_photo_request_keeps_text_only(ask):
