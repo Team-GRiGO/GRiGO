@@ -1,0 +1,193 @@
+from concurrent.futures import ThreadPoolExecutor
+from time import time
+
+from fastapi.testclient import TestClient
+from main import app
+
+from packages.local import db, get
+from packages.login import Founder, digest, login_store
+from packages.marketplace import CATALOG, balance, reserve_ai, settle_ai
+
+
+def signed(name):
+    with login_store() as c:
+        profile = Founder(
+            userId=name, provider="google", name=None, profileImageUrl=None
+        )
+        c.execute(
+            "INSERT INTO logins VALUES ('studio','session',?,?,?,?)",
+            (
+                digest("oauth:" + name),
+                "google",
+                profile.model_dump_json(),
+                int(time()) + 600,
+            ),
+        )
+    client = TestClient(app)
+    client.cookies.set("grigo_founder", name)
+    return client
+
+
+ROOT = "/v1/marketplace"
+
+
+def test_catalog_concurrent_purchase_refund_and_clone(monkeypatch):
+    monkeypatch.setenv("GRIGO_FOUNDER_AUTH_MODE", "oauth")
+    monkeypatch.setenv("GRIGO_MARKET_TRIAL_CREDITS", "1")
+    monkeypatch.setenv("GRIGO_AI_CREDIT_PRICE", "0")
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_PUBLISH_DELAY", "0")
+    monkeypatch.delenv("GRIGO_TEAM_USER_IDS", raising=False)
+    assert TestClient(app).get(ROOT).status_code == 401
+    client = signed("owner")
+    other = signed("other")
+    old = client.post("/v1/auth/site").json()["siteId"]
+    assert (
+        client.post(
+            f"/v1/sites/{old}/generations",
+            json={"prompt": "가게 소개 사이트"},
+            headers={"Idempotency-Key": "original"},
+        ).status_code
+        == 202
+    )
+    original = client.get(f"/v1/sites/{old}/draft").json()
+    assert {item["kind"] for item in client.get(ROOT).json()["items"]} == {
+        "template",
+        "article",
+        "prompt",
+    }
+    with ThreadPoolExecutor(10) as pool:
+        likes = list(
+            pool.map(
+                lambda _: client.post(
+                    ROOT + "/items/portfolio/like", json={"liked": True}
+                ),
+                range(10),
+            )
+        )
+    assert all(response.json()["likes"] == 1 for response in likes)
+    with ThreadPoolExecutor(4) as pool:
+        assert all(
+            response.json()["likes"] == 0
+            for response in pool.map(
+                lambda _: client.post(
+                    ROOT + "/items/portfolio/like", json={"liked": False}
+                ),
+                range(4),
+            )
+        )
+
+    def receive(item, key):
+        return client.post(
+            ROOT + f"/items/{item}/receive",
+            json={"version": 1},
+            headers={"Idempotency-Key": key},
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(
+            pool.map(lambda item: receive(item, item), ["business", "landing-prompt"])
+        )
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    receipt = next(
+        response.json() for response in responses if response.status_code == 200
+    )
+    assert receive(receipt["item"]["id"], receipt["item"]["id"]).json() == receipt
+    assert client.get(ROOT).json()["balance"] == 0
+    refund = ROOT + f"/receipts/{receipt['id']}/refund"
+    assert other.post(refund).status_code == 404
+    with ThreadPoolExecutor(4) as pool:
+        assert all(
+            response.status_code == 200
+            for response in pool.map(lambda _: client.post(refund), range(4))
+        )
+    assert client.get(ROOT).json()["balance"] == 1
+    clone = receive("portfolio", "free").json()
+    assert clone["siteId"] != old
+    draft = client.get(f"/v1/sites/{clone['siteId']}/draft").json()
+    assert draft["spec"] == clone["item"]["spec"]
+    assert client.get(f"/v1/sites/{old}/draft").json() == original
+    assert other.get(f"/v1/sites/{clone['siteId']}/draft").status_code == 403
+    with db() as c:
+        assert get(c, clone["siteId"], "active", "current") is None
+        assert get(c, clone["siteId"], "job-input", clone["id"]) is None
+    publish = client.post(
+        f"/v1/sites/{clone['siteId']}/releases",
+        json={key: draft[key] for key in ("jobId", "revision", "spec")},
+        headers={"Idempotency-Key": "publish-cloned-template"},
+    )
+    assert publish.status_code == 202
+    assert client.get(f"/v1/sites/{clone['siteId']}/publication").json()["status"] == "live"
+    monkeypatch.delitem(CATALOG, "portfolio")
+    assert receive("portfolio", "another").status_code == 404
+    assert clone in client.get(ROOT).json()["receipts"]
+
+
+def test_ai_reservation_settles_once(monkeypatch):
+    monkeypatch.setenv("GRIGO_MARKET_TRIAL_CREDITS", "2")
+    monkeypatch.setenv("GRIGO_AI_CREDIT_PRICE", "1")
+    user = Founder(userId="owner", provider="google", name=None, profileImageUrl=None)
+    with db() as c:
+        reserve_ai(c, user, "site", "a")
+        reserve_ai(c, user, "site", "a")
+        assert balance(c, user.userId) == 1
+        settle_ai(c, "site", "a", "failed")
+        settle_ai(c, "site", "a", "failed")
+        assert balance(c, user.userId) == 2
+        reserve_ai(c, user, "site", "b")
+        settle_ai(c, "site", "b", "succeeded")
+        assert balance(c, user.userId) == 1
+
+
+def test_ai_api_releases_failed_work_and_charges_success(monkeypatch):
+    monkeypatch.setenv("GRIGO_FOUNDER_AUTH_MODE", "oauth")
+    monkeypatch.setenv("GRIGO_MARKET_TRIAL_CREDITS", "1")
+    monkeypatch.setenv("GRIGO_AI_CREDIT_PRICE", "1")
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.delenv("GRIGO_TEAM_USER_IDS", raising=False)
+    client = signed("ai-user")
+    site = client.post("/v1/auth/site").json()["siteId"]
+    root = f"/v1/sites/{site}/generations"
+
+    def generate(prompt, key):
+        return client.post(
+            root, json={"prompt": prompt}, headers={"Idempotency-Key": key}
+        )
+
+    failed = generate("mock:fail", "fail").json()["jobId"]
+    assert client.get(root + "/" + failed).json()["status"] == "failed"
+    assert client.get(ROOT).json()["balance"] == 1
+    clone = client.post(
+        ROOT + "/items/portfolio/receive",
+        json={"version": 1},
+        headers={"Idempotency-Key": "clone"},
+    ).json()
+    draft = client.get(f"/v1/sites/{clone['siteId']}/draft").json()
+    edit = client.post(
+        f"/v1/sites/{clone['siteId']}/generations/{draft['jobId']}/edits",
+        json={
+            "revision": draft["revision"],
+            "spec": draft["spec"],
+            "request": "mock:fail",
+        },
+        headers={"Idempotency-Key": "failed-edit"},
+    )
+    assert edit.status_code == 202
+    assert (
+        client.get(
+            f"/v1/sites/{clone['siteId']}/generations/{edit.json()['jobId']}"
+        ).json()["status"]
+        == "failed"
+    )
+    assert client.get(ROOT).json()["balance"] == 1
+    response = generate("가게 소개 사이트", "ok")
+    assert response.status_code == 202
+    assert (
+        client.get(root + "/" + response.json()["jobId"]).json()["status"]
+        == "succeeded"
+    )
+    assert generate("가게 소개 사이트", "ok").json() == response.json()
+    assert client.get(ROOT).json()["balance"] == 0
+    assert (
+        generate("다른 사이트", "no-credit").json()["detail"] == "INSUFFICIENT_CREDITS"
+    )

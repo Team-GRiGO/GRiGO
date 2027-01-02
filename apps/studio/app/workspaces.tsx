@@ -23,7 +23,7 @@ const selection = "grigo-selected-site";
 // Revalidate the last selection against the current account before loading a draft.
 export async function selectedFounder(founder: Founder) {
   if (
-    !domainPublishing ||
+    (!domainPublishing && !sessionStorage.getItem("grigo-market-site")) ||
     sessionStorage.getItem(TAB.user) !== founder.userId
   ) {
     sessionStorage.removeItem(selection);

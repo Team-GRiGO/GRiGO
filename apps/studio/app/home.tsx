@@ -206,6 +206,7 @@ export function Home({
       <header className="g-nav">
         <HomeLink />
         <div className="g-account">
+          <a className="g-btn" href="/marketplace">마켓</a>
           {founder ? (
             <AccountMenu
               founder={founder}
