@@ -1111,13 +1111,15 @@ def owned(reply, request, monkeypatch):
 
     monkeypatch.setattr(provider, "ask", ask)
 
-    def run(prompt, change):
+    def run(prompt, change, reason=None):
         after = {b["type"]: b for b in deepcopy(page["blocks"])}
         change(after)
         reply["answer"] = {"changes": [
             {"op": "replace", "id": old["id"], "section": {k: v for k, v in new.items() if k != "id"}}
             for old, new in zip(page["blocks"], after.values()) if new != old
         ]}
+        if reason is not None:
+            reply["answer"]["reason"] = reason
         run.errors = []
         result = edit(deepcopy(page), prompt)
         return {b["type"]: b for b in result["spec"]["blocks"]}, result["reason"]
@@ -1160,7 +1162,7 @@ def test_unrequested_photo_change_is_put_back(owned, prompt, change):
     assert card_photos(blocks) == OWNED[:3]
     assert blocks["ContactBand"]["props"]["image"] == OWNED[3]
     assert blocks["ItemCards"]["props"]["cards"][0]["description"] == "편하게 배워요"
-    assert (reason, owned.errors) == (None, [])
+    assert "사진을 유지" in reason and not owned.errors
 
 
 @components
@@ -1215,7 +1217,7 @@ def test_deleted_card_takes_only_its_own_photo(owned):
 
     blocks, reason = owned("두 번째 카드를 삭제해줘", change)
     assert card_photos(blocks) == [OWNED[0], OWNED[2]]
-    assert (reason, owned.errors) == (None, [])
+    assert "사진을 유지" in reason and not owned.errors
 
 
 @components
@@ -1347,6 +1349,8 @@ def test_photo_returns_with_its_alt_text():
 
 
 @pytest.mark.parametrize(("prompt", "asks"), [
+    ("로고를 그대로 쓰지 말고 바꿔줘", True), ("사진만 바꾸지 말고 제목도 바꿔줘", True),
+    ("사진만 바꾸지 말고 두세요", False),
     ("사진을 바꿔줘", True), ("로고 바꿔줘", True), ("Change the photos", True), ("photo를 바꿔줘", True), ("카드를 아이콘으로 바꿔줘", True),
     ("배경은 그대로 두고 사진만 바꿔줘", True), ("사진을 그대로 두지 말고 바꿔줘", True),
     ("이 섹션을 더 친근하게 고쳐줘", False), ("제목을 ‘사진 수업’으로 바꿔줘", False),
@@ -1618,3 +1622,53 @@ def test_extra_page_undo_after_main_changed(page, tmp_path, monkeypatch):
         del shortened["blocks"][3]
         save(shortened)
         save(page)
+
+def test_renamed_survivor_does_not_resurrect_deleted_card_photo():
+    from workers.ai.sections.appearance import lost_photos
+
+    old = [{"title": title, "image": photo} for title, photo in zip("ABC", OWNED)]
+    new = [dict(old[0], title="A prime"), old[2]]
+    assert list(lost_photos(old, new)) == []
+    # No identity evidence for the renamed card if its photo is gone, too.
+    assert (OWNED[0], False) in list(lost_photos(old, [dict(new[0], image="asset_other"), new[1]]))
+
+
+@components
+def test_implicit_photo_only_edit_reports_retention_without_retry(owned):
+    def change(blocks):
+        blocks["ItemCards"]["props"]["cards"][0]["visual"] = OTHER
+
+    blocks, reason = owned("첫 번째 카드를 커피 내리는 장면으로 바꿔줘", change)
+    assert card_photos(blocks) == OWNED[:3]
+    assert "사진을 유지" in reason and not owned.errors
+
+
+@components
+def test_delete_and_rename_card_preserves_other_photos_without_retry(owned):
+    def change(blocks):
+        cards = blocks["ItemCards"]["props"]["cards"]
+        del cards[1]
+        cards[0]["title"] = "처음 만나는 시간"
+
+    blocks, reason = owned("두 번째 카드를 삭제하고 첫 번째 카드 제목을 바꿔줘", change)
+    assert card_photos(blocks) == [OWNED[0], OWNED[2]]
+    assert (reason, owned.errors) == (None, [])
+
+@pytest.mark.parametrize(("prompt", "wording"), [
+    ("로고 문구만 바꿔줘", True), ("프로필 설명만 바꿔줘", True),
+    ("아이콘 제목만 바꿔줘", True), ("로고와 제목을 바꿔줘", False),
+    ("로고를 바꿔줘 제목도 바꿔줘", False), ("Change the logo and title", False),
+])
+def test_photo_noun_does_not_override_copy_only(prompt, wording):
+    from workers.ai.sections.appearance import copy_only
+    assert copy_only(prompt) is wording
+
+
+@components
+@pytest.mark.parametrize("prompt", ["로고 문구만 바꿔줘", "이 섹션을 더 친근하게 고쳐줘"])
+def test_photo_retention_notice_corrects_model_explanation(owned, prompt):
+    blocks, reason = owned(prompt, rewrite(OTHER), reason="문구와 사진을 바꿨어요.")
+    assert card_photos(blocks) == OWNED[:3]
+    assert reason.startswith("문구와 사진을 바꿨어요.")
+    assert "최종 결과에서는" in reason and "사진을 유지" in reason
+    assert not owned.errors
