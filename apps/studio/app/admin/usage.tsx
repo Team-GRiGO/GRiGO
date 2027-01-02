@@ -59,7 +59,7 @@ const DAY = 86_400_000;
 const periods = { today: "오늘", month: "이번 달", custom: "직접 지정" };
 const callKinds: Record<string, string> = {
   generate: "페이지 생성", edit: "AI 수정", questions: "생성 전 질문", form: "신청 양식", analyze: "개선 분석",
-  sections: "섹션 생성", "sections-edit": "섹션 수정", sessions: "예약 회차 제안",
+  sections: "섹션 생성", "sections-edit": "섹션 수정", sessions: "예약 회차 제안", voice: "설문·리뷰 제안",
 };
 const callStatuses = {
   confirmed: ["ok", "확인"], partial: ["wait", "일부 확인"], unknown: ["wait", "미확인"], running: ["run", "진행 중"],
