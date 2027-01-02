@@ -82,16 +82,17 @@ def test_config_creation_validation_and_open_guard(clients):
     assert r.status_code == 409
     assert r.json()["detail"] == "VOICE_NOT_CONFIGURED"
 
-    # Reject sensitive personal information labels.
-    bad = {
-        **CONFIG_CRAFT,
-        "survey": {
-            "enabled": True,
-            "title": "설문",
-            "questions": [{"id": "ssn", "type": "text", "label": "주민등록번호", "required": True}],
-        },
-    }
-    assert control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=bad).status_code == 422
+    # Reject sensitive personal information labels (including spaced variants).
+    for label in ("주민등록번호", "비밀 번호", "카드 번호", "외국인 등록 번호"):
+        bad = {
+            **CONFIG_CRAFT,
+            "survey": {
+                "enabled": True,
+                "title": "설문",
+                "questions": [{"id": "ssn", "type": "text", "label": label, "required": True}],
+            },
+        }
+        assert control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=bad).status_code == 422
 
     # Reject disabling both review and survey.
     empty = {
@@ -359,14 +360,17 @@ def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
     v1 = saved["voiceVersion"]
     control.post(f"/v1/sites/{SITE_A}/voice/open", headers=AUTH_A, json={"open": True})
 
-    # Edge phone/card formats must be fully masked with no leftover digits.
+    # Edge phone/card/long-digit (17+ digits) formats must be fully masked with no leftover digits.
     samples = [
         ("010.1234.5678", "1234"),
         ("010)1234-5678", "5678"),
         ("010 - 1234 - 5678", "1234"),
         ("4000-1234-5678-9010", "4000"),
+        ("12345678901234561225", "1225"),
     ]
     for idx, (raw_val, forbidden_fragment) in enumerate(samples):
+        if idx >= 4:
+            modules.RECENT.clear()
         res = runtime.post(
             f"/sites/{SITE_A}/voice/entries",
             headers={"Idempotency-Key": f"req-pii-{idx}"},
@@ -403,6 +407,17 @@ def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
     ).json()["entryId"]
     control.post(f"/v1/sites/{SITE_A}/voice/entries/{s1}", headers=AUTH_A, json={"moderation": "approved"})
 
+    # Unrelated review tag edit keeps survey.questions unchanged -> s1 stays in default summary!
+    config_tag_edit = {
+        **CONFIG_CRAFT,
+        "review": {**CONFIG_CRAFT["review"], "tags": [*CONFIG_CRAFT["review"]["tags"], "주차 편리"]},
+    }
+    v_tag = control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=config_tag_edit).json()["voiceVersion"]
+    assert v_tag != v1
+    after_tag_sum = control.get(f"/v1/sites/{SITE_A}/voice/summary", headers=AUTH_A).json()
+    assert after_tag_sum["surveys"]["count"] == 1
+    assert after_tag_sum["surveys"]["questionCounts"] == {"overall": {"2": 1}, "channel": {"검색": 1}}
+
     # Repurpose same question id 'overall' in v2 -> must NOT merge v1 scores into v2 summary.
     config_v2 = {
         **CONFIG_CRAFT,
@@ -432,13 +447,15 @@ def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
     assert by_id[s2]["voiceVersion"] == v2
     assert by_id[s2]["surveyAnswers"][0]["label"] == "재방문 의향"
 
-    # Default summary isolates current version (v2) survey counts; explicit voiceVersion=v1 queries v1.
+    # Default summary isolates current surveyVersion (v2); explicit voiceVersion=v1 scopes counts & aggregates to v1.
     cur_sum = control.get(f"/v1/sites/{SITE_A}/voice/summary", headers=AUTH_A).json()
-    assert cur_sum["voiceVersion"] == v2
+    assert cur_sum["voiceVersion"] is None
+    assert cur_sum["surveyVersion"] is not None
     assert cur_sum["surveys"]["count"] == 1
     assert cur_sum["surveys"]["questionCounts"] == {"overall": {"5": 1}}
 
     old_sum = control.get(f"/v1/sites/{SITE_A}/voice/summary?voiceVersion={v1}", headers=AUTH_A).json()
     assert old_sum["voiceVersion"] == v1
+    assert old_sum["approvedCount"] == 6  # 5 reviews + 1 survey in v1 only (v2 excluded)
     assert old_sum["surveys"]["count"] == 1
     assert old_sum["surveys"]["questionCounts"] == {"overall": {"2": 1}, "channel": {"검색": 1}}

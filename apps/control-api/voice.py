@@ -76,6 +76,7 @@ class SurveyAggregate(Strict):
 class VoiceSummary(Strict):
     releaseId: str | None
     voiceVersion: str | None
+    surveyVersion: str | None
     approvedCount: int
     pendingCount: int
     hiddenCount: int

@@ -19,7 +19,7 @@ from pydantic import Field, model_validator
 
 from packages import modules
 from packages.forms import stamp
-from packages.sitespec import Strict, plain
+from packages.sitespec import SECRETS, Strict, plain
 from packages.visits import KST, live_page
 
 MODULE = "voice"  # also its settings key and, in capitals, its GRIGO_ setting
@@ -35,7 +35,7 @@ MAX_SUMMARY = 300
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _QUESTION_ID = re.compile(r"^[a-z0-9_-]{1,32}$")
 _FORBIDDEN_LABEL = re.compile(
-    r"주민등록|주민번호|여권|운전면허|비밀번호|패스워드|password|카드번호|계좌번호|cvc|cvv",
+    r"주민등록|주민번호|여권|운전면허|면허증번호|외국인등록번호|비밀번호|패스워드|password|카드번호|계좌번호|cvc|cvv",
     re.IGNORECASE,
 )
 
@@ -45,7 +45,7 @@ _URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 _PHONE_RE = re.compile(
     r"(?<!\d)(?:\+?82[\s.\-–()]{0,3})?0\d{1,2}[\s.\-–()]{0,3}\d{3,4}[\s.\-–()]{0,3}\d{4}(?!\d)"
 )
-_LONG_DIGITS_RE = re.compile(r"(?<!\d)\d(?:[\s.\-–()]{0,3}\d){9,15}(?!\d)")
+_LONG_DIGITS_RE = re.compile(r"(?<!\d)\d(?:[\s.\-–()]{0,3}\d){9,}(?!\d)")
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +61,8 @@ class VoiceQuestion(Strict):
     def validate_question(self):
         if not _QUESTION_ID.fullmatch(self.id):
             raise ValueError("question id must use lowercase letters, digits, '-' or '_'")
-        if _FORBIDDEN_LABEL.search(self.label):
+        compact_label = re.sub(r"\s+", "", self.label)
+        if SECRETS.search(compact_label) or _FORBIDDEN_LABEL.search(compact_label):
             raise ValueError("sensitive personal information field is not allowed")
         if self.type == "choice":
             if not self.options or not (2 <= len(self.options) <= MAX_OPTIONS):
@@ -139,6 +140,13 @@ def accepting(conn, site):
 
 def voice_version(config: dict) -> str:
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def survey_version(config: dict) -> str | None:
+    questions = (config.get("survey") or {}).get("questions") or []
+    if not questions:
+        return None
+    return hashlib.sha256(json.dumps(questions, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def get_config(conn, site) -> dict | None:
@@ -372,8 +380,8 @@ def receive(
     member_id: str | None = None,
 ) -> dict:
     digest = modules.digest_of(body)
-    # Scope idempotency key per authenticated member when signed in, or anonymous namespace otherwise.
-    scoped_key = f"{member_id}:{key}" if member_id else f"anon:{key}"
+    # Match forms.receive: one idempotency key per site, regardless of login state transitions.
+    scoped_key = key
     # A retry returns the original entry even after voice is closed or config changed.
     if old := modules.earlier(conn, "voice_entries", site, scoped_key, digest):
         row = conn.execute(
@@ -567,21 +575,30 @@ def summary(
 ) -> dict:
     """B12: Return only founder-approved, de-identified aggregates for proposals.
 
-    Survey questionCounts only aggregate entries matching the requested or current voiceVersion,
-    preventing renamed/repurposed question IDs from merging across config revisions.
+    When voiceVersion is specified, counts and aggregates are scoped to that exact config version.
+    Otherwise, reviews aggregate across the release scope while survey questionCounts are scoped to
+    the current survey.questions hash (surveyVersion) so unrelated review/consent edits do not drop
+    survey aggregates and renamed question IDs never merge across survey revisions.
     """
     current_cfg = get_config(conn, site)
-    target_version = voice_version_filter or (voice_version(current_cfg) if current_cfg else None)
-    where, values = "site=?", [site]
-    if release_id is not None:
-        where += " AND release_id=?"
-        values.append(release_id)
-    counts = dict(
-        conn.execute(
-            f"SELECT moderation, COUNT(*) FROM voice_entries WHERE {where} GROUP BY moderation",
-            values,
-        ).fetchall()
+    target_survey_version = (
+        None if voice_version_filter else (survey_version(current_cfg) if current_cfg else None)
     )
+    where, values = "e.site=?", [site]
+    if release_id is not None:
+        where += " AND e.release_id=?"
+        values.append(release_id)
+    all_entries = conn.execute(
+        f"SELECT e.id, e.kind, e.config, e.moderation FROM voice_entries e WHERE {where}",
+        values,
+    ).fetchall()
+    counts = {"approved": 0, "pending": 0, "hidden": 0}
+    for _eid, _kind, config_json, mod in all_entries:
+        if voice_version_filter and voice_version(json.loads(config_json)) != voice_version_filter:
+            continue
+        if mod in counts:
+            counts[mod] += 1
+
     rows = conn.execute(
         "SELECT e.kind, e.release_id, e.config, r.status, r.redacted_summary, r.rating, r.normalized_choices "
         "FROM voice_entries e "
@@ -603,11 +620,12 @@ def summary(
     survey_highlights: list[str] = []
 
     for entry_kind, _rel, config_json, _status, redacted, rating, norm_json in rows:
-        entry_version = voice_version(json.loads(config_json))
+        entry_cfg = json.loads(config_json)
+        entry_version = voice_version(entry_cfg)
+        if voice_version_filter and entry_version != voice_version_filter:
+            continue
         norm = json.loads(norm_json) if norm_json else {}
         if entry_kind == "review":
-            if voice_version_filter and entry_version != voice_version_filter:
-                continue
             review_count += 1
             if isinstance(rating, int) and 1 <= rating <= 5:
                 rating_dist[str(rating)] += 1
@@ -617,7 +635,11 @@ def summary(
             if redacted and len(review_highlights) < 10:
                 review_highlights.append(redacted)
         else:
-            if target_version is not None and entry_version != target_version:
+            if (
+                not voice_version_filter
+                and target_survey_version is not None
+                and survey_version(entry_cfg) != target_survey_version
+            ):
                 continue
             survey_count += 1
             for qid, val in norm.items():
@@ -629,10 +651,11 @@ def summary(
 
     return {
         "releaseId": release_id,
-        "voiceVersion": target_version,
-        "approvedCount": counts.get("approved", 0),
-        "pendingCount": counts.get("pending", 0),
-        "hiddenCount": counts.get("hidden", 0),
+        "voiceVersion": voice_version_filter,
+        "surveyVersion": target_survey_version,
+        "approvedCount": counts["approved"],
+        "pendingCount": counts["pending"],
+        "hiddenCount": counts["hidden"],
         "reviews": {
             "count": review_count,
             "averageRating": round(rating_sum / review_count, 2) if review_count else None,

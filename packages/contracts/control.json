@@ -5311,6 +5311,17 @@
           "reviews": {
             "$ref": "#/components/schemas/ReviewAggregate"
           },
+          "surveyVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surveyversion"
+          },
           "surveys": {
             "$ref": "#/components/schemas/SurveyAggregate"
           },
@@ -5329,6 +5340,7 @@
         "required": [
           "releaseId",
           "voiceVersion",
+          "surveyVersion",
           "approvedCount",
           "pendingCount",
           "hiddenCount",
