@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Apply, Landing, isSections, offline, Sections, Spec } from "@grigo/renderer";
 import { stagingRevision } from "../../../packages/renderer/staging-mark";
+import { localDemo } from "../../../packages/renderer/local-demo";
 import demo from "../../../fixtures/demo.json";
 import { Booking, comeBack, MINE, MyBookings } from "./booking";
 import { Catalog } from "./catalog";
@@ -431,7 +432,7 @@ export default function Runtime() {
       {menu}
       {checkout}
       {login}
-      <main>
+      <main className={localDemo() ? "demo-public-site" : undefined}>
         <div className="center">
           {site && (
             <Landing

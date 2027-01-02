@@ -1,0 +1,19 @@
+.demo-public-site {
+  width: 100%;
+  min-height: 100dvh;
+  padding: 0;
+  background: white;
+}
+
+.demo-public-site > .center {
+  max-width: none;
+}
+
+.demo-public-site > .center > .landing {
+  border: 0;
+  border-radius: 0;
+}
+
+.demo-public-site > .center > [role="status"] {
+  margin-inline: clamp(18px, 4vw, 48px);
+}

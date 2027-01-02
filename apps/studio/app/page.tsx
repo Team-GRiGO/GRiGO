@@ -2,6 +2,7 @@
 import { attachmentIdentity } from "./attachment-identity";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { contentOf, type FormConfig, Landing, offline, Spec, textOf } from "@grigo/renderer";
+import { localDemo } from "../../../packages/renderer/local-demo";
 import { StudioPhotos } from "./editor-images";
 import {
   askFirst,
@@ -192,6 +193,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
   // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
   const site = founder?.siteId?.replace(/^founder-/, "") || "";
+  const demoFounderB = site === "b" && localDemo();
   // a: 내 사이트, form: 신청 받기, booking: 예약 받기, me: 계정, b·review: 분석, check·done: 공개 확인·완료
   const [view, setView] = useState("a"),
     [device, setDevice] = useState<Device>("pc"),
@@ -715,6 +717,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     }
     // 아직 만든 적이 없는 계정은 불러올 초안도 없다.
     if (!who.siteId) return;
+    if (who.siteId === "founder-b" && localDemo()) {
+      if (!location.hash || location.hash === "#") location.replace("#make");
+      loadAnalysis("b");
+      return;
+    }
     publication.readFresh();
     const last = sessionStorage.getItem(TAB.job);
     const saved = sessionStorage.getItem(TAB.fix);
@@ -1777,6 +1784,9 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     openView();
     if (next === "site") return go("a");
     if (next === "me") return go("me");
+    loadAnalysis(site);
+  }
+  function loadAnalysis(site: string) {
     go("b");
     // 아직 만든 적이 없는 계정은 분석도 없다. 공개 전으로 보여준다.
     if (!site) return stats(null);
@@ -1844,7 +1854,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         onTab={onTab}
         locked={busy}
         release={release}
-        siteUrl={!shipping && open ? published?.url : undefined}
+        siteUrl={
+          demoFounderB
+            ? addressOf(site)
+            : !shipping && open
+              ? published?.url
+              : undefined
+        }
         checking={view === "check"}
         canPublish={!!spec && !busy && !locked && extras.ready && !choice && !saving.conflict}
         // 바로 공개하지 않고 공개할 화면을 먼저 보여준다.

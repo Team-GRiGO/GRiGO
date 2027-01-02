@@ -1,6 +1,8 @@
 import concurrently from "concurrently";
 import { existsSync } from "node:fs";
+import { demoEnvironment } from "./demo-environment.mjs";
 const role = process.argv[2] || "all";
+const demo = role === "demo";
 const python =
   process.platform === "win32"
     ? ".venv\\Scripts\\python.exe"
@@ -29,16 +31,18 @@ const selected = {
   be2: ["control", "runtime"],
   ai: ["ai"],
   infra: ["infra"],
-}[role];
+}[demo ? "all" : role];
 if (!selected) throw Error("Unknown role");
 if (role !== "fe" && !existsSync(python))
   throw Error("Run uv sync --frozen first");
+const demoEnv = demo ? demoEnvironment() : { NEXT_PUBLIC_LOCAL_DEMO: "0" };
 const { result } = concurrently(
   selected.map((name) => ({
     name,
     command: commands[name],
     env: {
-      GRIGO_ROLE: role,
+      ...demoEnv,
+      GRIGO_ROLE: demo ? "all" : role,
       GRIGO_DEV_STUDIO_PUBLIC: "1",
       NEXT_PUBLIC_OFFLINE: role === "fe" ? "1" : "0",
       NEXT_TELEMETRY_DISABLED: "1",

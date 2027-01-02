@@ -11,6 +11,7 @@
   "scripts": {
     "setup": "uv sync --frozen",
     "dev": "node scripts/dev.mjs all",
+    "dev:demo": "node scripts/dev.mjs demo",
     "dev:fe": "node scripts/dev.mjs fe",
     "dev:be1": "node scripts/dev.mjs be1",
     "dev:be2": "node scripts/dev.mjs be2",
