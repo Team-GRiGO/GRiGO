@@ -122,4 +122,29 @@ test("의견 · 375px에서 가로로 넘치지 않고 누르는 곳이 44px 이
       all.map((el) => el.getBoundingClientRect().height));
     expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
   }
+  // 띄어쓰기 없는 긴 질문과 큰 숫자도 넘치지 않는다.
+  await page.route("**/voice", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const config = {
+      review: { enabled: true, prompt: "어땠나요?", tags: ["가".repeat(30)], requireComment: false },
+      survey: {
+        enabled: true,
+        title: "설문",
+        questions: [{ id: "q1", type: "rating", label: "W".repeat(80), required: true, options: null }],
+      },
+      consentPurpose: "안내 개선",
+    };
+    await route.fulfill({ json: { open: true, voiceVersion: "v1", config } });
+  });
+  await page.route("**/voice/summary", (route) =>
+    route.fulfill({
+      json: {
+        approvedCount: 123456789, pendingCount: 123456789, hiddenCount: 123456789,
+        reviews: { count: 1, averageRating: 5, ratingDistribution: { 5: 1 }, tagCounts: { ["가".repeat(30)]: 1 } },
+        surveys: { count: 123456788, questionCounts: { q1: { 5: 123456788 } } },
+      },
+    }));
+  await view.getByRole("button", { name: "집계", exact: true }).click();
+  await expect(view.getByRole("heading", { name: "W".repeat(80) })).toBeVisible();
+  expect(await view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
 });

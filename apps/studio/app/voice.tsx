@@ -86,6 +86,7 @@ const tidy = ({ review, survey, consentPurpose }: VoiceConfig): VoiceConfig => (
 // 고칠 칸과 그 이유. 질문은 id로 가리킨다.
 type Wrong = [at: string, text: string];
 const askedAt = (id: string) => "question:" + id;
+const optionsAt = (id: string) => askedAt(id) + ":options";
 function problemOf({ review, survey, consentPurpose }: VoiceConfig): Wrong | undefined {
   if (!review.enabled && !survey.enabled) return ["kinds", "리뷰와 설문 중 하나는 켜 주세요."];
   if (secret(review.prompt)) return ["prompt", NO_SECRETS];
@@ -108,7 +109,7 @@ function problemOf({ review, survey, consentPurpose }: VoiceConfig): Wrong | und
         new Set(options).size < options.length ||
         options.some((o) => longer(o, 40)))
     )
-      return [askedAt(id), "보기는 서로 다르게 2~6개, 40자 안으로 적어 주세요."];
+      return [optionsAt(id), "보기는 서로 다르게 2~6개, 40자 안으로 적어 주세요."];
   }
   if (!consentPurpose) return ["purpose", "의견을 모으는 이유를 적어 주세요."];
 }
@@ -116,11 +117,11 @@ function problemOf({ review, survey, consentPurpose }: VoiceConfig): Wrong | und
 const longer = (text: string, max: number) => [...text].length > max;
 // 서버가 받지 않은 칸. 어느 칸인지 모르면 맨 아래에 보여준다.
 function refused(e: unknown, { survey }: VoiceConfig): Wrong {
-  const [, part, key, at] = locOf(e);
+  const [, part, key, at, inside] = locOf(e);
   const question = key === "questions" && survey.questions[Number(at)];
   return [
     question
-      ? askedAt(question.id)
+      ? (inside === "options" && question.type === "choice" ? optionsAt : askedAt)(question.id)
       : part === "consentPurpose"
         ? "purpose"
         : part === "review"
@@ -183,20 +184,28 @@ function VoiceTab({ founder, url, draft, onDraft, onExpired }: VoiceProps) {
     const now = await selectedFounder(user);
     if (now.userId !== founder.userId || now.siteId !== founder.siteId) throw SWITCHED;
   }
-  async function refresh() {
+  // returned: 창을 떠났다 돌아왔는지. 그사이 계정이 바뀌었을 수 있다.
+  async function refresh(returned = false) {
     if (!here.current) return;
     const mine = ++turn.current;
+    let known = !returned;
     check(true);
     try {
       await same();
+      known = true;
       // 집계의 질문 이름은 설정에서 찾으므로 늘 함께 읽는다.
-      const [now, counted] = await Promise.all([voiceSettings(site), voiceSummary(site)]);
+      const [now, counted] = await Promise.allSettled([voiceSettings(site), voiceSummary(site)]);
       if (!here.current || mine !== turn.current) return;
-      setSettings(now);
-      setSummary(counted);
+      // 집계를 읽지 못해도 접수가 켜졌는지는 서버의 지금 값을 보여준다.
+      if (now.status === "fulfilled") setSettings(now.value);
+      if (now.status === "rejected") throw now.reason;
+      if (counted.status === "rejected") throw counted.reason;
+      setSummary(counted.value);
       setTrouble("");
     } catch (e) {
       if (mine !== turn.current || lost(e)) return;
+      // 누구인지 확인하지 못했으면 이전 계정의 설정일 수 있다. 쓰던 내용은 초안에 남는다.
+      if (!known) setSettings(undefined);
       // 오래된 숫자를 지금 숫자처럼 보여주지 않는다.
       setSummary(undefined);
       setTrouble(troubleOf(e));
@@ -208,7 +217,7 @@ function VoiceTab({ founder, url, draft, onDraft, onExpired }: VoiceProps) {
     here.current = true;
     void refresh();
     // 돌아왔을 때 계정이 바뀌어 있으면 이전 사이트의 설정과 숫자도 지운다.
-    const back = () => void refresh();
+    const back = () => void refresh(true);
     window.addEventListener("focus", back);
     return () => {
       here.current = false;
@@ -281,7 +290,7 @@ function VoiceTab({ founder, url, draft, onDraft, onExpired }: VoiceProps) {
           settings={settings}
           url={url}
           draft={draft?.site === site ? draft.config : undefined}
-          onDraft={(config) => onDraft({ site, config })}
+          onDraft={(config) => onDraft(config && { site, config })}
           // 저장하는 사이에 더 고쳤으면 그 내용은 남긴다.
           onSent={(config) => onDraft((now) => (now?.config === config ? undefined : now))}
           onSaved={(now) => {
@@ -507,7 +516,8 @@ function Setup({
   settings: VoiceSettings;
   url?: string;
   draft?: VoiceConfig;
-  onDraft: (config: VoiceConfig) => void;
+  // 저장한 내용으로 되돌렸으면 없다.
+  onDraft: (config?: VoiceConfig) => void;
   // 이 내용을 저장했다. 화면을 떠난 뒤에도 부른다.
   onSent: (config?: VoiceConfig) => void;
   onSaved: (now: VoiceSettings) => void;
@@ -553,7 +563,9 @@ function Setup({
   const set = (part: Partial<VoiceConfig>) => {
     setAnswer(undefined);
     say("");
-    onDraft({ ...form, ...part });
+    const next = { ...form, ...part };
+    // 되돌린 초안을 남기면 다른 창에서 저장한 새 내용을 나중에 덮는다.
+    onDraft(JSON.stringify(next) === JSON.stringify(saved) ? undefined : next);
   };
   const setReview = (part: Partial<VoiceConfig["review"]>) => set({ review: { ...review, ...part } });
   const setSurvey = (part: Partial<VoiceConfig["survey"]>) => set({ survey: { ...survey, ...part } });
@@ -765,8 +777,10 @@ function Setup({
                       placeholder="보기를 한 줄에 하나씩 적어 주세요"
                       value={(q.options ?? []).join("\n")}
                       onChange={(e) => setQuestion(q.id, { options: plain(e.target.value).split("\n") })}
+                      {...mark(optionsAt(q.id))}
                     />
                   )}
+                  {why(optionsAt(q.id))}
                   {why(askedAt(q.id))}
                 </li>
               ))}

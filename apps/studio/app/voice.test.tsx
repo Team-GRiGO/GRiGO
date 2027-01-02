@@ -95,6 +95,8 @@ it("저장할 수 없는 칸을 알려주고, 고치면 질문 번호를 그대�
   fireEvent.change(fresh, { target: { value: "바라는 점" } });
   fireEvent.change(screen.getByLabelText("2번 보기"), { target: { value: "점검\n점검" } });
   expect(screen.getByRole("alert").textContent).toContain("2~6개");
+  await press("저장하기");
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("2번 보기")));
   fireEvent.change(screen.getByLabelText("2번 보기"), { target: { value: "점검\n부품 교체\n" } });
   expect(screen.queryByRole("alert")).toBeNull();
   // 다른 메뉴에 다녀와도 고친 내용이 남는다.
@@ -328,6 +330,44 @@ it("다른 탭에서 계정을 바꾸면 이전 사이트의 설정과 숫자를
     expect(asked).toEqual(["GET auth/me"]);
     unmount();
   }
+});
+
+it("돌아왔을 때 누구인지 확인하지 못하면 설정을 감추고, 쓰던 내용은 남긴다", async () => {
+  render(<Tab />);
+  await press("받기 설정");
+  fireEvent.change(screen.getByLabelText("방문자에게 묻는 말"), { target: { value: "가" } });
+  const known = answers["GET auth/me"];
+  answers["GET auth/me"] = () => error(500);
+  fireEvent.focus(window);
+  await screen.findByText("의견을 불러오지 못했어요");
+  expect(screen.queryByLabelText("방문자에게 묻는 말")).toBeNull();
+  answers["GET auth/me"] = known;
+  await press("다시 시도");
+  expect((await screen.findByLabelText<HTMLInputElement>("방문자에게 묻는 말")).value).toBe("가");
+});
+
+it("고쳤다가 되돌리면 다른 창에서 저장한 새 내용을 보여준다", async () => {
+  render(<Tab />);
+  await press("받기 설정");
+  const ask = () => screen.getByLabelText<HTMLInputElement>("방문자에게 묻는 말");
+  fireEvent.change(ask(), { target: { value: "가" } });
+  fireEvent.change(ask(), { target: { value: config.review.prompt } });
+  answers["GET voice"] = () =>
+    ({ open: true, voiceVersion: "v2", config: { ...config, review: { ...config.review, prompt: "새 질문" } } });
+  fireEvent.focus(window);
+  await waitFor(() => expect(ask().value).toBe("새 질문"));
+});
+
+it("응답이 끊긴 접수 전환은 집계를 읽지 못해도 서버의 지금 상태를 보여준다", async () => {
+  let open = false;
+  answers["GET voice"] = () => ({ open, voiceVersion: "v1", config });
+  answers["POST voice/open"] = () => ((open = true), error(504));
+  render(<Tab />);
+  await press("받기 설정");
+  answers["GET voice/summary"] = () => error(500);
+  const intake = screen.getByRole<HTMLInputElement>("switch", { name: "의견 접수" });
+  fireEvent.click(intake);
+  await waitFor(() => expect(intake.checked).toBe(true));
 });
 
 it("어느 요청이든 권한이 없다는 답이면 화면을 비운다", async () => {
