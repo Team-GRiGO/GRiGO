@@ -45,6 +45,24 @@ class AddressTaken(ValueError):
     """A permanent conflict. Retrying must never reassign an existing address."""
 
 
+def pending_outcome(conn, site, request_id) -> Literal["delivered", "pending", "failed"] | None:
+    """Observe one pending control request under its writer lock. Never change the outbox."""
+    from packages.local import put
+
+    row = conn.execute(
+        "SELECT delivered,last_error FROM grigo_delivery.outbox WHERE request_id=?", (request_id,),
+    ).fetchone()
+    if not row:
+        return None
+    if row[0]:
+        return "delivered"
+    code = {"AddressTaken": "DOMAIN_TAKEN", "ImageUnavailable": "SITE_IMAGE_UNAVAILABLE"}.get(row[1])
+    if not code:
+        return "pending"
+    put(conn, site, "release", request_id, {"requestId": request_id, "status": "failed", "errorCode": code})
+    return "failed"
+
+
 def claim_address(conn, site, slug):
     if invalid_slug(slug):
         raise ValueError("invalid publication address")

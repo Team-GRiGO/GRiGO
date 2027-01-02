@@ -325,8 +325,8 @@ def test_split_checker_observes_target_even_before_control_records_stop(routed, 
         assert stored(conn, SITE, incidents.CHECK, "1")["status"] == "void"
 
 
-@pytest.mark.parametrize("healthy, feed_first", [(True, False), (False, True)])
-def test_split_incident_survives_delivery_before_restore_receipt(routed, monkeypatch, healthy, feed_first):
+@pytest.fixture
+def approved_restore(routed, monkeypatch):
     from test_admin import COGNITO_SETTINGS
     from test_incidents import URL, sign_in
 
@@ -366,6 +366,14 @@ def test_split_incident_survives_delivery_before_restore_receipt(routed, monkeyp
     assert approved.status_code == 200, approved.text
     waiting = approved.json()
     assert waiting["status"] == "restoring"
+    return clock, incident, waiting
+
+
+@pytest.mark.parametrize("healthy, feed_first", [(True, False), (False, True)])
+def test_split_incident_survives_delivery_before_restore_receipt(
+    routed, monkeypatch, approved_restore, healthy, feed_first,
+):
+    clock, incident, waiting = approved_restore
     assert run(routed) == (1, 0)
     assert public.get(PAGE).json()["spec"]["blocks"][0]["text"] == "first"
     # Reading either the feed or the checks must not confuse the switch with
@@ -387,11 +395,51 @@ def test_split_incident_survives_delivery_before_restore_receipt(routed, monkeyp
         clock[0] += incidents.RETRY
         checks.run_once()
     result = incident()
-    assert result["id"] == failure["id"]
+    assert result["id"] == waiting["id"]
     assert (result["status"], result["reason"]) == (
         ("closed", "RECOVERED") if healthy else ("manual", "RESTORE_FAILED")
     )
     assert [event["kind"] for event in result["events"]].count("restore_published") == 1
+
+
+@pytest.mark.parametrize(("error", "code", "retries"), [
+    ("AddressTaken", "DOMAIN_TAKEN", ()),
+    ("ImageUnavailable", "SITE_IMAGE_UNAVAILABLE", ("ImageRetry", "ImageRetry2")),
+])
+def test_split_terminal_restore_failure_visible_without_owner_poll(
+    routed, monkeypatch, approved_restore, error, code, retries,
+):
+    from packages import release_delivery
+
+    _, incident, waiting = approved_restore
+    request = waiting["restoreRequestId"]
+
+    def reject(_runtime, event, _digest, *, target):
+        assert event.request_id == request and target == "live"
+        raise getattr(release_delivery, error)()
+
+    # Keep real worker retry and terminal transitions, simulating only the
+    # target rejection. The operator is the first reader after each attempt.
+    monkeypatch.setattr(release_delivery, "apply", reject)
+    for retry in retries:
+        assert run(routed) == (0, 1)
+        assert incident() == waiting
+        with psycopg.connect(routed["control"]) as raw:
+            assert raw.execute(
+                "UPDATE grigo_delivery.outbox SET next_attempt_at=clock_timestamp() "
+                "WHERE request_id=%s AND last_error=%s AND NOT delivered", (request, retry),
+            ).rowcount == 1
+    assert run(routed) == (0, 1)
+    failed = incident()
+    assert (failed["id"], failed["status"], failed["reason"]) == (waiting["id"], "manual", "RESTORE_FAILED")
+    assert failed["restoredGeneration"] is None and failed["events"][-1]["kind"] == "restore_failed"
+    assert run(routed) == (0, 0) and incident() == failed
+    with db() as conn:
+        outcome = stored(conn, SITE, "release", request)
+        assert outcome == {"requestId": request, "status": "failed", "errorCode": code}
+        assert stored(conn, SITE, "release-generation", "current") == 2
+    assert public.get(PAGE).json()["releaseId"] == waiting["releaseId"]
+    assert get("/releases/" + request) == outcome
 
 
 def test_split_b_baseline_is_virtual_and_closed_rows_stay_private(routed):

@@ -304,29 +304,31 @@ def views(conn, site):
     ]
 
 
-def release_failed(conn, site, request_id):
-    release = get(conn, site, "release", request_id)
-    if release["status"] == "pending" and not split() and not switching(conn, site):
-        # A stopped server leaves it pending. No release goes live after its deadline.
-        return now() >= get(conn, site, "release-input", request_id)["deadline"]
-    return release["status"] == "failed"
-
-
-def _pending_restore(conn, site, incident):
-    """A split worker can switch the target before control records delivery."""
+def _restore_state(conn, site, incident):
+    """Return the approved switch awaiting its receipt, and whether the request failed."""
     request_id = incident["restoreRequestId"]
-    if not split() or get(conn, site, "release-pending", "current") != request_id:
-        return None
-    if get(conn, site, "release", request_id)["status"] != "pending":
-        return None
+    status = get(conn, site, "release", request_id)["status"]
+    if status != "pending":
+        return None, status == "failed"
+    if not split():
+        # A stopped server leaves it pending. No release goes live after its deadline.
+        return None, not switching(conn, site) and now() >= get(conn, site, "release-input", request_id)["deadline"]
+    if get(conn, site, "release-pending", "current") != request_id:
+        return None, False
     snapshot = get(conn, site, "release-input", request_id)
     if (
         snapshot.get("incidentId") == incident["id"]
         and snapshot["baseGeneration"] == incident["generation"]
         and snapshot["baseRelease"] == incident["releaseId"]
     ):
-        return incident["generation"] + 1, snapshot["releaseId"]
-    return None
+        from packages.release_delivery import pending_outcome
+
+        # The operator can see a terminal rejection without waiting for an
+        # owner to poll. Incident restores never reserve a new address.
+        if pending_outcome(conn, site, request_id) == "failed":
+            return None, True
+        return (incident["generation"] + 1, snapshot["releaseId"]), False
+    return None, False
 
 
 def settle(conn):
@@ -344,11 +346,11 @@ def settle(conn):
         waiting = incident["status"] == "restoring" and incident["restoredGeneration"] is None
         # Keep only this approved handoff open for queue_check(). Old probes
         # still see VERSION_CHANGED and cannot influence the restored page.
-        target = _pending_restore(conn, site, incident) if waiting else None
+        target, failed = _restore_state(conn, site, incident) if waiting else (None, False)
         reason = moved(conn, site, get(conn, site, CHECK, str(generation)), restoring_to=target)
         if reason:
             close(conn, incident, reason.lower(), reason)
-        elif waiting and release_failed(conn, site, incident["restoreRequestId"]):
+        elif failed:
             change(conn, incident, "restore_failed", status="manual", reason="RESTORE_FAILED")
 
 

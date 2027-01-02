@@ -403,17 +403,15 @@ def pending_request(conn, site):
     if result["status"] != "pending":
         return None
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1":
-        queued = conn.execute(
-            "SELECT delivered,last_error FROM grigo_delivery.outbox WHERE request_id=?", (request_id,),
-        ).fetchone()
-        if queued:
-            if not queued[0] and queued[1] in {"AddressTaken", "ImageUnavailable"}:
-                _release_address(conn, site, get(conn, site, "release-input", request_id))
-                code = "DOMAIN_TAKEN" if queued[1] == "AddressTaken" else "SITE_IMAGE_UNAVAILABLE"
-                fail(conn, site, request_id, code)
-                return None
-            if not queued[0]:
-                return request_id
+        from packages.release_delivery import pending_outcome
+
+        outcome = pending_outcome(conn, site, request_id)
+        if outcome == "failed":
+            _release_address(conn, site, get(conn, site, "release-input", request_id))
+            return None
+        if outcome == "pending":
+            return request_id
+        if outcome == "delivered":
             # The worker already switched the visitor copy. Record its receipt
             # even if the originating tab stopped polling. Never enqueue it again.
             snapshot = get(conn, site, "release-input", request_id)
