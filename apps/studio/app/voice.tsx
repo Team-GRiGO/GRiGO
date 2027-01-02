@@ -463,7 +463,7 @@ function Summary({
           <Bars rows={starsOf(reviews.ratingDistribution)} />
           {!!tags.length && (
             <>
-              <h2>좋았던 점</h2>
+              <h2>해당하는 점</h2>
               <Bars rows={tags} />
             </>
           )}
@@ -692,7 +692,7 @@ function Setup({
             </label>
             {why("prompt")}
             <label className="g-form-line">
-              고를 수 있는 좋았던 점 (한 줄에 하나, 8개까지)
+              ‘해당하는 점’에서 고를 항목 (한 줄에 하나, 8개까지)
               <textarea
                 rows={4}
                 value={review.tags.join("\n")}

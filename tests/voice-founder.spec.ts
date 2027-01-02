@@ -60,7 +60,7 @@ for (const trade of TRADES)
     };
     await openSetup();
     await ask.fill(trade.ask);
-    await view.getByLabel(/고를 수 있는 좋았던 점/).fill(trade.tags.join("\n"));
+    await view.getByLabel(/‘해당하는 점’에서 고를 항목/).fill(trade.tags.join("\n"));
     const survey = view.getByRole("switch", { name: "설문" });
     if (!(await survey.isChecked())) await survey.click();
     await view.getByLabel("2번 질문").fill(trade.question);

@@ -242,7 +242,7 @@ it("그림 글자도 서버처럼 한 글자로 센다", async () => {
   answers["POST voice"] = (body) => ({ open: true, voiceVersion: "v2", config: (sent = body) });
   render(<Tab />);
   await press("받기 설정");
-  fireEvent.change(screen.getByLabelText(/좋았던 점/), { target: { value: "😀".repeat(30) } });
+  fireEvent.change(screen.getByLabelText(/해당하는 점/), { target: { value: "😀".repeat(30) } });
   await press("저장하기");
   await waitFor(() => expect(sent?.review.tags).toEqual(["😀".repeat(30)]));
 });
