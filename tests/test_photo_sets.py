@@ -105,6 +105,42 @@ def test_photo_edit_scope_is_limited_to_text_fields_on_existing_slots():
     assert not within_edits(original, dict(revised, theme="bold-mono"))
 
 
+def catalog_example(name):
+    from workers.ai.sections import parts
+    from workers.ai.sections.generate import to_spec
+
+    path = parts.COMPONENTS / "examples" / f"site-{name}.json"
+    return to_spec({**json.loads(path.read_text("utf8")), "siteName": "Studio"})
+
+
+def full_photo_page():
+    from workers.ai.sections import parts
+
+    catalog = parts.catalog()
+    if "set" in catalog["properties"]:
+        # Neither official example uses all slots. Keep the primary example's
+        # variants and fill its missing slot from the other approved example.
+        page = catalog_example("photo-set")
+        plain = catalog_example("photo-set-plain")
+        assert page["set"] == plain["set"] == "photo"
+        assert (len(page["blocks"]), len(plain["blocks"])) == (11, 10)
+        order = catalog["x-sets"]["photo"]["order"]
+        by_type = {s["type"]: s for s in [*plain["blocks"], *page["blocks"]]}
+        assert len(order) == len(by_type) == 12
+        page["blocks"] = [by_type[name] for name in order]
+    else:
+        # The older pin predates photo examples and its schema has no set.
+        page = {**catalog_example("weekend-data"), "set": "photo"}
+        center = catalog_example("center-hero")["blocks"]
+        page["blocks"][3:3] = [catalog_example("screen-hero")["blocks"][2], center[1], center[3]]
+    blocks = page["blocks"]
+    parts.fill({"sections": blocks, "siteName": page["siteName"]})
+    assert {"ToolCards", "ServiceTiles", "OverviewBand"}.isdisjoint(block["type"] for block in blocks)
+    for index, block in enumerate(blocks, 1):
+        block["id"] = f"el_{index:03}"
+    return page
+
+
 @pytest.fixture
 def photo_editor(monkeypatch):
     if not (ROOT / "workers/ai/sections/components/catalog.json").is_file():
@@ -112,33 +148,25 @@ def photo_editor(monkeypatch):
     import re
 
     from workers.ai import provider
-    from workers.ai.sections import parts
     from workers.ai.sections.edit import edit
-    from workers.ai.sections.generate import texts
+    from workers.ai.sections.generate import page_errors, texts, to_page
 
-    def read(name):
-        path = parts.COMPONENTS / "examples" / f"site-{name}.json"
-        return json.loads(path.read_text("utf8"))["sections"]
+    page = full_photo_page()
 
-    # Use distinct approved components, with the logo strip directly after the hero.
-    blocks = read("weekend-data")
-    # Avoid the three legacy-only sections from #228, even on an add after remove.
-    center = read("center-hero")
-    blocks[3:3] = [read("screen-hero")[2], center[1], center[3]]
-    parts.fill({"sections": blocks})  # Drop links to destinations outside this fixture.
-    assert {"ToolCards", "ServiceTiles", "OverviewBand"}.isdisjoint(block["type"] for block in blocks)
-    for index, block in enumerate(blocks, 1):
-        block["id"] = f"el_{index:03}"
-    page = {"schemaVersion": 2, "pageType": "landing", "siteName": "Studio", "theme": "clean-blue",
-            "set": "photo", "blocks": blocks}
-    facts = " ".join(texts(page))
-    images = dict.fromkeys(re.findall(r"asset_[\w-]+", facts), "Image")
-    monkeypatch.setattr("workers.ai.sections.photos.find", lambda _: images)
+    def inputs(spec):
+        facts = " ".join(texts(spec))
+        return facts, dict.fromkeys(re.findall(r"asset_[\w-]+", facts), "Image")
+
+    # Keep the original facts and image choices when the test removes a slot.
+    photo_inputs = inputs(page)
     monkeypatch.setenv("GRIGO_AI_MODE", "openai")
     monkeypatch.setattr(provider, "openai", lambda _: None)
 
     def submit(source, *answers):
         calls = []
+        facts, images = photo_inputs if source.get("set") == "photo" else inputs(source)
+        monkeypatch.setattr("workers.ai.sections.photos.find", lambda _: images)
+        assert not page_errors(to_page(source), facts, images)
 
         def respond(_call, rules, messages, *args, **kwargs):
             content = [{"text": json.dumps(answers[len(calls)])}]
@@ -146,13 +174,19 @@ def photo_editor(monkeypatch):
             return json.dumps({"stopReason": "end_turn", "output": {"message": {"content": content}}}).encode()
 
         monkeypatch.setattr(provider, "model_call", respond)
-        request = "섹션 하나를 추가해줘" if answers[0]["changes"][0]["op"] == "add" else "요청한 부분을 수정해줘"
+        change = answers[0]["changes"][0]
+        request = "요청한 부분을 수정해줘"
+        if change["op"] == "add":
+            request = "일정 섹션을 추가해줘" if change["section"]["type"] == "ScheduleList" else "섹션 하나를 추가해줘"
         result = edit(source, request, prompt=facts)
         assert len(calls) == len(answers)
+        if change["op"] == "add":
+            assert f'#/$defs/{change["section"]["type"]}"' in calls[0][0]
+        assert not page_errors(to_page(result["spec"]), facts, images)
         assert PAGE.validate_python(result["spec"]).model_dump(exclude_none=True) == result["spec"]
         return result, calls
 
-    return page, submit, facts, images
+    return page, submit, *photo_inputs
 
 
 def test_photo_catalog_copy_and_new_generation_guard(photo_editor):
@@ -195,10 +229,17 @@ def test_photo_twelve_remove_add_replace(photo_editor):
 
 @pytest.mark.parametrize("count", [9, 10, 11])
 def test_photo_only_can_add_beyond_nine(photo_editor, count):
+    from workers.ai.sections import compose, parts
+
     page, submit, _, _ = photo_editor
-    index = count - 6
+    # Choose only slots the editor can actually offer for a generic add.
+    slots = [i for i, block in enumerate(page["blocks"]) if block["type"] in compose.FREE][:3]
+    missing = slots[count - 9:]
+    index = missing[0]
     extra = {k: v for k, v in page["blocks"][index].items() if k != "id"}
-    del page["blocks"][index:6]
+    for i in reversed(missing):
+        del page["blocks"][i]
+    parts.fill({"sections": page["blocks"], "siteName": page["siteName"]})
     after = page["blocks"][index - 1]["id"]
     result, _ = submit(page, {"changes": [{"op": "add", "after": after, "section": extra}]})
     assert result["spec"]["set"] == "photo" and len(result["spec"]["blocks"]) == count + 1
@@ -209,8 +250,8 @@ def test_photo_only_can_add_beyond_nine(photo_editor, count):
 def test_ai_limit_retries_before_returning_a_spec(photo_editor, limit):
     page, submit, _, _ = photo_editor
     if limit == 9:
-        page.pop("set")
-        del page["blocks"][3:6]
+        page = catalog_example("weekend-data")
+        assert "set" not in page and len(page["blocks"]) == 9
     section = {k: v for k, v in page["blocks"][-2].items() if k != "id"}
     change = {"op": "add", "after": page["blocks"][3]["id"], "section": section}
     result, calls = submit(page, {"changes": [change]}, {"changes": [], "reason": "자리가 없어요."})
@@ -359,11 +400,14 @@ def test_proposal_uses_installed_limits_for_saved_photo_page(photo_editor):
 
     source = PAGE.validate_python(photo_editor[0])
     headings = analyze.section_titles(source)
-    hero = next(item for item in headings if len(item["lineLimits"]) == 2)
-    first, second = hero["lineLimits"]
+    hero = next(item for item in headings if item["id"] == source.blocks[1].id)
+    limits = hero["lineLimits"]
+    lines = ["x" * limit for limit in limits]
+    keep = hero.get("keep", "")
+    lines[0] = keep + "x" * (limits[0] - len(keep))
     with pytest.raises(ValueError, match="제목"):
-        analyze.apply(source, [Text(op="text", id=hero["id"], text="x" * (first + 1) + "\ny")])
-    updated = analyze.apply(source, [Text(op="text", id=hero["id"], text="x" * first + "\n" + "y" * second)])
+        analyze.apply(source, [Text(op="text", id=hero["id"], text="x" + "\n".join(lines))])
+    updated = analyze.apply(source, [Text(op="text", id=hero["id"], text="\n".join(lines))])
     assert updated.set == "photo" and len(updated.blocks) == 12
     assert {b.id for b in source.blocks if "heading" in b.props and b.props["heading"].get("title")} <= {
         item["id"] for item in headings

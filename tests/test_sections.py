@@ -243,6 +243,32 @@ def test_edit_job(draft):
     assert done["spec"]["schemaVersion"] == 2
 
 
+@components
+@pytest.mark.parametrize("candidates", [{}, {"asset_stock_reviewed": "배경"}])
+def test_repair_withheld_full_hero_without_eligible_background(reply, page, monkeypatch, candidates):
+    from workers.ai.sections import edit
+
+    monkeypatch.setattr(edit.photos, "find", lambda _: candidates)
+    monkeypatch.setattr(edit.compose, "can_be_hero_background", lambda _: False)
+    monkeypatch.setattr(edit, "edit_choices", lambda _: candidates)
+    page["blocks"] = reply["blocks"]
+    held = page["blocks"][1]
+    held.update(type="HeroFull", variant="background",
+                props={"backgroundImage": "asset_stock_held", "title": {"line1": "주말 데이터 수업"}})
+    alternative = {
+        "type": "HeroStats", "variant": "stats",
+        "props": {
+            "title": "주말 데이터 수업", "accent": "", "description": "직접 해 봐요.",
+            "button": {"label": "자세히 보기", "action": "open-apply"},
+            "visual": {"kind": "color"}, "stats": [],
+        },
+    }
+    reply["answer"] = {"changes": [{"op": "replace", "id": held["id"], "section": alternative}]}
+    fixed = edit.edit(deepcopy(page), "공용 사진을 모두 바꿔줘")["spec"]
+    assert fixed["blocks"][1]["type"] == "HeroStats"
+    assert "asset_stock_held" not in json.dumps(fixed)
+
+
 def test_default_tokens():
     assert signature(provider.ask).parameters["tokens"].default == 4096
 
@@ -313,7 +339,11 @@ def select_photo(draft, asset):
     draft["spec"]["blocks"][2]["props"]["cards"][0]["image"] = asset
 
 
-def test_upload_requires_owner_and_image_slot(manual_draft):
+def test_upload_requires_owner_and_image_slot(manual_draft, monkeypatch, tmp_path):
+    from packages import stock_photos
+
+    # Missing approval evidence must not depend on the local component checkout.
+    monkeypatch.setattr(stock_photos, "ROOT", tmp_path / "missing-approval")
     draft = manual_draft
     own, other, text = upload_image(), upload_image("b"), upload_image(key="text", text=True)
     menu = SITE + "editor-images"
@@ -321,14 +351,16 @@ def test_upload_requires_owner_and_image_slot(manual_draft):
     assert [item["id"] for item in listed if item["source"] == "upload"] == [own]
     assert control.get(menu + "/" + own, headers={"Authorization": "Bearer dev-b"}).status_code == 403
     assert control.get(menu + "/" + other, headers=AUTH).status_code == 404
-    for asset in (other, text, "asset_stock_unknown", "asset_upload_../", "https://outside.test/x"):
+    for asset in (other, text, "asset_stock_", "asset_stock_unknown", "asset_upload_../", "https://outside.test/x"):
         select_photo(draft, asset)
-        assert save(draft).status_code == 422
-        assert post("releases", draft).status_code == 422
+        # A well-formed stock ID requires the receipt even on the first use.
+        status = 503 if asset == "asset_stock_unknown" else 422
+        assert save(draft).status_code == status
+        assert post("releases", draft).status_code == status
         edit = dict(spec=draft["spec"], request="수정", revision=draft["revision"])
-        assert post(f"generations/{draft['jobId']}/edits", edit).status_code == 422
+        assert post(f"generations/{draft['jobId']}/edits", edit).status_code == status
         pages = [dict(path="more", title="추가", spec=draft["spec"])]
-        assert post("pages", dict(version=0, pages=pages)).status_code == 422
+        assert post("pages", dict(version=0, pages=pages)).status_code == status
     select_photo(draft, own)
     draft["spec"]["blocks"][2]["props"]["cards"][0]["button"]["url"] = own
     assert save(draft).status_code == 422
@@ -795,9 +827,21 @@ def _saved_sections(name):
     ("center-hero", "ServiceTiles", "ServiceRows"),
 ])
 def test_edit_saved_sections_cleans_removed_target(reply, name, kind, destination):
-    from workers.ai.sections.edit import edit
+    from workers.ai.sections import parts
+    from workers.ai.sections.edit import apply, edit
+    from workers.ai.sections.generate import to_page, to_spec
 
     page = _saved_sections(name)
+    current = kind in parts.catalog()["$defs"]
+    if not current:
+        # No private retired examples on the new pin. Exercise the same cleanup
+        # on a minimal saved block without asking the provider to author it.
+        props = ({"cards": [{"visual": {"kind": "color"}} for _ in range(3)]}
+                 if kind == "ToolCards" else {"tiles": [{"target": "none"} for _ in range(2)]})
+        page["blocks"] = [
+            dict(type=kind, id="old", variant="basic", props=props),
+            dict(type=destination, id="gone", variant="basic", props={}),
+        ]
     by_type = {block["type"]: block for block in page["blocks"]}
     source = by_type[kind]
     if kind == "ToolCards":
@@ -812,7 +856,10 @@ def test_edit_saved_sections_cleans_removed_target(reply, name, kind, destinatio
         tiles[1]["mark"] = {"kind": "icon", "icon": "check_circle"}
     original = deepcopy(page)
     reply["answer"] = {"changes": [{"op": "remove", "id": by_type[destination]["id"]}]}
-    changed = edit(page, "연결된 목록을 삭제해줘")["spec"]
+    if current:
+        changed = edit(page, "연결된 목록을 삭제해줘")["spec"]
+    else:
+        changed = to_spec(apply(to_page(page), reply["answer"]["changes"]))
     assert page == original
     assert destination not in {block["type"] for block in changed["blocks"]}
     kept = next(block for block in changed["blocks"] if block["id"] == source["id"])
@@ -831,7 +878,16 @@ def test_edit_saved_sections_cleans_removed_target(reply, name, kind, destinatio
 def test_edit_saved_overview_requires_original_fact(reply, invented):
     from workers.ai.sections.edit import edit
 
+    from workers.ai.sections import parts
+
     page = _saved_sections("steps")
+    if "OverviewBand" not in parts.catalog()["$defs"]:
+        assert all(s["type"] != "OverviewBand" for s in page["blocks"])
+        section = {"type": "OverviewBand", "props": {"stats": [{"value": invented}]}}
+        issues = parts.errors({"sections": [section]}, "3회")
+        assert len(issues) == 1 and "OverviewBand: 운영자가 준 글" in issues[0]
+        assert not parts.errors({"sections": [section]}, invented)
+        return
     overview = next(block for block in page["blocks"] if block["type"] == "OverviewBand")
     overview["props"]["stats"][0]["value"] = "3회"
     revised = deepcopy(overview)
@@ -856,22 +912,35 @@ def test_retired_section_is_existing_only(name, kind):
     from workers.ai.sections.generate import to_page
 
     page = to_page(_saved_sections(name))
-    legacy = deepcopy(next(block for block in page["sections"] if block["type"] == kind))
-    ident = legacy.pop("id")
+    available = kind in parts.catalog()["$defs"]
+    if available:
+        legacy = deepcopy(next(block for block in page["sections"] if block["type"] == kind))
+        ident = legacy.pop("id")
+    else:
+        assert not parts.LEGACY_SECTIONS.intersection(s["type"] for s in page["sections"])
+        legacy = dict(type=kind, variant="basic", props={})
+        with pytest.raises(ValueError, match="먼저 변환"):
+            usable({"sections": [*page["sections"], dict(legacy, id="old")]}, "수정")
     other = page["sections"][0]["id"]
-    assert kind in parts.MENU and kind not in parts.RULES
+    assert kind not in parts.MENU and kind not in parts.RULES and parts.menu_label(kind)
     choices = usable(page, "섹션 하나 추가")
-    assert kind in choices
+    assert (kind in choices) == available
     schema = change_schema(choices, {}, set(choices), [s["id"] for s in page["sections"]])
     changes = schema["properties"]["changes"]["items"]["anyOf"]
     add = next(item["properties"]["section"] for item in changes if item["properties"]["op"]["const"] == "add")
-    assert all(item["$ref"].rsplit("/", 1)[-1] not in parts.LEGACY_SECTIONS for item in add["anyOf"])
+    if "$ref" in add:
+        assert add["$ref"] == "#/$defs/Section"
+        add = schema["$defs"]["Section"]
+    assert add["anyOf"] and all(item["$ref"].rsplit("/", 1)[-1] not in parts.LEGACY_SECTIONS for item in add["anyOf"])
     assert not parts.LEGACY_SECTIONS.intersection(usable(to_page(_saved_sections("weekend-data")), "섹션 추가"))
     for change in ({"op": "add", "after": other}, {"op": "replace", "id": other}):
         with pytest.raises(ValueError, match="기존 자리"):
             apply(page, [dict(change, section=legacy)])
-    result = apply(page, [{"op": "replace", "id": ident, "section": legacy}])
-    assert any(s["id"] == ident and s["type"] == kind for s in result["sections"])
+    if available:
+        result = apply(page, [{"op": "replace", "id": ident, "section": legacy}])
+        assert any(s["id"] == ident and s["type"] == kind for s in result["sections"])
+    else:
+        assert not parts.LEGACY_SECTIONS.intersection(schema["$defs"])
 
 
 @components
