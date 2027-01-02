@@ -387,13 +387,13 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await (
     await chooser
   ).setFiles({
-    name: "menu.pdf",
-    mimeType: "application/pdf",
+    name: "menu.txt",
+    mimeType: "text/plain",
     buffer: Buffer.from("x"),
   });
   const data = await page.evaluateHandle(() => {
     const data = new DataTransfer();
-    data.items.add(new File(["x"], "logo.png"));
+    data.items.add(new File(["브랜드 로고 설명"], "logo.txt"));
     return data;
   });
   await box.dispatchEvent("dragenter", { dataTransfer: data });
@@ -404,6 +404,7 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await expect(files.getByRole("listitem")).toHaveCount(2);
   await ask.fill("로고를 넣어줘");
   await ask.press("Enter");
+  await expect(page.getByText("페이지를 바꿨어요.", { exact: true })).toBeVisible();
   await expect(files).toBeHidden();
 });
 
@@ -704,11 +705,11 @@ test("다시 만들기에 실패한 뒤 · 고른 부분이 없으면 새로 만
   await expect(ask).toHaveValue("mock:fail");
   await expect(file).toBeVisible();
   expect(posts).toEqual([]);
-  // 새로 만들기를 골라 또 실패해도 이전 초안은 남는다.
+  // 새로 만들기를 골라 또 실패해도 이전 초안은 남고, 다시 보낼 수 있게 첨부도 되돌려놓는다.
   await ask.press("Enter");
   await pop.getByRole("button", { name: "새로 만들기" }).click();
   await expect(failed).toHaveCount(2);
-  await expect(file).toHaveCount(0);
+  await expect(file).toBeVisible();
   await expect(title).toContainText("이전 초안");
   // 지금 사이트 고치기를 고르면 쓴 글로 이전 초안을 고친다.
   await send("제목을 짧게 줄여줘");
@@ -952,29 +953,66 @@ test("만들기 · 2000자를 넘으면 보내지 않고, 사이트가 없으면
   expect(opened).toBe(1);
 });
 
-test("파일 첨부 · 보내면 아직 전달되지 않는다고 알린다", async ({ page }) => {
+test("파일 첨부 · 업로드 후 생성과 수정 요청에 fileIds를 함께 보내고 실패 시 안내한다", async ({ page }) => {
   await signIn(page);
-  const notice = page.getByText("첨부한 파일은 아직 전달되지 않아요.");
-  const attach = () =>
+  const uploaded: string[] = [];
+  const sentFileIds: (string[] | undefined)[] = [];
+  page.on("response", async (res) => {
+    if (res.request().method() === "POST" && /\/files\?/.test(res.url()) && res.status() === 201) {
+      const data = await res.json();
+      uploaded.push(data.fileId);
+    }
+  });
+  page.on("request", (req) => {
+    if (req.method() === "POST" && /\/(generations|edits)$/.test(new URL(req.url()).pathname)) {
+      sentFileIds.push(req.postDataJSON()?.fileIds);
+    }
+  });
+  const attachText = (name: string, body: string) =>
     page.locator('.g-prompt input[type="file"]').setInputFiles({
-      name: "메뉴판.png",
-      mimeType: "image/png",
-      buffer: Buffer.from("x"),
+      name,
+      mimeType: "text/plain",
+      buffer: Buffer.from(body, "utf8"),
     });
-  await attach();
+  await attachText("메뉴판.txt", "아메리카노 4500원");
   const chat = await make(page);
   await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
-  await expect(notice).toHaveCount(1);
+  expect(uploaded).toHaveLength(1);
+  expect(sentFileIds[0]).toEqual([uploaded[0]]);
+
   const ask = page.getByLabel("바꾸고 싶은 점");
   await ask.fill("첨부 없이 고치기");
   await ask.press("Enter");
   await expect(chat.getByText("페이지를 바꿨어요.")).toHaveCount(1);
-  await expect(notice).toHaveCount(1);
-  await attach();
+  expect(sentFileIds[1]).toBeUndefined();
+
+  await attachText("추가메뉴.txt", "라떼 5000원");
   await ask.fill("첨부하고 고치기");
   await ask.press("Enter");
   await expect(chat.getByText("페이지를 바꿨어요.")).toHaveCount(2);
-  await expect(notice).toHaveCount(2);
+  expect(uploaded).toHaveLength(2);
+  expect(sentFileIds[2]).toEqual([uploaded[1]]);
+
+  // 지원하지 않는 파일은 업로드를 막고 재시도 방법을 안내하며 첨부 목록을 되돌려놓는다.
+  await page.locator('.g-prompt input[type="file"]').setInputFiles({
+    name: "bad.exe",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from("MZ"),
+  });
+  await ask.fill("잘못된 파일 첨부");
+  await ask.press("Enter");
+  await expect(chat.getByText(/지원하지 않는 파일 형식이에요/)).toBeVisible();
+  await expect(page.getByRole("list", { name: "첨부한 파일" }).getByText("bad.exe")).toBeVisible();
+
+  // 실패한 첨부를 지우고 다시 성공한 뒤 첫 화면을 왕복해도 예전 첨부가 되살아나지 않는다.
+  await page.getByRole("button", { name: "bad.exe 삭제" }).click();
+  await ask.fill("첨부 없이 다시 고치기");
+  await ask.press("Enter");
+  await expect(chat.getByText("페이지를 바꿨어요.")).toHaveCount(3);
+  await page.evaluate(() => (location.hash = ""));
+  await page.getByRole("button", { name: /계정 메뉴$/ }).click();
+  await page.getByRole("button", { name: "내 사이트 가기" }).click();
+  await expect(page.getByRole("list", { name: "첨부한 파일" })).toHaveCount(0);
 });
 
 test("방문자 화면 · 없는 사이트, 서버 오류, 점검 중을 구분한다", async ({ page }) => {

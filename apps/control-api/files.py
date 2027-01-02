@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import io
+import json
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -127,7 +128,21 @@ def store(site, key, name, kind, data, purpose="attachment"):
 
     try:
         with db() as c:
-            saved = once(c, site, "file", key, {"name": name, "digest": digest}, create)
+            req = {"name": name, "digest": digest}
+            req_digest = hashlib.sha256(json.dumps(req, sort_keys=True).encode()).hexdigest()
+            prior = get(c, site, "file-key", key)
+            if prior:
+                if prior["digest"] != req_digest:
+                    raise HTTPException(409, "key reused")
+                saved = prior["result"]
+                kept = {f["fileId"] for f in get(c, site, "files", "current") or []}
+                if saved["fileId"] not in kept or not (path / saved["fileId"]).is_file():
+                    raise HTTPException(
+                        410,
+                        "FILE_EXPIRED: previously uploaded file is no longer kept; upload again with a new Idempotency-Key",
+                    )
+            else:
+                saved = once(c, site, "file", key, req, create)
     except BaseException:
         remove(new)
         raise
@@ -149,7 +164,10 @@ def attached(c, site, ids):
     "/files",
     status_code=201,
     response_model=Uploaded,
-    responses={409: {"description": "Idempotency conflict, SITE_IMAGE_LIMIT or SITE_IMAGE_STORAGE_LIMIT"}},
+    responses={
+        409: {"description": "Idempotency conflict, SITE_IMAGE_LIMIT or SITE_IMAGE_STORAGE_LIMIT"},
+        410: {"description": "Previously uploaded file expired; re-upload with a new Idempotency-Key"},
+    },
     openapi_extra={
         "requestBody": {
             "required": True,
