@@ -327,3 +327,22 @@ def test_stage_requires_same_clean_checkout_and_both_exports(tmp_path, monkeypat
     (tmp_path / "extra.py").write_text("# changed", encoding="ascii")
     with pytest.raises(RuntimeError, match="checkout differs"):
         staging.source_revision(tmp_path)
+
+
+def test_cutover_holds_changes_until_automatic_rollback_is_disarmed(fake_origin):
+    gateway, _ = fake_origin
+    marker = gateway.ROOT / ".cutover-pending"
+    marker.touch()
+    with TestClient(gateway.create_app(), base_url=gateway.ORIGIN) as client:
+        assert client.get("/").status_code == 200
+        for method in ("POST", "PATCH", "PUT", "DELETE"):
+            r = client.request(method, "/v1/sites/founder-a/draft")
+            assert r.status_code == 503
+            assert r.headers["retry-after"] == "10"
+            assert r.headers["cache-control"] == "no-store"
+        marker.unlink()
+        assert client.post("/v1/sites/founder-a/draft").status_code != 503
+
+    script = Path("infra/ec2/deploy.sh").read_text(encoding="utf-8")
+    assert script.index('touch "$dir/.cutover-pending"') < script.index('systemctl enable --now "grigo-web@$new"')
+    assert script.rindex("check_saved_pages") < script.rindex("trap - ERR") < script.index('rm -- "$dir/.cutover-pending"')

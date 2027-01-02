@@ -119,6 +119,9 @@ chmod 644 "$dir/apps/studio/out/release.txt"
 
 rm -f "$unit_file.prev"
 if [ -f "$unit_file" ]; then cp -p "$unit_file" "$unit_file.prev"; fi
+# Do not accept new-format writes while an automatic rollback is possible.
+# This file lives outside the public export and survives a service restart.
+touch "$dir/.cutover-pending"
 trap rollback ERR
 install -m 644 "$dir/infra/ec2/grigo-web@.service" "$unit_file"
 if [ "$old_unit" = grigo-web-alpha ]; then
@@ -183,6 +186,8 @@ if [[ -n "$offline_slot" ]]; then
   mv -Tf "$offline_root/next" "$offline_root/current"
 fi
 trap - ERR
+# Never roll back code alone once writes are enabled.
+rm -- "$dir/.cutover-pending"
 
 # Let old nginx workers pass on their last requests. The stop then waits for running AI jobs.
 sleep 5
