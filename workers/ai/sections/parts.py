@@ -9,6 +9,7 @@ from pathlib import Path
 
 from packages.sitespec import SITE_NAME
 
+from . import legacy
 from .components.build import FOOTERS, HEADERS, load_json
 
 COMPONENTS = Path(__file__).resolve().parent / "components"
@@ -42,7 +43,7 @@ RULES = """
 
 # These remain editable on their original blocks until stored pages are migrated.
 # Keep them out of compose and the instructions for new generations.
-LEGACY_SECTIONS = frozenset({"ToolCards", "ServiceTiles", "OverviewBand"})
+LEGACY_SECTIONS = legacy.SECTIONS
 
 # 운영자가 준 글에 그대로 있어야 하는 칸. 지어낸 후기와 실적을 막는다.
 VERBATIM = {
@@ -55,7 +56,6 @@ VERBATIM = {
     "SiteFooterColumns": ["notice", "business"],
     "HeroStats": ["stats.value"],
     "AboutSplit": ["stats.value"],
-    "OverviewBand": ["stats.value"],
     "PostCards": ["cards.title"],
     "EventCards": ["cards.title"],
     "NoticeList": ["items.title", "items.description"],
@@ -86,7 +86,7 @@ def menu_limits(kind):
 
 
 NO_BUTTON = {"label": "", "target": "none"}
-MARKED = {"StepCards": "steps", "ServiceTiles": "tiles", "ServiceRows": "rows", "PlusCards": "cards", "QuickLinks": "links"}
+MARKED = {"StepCards": "steps", "ServiceRows": "rows", "PlusCards": "cards", "QuickLinks": "links"}
 LINKED = {"ServiceRows": "rows", "PlusCards": "cards", "FocusTabs": "slides", "PhotoPanels": "panels", "MenuCircles": "items"}  # 갈 곳이 없으면 링크만 뺀다
 
 
@@ -105,16 +105,8 @@ def fill(page):
         if s["type"] == "CategoryCards" and not all(c.get("icon") for c in p["cards"]):  # 일부 카드에만 있으면 빠뜨린 것처럼 보인다
             for card in p["cards"]:
                 card.pop("icon", None)
-        if s["type"] == "ToolCards":
-            allowed = ok | {"open-apply"}
-            for card in p["cards"]:
-                if card["visual"]["kind"] == "color":
-                    card["visual"] = {"kind": "graphic", "graphic": "practice"}
-                target = card.get("button", {}).get("target")
-                if target not in allowed:
-                    card.pop("button", None)
-                if target == "open-apply":
-                    allowed.discard(target)
+        if s["type"] in LEGACY_SECTIONS:
+            legacy.clean(s, ok)
         if s["type"] == "FeatureCards":
             if p["heading"].get("button", {}).get("target") not in ok:
                 p["heading"].pop("button", None)
@@ -148,7 +140,7 @@ def fill(page):
             p["button"] = dict(NO_BUTTON)
         if s["type"] == "ServiceGrid" and (p["lead"]["button"]["target"] not in ok | {"open-apply"} or not p["lead"]["button"]["label"]):
             p["lead"]["button"] = dict(NO_BUTTON)
-        if s["type"] in ("NewsCards", "TopicCards", "WorkCards", "ServiceTabs", "PostCards", "EventCards", "NoticeList", "ScheduleList", "ServiceGrid", "ServiceTiles"):
+        if s["type"] in ("NewsCards", "TopicCards", "WorkCards", "ServiceTabs", "PostCards", "EventCards", "NoticeList", "ScheduleList", "ServiceGrid"):
             for card in [c for t in p.get("tabs", []) for c in t["items"]] or p.get("cards") or p.get("items") or p["tiles"]:
                 if card["target"] not in ok | {"open-apply"}:
                     card["target"] = "none"
@@ -184,10 +176,14 @@ def fill(page):
     return page
 
 
-MENU = {"AboutSection": "소개", "FeatureCards": "이런 고민", "ToolCards": "수업 도구", "CategoryCards": "배우는 내용", "ClassCards": "수업 목록", "ReviewCards": "수강 후기",
+MENU = {"AboutSection": "소개", "FeatureCards": "이런 고민", "CategoryCards": "배우는 내용", "ClassCards": "수업 목록", "ReviewCards": "수강 후기",
                   "NewsCards": "소식", "ServiceTabs": "수업 분야", "TopicCards": "주제", "LinkCards": "바로 가기", "WorkCards": "작업 보기", "CaseCards": "기관 사례", "ContactBand": "신청 안내",
-        "AboutSplit": "소개", "ItemCards": "하는 일", "ServiceGrid": "수업 방식", "ServiceTiles": "수업 종류", "StepCards": "수업 단계", "OverviewBand": "한눈에", "PostCards": "읽을거리", "EventCards": "행사",
+        "AboutSplit": "소개", "ItemCards": "하는 일", "ServiceGrid": "수업 방식", "StepCards": "수업 단계", "PostCards": "읽을거리", "EventCards": "행사",
         "NoticeList": "공지", "ScheduleList": "일정", "ServiceRows": "수업 안내", "PlusCards": "이어 듣기", "FocusTabs": "과정", "PhotoPanels": "주제", "QuickLinks": "바로 가기", "MenuCircles": "자주 찾기", "ServiceBand": "자료실"}
+
+
+def menu_label(target, default=None):
+    return MENU.get(target, legacy.MENU.get(target, default))
 
 
 def fit_label(name, kind):
@@ -200,7 +196,7 @@ def short_menu(page, request):
     kind = page["sections"][0]["type"]
     for item in page["sections"][0]["props"].get("menu", []):
         if len(item["label"]) > menu_limits(kind)["items"]["properties"]["label"]["maxLength"] and not ("메뉴" in request and item["label"] in request):
-            item["label"] = fit_label(MENU.get(item["target"], item["label"]), kind)
+            item["label"] = fit_label(menu_label(item["target"], item["label"]), kind)
     return page
 
 
@@ -212,7 +208,7 @@ def spare_photo(page, photos):
 
 
 # 주제에 맞는 사진만 채우는 칸. 모자라면 색이나 빈 채로 둔다
-SPARE = {"WorkCards": "cards.visual", "AboutSplit": "photo", "ServiceGrid": "tiles.visual", "OverviewBand": "media", "ScheduleList": "items.visual", "EventCards": "cards.visual", "PostCards": "cards.visual"}
+SPARE = {"WorkCards": "cards.visual", "AboutSplit": "photo", "ServiceGrid": "tiles.visual", "ScheduleList": "items.visual", "EventCards": "cards.visual", "PostCards": "cards.visual"}
 
 
 def fill_photos(page, photos):
@@ -222,7 +218,8 @@ def fill_photos(page, photos):
             s["props"]["image"] = photo
         if s["type"] in ("HeroStats", "HeroBrand") and s["props"]["visual"]["kind"] == "color" and (photo := spare_photo(page, photos)):
             s["props"]["visual"] = {"kind": "photo", "image": photo} | ({"textSide": "left"} if s["type"] == "HeroStats" else {})
-        for look in values(s["props"], SPARE[s["type"]].split(".")) if s["type"] in SPARE else []:
+        path = SPARE.get(s["type"]) or legacy.SPARE.get(s["type"])
+        for look in values(s["props"], path.split(".")) if path else []:
             photo = spare_photo(page, {k: about for k, about in photos.items() if k not in str(page["sections"]) and "주제와 다름" not in about})
             if photo and look["kind"] in (("color",) if s["type"] == "ScheduleList" else ("color", "none")):  # 그림을 뺀 일정은 모두 빼야 한다
                 look.clear()
@@ -263,7 +260,7 @@ def squeeze(value):
 def errors(page, facts):
     out, given = [], squeeze(facts)
     for s in page["sections"]:
-        for path in VERBATIM.get(s["type"], []):
+        for path in VERBATIM.get(s["type"]) or legacy.VERBATIM.get(s["type"], []):
             for value in values(s["props"], path.split(".")):
                 pieces = re.split(r"[,\n/|]", value) if path == "business" else [value]
                 out += [f"{s['type']}: 운영자가 준 글을 그대로 옮기지 않음 ({x.strip()[:40]!r}). 준 글이 없으면 뺀다"
