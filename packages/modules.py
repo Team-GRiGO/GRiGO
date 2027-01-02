@@ -81,13 +81,13 @@ def sender_of(request):
     return str(ipaddress.ip_network((int(address), 64), strict=False))
 
 
-def limit(module, site, sender):
+def limit(module, site, sender, most=PER_SENDER):
     now = time.monotonic()
     with RECENT_LOCK:
         for old in [k for k, times in RECENT.items() if times[-1] <= now - WINDOW]:
             del RECENT[old]
         times = [t for t in RECENT.get((module, site, sender), []) if t > now - WINDOW]
-        if len(times) >= PER_SENDER:
+        if len(times) >= most:
             raise HTTPException(429, "Too many submissions")
         RECENT[module, site, sender] = [*times, now]
 
