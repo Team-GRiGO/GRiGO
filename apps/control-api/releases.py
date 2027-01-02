@@ -486,10 +486,11 @@ def change_visibility(site, key, action, slug=None):
             raise HTTPException(409, "release in progress")
         existing = get(conn, site, "active", "current")
         if existing:
-            page_links.prepare(
-                conn, site, existing["spec"], domains.published_pages(conn, site), restore=True, recovery=True,
+            home = existing["spec"]
+            pages = page_links.prepare(
+                conn, site, home, domains.published_pages(conn, site), restore=True, recovery=True,
             )
-        require_publishable(get(conn, site, "active", "current"), domains.published_pages(conn, site))
+            require_publishable(home, page_links.visible_pages(home, pages))
         return domains.requested(conn, site, slug)
 
     def change(_):
@@ -592,7 +593,7 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     # A split-DB receipt only records the worker's completed public switch.
     # A newer photo policy must not prevent that history from catching up.
     if not delivered:
-        require_publishable(spec, pages)
+        require_publishable(spec, page_links.visible_pages(spec, pages))
     if release_hash(spec, pages) != snapshot["specHash"]:
         fail(conn, site, request_id, "HASH_MISMATCH")
         return
@@ -858,7 +859,7 @@ def accept(conn, site, request_id, background, *, spec, pages, source, **fields)
     pages = page_links.prepare(
         conn, site, spec, pages, restore=restore, recovery=bool(fields.get("incidentId")),
     )
-    require_publishable(spec, pages)
+    require_publishable(spec, page_links.visible_pages(spec, pages))
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and (
         pages or source.get("slug") or domains.addresses(conn, site)
     ):
