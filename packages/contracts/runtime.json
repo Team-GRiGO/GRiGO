@@ -834,6 +834,21 @@
             ],
             "title": "Cancelledat"
           },
+          "cancelledBy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "member",
+                  "founder"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelledby"
+          },
           "expiresAt": {
             "format": "date-time",
             "title": "Expiresat",
@@ -883,6 +898,7 @@
           "expiresAt",
           "status",
           "cancelledAt",
+          "cancelledBy",
           "items",
           "total",
           "name",

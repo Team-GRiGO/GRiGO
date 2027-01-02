@@ -23,6 +23,7 @@ FEATURE_TABLES = {
     ),
     "voice_refinements": ("runtime", "site,entry_id,status,redacted_summary,rating,normalized_choices,pii_masked,updated"),
     "order_stock": ("control", "site,item_id,stock"),
+    "order_founder_cancels": ("control", "site,id"),
     "orders": ("runtime", "site,id,request_key,digest,created,expires,member_id,total,answers,status,cancelled"),
     "order_items": ("runtime", "site,order_id,position,item_id,name,price,quantity"),
     "module_notices": ("runtime", "site,module,record_id,created,state,attempt"),

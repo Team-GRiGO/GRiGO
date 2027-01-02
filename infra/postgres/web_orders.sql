@@ -32,9 +32,17 @@ CREATE TABLE grigo.order_items (
     PRIMARY KEY (site, order_id, position),
     FOREIGN KEY (site, order_id) REFERENCES grigo.orders
 );
+-- The orders a founder cancelled. No foreign key: migrate_web.py writes the control tables before the orders.
+CREATE TABLE grigo.order_founder_cancels (
+    site text NOT NULL, id text NOT NULL,
+    PRIMARY KEY (site, id)
+);
 GRANT SELECT, INSERT, UPDATE(stock) ON grigo.order_stock TO grigo_web_control;
 GRANT SELECT ON grigo.order_stock TO grigo_web_runtime;
 GRANT SELECT ON grigo.orders, grigo.order_items TO grigo_web_control;
+GRANT UPDATE(status, cancelled) ON grigo.orders TO grigo_web_control;
+GRANT SELECT, INSERT ON grigo.order_founder_cancels TO grigo_web_control;
+GRANT SELECT ON grigo.order_founder_cancels TO grigo_web_runtime;
 GRANT SELECT, INSERT, UPDATE(status, cancelled) ON grigo.orders TO grigo_web_runtime;
 GRANT SELECT, INSERT ON grigo.order_items TO grigo_web_runtime;
 COMMIT;

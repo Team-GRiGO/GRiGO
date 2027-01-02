@@ -503,6 +503,8 @@ class Ordered(Strict):
     expiresAt: datetime
     status: Literal["waiting", "cancelled", "expired"]
     cancelledAt: datetime | None
+    # Who cancelled it. Null while it waits and after it expired.
+    cancelledBy: Literal["member", "founder"] | None
     items: list[OrderedItem]
     # Won, tax included. The server adds it up.
     total: int

@@ -99,6 +99,8 @@ def create_tables(conn):
             PRIMARY KEY(site, order_id, position)
         )"""
     )
+    # The orders a founder cancelled. A new column would break the INSERT of the release before this one.
+    conn.execute("CREATE TABLE IF NOT EXISTS order_founder_cancels (site TEXT, id TEXT, PRIMARY KEY(site, id))")
 
 
 def now():
@@ -193,20 +195,32 @@ def place(conn, site, member, key, body):
     return mine(conn, site, member, order)
 
 
-def listing(conn, site, member, before=None, only=None):
-    """The member's newest orders, or the ones older than the order named before."""
-    where, values = "site=? AND member_id=?", [site, member]
-    if only:
-        where += " AND id=?"
-        values.append(only)
+def listing(conn, site, member, before=None, only=None, status=None):
+    """The newest orders of a member, or of the site when member is None: only for the founder.
+
+    before continues after that order.
+    """
+    at = now()
+    where, values = "site=?", [site]
+    for column, value in (("member_id", member), ("id", only)):
+        if value is not None:
+            where += f" AND {column}=?"
+            values.append(value)
     if before:
         last = conn.execute(f"SELECT created, id FROM orders WHERE {where} AND id=?", (*values, before)).fetchone()
         if not last:
             raise HTTPException(404, "unknown order")
         where += " AND (created, id) < (?, ?)"
         values += last
+    if status == "cancelled":
+        where += " AND status='cancelled'"
+    elif status:
+        where += f" AND status='waiting' AND expires{'>' if status == 'waiting' else '<='}?"
+        values.append(at)
     rows = conn.execute(
-        f"SELECT id, created, expires, total, answers, status, cancelled FROM orders WHERE {where} "
+        "SELECT id, created, expires, total, answers, status, cancelled, EXISTS(SELECT 1 FROM "
+        "order_founder_cancels f WHERE f.site=orders.site AND f.id=orders.id) "
+        f"FROM orders WHERE {where} "
         "ORDER BY created DESC, id DESC LIMIT ?", (*values, PAGE_SIZE + 1)
     ).fetchall()
     rows, more = rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
@@ -216,18 +230,20 @@ def listing(conn, site, member, before=None, only=None):
         f"WHERE site=? AND order_id IN ({','.join('?' * len(rows)) or 'NULL'}) ORDER BY position", (site, *lines)
     ).fetchall():
         lines[order].append(dict(zip(("itemId", "name", "price", "quantity"), line, strict=True)))
-    at, found = now(), []
-    for order, created, expires, total, answers, status, cancelled in rows:
+    found = []
+    for order, created, expires, total, answers, state, cancelled, founder in rows:
         found.append({
             "orderId": order, "orderedAt": created, "expiresAt": expires, "cancelledAt": cancelled,
+            "cancelledBy": ("founder" if founder else "member") if cancelled else None,
             # Nobody has to write that an order expired: the clock decides, here and in HELD.
-            "status": "expired" if status == "waiting" and expires <= at else status,
+            "status": "expired" if state == "waiting" and expires <= at else state,
             "items": lines[order], "total": total, **json.loads(answers),
         })
     return {"items": found, "next": found[-1]["orderId"] if more else None}
 
 
 def mine(conn, site, member, order):
+    """One order of this member, or of anyone when member is None: only for the founder."""
     found = listing(conn, site, member, only=order)["items"]
     if not found:
         raise HTTPException(404, "unknown order")
@@ -235,14 +251,18 @@ def mine(conn, site, member, order):
 
 
 def cancel(conn, site, member, order):
-    """Give the stock back. Works after ordering or the page closed. Ended orders stay as they are."""
+    """Give the stock back. Works after ordering or the page closed. Ended orders stay as they are.
+
+    The founder (member None) may cancel any waiting order. When both cancel, the first one stays.
+    """
     at = now()
     mine(conn, site, member, order)
-    conn.execute(
-        "UPDATE orders SET status='cancelled', cancelled=? "
-        "WHERE site=? AND id=? AND member_id=? AND status='waiting' AND expires>?",
-        (at, site, order, member, at),
+    done = conn.execute(
+        "UPDATE orders SET status='cancelled', cancelled=? WHERE site=? AND id=? AND status='waiting' AND expires>?",
+        (at, site, order, at),
     )
+    if member is None and done.rowcount:
+        conn.execute("INSERT INTO order_founder_cancels VALUES (?,?)", (site, order))
     return mine(conn, site, member, order)
 
 

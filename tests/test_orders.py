@@ -284,3 +284,74 @@ def test_a_failure_while_saving_keeps_nothing_and_can_be_retried():
         c.execute("DROP TRIGGER broken")
     assert order(line(cup), line(haircut)).status_code == 201
     assert (len(own()), left(cup), left(haircut)) == (1, 1, 1)
+
+
+def test_founder_sees_what_was_ordered_and_only_their_own_site():
+    cup, haircut = sell(left=5), sell("Haircut", 25000, left=3)
+    placed = order(line(cup, 2), line(haircut)).json()
+    other = order(line(haircut), member="m2").json()
+    change(cup, name="새 컵", price=1)
+    found = manage("orders").json()
+    assert found == {"items": [other | {"canCancel": True}, placed | {"canCancel": True}], "next": None}
+    path = "orders/" + placed["orderId"]
+    assert manage(path).json() == placed | {"canCancel": True}
+    manage("ordering", {"open": False})
+    assert manage("orders").json() == found
+    assert manage("orders", site="b").json()["items"] == []
+    for url, body in (("orders", None), (path, None), (path + "/cancel", {})):
+        assert manage(url, body, owner="b").status_code == 403
+        assert url == "orders" or manage(url, body, site="b").status_code == 404
+    assert public.get(f"/v1/sites/{SITE}/orders").status_code == 404
+    assert control.get(f"/v1/sites/{SITE}/orders").status_code == 401
+    assert left(cup) is None and own() == [placed]
+
+
+def test_founder_cancels_once_and_the_first_cancel_stays(monkeypatch):
+    item = sell(left=3)
+    mine, theirs, old = (order(line(item), member=m).json() for m in ("m1", "m2", "m3"))
+    path = "orders/{}/cancel".format
+    cancel(theirs, member="m2")
+    assert manage(path(theirs["orderId"]), {}).json()["cancelledBy"] == "member"
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        replies = [r.json() for r in pool.map(
+            lambda n: manage(path(mine["orderId"]), {}) if n % 2 else cancel(mine), range(6))]
+    assert len({(r["status"], r["cancelledBy"], r["cancelledAt"]) for r in replies}) == 1
+    assert replies[0]["status"] == "cancelled" and left(item) == 2
+    late = order(line(item), member="m4").json()
+    done = manage(path(late["orderId"]), {}).json()
+    assert (done["cancelledBy"], done["canCancel"]) == ("founder", False)
+    assert own("m4") == [{k: v for k, v in done.items() if k != "canCancel"}] and left(item) == 2
+    # An expired order stays expired.
+    later(monkeypatch, 31)
+    ended = manage(path(old["orderId"]), {}).json()
+    assert (ended["status"], ended["cancelledAt"], ended["cancelledBy"], ended["canCancel"]) == (
+        "expired", None, None, False)
+    assert manage("orders?status=waiting").json()["items"] == [] and left(item) == 3
+
+
+def test_founder_filters_and_pages_even_when_an_order_ends_in_between(monkeypatch):
+    monkeypatch.setattr(orders, "PAGE_SIZE", 2)
+    item = sell(left=9)
+    made = [order(line(item), member=f"m{n}").json()["orderId"] for n in range(5)]
+    read = lambda query="": manage("orders" + query).json()
+    first = read("?status=waiting")
+    assert [o["orderId"] for o in first["items"]] == made[:2:-1] and first["next"] == made[3]
+    # The last order of the page is cancelled before the founder asks for more.
+    manage(f"orders/{made[3]}/cancel", {})
+    second = read(f"?status=waiting&before={first['next']}")
+    assert [o["orderId"] for o in second["items"]] == [made[2], made[1]]
+    assert [o["orderId"] for o in read("?status=cancelled")["items"]] == [made[3]]
+    assert read("?status=expired") == {"items": [], "next": None}
+    later(monkeypatch, 31)
+    assert [o["orderId"] for o in read("?status=expired")["items"]] == [made[4], made[2]]
+    assert manage("orders?status=paid").status_code == 422
+    assert manage("orders?before=nobody").status_code == 404
+
+
+def test_orders_saved_before_founder_cancels_still_work():
+    item = sell(left=2)
+    placed = order(line(item)).json()
+    with db() as c:  # what #361 left behind
+        c.execute("DROP TABLE order_founder_cancels")
+    assert own() == [placed]
+    assert manage(f"orders/{placed['orderId']}/cancel", {}).json()["cancelledBy"] == "founder"
