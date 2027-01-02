@@ -336,6 +336,8 @@ AI 사용량은 한국 시간 기준으로 오늘, 이번 달, 직접 지정한 
 
 점검에 실패하면 15초 뒤 다시 확인한다. 자체 주소가 있는 사이트는 DNS와 CDN 변경이 퍼질 시간을 두고 공개 60초 뒤 처음 점검하며, 공개 후 5분 동안은 페이지가 열리지 않거나 이전 버전이 보여도 실패로 세지 않고 1분마다 다시 확인한다. 내용이나 신청 버튼이 깨진 경우는 바로 실패로 센다. 두 번 실패하고 비교용 사이트는 정상이면 승인 대기 장애가 된다. 자동으로 복원하지 않으며, 관리자가 승인하면 점검을 통과한 이전 공개본을 새 세대로 공개하고 다시 확인해야 복구로 끝난다. 점검을 통과한 이전 공개본이 없으면 수동 조치가 필요하다. 복원 중 주소 전환이 5분 넘게 멈추면 점검 프로그램이 사이트마다 1분에 한 번까지 정리를 시도하고, 공개 주소가 바뀌지 않았으면 다시 승인을 기다린다. 이미 바뀌었거나 확인할 수 없으면 되돌리지 않고 수동 조치로 표시하며, `infra/publish/README.md`의 절차로 복구한다. 이 기능 전에 공개한 세대는 점검 기록이 없어 복원 대상이 아니다. 종료된 장애는 90일 뒤 삭제한다. 로컬 ID/PW 로그인에는 MFA가 없어 복원 승인이 항상 428이다.
 
+상세 페이지의 각 항목은 본문과 버튼을 공유한다. 장애 점검은 게시할 때 확정한 항목 순서에서 첫 항목과 마지막 항목의 주소를 각각 독립된 브라우저로 연다. 항목이 하나면 한 번만 열고, 없으면 상세 주소가 없어 건너뛴다. 재점검할 때도 같은 공개본에서는 같은 주소를 사용한다. 홈과 일반 추가 페이지는 계속 모두 확인한다. 홈 한 개와 추가 페이지 12개 중 한 개가 상세 페이지라면 한 차례에 최대 14개 주소를 연다. 실패 후 재점검과 비교 사이트 점검은 별도다. 중간 항목에만 생기는 화면 오류는 이 표본 점검에서 놓칠 수 있다. 게시·복원 대상에는 전체 항목이 유지된다.
+
 ### Operator Cognito login
 
 Use a dedicated Cognito user pool with managed login branding version 2 and support for ACR level 4 and password/TOTP AMR claims, administrator-created users, and required authenticator-app MFA. Disable public registration, other MFA methods, self-service recovery and external identity providers. Create a public app client with the authorization-code grant and the openid scope. Register the exact HTTPS control API callback at /v1/admin/cognito/callback. Studio and the control API need HTTPS origins on the same site for the operations session cookie.

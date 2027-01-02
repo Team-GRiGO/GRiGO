@@ -2,7 +2,7 @@
 export function heldLocation(detail: unknown) {
   if (typeof detail !== "string") return;
   const match = /^STOCK_PHOTO_UNAVAILABLE:([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?):([1-9]\d?(?:,[1-9]\d?){0,19})$/.exec(detail);
-  if (!match || match[1].startsWith("xn--")) return;
+  if (!match) return;
   return { path: match[1], sections: match[2].split(",").join(", ") };
 }
 

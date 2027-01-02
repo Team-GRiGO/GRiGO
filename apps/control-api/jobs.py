@@ -1,4 +1,3 @@
-from typing import Annotated, Literal
 import asyncio
 import base64
 import json
@@ -9,40 +8,62 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
 from threading import Event, Lock, Thread
+from typing import Annotated, Literal
 from uuid import uuid4
 from weakref import WeakKeyDictionary
+
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
-from pydantic import Field, ValidationError
 from files import attached
-from packages import section_images
-from packages.conversions import generation_accepted
-from packages.generation import Notes, checked as checked_notes
-from packages.job_runs import active as execution_active, execution, owns, running
-from packages.login import Founder
-from packages.stock_photos import check_page_changes, check_photo_edit, require_available, require_receipt
-from workers.ai.sections.legacy import needs_migration
-from packages.workspaces import owned_ids
-from packages import credits, forms
-from packages.visit_summary import click_line, summarize
-from packages.local import blocked, db, get, put, once, owner
+from pydantic import Field, ValidationError
 from releases import current_generation, pending_request, proposal_pages, spec_hash
+
+from packages import credits, forms, section_images
+from packages.conversions import generation_accepted
+from packages.generation import Notes
+from packages.generation import checked as checked_notes
+from packages.job_runs import active as execution_active
+from packages.job_runs import execution, owns, running
+from packages.local import blocked, db, get, once, owner, put
+from packages.login import Founder
+from packages.page_links import guard_write
 from packages.sitespec import (
+    ID,
     within_edits,
+    PAGE,
     A,
     B,
-    ID,
     ExistingPage,
     GenerationTimeout,
     InvalidOutput,
     NotPageRequest,
-    PAGE,
     Page,
     Strict,
 )
-from packages.visits import can_advise, week_visitors
-from packages.visits import KST, journey, live_page, move_target, collecting, set_collecting, split, visit_detail, visit_report, visit_store
+from packages.stock_photos import (
+    check_page_changes,
+    check_photo_edit,
+    require_available,
+    require_receipt,
+)
+from packages.visit_summary import click_line, summarize
+from packages.visits import (
+    KST,
+    can_advise,
+    journey,
+    live_page,
+    move_target,
+    week_visitors,
+    collecting,
+    set_collecting,
+    split,
+    visit_detail,
+    visit_report,
+    visit_store,
+)
+from packages.workspaces import owned_ids
+from workers.ai.sections.legacy import needs_migration
+
 
 @asynccontextmanager
 async def lifespan(_):
@@ -742,7 +763,10 @@ def finish_measured(site, job, prompt, base_release, draft_base, edit, files, as
                 # Code is left out: its 1/2 would read as a date.
                 texts = [text for name, text in files if name.lower().endswith((".txt", ".md"))]
                 asks = questions("\n".join([prompt, *texts]))
+        if edit and edit["spec"].get("links"):
+            raw = {**raw, "links": edit["spec"]["links"]}
         spec = PAGE.validate_python(raw).model_dump(exclude_none=True)
+        guard_write(spec)
         require_available(spec)
         result = dict(jobId=job, status="succeeded", spec=spec, revision=1)
         # A prompt, title or attachment cannot authorize a private upload.
@@ -911,6 +935,7 @@ def edit(
     if siteId == B["siteId"]:
         raise HTTPException(403)
     page = body.spec.model_dump(exclude_none=True)
+    guard_write(page)
 
     def create(new):
         source = current(c, siteId, jobId)
@@ -1052,6 +1077,7 @@ def update_draft(siteId: str, body: DraftSave):
     if siteId == B["siteId"]:
         raise HTTPException(403)
     page = body.spec.model_dump(exclude_none=True)
+    guard_write(page)
     with db() as c:
         source = current(c, siteId, body.jobId)
         if not source:

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   backgroundOf, type Block, contentOf, isHex, Sections, type Spec, textOf,
 } from "@grigo/renderer";
 import { Photos } from "./editor-images";
+import { framing } from "./shared-frame";
 import styles from "./appearance.module.css";
 
 const presets = [["white", "흰색"], ["gray", "회색"], ["tint", "옅은 대표 색"]] as const;
@@ -52,20 +53,28 @@ function ColorField({ name, value, change, background }: {
   );
 }
 
-export function Appearance({ site, original, selected, close, apply }: {
+export function Appearance({ site, original, sharedPreview, selected, close, apply }: {
   site: string;
   original: Spec;
+  sharedPreview?: Spec;
   selected: string;
   close: () => void;
   apply: (spec: Spec) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, set] = useState(original);
+  // 공통 영역과 링크는 공개 화면처럼 보여 주고, 저장할 원본에는 본문 수정만 남긴다.
+  const visible = useMemo(() => {
+    if (!sharedPreview) return draft;
+    const body = new Map(draft.blocks.filter((b) => !framing(b)).map((b) => [b.id, b]));
+    return { ...sharedPreview, blocks: sharedPreview.blocks.map((b) => body.get(b.id) ?? b) };
+  }, [sharedPreview, draft]);
+  const editable = sharedPreview ? draft.blocks.filter((b) => !framing(b)) : draft.blocks;
   const [id, select] = useState(() =>
-    original.blocks.find((b) => b.id === selected)?.id ??
-    original.blocks.find((b) => !b.type.startsWith("SiteHeader"))?.id ??
-    original.blocks[0].id);
-  const block = draft.blocks.find((b) => b.id === id)!;
+    editable.find((b) => b.id === selected)?.id ??
+    editable.find((b) => !b.type.startsWith("SiteHeader"))?.id ??
+    editable[0].id);
+  const block = editable.find((b) => b.id === id)!;
   const changed = contentOf(draft) !== contentOf(original);
   useEffect(() => {
     const el = dialog.current!;
@@ -105,23 +114,25 @@ export function Appearance({ site, original, selected, close, apply }: {
         </header>
         <div className={styles.body}>
           <div className={styles.preview}>
-            <Sections spec={draft} full focusBlock={id} />
+            <Sections spec={visible} full focusBlock={id} />
           </div>
           <div className={styles.controls}>
-            <ColorField name="대표 색" value={draft.brandColor} change={brand} />
+            {sharedPreview
+              ? <p>대표 색과 상단 메뉴, 하단 정보는 메인 페이지에서 바꿔 주세요.</p>
+              : <ColorField name="대표 색" value={draft.brandColor} change={brand} />}
             <hr />
             <label htmlFor="appearance-block">편집할 섹션</label>
             <select id="appearance-block" value={id} onChange={(e) => {
               if (e.target.form?.reportValidity()) select(e.target.value);
             }}>
-              {draft.blocks.map((b, i) => (
+              {visible.blocks.map((b, i) => sharedPreview && framing(b) ? null : (
                 <option key={b.id} value={b.id}>{i + 1}. {textOf(b)?.slice(0, 28) ||
                   (b.type.startsWith("SiteHeader") ? "상단 메뉴" :
                     b.type.startsWith("SiteFooter") ? "하단 정보" : "섹션 " + (i + 1))}</option>
               ))}
             </select>
             <ColorField key={id} name="섹션 배경" change={background}
-              value={backgroundOf(block.background, draft.brandColor)}
+              value={backgroundOf(block.background, visible.brandColor)}
               background={{ block, preset: background }} />
             <hr />
             <Photos key={"images:" + id} block={block} site={site} change={replace} />

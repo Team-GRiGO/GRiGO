@@ -38,14 +38,16 @@ def browse(site, view):
     """Why the page is broken, [] when it works, None when the checker itself failed."""
     spec = view["spec"]
     blocks = spec["blocks"]
+    # Additional pages may copy the home form but link back to it. Check
+    # their buttons for clickability without expecting a local dialog.
+    opens_form = view.get("home", True) and bool(spec.get("form"))
     job = {
         "url": view["url"],
         "siteId": site,
         "releaseId": view["releaseId"],
         "blocks": [{"id": b["id"], "text": b.get("text")} for b in blocks],
         "cta": [
-            # Other buttons only scroll to a block of the page.
-            {"id": b["id"], "form": bool(spec.get("form")) and b.get("targetId") in (None, APPLY)}
+            {"id": b["id"], "form": opens_form and b.get("targetId") in (None, APPLY)}
             for b in blocks
             if has_button(b)
         ],
