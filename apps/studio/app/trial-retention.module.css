@@ -1,0 +1,73 @@
+.section, .options, .options label, .result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.section {
+  gap: 12px;
+  margin-top: 24px;
+  color: var(--g-ink);
+  font: 15px/1.5 var(--g-font);
+  text-align: left;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.section header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.section h2 {
+  margin: 0;
+  font-size: 15px;
+  letter-spacing: normal;
+}
+.section header span {
+  padding: 4px 8px;
+  border-radius: var(--g-r-tag);
+  font-size: 13px;
+  background: var(--g-fill);
+}
+.section p {
+  margin: 0;
+  color: var(--g-text-sub);
+}
+.options {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px;
+  font-weight: 600;
+}
+.options select {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--g-r-field);
+  border: 1px solid var(--g-line-strong);
+  color: var(--g-ink);
+  background: var(--g-bg);
+  font: 16px/1.5 var(--g-font);
+}
+.options select:focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+.result {
+  padding: 16px;
+  background: var(--g-fill-panel);
+  border-radius: var(--g-r-panel);
+}
+.section .error { color: var(--g-error-text); }
+.section button {
+  justify-self: end;
+  border: 0;
+  white-space: normal;
+}
+@media (max-width: 860px), (pointer: coarse) {
+  .section button {
+    min-height: 44px;
+    justify-self: stretch;
+  }
+}

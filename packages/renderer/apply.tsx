@@ -6,31 +6,53 @@ import {
   useRef,
   useState,
 } from "react";
-import type { FormConfig } from "@grigo/renderer";
+import type { FormConfig } from "./index";
+import { actionColors } from "./appearance";
 
 const LENGTHS = { text: 100, long: 2000, phone: 20, email: 254, choice: 40 };
-const FAILED =
-  "신청을 보내지 못했어요. 입력한 내용은 그대로 있으니 다시 보내 주세요.";
 
 // 신청 버튼을 누르면 페이지 위에 열리는 창. 닫아도 보내기 전의 내용은 남는다.
 export function Apply({
   pop,
-  url,
+  send: post,
   form,
   version,
   color = "#17181c",
+  note,
   renew,
+  what = "신청",
+  done = "접수했어요",
+  start = {},
+  refused,
 }: {
   pop: RefObject<HTMLDialogElement | null>;
-  url: string;
+  // 신청을 보낸다. 공개 화면은 접수하고 Studio의 체험은 검사만 한다.
+  send: (
+    body: {
+      formVersion: string;
+      answers: Record<string, string>;
+      consent: boolean;
+    },
+    key: string,
+  ) => Promise<Response>;
   form: FormConfig;
   version: string;
   color?: string;
+  // 제목 아래에 붙이는 안내
+  note?: string;
   // 새 폼을 받으면 true
   renew: () => Promise<boolean>;
+  // 안내에 쓰는 말과 다 보낸 뒤의 제목. 예약 창도 이 창을 쓴다.
+  what?: string;
+  done?: string;
+  // 미리 채워 둘 답
+  start?: Record<string, string>;
+  // HTTP 성공이어도 실제로 접수되지 않았으면 그 이유를 알린다.
+  refused?: (res: Response) => Promise<string | undefined>;
 }) {
+  const failed = `${what}을 보내지 못했어요. 입력한 내용은 그대로 있으니 다시 보내 주세요.`;
   const id = useId();
-  const [answers, setAnswers] = useState<Record<string, string>>({}),
+  const [answers, setAnswers] = useState<Record<string, string>>(start),
     [consent, agree] = useState(false),
     [wrong, setWrong] = useState<Record<string, string>>({}),
     [message, say] = useState(""),
@@ -53,26 +75,28 @@ export function Apply({
   async function send(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (state === "sending") return;
-    const body = JSON.stringify({
+    const entry = {
       formVersion: version,
       // 폼이 바뀌어 없어진 항목은 보내지 않는다.
       answers: Object.fromEntries(form.fields.map((f) => [f.id, valueOf(f)])),
       consent,
-    });
+    };
+    const body = JSON.stringify(entry);
     if (last.current.body !== body)
       last.current = { key: crypto.randomUUID(), body };
     set("sending");
     say("");
     setWrong({});
     try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": last.current.key,
-        },
-        body,
-      });
+      const res = await post(entry, last.current.key);
+      const said = await refused?.(res.clone());
+      if (said) {
+        // 성공 응답에 취소된 이전 접수가 오면 다음 제출은 새 요청이다.
+        if (res.ok) last.current = { key: "", body: "" };
+        if (res.ok || res.status === 409) agree(false);
+        set("open");
+        return say(said);
+      }
       if (res.ok) {
         last.current = { key: "", body: "" };
         setAnswers({});
@@ -92,18 +116,18 @@ export function Apply({
       }
       set("open");
       if (res.status === 403 || res.status === 404)
-        return say("지금은 신청을 받지 않아요.");
+        return say(`지금은 ${what}을 받지 않아요.`);
       if (res.status === 429)
         return say(
-          "신청이 많아 지금은 받을 수 없어요. 잠시 뒤 다시 보내 주세요.",
+          `${what}이 많아 지금은 받을 수 없어요. 잠시 뒤 다시 보내 주세요.`,
         );
       const fields = res.status === 422 && (await res.json()).detail?.fields;
-      if (!fields) return say(FAILED);
+      if (!fields) return say(failed);
       setWrong(fields);
       say("표시한 항목을 확인해 주세요.");
     } catch {
       set("open");
-      say(FAILED);
+      say(failed);
     }
   }
 
@@ -112,8 +136,12 @@ export function Apply({
       ref={pop}
       className="apply"
       aria-labelledby={id}
-      style={{ "--apply": color } as React.CSSProperties}
-      onClose={() => state === "done" && set("open")}
+      style={actionColors(color)}
+      onClose={() => {
+        if (state === "done") set("open");
+        // 다시 고르고 열었을 때 앞의 거절 이유가 남지 않게 한다.
+        if (refused) say("");
+      }}
     >
       <header>
         <h2 id={id}>{form.title}</h2>
@@ -125,9 +153,10 @@ export function Apply({
           ✕
         </button>
       </header>
+      {note && <p className="apply-note">{note}</p>}
       {state === "done" ? (
         <div className="apply-done" role="status">
-          <b>접수했어요</b>
+          <b>{done}</b>
           <p>{form.doneMessage}</p>
           <button
             type="button"

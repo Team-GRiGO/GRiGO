@@ -27,6 +27,7 @@ jobs:
       - run: npm run setup
       - run: npm run check:contracts
       - run: npm test
+      - run: npm run test:unit
       - run: npm run typecheck
       - run: npm run build
       - name: Count browser tests
@@ -104,7 +105,7 @@ jobs:
     needs: checks
     if: ${{ !cancelled() && needs.checks.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     concurrency:
       group: deploy
       queue: max
@@ -128,7 +129,7 @@ jobs:
           # A new file each time: an earlier deploy may still be reading its own. A command not
           # delivered within 60 s is dropped, so it cannot bring back an old commit later.
           id=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript --timeout-seconds 60 \
-            --parameters "{\"commands\":[\"f=\$(mktemp) && curl -fsSL $url -o \$f && bash \$f $GITHUB_SHA\"],\"executionTimeout\":[\"1500\"]}" \
+            --parameters "{\"commands\":[\"f=\$(mktemp) && curl -fsSL $url -o \$f && bash \$f $GITHUB_SHA\"],\"executionTimeout\":[\"2700\"]}" \
             --query Command.CommandId --output text)
           status=Pending
           while [[ $status =~ ^(Pending|InProgress|Delayed)$ ]]; do

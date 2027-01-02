@@ -1,0 +1,58 @@
+/* 고객 사이트 위에 붙으므로 GRiGO 색을 쓰지 않는다. 창의 모양은 신청 창(apply.css)을 같이 쓴다. */
+.login-bar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 16px;
+  font-size: 14px;
+  color: #17181c;
+  background: #fff;
+  border-bottom: 1px solid #e5e7eb;
+}
+.login-bar button,
+.login-with {
+  min-height: 44px;
+  color: inherit;
+  background: #fff;
+  border-color: #8b909b;
+}
+.login-bar button:focus-visible {
+  outline: 2px solid #17181c;
+  outline-offset: 2px;
+}
+.login-bar .login-book,
+.login-bar .login-mine:first-child {
+  margin-right: auto;
+}
+.login-bar .login-book:has(+ .login-mine) {
+  margin-right: 0;
+}
+.login-book + .login-mine {
+  margin-right: auto;
+}
+/* 휴대폰에서는 버튼 세 개가 한 줄에 들어가게 계정 안내를 화면 읽기 프로그램에만 남긴다. */
+@media (max-width: 480px) {
+  .login-mine ~ span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+/* 섹션 페이지는 창 전체에 고정돼 있어 이 줄만큼 내린다. */
+.login-bar ~ .section-page--full {
+  top: 56px;
+  height: calc(100% - 56px);
+}
+.login-choices {
+  display: grid;
+  gap: 10px;
+}
+.login-with {
+  min-height: 52px;
+  font-size: 16px;
+}

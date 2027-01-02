@@ -84,6 +84,8 @@ def test_requests_at_the_same_time(paused, keys, codes):
 def test_edits_share_generation_limit(paused):
     source = start("draft")
     jobs.finish("founder-a", source, A["prompt"], None, 0)
+    with db() as c:
+        jobs.release_lease(c, "founder-a", source)
     start("one", source=source)
     start("two", source=source)
     assert post("three", source=source).status_code == 429
@@ -107,17 +109,91 @@ def test_slot_reopens(paused, outcome):
     else:
         jobs.finish("founder-a", first, prompt, None, 0)
         assert control.get(f"{path}/{first}").json()["status"] == outcome
+    assert post("three").status_code == 429
+    with db() as c:
+        jobs.release_lease(c, "founder-a", first)
     start("three")
 
 
-def test_expired_jobs_free_slots(paused):
+@pytest.mark.parametrize("lease", ["valid", "expired", "expired-and-pruned"])
+def test_cancel_during_model_call_holds_one_of_two_slots_until_return(monkeypatch, lease):
+    """Exercise the real worker and cancellation path with a delayed provider."""
+    entered = {key: Event() for key in ("first", "second")}
+    release = {key: Event() for key in entered}
+    calls = []
+
+    def generate(prompt, **kwargs):
+        calls.append(prompt)
+        if prompt in entered:
+            entered[prompt].set()
+            assert release[prompt].wait(30)
+        return A["spec"]
+
+    monkeypatch.setattr(provider, "generate", generate)
+    with ThreadPoolExecutor(2) as pool:
+        try:
+            first = pool.submit(start, "one", prompt="first")
+            assert entered["first"].wait(10)
+            with db() as c:
+                job, = get(c, "founder-a", "running-jobs", "current")
+            cancel(job)
+            assert control.get(f"{path}/{job}").json()["errorCode"] == "CANCELLED"
+            second = pool.submit(start, "two", prompt="second")
+            assert entered["second"].wait(10)
+            if lease != "valid":
+                # The model still has not returned. Simulate a missed heartbeat,
+                # including another process cleaning up the expired lease.
+                with db() as c:
+                    put(c, "founder-a", "job-lease", job, time.time() - 1)
+                    if lease == "expired-and-pruned":
+                        jobs.current(c, "founder-a", job)
+                        ids = get(c, "founder-a", "running-jobs", "current")
+                        put(c, "founder-a", "running-jobs", "current", [i for i in ids if i != job])
+                with db() as c:
+                    jobs.claim(c, "independent", "other")
+                with pytest.raises(HTTPException) as error, db() as c:
+                    jobs.claim(c, "also-owned", "other", ["also-owned", "founder-a"])
+                assert error.value.detail == "CANCELLED_JOBS_DRAINING"
+                # Two local calls plus one remote lease, without counting
+                # the second local call twice for its valid lease.
+                with monkeypatch.context() as patch:
+                    patch.setattr(jobs, "JOBS", 3)
+                    with db() as c:
+                        jobs.claim(c, "independent", "free")
+                    with pytest.raises(HTTPException) as error, db() as c:
+                        put(c, "remote", "job-lease", "third", time.time() + 60)
+                        jobs.claim(c, "independent", "busy")
+                    assert error.value.status_code == 429
+            denied = post("three", prompt="third")
+            assert denied.status_code == 429
+            assert denied.json()["detail"] == "CANCELLED_JOBS_DRAINING"
+            assert calls == ["first", "second"]
+
+            release["first"].set()
+            assert first.result(timeout=10) == job
+            assert control.get(f"{path}/{job}").json()["errorCode"] == "CANCELLED"
+            assert not second.done()
+            start("three", prompt="third")
+            assert calls == ["first", "second", "third"]
+        finally:
+            for gate in release.values():
+                gate.set()
+        second.result(timeout=10)
+
+
+def test_legacy_expired_jobs_free_slots(paused):
     ids = start("one"), start("two")
     assert post("three").status_code == 429
     with db() as c:
         for job in ids:
+            # Jobs from before durable inputs keep their former timeout behavior.
+            jobs.discard_input(c, "founder-a", job)
             record = get(c, "founder-a", "job", job)
             record["startedAt"] = time.time() - 131
             put(c, "founder-a", "job", job, record)
+    with db() as c:
+        for job in ids:
+            put(c, "founder-a", "job-lease", job, time.time() - 1)
     start("three")
     start("four")
 
@@ -127,6 +203,8 @@ def test_rejection_preserves_daily_quota(paused, monkeypatch):
     first, second = start("one"), start("two")
     assert post("blocked").status_code == 429
     cancel(first)
+    with db() as c:
+        jobs.release_lease(c, "founder-a", first)
     start("three")
     cancel(second)
     assert post("four").status_code == 429
@@ -188,7 +266,7 @@ def test_generation_does_not_block_status(monkeypatch):
 def test_every_accepted_job_starts_at_once(monkeypatch):
     full, release = Barrier(jobs.JOBS + 1), Event()
 
-    def finish(job):
+    def finish(site, job):
         full.wait(5)
         assert release.wait(5)
 
@@ -197,7 +275,7 @@ def test_every_accepted_job_starts_at_once(monkeypatch):
         for i in range(jobs.JOBS):
             with jobs.accepting(BackgroundTasks()) as (c, start_job):
                 jobs.claim(c, f"founder-{i}", str(i))
-                start_job(i)
+                start_job(f"founder-{i}", str(i))
         full.wait(5)
         with pytest.raises(HTTPException) as error, db() as c:
             jobs.claim(c, "founder-late", "late")

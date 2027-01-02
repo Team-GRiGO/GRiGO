@@ -5,35 +5,30 @@ restored with the page. Answers stay here: never send them to logs, visits or AI
 """
 
 import hashlib
-import ipaddress
 import json
+import logging
+import os
 import re
-import time
+from concurrent.futures import Future
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from os import getenv
 from threading import Lock
 from uuid import uuid4
 
 from fastapi import HTTPException
 
-from packages.local import db, get, put
-from packages.oauth import real_login
+from packages import modules
 from packages.sitespec import Strict
 from packages.visits import KST, live_page
 
+MODULE = "forms"  # also its settings key and, in capitals, its GRIGO_ setting
 DAILY_SUBMISSIONS = 300
-PER_SENDER, WINDOW = 5, 600
 PAGE_SIZE = 50
 LENGTHS = {"text": 100, "long": 2000, "phone": 20, "email": 254, "choice": 40}
 SHAPES = {
     "phone": (r"(?=(?:\D*\d){8})[0-9+() -]+", "전화번호를 확인해 주세요."),
     "email": (r"[^\s@]+@[^\s@]+\.[^\s@]+", "이메일 주소를 확인해 주세요."),
 }
-# shortcut: counted in this process, so no address is stored, and a restart starts over (the daily limit does not).
-# Share it when a site runs on more than one server.
-RECENT: dict[tuple[str, str], list[float]] = {}
-RECENT_LOCK = Lock()
 
 
 class Submission(Strict):
@@ -42,31 +37,131 @@ class Submission(Strict):
     consent: bool
 
 
-def hops():
-    """How many proxies add to X-Forwarded-For. 0 when unset or not a number from 1 to 9."""
-    value = getenv("GRIGO_FORWARDED_HOPS", "")
-    return int(value) if re.fullmatch("[1-9]", value) else 0
-
-
 def enabled():
-    """Whether this server may take answers. Real ones need the operator's two settings."""
-    if not (real_login(True) or real_login()):
-        return True
-    return getenv("GRIGO_FORMS") == "1" and hops() > 0
+    return modules.enabled(MODULE)
 
 
 def accepting(conn, site):
-    return enabled() and get(conn, site, "forms", "open") is True
+    return modules.accepting(conn, MODULE, site)
 
 
 def form_version(form):
     return hashlib.sha256(json.dumps(form, sort_keys=True).encode()).hexdigest()[:16]
 
 
+_SUBMISSION_PATH = re.compile(r"^/sites/([a-zA-Z0-9-]+)/submissions$")
+_STATIC_HOST_ORIGIN = re.compile(
+    r"^https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.grigo\.site$"
+)
+
+
+def submission_site_id(path: str) -> str | None:
+    match = _SUBMISSION_PATH.fullmatch(path.rstrip("/"))
+    return match.group(1) if match else None
+
+
+_ORIGIN_CHECKS = {}
+_ORIGIN_GUARD = Lock()
+_LOG = logging.getLogger(__name__)
+
+
+def _rds_origin_allowed(site_id, slug):
+    """Share only concurrent reads. Never cache a permission after an address changes."""
+    import psycopg
+
+    from packages import domains
+    from packages.local import PostgresConnection
+    from packages.rds import origin_reader
+
+    key = (site_id, slug)
+    with _ORIGIN_GUARD:
+        pending = _ORIGIN_CHECKS.get(key)
+        if pending is None:
+            if len(_ORIGIN_CHECKS) >= 64:
+                _LOG.warning("Static Origin lookup capacity reached")
+                return False
+            _ORIGIN_CHECKS[key] = result = Future()
+    if pending is not None:
+        try:
+            return pending.result(timeout=4)
+        except TimeoutError:
+            _LOG.warning("Static Origin shared lookup timed out")
+            return False
+
+    allowed = False
+    try:
+        with origin_reader() as conn:
+            found = slug in domains.addresses(PostgresConnection(conn), site_id)
+        allowed = found
+    except TimeoutError:
+        _LOG.warning("Static Origin lookup capacity reached")
+    except (psycopg.Error, OSError, ValueError, RuntimeError, KeyError):
+        # Do not expose connection parameters, submitted origins, or account data.
+        _LOG.warning("Static Origin database lookup failed")
+    finally:
+        with _ORIGIN_GUARD:
+            _ORIGIN_CHECKS.pop(key)
+        result.set_result(allowed)
+    return allowed
+
+
+def static_origin_allowed(site_id: str, origin: str | None) -> bool:
+    """Allow credential-free cross-origin submissions only from registered *.grigo.site hosts of site_id."""
+    if not origin:
+        return False
+    match = _STATIC_HOST_ORIGIN.fullmatch(origin)
+    if not match:
+        return False
+    import sqlite3
+
+    from packages import domains
+    from packages.cutover import storage_mode
+    from packages.local import db
+    from packages.sitespec import ROOT
+    from packages.visits import split
+
+    if split():
+        return False
+    slug = match.group(1)
+    try:
+        if storage_mode() == "sqlite":
+            path = ROOT / os.getenv("GRIGO_DATA", ".local-data") / "mock.sqlite"
+            if not path.exists():
+                return False
+            # Read-only lookup with a short timeout so untrusted Origin headers never
+            # acquire BEGIN IMMEDIATE or block the event loop / writers.
+            # Encode literal '#' and '%' in directory names before adding SQLite options.
+            conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=1)
+            try:
+                return slug in domains.addresses(conn, site_id)
+            except sqlite3.OperationalError:
+                return False
+            finally:
+                conn.close()
+        if os.getenv("GRIGO_STORAGE") == "rds":
+            return _rds_origin_allowed(site_id, slug)
+        with db("runtime") as conn:
+            return slug in domains.addresses(conn, site_id)
+    except Exception:
+        return False
+
+
+def static_cors_headers(origin: str, *, preflight: bool = False) -> dict[str, str]:
+    headers = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"}
+    if preflight:
+        headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        headers["Access-Control-Allow-Headers"] = "Content-Type, Idempotency-Key"
+        headers["Access-Control-Max-Age"] = "600"
+    return headers
+
+
 @contextmanager
 def form_store(scope="control"):
     # infra/postgres/prototype/runtime.sql has the same table with its permissions.
-    with db(scope) as conn:
+    with modules.store(scope) as conn:
+        if os.getenv("GRIGO_STORAGE") == "rds":
+            yield conn
+            return
         conn.execute(
             """CREATE TABLE IF NOT EXISTS submissions (
                 site TEXT, id TEXT, request_key TEXT, digest TEXT, created TEXT,
@@ -75,35 +170,6 @@ def form_store(scope="control"):
             )"""
         )
         yield conn
-
-
-def sender_of(request):
-    """The visitor's address. Behind proxies only the hop they added can be trusted."""
-    added = hops()
-    chain = ",".join(request.headers.getlist("x-forwarded-for")).split(",")
-    if added and len(chain) >= added:
-        host = chain[-added].strip()
-    else:
-        host = request.client.host if request.client else ""
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return host
-    if address.version == 4 or address.ipv4_mapped:
-        return str(getattr(address, "ipv4_mapped", None) or address)
-    # One visitor can use every address of a /64.
-    return str(ipaddress.ip_network((int(address), 64), strict=False))
-
-
-def limit(site, sender):
-    now = time.monotonic()
-    with RECENT_LOCK:
-        for old in [k for k, times in RECENT.items() if times[-1] <= now - WINDOW]:
-            del RECENT[old]
-        times = [t for t in RECENT.get((site, sender), []) if t > now - WINDOW]
-        if len(times) >= PER_SENDER:
-            raise HTTPException(429, "Too many submissions")
-        RECENT[site, sender] = [*times, now]
 
 
 def check(form, body):
@@ -130,16 +196,18 @@ def check(form, body):
     return {key: value for key, value in given.items() if value}, wrong
 
 
+def checked(form, body):
+    answers, wrong = check(form, body)
+    if wrong:
+        raise HTTPException(422, {"fields": wrong})
+    return answers
+
+
 def receive(conn, site, key, body, sender):
-    digest = hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
+    digest = modules.digest_of(body)
     # A retry gets its first result, even after the founder closed or changed the form.
-    old = conn.execute(
-        "SELECT id, digest, created FROM submissions WHERE site=? AND request_key=?", (site, key)
-    ).fetchone()
-    if old:
-        if old[1] != digest:
-            raise HTTPException(409, "key reused")
-        return {"submissionId": old[0], "receivedAt": old[2]}
+    if old := modules.earlier(conn, "submissions", site, key, digest):
+        return {"submissionId": old[0], "receivedAt": old[1]}
     page = live_page(conn, site)
     form = page and page["spec"].get("form")
     if not form:
@@ -148,9 +216,7 @@ def receive(conn, site, key, body, sender):
         raise HTTPException(403, "form is closed")
     if body.formVersion != form_version(form):
         raise HTTPException(409, "form changed")
-    answers, wrong = check(form, body)
-    if wrong:
-        raise HTTPException(422, {"fields": wrong})
+    answers = checked(form, body)
     now = datetime.now(UTC)
     midnight = now.astimezone(KST).replace(hour=0, minute=0, second=0, microsecond=0)
     stored = conn.execute(
@@ -159,13 +225,14 @@ def receive(conn, site, key, body, sender):
     ).fetchone()[0]
     if stored >= DAILY_SUBMISSIONS:
         raise HTTPException(429, "Daily submission limit reached")
-    limit(site, sender)
+    modules.limit(MODULE, site, sender)
     result = {"submissionId": uuid4().hex, "receivedAt": stamp(now)}
     conn.execute(
         "INSERT INTO submissions VALUES (?,?,?,?,?,?,?,?,?,?)",
         (site, result["submissionId"], key, digest, result["receivedAt"], page["releaseId"],
          json.dumps(form, ensure_ascii=False), json.dumps(answers, ensure_ascii=False), None, "received"),
     )
+    modules.notify(conn, MODULE, site, result["submissionId"], result["receivedAt"])
     return result
 
 
@@ -174,9 +241,20 @@ def stamp(moment):
     return moment.astimezone(UTC).isoformat(timespec="microseconds")
 
 
-def listing(conn, site, before=None):
+def mark(conn, site, submission, status):
+    """Set received or done, and return it as listed."""
+    if not conn.execute(
+        "UPDATE submissions SET status=? WHERE site=? AND id=?", (status, site, submission)
+    ).rowcount:
+        raise HTTPException(404, "unknown submission")
+    return listing(conn, site, only=submission)["items"][0]
+
+
+def listing(conn, site, before=None, only=None):
     """The newest submissions, or the ones older than the submission named before."""
     where, values = "site=?", [site]
+    if only:
+        where, values = where + " AND id=?", [site, only]
     if before:
         last = conn.execute(
             "SELECT created, id FROM submissions WHERE site=? AND id=?", (site, before)
@@ -204,4 +282,4 @@ def listing(conn, site, before=None):
 
 
 def set_open(conn, site, on):
-    put(conn, site, "forms", "open", on)
+    modules.set_open(conn, MODULE, site, on)

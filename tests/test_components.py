@@ -19,8 +19,8 @@ AI = Path("workers/ai/sections/components")
 PHOTOS = "assets/image-set/images/"
 PHOTO, MADE_BY_AI = PHOTOS + "cafe/01.webp", PHOTOS + "cafe/02.webp"
 COLORS = "docs/src/content/docs/colors.mdx"
-HUES = "blue green red orange yellow pink purple gray".split()
-STEPS = "050 100 150 200 250 300 400 500 600 700 800 900 950".split()
+HUES = ["blue", "green", "red", "orange", "yellow", "pink", "purple", "gray"]
+STEPS = ["050", "100", "150", "200", "250", "300", "400", "500", "600", "700", "800", "900", "950"]
 ACCOUNT = "123456789012"
 BUCKET = f"grigo-{ACCOUNT}-components"
 ARN = f"arn:aws:iam::{ACCOUNT}:role/private"
@@ -57,9 +57,14 @@ def release(tmp_path, monkeypatch):
     files = {
         PHOTO: b"\xff\xd8\x00",
         MADE_BY_AI: b"ai",
-        "assets/image-set/assets.json": json.dumps({"assets": [
-            {"id": "asset_stock_cafe__01", "file": "cafe/01.webp", "source": "pixabay"},
+        "assets/image-set/assets.json": json.dumps({"topics": {"cafe": {
+            "assets": ["asset_stock_cafe__01", "asset_stock_cafe__02"]}}, "assets": [
+            {"id": "asset_stock_cafe__01", "file": "cafe/01.webp", "source": "pixabay", "license": c.PHOTO_LICENSE},
             {"id": "asset_stock_cafe__02", "file": "cafe/02.webp", "source": "ai"},
+        ]}).encode(),
+        "assets/image-set/metadata.json": json.dumps({"items": [
+            {"image_id": "cafe__01", "relative_path": "cafe/01.webp", "source_type": "pixabay",
+             "license": c.PHOTO_LICENSE, "source_page_url": "https://pixabay.com/test"}
         ]}).encode(),
         "package.json": b'{"type":"module"}',
         "review/site.html": b'<link rel="stylesheet" href="../z.css">\n'
@@ -97,7 +102,10 @@ def release(tmp_path, monkeypatch):
     commit = git(repo, "rev-parse", "HEAD")
     sums = "".join(f"{sha256(files[p]).hexdigest()}  ./{p}\n" for p in sorted(files, key=str.encode)).encode()
     images = git(repo, "rev-parse", "HEAD:" + PHOTOS.rstrip("/"))
-    lock = {"commit": commit, "sha256": sha256(sums).hexdigest(), "images": images}
+    approved = {"asset_stock_cafe__01": ["cafe/01.webp", sha256(files[PHOTO]).hexdigest()]}
+    policy = {"count": 1, "sha256": sha256(json.dumps(approved, separators=(",", ":")).encode()).hexdigest(),
+              "withheld": []}
+    lock = {"commit": commit, "sha256": sha256(sums).hexdigest(), "images": images, "photos": policy}
     c.LOCK.write_text(json.dumps(lock), encoding="utf8")
     for old in (c.OUT / "old", tmp_path / UI / "old.css", tmp_path / AI / "examples/old.json"):
         old.parent.mkdir(parents=True, exist_ok=True)
@@ -115,7 +123,15 @@ def test_local_commit(release, pin):
     args = [sys.executable, c.ROOT / "scripts/components.py", repo]
     if pin:
         c.LOCK.write_bytes(b"{}")
-        args.extend(["--pin", "stable"])
+        review = c.ROOT / "private-review"
+        review.mkdir()
+        (review / "catalog.json").write_bytes(json.dumps({"items": [{
+            "asset_id": "asset_stock_cafe__01", "relative_path": "cafe/01.webp",
+            "source_type": "pixabay", "source_page_url": "https://pixabay.com/test",
+            "sha256": sha256(release.files[PHOTO]).hexdigest(),
+        }]}).encode())
+        (review / "hold.json").write_bytes(b'{"items":[]}')
+        args.extend(["--pin", "stable", "--photo-review", review])
     subprocess.run(args, check=True)
     assert json.loads(c.LOCK.read_bytes()) == release.lock
     assert snapshot(c.OUT) == {k: v for k, v in release.files.items() if k != MADE_BY_AI}
@@ -176,7 +192,7 @@ def test_s3(release, monkeypatch, capsys, failure):
 
 
 def sync(c):
-    return subprocess.run(["node", c.ROOT / "scripts/sync-components.mjs", c.OUT, "studio"])
+    return subprocess.run(["node", c.ROOT / "scripts/sync-components.mjs", c.OUT, "studio"], check=False)
 
 
 def test_sync(release):
@@ -198,7 +214,9 @@ def test_sync(release):
         assert (ui / name).read_bytes() == release.files[name]
     assert (ui / "assets/별.svg").read_bytes() == b"<svg/>"
     assert not (ui / "old.css").exists()
-    assert (ai / "photos.json").read_bytes() == release.files["assets/image-set/assets.json"]
+    inventory = json.loads((ai / "photos.json").read_bytes())
+    assert inventory["assets"] == json.loads(release.files["assets/image-set/assets.json"])["assets"][:1]
+    assert inventory["topics"]["cafe"]["assets"] == ["asset_stock_cafe__01"] and inventory["count"] == 1
     assert json.loads((ai / "palette.json").read_bytes()) == {
         hue: [{"step": step, "hex": "#F5F7FF", "white": 1.07} for step in STEPS]
         for hue in HUES
@@ -224,11 +242,129 @@ def test_sync_failure_preserves_outputs(release, bad):
     assert (snapshot(c.ROOT / UI), snapshot(c.ROOT / AI)) == before
 
 
+def test_only_reviewed_files_are_fetched_and_selectable(release):
+    c = release.c
+    files = dict(release.files)
+    inventory = json.loads(files[c.PHOTO_LIST])
+    metadata = json.loads(files[c.PHOTO_META])
+    review = c.ROOT / "private-review"
+    review.mkdir()
+    approved, held = [], []
+    # Two approved IDs share a documented image. Another ID remains on hold
+    # even after receiving that same file with a URL. The last lacks a source.
+    for index in (1, 3, 4, 5):
+        key = f"shop__0{index}" if index > 1 else "cafe__01"
+        ident = "asset_stock_" + key
+        path = key.replace("__", "/") + ".webp"
+        url = "https://pixabay.com/example" if index in {1, 4} else None
+        if index > 1:
+            files[PHOTOS + path] = files[PHOTO] if index != 5 else b"unknown"
+            inventory["assets"].append({"id": ident, "source": "pixabay", "file": path, "license": c.PHOTO_LICENSE})
+            inventory["topics"].setdefault("shop", {"assets": []})["assets"].append(ident)
+            metadata["items"].append({
+                "image_id": key, "source_type": "pixabay", "relative_path": path,
+                "license": c.PHOTO_LICENSE, "source_page_url": url,
+            })
+        if index in {1, 3}:
+            approved.append({
+                "asset_id": ident, "source_type": "pixabay", "source_page_url": "https://pixabay.com/example",
+                "relative_path": path, "sha256": c.digest(files[PHOTOS + path]),
+            })
+        else:
+            held.append({"asset_id": ident})
+    files[c.PHOTO_LIST] = json.dumps(inventory).encode()
+    files[c.PHOTO_META] = json.dumps(metadata).encode()
+    (review / "catalog.json").write_text(json.dumps({"items": approved}))
+    (review / "hold.json").write_text(json.dumps({"items": held}))
+    hashes = {k: c.digest(v) for k, v in files.items()}
+    files[c.SUMS] = "".join(f"{hashes[p]}  ./{p}\n" for p in sorted(files)).encode()
+    lock = {"sha256": c.digest(files[c.SUMS])}
+    c.reviewed_photos(files, hashes, lock, review)
+    assert lock["photos"]["count"] == 2
+    assert "shop" not in json.dumps(lock) and "cafe" not in json.dumps(lock)
+    fetched = set()
+
+    def read(path):
+        fetched.add(path)
+        return files[path]
+
+    c.download(read, lock)
+    assert {path for path in fetched if path.startswith(PHOTOS)} == {PHOTO, PHOTOS + "shop/03.webp"}
+    sync(c).check_returncode()
+    c.record_release(lock, ["studio"])
+    actual = json.loads((c.AI / "photos.json").read_bytes())
+    assert actual["topics"]["shop"]["assets"] == ["asset_stock_shop__03"]
+    assert actual["topics"]["cafe"]["assets"] == ["asset_stock_cafe__01"]
+    assert len(list((c.ROOT / UI / "photos").iterdir())) == 2
+
+    # A changed policy cannot fetch an unreviewed object, even if its hash is listed.
+    fetched.clear()
+    lock["photos"]["withheld"] = []
+    with pytest.raises(SystemExit, match="Photo approval changed"):
+        c.download(read, lock)
+    assert not any(path.startswith(PHOTOS) for path in fetched)
+
+
+def test_restore_previous_pin_and_reject_changed_photo_before_replacing_outputs(release):
+    c, repo = release.c, release.repo
+    c.main([str(repo)])
+    original = snapshot(c.ROOT / UI)
+    (repo / "a.css").write_bytes(b"body { color: blue }\n")
+    git(repo, "commit", "-qam", "next")
+    c.main([str(repo), "--pin", "HEAD"])
+    assert snapshot(c.ROOT / UI) != original
+    c.main([str(repo), "--pin", release.lock["commit"]])
+    assert json.loads(c.LOCK.read_bytes()) == release.lock
+    assert snapshot(c.ROOT / UI) == original
+    (repo / PHOTO).write_bytes(b"unreviewed replacement")
+    git(repo, "commit", "-qam", "changed photo")
+    with pytest.raises(SystemExit, match="Photo approval changed"):
+        c.main([str(repo), "--pin", "HEAD"])
+    assert json.loads(c.LOCK.read_bytes()) == release.lock
+    assert snapshot(c.ROOT / UI) == original
+
+
+def test_export_check_covers_both_apps_and_private_data(release):
+    c = release.c
+    c.main([str(release.repo)])
+    for app in c.APPS:
+        base = c.ROOT / "apps" / app
+        shutil.copytree(base / "public", base / "out")
+        (base / "out/index.html").write_text("public")
+    c.main(["--check-export"])
+    studio = c.ROOT / "apps/studio/out"
+    visitor = c.ROOT / "apps/runtime-web/out"
+    for path, body in [
+        (c.LOCK, b"{}"),
+        (c.AI / "catalog.json", b"changed"),
+        (studio / "sections/site.css", b"stale"),
+        (visitor / "sections/photos/stock_cafe__01.webp", b"replacement"),
+        (visitor / "other.js", (c.AI / "catalog.json").read_bytes()),
+        (studio / "old-chunk.map", b"source"),
+        (visitor / "old-chunk.js", b"ghp_" + b"a" * 36),
+        (studio / "index.html", b"workers/ai/sections/components/"),
+    ]:
+        before = path.read_bytes() if path.exists() else None
+        path.write_bytes(body)
+        with pytest.raises(SystemExit) as exc:
+            c.main(["--check-export"])
+        assert "ghp_" not in str(exc.value)
+        if path == visitor / "old-chunk.js":
+            assert "runtime-web/" in str(exc.value) and "old-chunk.js" in str(exc.value)
+        if before is None:
+            path.unlink()
+        else:
+            path.write_bytes(before)
+    c.main(["--check-export"])
+
+
 def test_real_lock():
     lock = json.loads((ROOT / "components.lock.json").read_bytes())
     assert re.fullmatch("[0-9a-fA-F]{40}", lock["commit"])
     assert re.fullmatch("[0-9a-fA-F]{64}", lock["sha256"])
     assert re.fullmatch("[0-9a-fA-F]{40}", lock["images"])
+    assert re.fullmatch("[0-9a-f]{64}", lock["photos"]["sha256"])
+    assert lock["photos"]["count"] > 0
 
 
 def test_deploy():
@@ -236,12 +372,48 @@ def test_deploy():
     commands = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
     fetch = commands.index("scripts/components.py --s3")
     assert commands.index("uv sync") < fetch < commands.index("infra/ec2/build.sh")
+    assert commands.index("infra/ec2/build.sh") < commands.index("cp -R") < commands.index("--check-export")
+    assert commands.index("--check-export") < commands.index("trap rollback ERR")
+    assert 'rds_marker="$unit_file.d/90-rds-required.conf"' in commands
+    check = commands[commands.index("check_saved_pages()"):commands.index("point_nginx()")]
+    assert check.index("EnvironmentFile=/etc/grigo/alpha.env") < check.index('if [[ "$check_storage" = rds ]]')
+    assert check.index('if [[ "$check_storage" = rds ]]') < check.index("EnvironmentFile=/etc/grigo/rds.env")
+    assert 'systemd-run --quiet --wait --collect --uid=ssm-user' in check and '"${settings[@]}"' in check
+    assert 'GRIGO_PREFLIGHT_STORAGE="$check_storage"' in check and "return 1" in check
+    assert "source " not in check and "GRIGO_RDS_" not in check
+    assert commands.index('if [[ "$check_storage" = rds ]]; then check_saved_pages; fi') < commands.index("trap rollback ERR")
+    rollback = commands[commands.index("rollback()"):commands.index('if [ "$new" = 8010 ]')]
+    assert 'point_nginx "$new" "$old"' in rollback and "check_saved_pages" not in rollback
+    assert "--check-export >export-check.log 2>&1" in commands
+    assert "-E -s -m scripts.check_saved_components >>export-check.log 2>&1" in commands
+    assert 'if [ "$2" = "$new" ]; then check_saved_pages; fi' in commands
+    switch = commands.index('point_nginx "$old" "$new"')
+    assert switch < commands.index("check_saved_pages", switch) < commands.rindex("trap - ERR")
     line = commands[fetch:].splitlines()[0].split("||")[0]
     assert re.search(r"(?:&>>?\s*\S+\.log|>>?\s*\S+\.log\s+2>&1)", line)
+    assert commands.index("trap rollback ERR") < commands.index("/v1/admin/cognito/start")
+    assert commands.index("Operator Cognito preflight failed") < commands.index('point_nginx "$old" "$new"')
+
+
+def test_deploy_guard_order():
+    script = (ROOT / "infra/ec2/deploy.sh").read_text(encoding="utf8")
+    marker = '"$dir/.deploy-pending"'
+    rollback = script[script.index("rollback()"):script.index('if [ "$new" = 8010 ]')]
+    assert ".deploy-pending" not in rollback
+    assert script.count(marker) == 2
+    lock = script.index("touch " + marker)
+    start = script.index('systemctl enable --now "grigo-web@$new"')
+    probe = script.index('http://127.0.0.1:$new/v1/sites')
+    switch = script.index('point_nginx "$old" "$new"')
+    stop = script.index('systemctl disable --now "$old_unit"')
+    unlock = script.index("rm " + marker)
+    assert lock < start < probe < switch < script.index("check_saved_pages", switch) < script.rindex("trap - ERR")
+    assert script.rindex("trap - ERR") < stop < script.rindex("check_saved_pages") < unlock < script.index('echo "DEPLOYED')
 
 
 def test_generated_files_ignored():
-    paths = [".components/a.css", f"{UI.as_posix()}/site.css", f"{WEB.as_posix()}/photos/a.webp"]
+    paths = [".components/a.css", ".local-data/component-release.json",
+             f"{UI.as_posix()}/site.css", f"{WEB.as_posix()}/photos/a.webp"]
     paths.extend(f"{AI.as_posix()}/{name}" for name in (
         "catalog.json", "instructions.md", "palette.json", "build.py", "examples/demo.json"
     ))

@@ -7,8 +7,10 @@ import socket
 import subprocess
 import sys
 import traceback
+from datetime import UTC, datetime
 from http.client import IncompleteRead
 from io import BytesIO
+from pathlib import Path
 from threading import Event, Thread
 from time import monotonic, sleep
 from unittest.mock import patch
@@ -478,8 +480,43 @@ def test_call_error(real, failure, prefix):
 
 
 def test_default_timeout():
-    # C9 기본 전체 제한 시간은 120초
-    assert getattr(provider, "TIMEOUT", None) == 120
+    # C9 무응답 호출은 재요청을 합쳐 최대 5분으로 제한한다.
+    assert getattr(provider, "TIMEOUT", None) == 300
+
+
+def test_generation_notes_are_validated_with_the_existing_model_call(real):
+    note = {"id": "example", "title": "예시 확인", "detail": "실제 내용인지 확인해 주세요.", "required": True}
+    calls, replies = real
+    replies.append(json.dumps({**PAGE, "notes": [note]}, ensure_ascii=False))
+    assert provider.generate(PROMPT) == {**PAGE, "notes": [note]}
+    assert len(calls) == 1
+    assert json.loads(calls[0][0].data)["inferenceConfig"]["maxTokens"] == 8192
+
+
+def test_invalid_generation_notes_do_not_retry_a_valid_page(real):
+    calls, replies = real
+    replies.append(json.dumps({**PAGE, "notes": [{"id": "broken"}]}))
+    assert provider.generate(PROMPT) == PAGE
+    assert len(calls) == 1
+
+
+def test_invalid_notes_do_not_hide_page_errors(real):
+    calls, replies = real
+    replies.extend([json.dumps({**json.loads(BAD_FIELD), "notes": [{"id": "broken"}]}), VALID])
+    assert provider.generate(PROMPT) == PAGE
+    assert len(calls) == 2
+
+
+def test_valid_response_after_old_timeout(monkeypatch, real):
+    calls, replies = real
+
+    def slow_valid():
+        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + 131)
+        return response(VALID)
+
+    replies.append(slow_valid)
+    assert provider.generate(PROMPT) == PAGE
+    assert 120 < calls[0][1] <= provider.TIMEOUT
 
 
 @pytest.fixture
@@ -493,6 +530,7 @@ def blocked():
 def test_total_timeout(monkeypatch, real, blocked, repair):
     # C9 C10 느린 첫 응답과 재요청을 합쳐 한 번의 제한 시간 적용
     monkeypatch.setattr(provider, "TIMEOUT", 0.6)
+    monkeypatch.setattr(provider, "save_usage", lambda used: None)  # its time is added on top
     calls, replies = real
 
     def slow_invalid():
@@ -703,7 +741,10 @@ def token_lines(caplog):
         for record in caplog.records
         if record.getMessage().startswith("tokens call=")
     ]
-    fields = "call kind try model result input cached cache_write output latency_ms"
+    fields = (
+        "call kind try model result input cached cache_write output latency_ms "
+        "task_id job_id attempt_id attempt_order retry_group_id started_at usage_status"
+    )
     assert all(" ".join(row) == fields for row in rows)
     return rows
 
@@ -750,10 +791,138 @@ def test_token_retry(real, caplog, draft):
     assert first["call"] == second["call"] != edit["call"]
 
 
+def usage_reply(text, **usage):
+    def make():
+        message = json.load(response(text))
+        message["usage"] = usage
+        return BytesIO(json.dumps(message).encode())
+
+    return make
+
+
+def test_token_attempt_source(real, caplog):
+    # FTOKEN T04. A retry and later failed call share a task. Redelivery shares an attempt ID.
+    caplog.set_level(logging.INFO)
+    calls, replies = real
+    replies.extend([
+        usage_reply(BAD_FIELD, inputTokens=500, cacheReadInputTokens=400, outputTokens=100),
+        usage_reply(VALID, inputTokens=700, cacheReadInputTokens=0, outputTokens=300),
+        URLError(LEAK),
+    ])
+    job_id = "a" * 32
+    with provider.usage_task(job_id):
+        assert provider.generate(PROMPT) == PAGE
+        check_error("provider call failed:")
+    first, second, failed = rows = token_lines(caplog)
+    assert len(calls) == 3
+    assert len({row["task_id"] for row in rows}) == 1 and first["task_id"] != job_id
+    assert all(row["job_id"] == job_id for row in rows)
+    assert [row["attempt_order"] for row in rows] == ["1", "2", "3"]
+    assert first["retry_group_id"] == second["retry_group_id"] != failed["retry_group_id"]
+    assert [row["result"] for row in rows] == ["invalid", "ok", "error"]
+    assert [row["usage_status"] for row in rows] == ["confirmed", "confirmed", "unknown"]
+    assert [row["cached"] for row in rows] == ["400", "0", "unknown"]
+    started = [datetime.fromisoformat(row["started_at"]) for row in rows]
+    assert all(when.tzinfo == UTC for when in started) and started == sorted(started)
+    assert all(UUID(hex=row["attempt_id"]).hex == row["attempt_id"] for row in rows)
+    unique = {row["attempt_id"]: row for row in [*rows, first]}
+    assert len(unique) == 3
+    known = [row for row in unique.values() if row["usage_status"] == "confirmed"]
+    counts = [sum(int(row[field]) for row in known) for field in ("input", "output")]
+    assert counts == [1600, 400] and sum(counts) == 2000
+    assert len(unique) - len(known) == 1
+    assert all(value not in caplog.text for value in (KEY, PROMPT, BLOCK["text"]))
+
+
+def test_token_partial_zero_and_context_isolation(real, caplog):
+    from workers.ai.questions import ask_first
+
+    caplog.set_level(logging.INFO)
+    questions = json.dumps({"questions": []})
+    real[1].extend([
+        usage_reply(questions, outputTokens=0),
+        usage_reply(VALID, inputTokens=0, cacheReadInputTokens=0, outputTokens=0),
+        usage_reply(VALID, inputTokens=4, cacheReadInputTokens=0, outputTokens=1),
+    ])
+    with provider.usage_task("b" * 32):
+        with provider.usage_task():
+            assert ask_first(PROMPT) == []
+        provider.generate(PROMPT)
+    provider.generate(PROMPT)
+    question, generated, standalone = token_lines(caplog)
+    assert picked(question, "kind job_id input output usage_status") == "questions unknown unknown 0 partial"
+    assert picked(generated, "input cached output usage_status") == "0 0 0 confirmed"
+    assert generated["job_id"] == "b" * 32 and standalone["job_id"] == "unknown"
+    assert len({row["task_id"] for row in (question, generated, standalone)}) == 3
+    assert [row["attempt_order"] for row in (question, generated, standalone)] == ["1"] * 3
+
+
+@pytest.mark.parametrize("fresh,cached", [(-1, 5), (True, 5), (10, "5"), (10, -1)])
+def test_token_malformed_split_counts(real, caplog, fresh, cached):
+    caplog.set_level(logging.INFO)
+    real[1].append(usage_reply(VALID, inputTokens=fresh, cacheReadInputTokens=cached, outputTokens=1))
+    assert provider.generate(PROMPT) == PAGE
+    [row] = token_lines(caplog)
+    assert picked(row, "input output usage_status") == "unknown 1 partial"
+    assert row["cached"] == ("5" if cached == 5 else "unknown")
+
+
+@pytest.mark.parametrize("sections", [False, True])
+def test_token_api_caller_context(real, caplog, monkeypatch, tmp_path, sections):
+    from fastapi.testclient import TestClient
+    from main import app
+
+    components = Path(__file__).resolve().parents[1] / "workers/ai/sections/components"
+    if sections and not all((components / name).is_file() for name in ("build.py", "catalog.json")):
+        pytest.skip("private components missing")
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_SECTIONS", str(int(sections)))
+    monkeypatch.delenv("GRIGO_ROLE", raising=False)
+    monkeypatch.delenv("GRIGO_DAILY_JOB_LIMIT", raising=False)
+    api = TestClient(app)
+    site = "/v1/sites/founder-a/"
+    auth = {"Authorization": "Bearer dev-a"}
+
+    def post(path, key, body):
+        return api.post(site + path, headers={**auth, "Idempotency-Key": key}, json=body)
+
+    with monkeypatch.context() as mock:
+        mock.setenv("GRIGO_AI_MODE", "mock")
+        created = post("generations", "draft", {"prompt": PROMPT})
+    assert created.status_code == 202
+    source = created.json()["jobId"]
+    draft = api.get(site + f"generations/{source}", headers=auth).json()
+    assert draft["status"] == "succeeded"
+    real[1].extend([URLError(LEAK) for _ in range(4)])
+    assert post("questions", "question", {"prompt": PROMPT}).status_code == 502
+    generated = post("generations", "generate", {"prompt": PROMPT})
+    assert generated.status_code == 202
+    edited = post(f"generations/{source}/edits", "edit", {
+        "revision": draft["revision"], "spec": draft["spec"], "request": PROMPT,
+    })
+    assert edited.status_code == 202
+    fallback = api.get("/v1/sites/founder-b/reports/report-b-01/proposal",
+                       headers={"Authorization": "Bearer dev-b"})
+    assert fallback.status_code == 200 and fallback.json()["prepared"]
+    rows = token_lines(caplog)
+    assert [row["kind"] for row in rows] == [
+        "questions", "sections" if sections else "generate",
+        "sections-edit" if sections else "edit", "analyze",
+    ]
+    assert [row["job_id"] for row in rows] == [
+        "unknown", generated.json()["jobId"], edited.json()["jobId"], "unknown",
+    ]
+    assert len({row["task_id"] for row in rows}) == 4
+    assert all(row["result"] == "error" and row["usage_status"] == "unknown" for row in rows)
+    assert all(row["task_id"] != row["job_id"] for row in rows)
+
+
 NOT_PAGE = json.dumps({"pageType": "none"})
 
 
-@pytest.mark.parametrize("text", [NOT_PAGE, f"```json\n{NOT_PAGE}\n```"])
+@pytest.mark.parametrize("text", [NOT_PAGE, f"```json\n{NOT_PAGE}\n```", json.dumps({"pageType": "none", "notes": []})])
 def test_not_page(real, caplog, text):
     # 페이지 요청이 아니면 다시 부르지 않고, 토큰 로그에 error가 아닌 not_page로 남긴다.
     caplog.set_level(logging.INFO)
@@ -856,7 +1025,7 @@ def test_token_unsent(monkeypatch, real, caplog, late):
     caplog.set_level(logging.INFO)
 
     def slow_invalid():
-        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + 121)
+        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + provider.TIMEOUT + 1)
         return response("invalid")
 
     real[1].append(slow_invalid)
@@ -1077,7 +1246,7 @@ def test_job_deadline(monkeypatch, tmp_path, real, blocked, repair):
         return response(VALID)
 
     def slow_invalid():
-        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + 121)
+        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + provider.TIMEOUT + 1)
         return response("invalid")
 
     replies.append(slow_invalid if repair else hang)
@@ -1132,7 +1301,7 @@ def test_edit_order(real, draft, after):
     first = [title, NOTE] if after else [NOTE, title]
     assert result == expected([*first, COURSE], "완료")
     [(request, timeout)] = calls
-    assert 0 < timeout <= 120
+    assert 0 < timeout <= provider.TIMEOUT
     [message] = json.loads(body_text(request))["messages"]
     assert message["role"] == "user"
     [part] = message["content"]
@@ -1359,9 +1528,9 @@ def test_edit_call_error(real, draft, failure, kind, prefix):
 
 
 def test_edit_deadline(monkeypatch, real, draft):
-    # E6 재요청도 최초 호출부터 120초 제한 적용
+    # E6 재요청도 최초 호출부터 전체 제한 시간을 적용한다.
     def expired():
-        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + 121)
+        monkeypatch.setattr(provider, "monotonic", lambda: monotonic() + provider.TIMEOUT + 1)
         return response("invalid")
 
     real[1].append(expired)
@@ -1921,7 +2090,7 @@ def test_first_questions_invalid(real, bad):
 
 
 def test_first_questions_timeout(monkeypatch, real):
-    # 페이지를 만드는 120초보다 짧게 기다린다.
+    # 페이지 생성보다 짧게 기다린다.
     from workers.ai import questions
 
     calls, replies = real

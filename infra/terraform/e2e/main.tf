@@ -10,14 +10,33 @@ terraform {
 
 variable "account_id" {
   type = string
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.account_id))
+    error_message = "Use the 12-digit account for the isolated CodeBuild project."
+  }
 }
 
 variable "target_origin" {
   description = "HTTPS origin of the isolated AWS test deployment with a release.txt commit marker."
   type        = string
   validation {
-    condition     = can(regex("^https://[^/?#@]+/?$", var.target_origin)) && !contains(["https://grigo.site", "https://www.grigo.site"], trimsuffix(lower(var.target_origin), "/"))
+    condition = (
+      can(regex("^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$", var.target_origin)) &&
+      !can(regex("^https://((api|www|origin)[.])?grigo[.]site[.]*(:[0-9]+)?/?$", lower(var.target_origin))) &&
+      (!can(regex("^https://([a-z0-9.-]+[.])?cloudfront[.]net[.]*(:[0-9]+)?/?$", lower(var.target_origin))) ||
+      can(regex("^https://d[a-z0-9]{6,50}[.]cloudfront[.]net/?$", var.target_origin)))
+    )
     error_message = "Use the isolated AWS HTTPS origin, never the production GRiGO origin."
+  }
+}
+
+variable "release_sha" {
+  description = "Approved release_sha from the signed Studio target. Leave empty only for other origins."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.release_sha == "" || can(regex("^[a-f0-9]{40}$", var.release_sha))
+    error_message = "Use the complete reviewed Git commit SHA."
   }
 }
 
@@ -27,8 +46,15 @@ provider "aws" {
 }
 
 locals {
-  name        = "grigo-e2e"
-  project_arn = "arn:aws:codebuild:ap-northeast-2:${var.account_id}:project/${local.name}"
+  name             = "grigo-e2e"
+  project_arn      = "arn:aws:codebuild:ap-northeast-2:${var.account_id}:project/${local.name}"
+  distribution     = try(regex("^https://(d[a-z0-9]{6,50})[.]cloudfront[.]net/?$", var.target_origin)[0], null)
+  viewer_parameter = local.distribution == null ? null : "/grigo/e2e/viewer/${local.distribution}"
+  viewer_permissions = local.viewer_parameter == null ? [] : [{
+    Effect   = "Allow"
+    Action   = "ssm:GetParameters"
+    Resource = "arn:aws:ssm:ap-northeast-2:${var.account_id}:parameter${local.viewer_parameter}"
+  }]
 }
 
 resource "aws_cloudwatch_log_group" "e2e" {
@@ -61,7 +87,7 @@ resource "aws_iam_role_policy" "build" {
   role = aws_iam_role.build.name
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
@@ -72,7 +98,7 @@ resource "aws_iam_role_policy" "build" {
         Action   = ["codebuild:CreateReport", "codebuild:UpdateReport", "codebuild:BatchPutTestCases"]
         Resource = aws_codebuild_report_group.e2e.arn
       }
-    ]
+    ], local.viewer_permissions)
   })
 }
 
@@ -94,8 +120,20 @@ resource "aws_codebuild_project" "e2e" {
     }
   }
   source {
-    type      = "NO_SOURCE"
-    buildspec = templatefile("${path.module}/buildspec.yml", { report_group_arn = aws_codebuild_report_group.e2e.arn })
+    type = "NO_SOURCE"
+    buildspec = templatefile("${path.module}/buildspec.yml", {
+      report_group_arn = aws_codebuild_report_group.e2e.arn
+      target_origin    = var.target_origin
+      signed           = local.viewer_parameter != null
+      release_sha      = var.release_sha
+      viewer_parameter = local.viewer_parameter == null ? "" : local.viewer_parameter
+    })
+  }
+  lifecycle {
+    precondition {
+      condition     = (local.viewer_parameter != null) == (var.release_sha != "")
+      error_message = "Pin release_sha for the CloudFront target only."
+    }
   }
   logs_config {
     cloudwatch_logs {
@@ -114,8 +152,12 @@ resource "aws_iam_role" "github" {
       Principal = { Federated = "arn:aws:iam::${var.account_id}:oidc-provider/token.actions.githubusercontent.com" }
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = { StringEquals = {
-        "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = "repo:Team-GRiGO@373029988/GRiGO@1509701826:environment:e2e-aws"
+        "token.actions.githubusercontent.com:aud"                 = "sts.amazonaws.com"
+        "token.actions.githubusercontent.com:sub"                 = "repo:Team-GRiGO@373029988/GRiGO@1509701826:environment:e2e-aws"
+        "token.actions.githubusercontent.com:repository_owner_id" = "373029988"
+        "token.actions.githubusercontent.com:repository_id"       = "1509701826"
+        "token.actions.githubusercontent.com:ref"                 = ["refs/heads/main", "refs/heads/develop"]
+        "token.actions.githubusercontent.com:workflow"            = "AWS E2E smoke"
       } }
     }]
   })
@@ -146,4 +188,8 @@ output "github_e2e_role_arn" {
 
 output "github_e2e_project" {
   value = aws_codebuild_project.e2e.name
+}
+
+output "github_e2e_release_sha" {
+  value = var.release_sha
 }

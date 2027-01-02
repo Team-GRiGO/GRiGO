@@ -1,4 +1,5 @@
 import { LIMIT } from "./questions";
+import { imageMessages, stockPhotoMessages } from "./api";
 import { Message, STEPS } from "./studio";
 
 // 만들고 고치는 동안 채팅에 남기는 말
@@ -24,6 +25,8 @@ export type Fix = {
   about?: string;
   // 질문에 답한 내용을 모아 보낸 것이면 그 개수
   answers?: number;
+  // 함께 첨부한 파일. 업로드 뒤 fileIds로 보낸다.
+  files?: File[];
 };
 export const fixOpening = ({
   text,
@@ -51,6 +54,8 @@ export const fixOpening = ({
 // 한 사이트나 서비스 전체에서 동시에 만들 수 있는 수를 넘었을 때(429). 새로 만들 때와 고칠 때 같이 쓴다.
 export const BUSY =
   "지금 만들고 있는 작업이 많아요. 잠시 뒤 다시 보내주세요.";
+export const DRAINING =
+  "취소한 작업이 아직 AI 응답을 기다리고 있어요. 호출 시작 후 최대 5분 안에 정리되면 다시 보낼 수 있어요.";
 // 받침에 맞춘 목적격 조사
 export const objectOf = (word: string) => {
   const c = word.charCodeAt(word.length - 1) - 0xac00;
@@ -64,12 +69,14 @@ export const finish = (messages: Message[]) => {
 };
 // 새로 만들지 못한 이유. 서버의 실패 코드로 찾고, 없으면 failed()의 기본 문구를 쓴다.
 export const MAKE_REASONS: Record<string, string> = {
+  ...stockPhotoMessages,
   NOT_PAGE_REQUEST:
     "저는 페이지를 만드는 일을 도와드려요. 어떤 페이지를 만들고 싶은지 알려주세요. 예: 토요일 요가 수업 소개 페이지",
   403: "이 계정으로는 사이트를 만들 수 없어요. 로그인한 계정을 확인해주세요.",
 };
 // 그대로 다시 보내도 또 실패할 수 있는 경우에는 할 일을 알려준다. 서버의 상태 코드나 실패 코드로 찾는다.
 export const FIX_REASONS: Record<string, string> = {
+  ...stockPhotoMessages,
   INVALID_OUTPUT:
     "AI가 요청을 제대로 이해하지 못했어요. 조금 더 자세히 적어서 보내주세요.",
   GENERATION_TIMEOUT:
@@ -90,14 +97,19 @@ export const FIX_FAILED =
 export const TOO_LONG = `글이 너무 길어요. ${LIMIT}자 안으로 줄여서 다시 보내주세요.`;
 export const NO_SITE =
   "이 계정의 사이트를 확인하지 못했어요. 다른 계정으로 로그인하거나 담당자에게 문의해주세요.";
-// 파일을 보내는 API가 아직 없다. 생기면 onSend의 개수 대신 파일을 넘기고 지운다.
+// 채팅에 첨부한 파일은 자동으로 업로드하지 않는다.
 export const FILES_UNSENT =
-  "첨부한 파일은 아직 전달되지 않아요. 필요한 내용은 글로 적어주세요.";
+  "첨부한 파일은 아직 전달되지 않아요. 필요한 내용은 글로 적어주세요. 섹션 사진은 편집기의 ‘색과 사진 바꾸기’에서 올릴 수 있어요.";
 // 공개하지 못한 이유. 서버의 상태 코드로 찾는다.
 export const PUBLISH_REASONS: Record<string, string> = {
   403: "로그인한 계정이 바뀌어서 공개하지 못했어요.\n새로고침한 뒤 계정을 확인해주세요.",
   409: "다른 창에서 이미 공개했어요.\n새로고침해도 안 되면 새로 만들어주세요.",
   422: "지금 페이지에 공개할 수 없는 내용이 있어요.\n내용을 고친 뒤 다시 공개해주세요.",
+};
+// 서버가 공개 전에 기능을 검사해 막은 이유(apps/control-api/releases.py의 publish).
+export const PUBLISH_BLOCKS: Record<string, string> = {
+  ...imageMessages,
+  UNKNOWN_FEATURE: "아직 지원하지 않는 기능으로 가는 버튼이 있어 공개하지 못했어요.\n채팅으로 그 버튼을 바꿔 달라고 하거나 페이지를 새로 만들어주세요.",
 };
 export const PUBLISH_CHOICE =
   "다른 창에서 이미 공개했어요.\n새로고침하면 어떤 내용을 공개할지 고를 수 있어요.";

@@ -1,5 +1,6 @@
-import { offline, Spec } from "@grigo/renderer";
+import { type FormConfig, offline, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
+import { heldLocation } from "./held-photos";
 import { ANSWERS, Note, Question } from "./questions";
 import { NOTES, QUESTIONS } from "./sample";
 // 하루 동안의 페이지 반응. cta는 버튼을 본 사람과 그중 누른 사람,
@@ -18,6 +19,38 @@ export type Report = Pick<
   siteName?: string;
   before?: Reaction;
 } & Reaction;
+export type ButtonStat = {
+  blockId: string;
+  name: string;
+  seen: number;
+  clicked: number;
+};
+export type HourStat = {
+  hour: number;
+  visitors: number;
+};
+export type ReleaseStat = {
+  releaseId: string;
+  current: boolean;
+  visitors: number;
+  clicked: number;
+  firstDay?: string;
+  lastDay?: string;
+};
+export type ReportDetail = {
+  days: 7 | 30;
+  asOf: string;
+  timezone: string;
+  baseRelease: string;
+  totalVisitorDays: number;
+  hourlyVisitorDays: number;
+  dailyVisitors: number[];
+  reach?: { name: string; seen: number }[];
+  cta?: { seen: number; clicked: number };
+  buttons: ButtonStat[];
+  hourly: HourStat[];
+  releases: ReleaseStat[];
+};
 export type Proposal = {
   current: Spec;
   candidate: Spec;
@@ -31,6 +64,8 @@ export type Proposal = {
   about?: string;
 };
 export type Job = {
+  restoredBase?: string;
+  restoredRevision?: number;
   conflict?: { releaseId: string; jobId: string };
   status: string;
   jobId: string;
@@ -38,19 +73,30 @@ export type Job = {
   revision: number;
   // AI 수정에서 처리하지 못한 내용
   reason?: string;
+  // 신청을 받게 해 달라는 요청이었다. 폼은 신청 받기 화면에서 만든다.
+  form?: boolean;
   // 만든 뒤 알리는 확인할 점과 질문. 서버는 아직 보내지 않는다.
   notes?: Note[];
   questions?: Question[];
   errorCode?: string;
 };
 type Edit = {
+  version?: number;
   baseRelease?: string;
   revision: number;
   spec: Spec;
   request: string;
   // 고른 블록 id
   selected?: string;
+  fileIds?: string[];
 };
+export type UploadedFile = {
+  fileId: string;
+  name: string;
+  kind: "image" | "text";
+  size: number;
+};
+export const MAX_UPLOAD_FILES = 5;
 const b = demo.b;
 // 서버에 닿지 않으면 이 간격으로 다시 확인하고, 이 시간을 넘으면 멈춘다.
 export const RETRY_MS = 2000,
@@ -101,7 +147,7 @@ export function login(provider: Provider) {
     location.replace("#");
     return;
   }
-  location.href = control() + "/v1/auth/" + provider + "/start";
+  location.href = control() + "/v1/auth/" + provider + "/start?entry=landing";
 }
 // 이 계정의 비공개 작업공간을 연다. 없으면 만들고, 다시 불러도 같은 것을 돌려준다.
 export async function openSite(): Promise<Founder> {
@@ -164,35 +210,97 @@ export const statusOf = (e: unknown) =>
   e instanceof ApiError ? e.status : undefined;
 export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
 
+export function heldPhotoPage(error: unknown) {
+  if (statusOf(error) === 409) return heldLocation(detailOf(error));
+}
+
+export const stockPhotoMessages = {
+  STOCK_PHOTO_UNAVAILABLE: "사용할 수 없는 공용 사진이 있어요. ‘색과 사진 바꾸기’에서 다른 사진을 고르고 ‘적용’을 눌러 주세요.",
+  STOCK_PHOTO_CHECK_FAILED: "공용 사진을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
+};
+
+// These requests never started a job. Refreshing or choosing a version cannot repair the content.
+export function editIssue(error: unknown) {
+  if (statusOf(error) === 409 && detailOf(error) === "RETIRED_SECTION_MIGRATION_REQUIRED")
+    return "지금은 지원하지 않는 섹션이 있어요. AI로 고치려면 먼저 관리자에게 이 페이지의 섹션 변환을 요청해 주세요. 이번 요청은 이용 한도에서 차감되지 않았어요.";
+  return stockPhotoIssue(error);
+}
+
+// A photo rejected before saving or publishing isn't a version conflict.
+export function stockPhotoIssue(error: unknown) {
+  const page = heldPhotoPage(error);
+  if (page) {
+    return "추가 페이지 /" + page.path + "의 " + page.sections + "번째 섹션에 " +
+      stockPhotoMessages.STOCK_PHOTO_UNAVAILABLE + "\n" +
+      "사진을 바꿀 수 없다면 편집한 글을 먼저 복사해 보관한 뒤 해당 섹션을 삭제해 주세요. 삭제할 수 없는 섹션이라면 메인 페이지 사진을 바꾼 뒤 추가 페이지를 다시 만들어 주세요.";
+  }
+  const held = /^STOCK_PHOTO_REPLACE_FIRST:([0-9,]*)$/.exec(detailOf(error));
+  if (statusOf(error) === 409 && held) {
+    const where = held[1] ? held[1].split(",").join(", ") + "번째 섹션에 " : "";
+    return where + "사용할 수 없는 공용 사진이 있어요. 선택을 풀고 ‘공용 사진을 모두 바꿔줘’라고 요청해 주세요.";
+  }
+  if (statusOf(error) === 409 && /^STOCK_PHOTO_UNAVAILABLE(?::|$)/.test(detailOf(error)))
+    return stockPhotoMessages.STOCK_PHOTO_UNAVAILABLE;
+  if (statusOf(error) === 503 && detailOf(error) === "STOCK_PHOTO_CHECK_FAILED")
+    return stockPhotoMessages.STOCK_PHOTO_CHECK_FAILED;
+}
+
 // 응답이 없으면 계속 기다리지 않는다.
 const patience = () => AbortSignal.timeout(10_000);
-async function call(
-  site: string,
+async function request(
+  site: string | null,
   path: string,
-  body?: unknown,
+  body?: string | Blob,
   key?: string,
   signal?: AbortSignal,
+  keepalive = false,
 ) {
+  const binary = body instanceof Blob;
   const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
-  const res = await fetch(
-    control() + "/v1/sites/founder-" + site + "/" + path,
+  return fetch(
+    control() + "/v1/sites" + (site ? "/founder-" + site + "/" + path : ""),
     {
       method: body ? "POST" : "GET",
       credentials: "include",
       cache: "no-store",
       headers: {
-        ...(useSession ? {} : { Authorization: "Bearer dev-" + site }),
+        ...(useSession || !site || !["a","b"].includes(site) ? {} : { Authorization: "Bearer dev-" + site }),
         ...(body
           ? {
-              "Content-Type": "application/json",
+              "Content-Type": binary ? "application/octet-stream" : "application/json",
               "Idempotency-Key": key || crypto.randomUUID(),
             }
           : {}),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body,
       signal,
+      keepalive,
     },
   );
+}
+// 한 탭의 메인·추가 페이지 저장은 keepalive 용량을 공유한다.
+// 합계가 64KiB 한도에 가까워지면 새 저장은 일반 요청으로 바로 보낸다.
+let keepaliveBytes = 0;
+async function call(
+  site: string | null,
+  path: string,
+  body?: unknown,
+  key?: string,
+  signal?: AbortSignal,
+  keep = false,
+) {
+  const payload = body instanceof Blob ? body : body ? JSON.stringify(body) : undefined;
+  const bytes = keep && typeof payload === "string" ? new Blob([payload]).size : 0;
+  const reserved = keepaliveBytes + bytes < 60_000 ? bytes : 0;
+  keepaliveBytes += reserved;
+  try {
+    const res = await request(site, path, payload, key, signal, reserved > 0);
+    return await readJson(res);
+  } finally {
+    keepaliveBytes -= reserved;
+  }
+}
+async function readJson(res: Response) {
   if (!res.ok)
     throw new ApiError(
       res.status,
@@ -206,6 +314,8 @@ async function call(
 // 서버에 저장한 이 사이트의 초안 하나. version은 저장할 때마다 오르며, 저장할 때 마지막으로 받은 값을 보낸다.
 // FE 모의 실행에는 이 API가 없어 지금처럼 탭에만 남긴다.
 export type SavedDraft = {
+  // 다른 창의 공개를 확인하고 이 초안을 고른 경우에만 서버가 보관한다.
+  baseRelease?: string;
   spec: Spec;
   jobId: string;
   revision: number;
@@ -214,19 +324,113 @@ export type SavedDraft = {
 };
 export const loadDraft = (site: string): Promise<SavedDraft> =>
   call(site, "draft", undefined, undefined, patience());
+export type EditorImage = {
+  id: string;
+  label: string;
+  hero: boolean;
+  source: "stock" | "upload";
+};
+export const imageMessages = {
+  SITE_IMAGE_LIMIT: "모든 페이지에서 직접 올린 사진을 합쳐 50장까지 쓸 수 있어요. 한 장을 공용 사진이나 지금 쓰는 다른 사진으로 바꾸고 저장한 뒤 다시 시도해 주세요.",
+  SITE_IMAGE_STORAGE_LIMIT: "복원용 사진을 포함해 250MB까지 보관할 수 있어요. 이미 쓰던 사진이나 더 작은 파일을 고르세요. 공간이 더 필요하면 관리자에게 문의해 주세요.",
+  UNKNOWN_SITE_IMAGE: "이 사이트에서 사진을 찾지 못했어요. 색과 사진 바꾸기에서 다른 사진을 골라 주세요.",
+  SITE_IMAGE_UNAVAILABLE: "지금 사용할 수 없는 사진이 있어요. 색과 사진 바꾸기에서 다른 사진을 골라 주세요.",
+};
+export function siteImageIssue(error: unknown) {
+  const detail = detailOf(error);
+  if (statusOf(error) === 409 && (detail === "SITE_IMAGE_LIMIT" ||
+      detail === "SITE_IMAGE_STORAGE_LIMIT" || detail === "SITE_IMAGE_UNAVAILABLE"))
+    return imageMessages[detail];
+  if (statusOf(error) === 422 && detail === "UNKNOWN_SITE_IMAGE") return imageMessages[detail];
+}
+export const uploadsEnabled = (site: string) => !offline && /^(?:[ab]|[0-9a-f]{32})$/.test(site);
+export async function uploadEditorImage(site: string, file: File, key: string, signal: AbortSignal) {
+  if (!uploadsEnabled(site)) throw new ApiError(403);
+  if (!file.size || file.name.length > 200 || /[/\\\x00-\x1f\x7f]/.test(file.name)) throw new ApiError(422);
+  if (file.size > 5_000_000) throw new ApiError(413);
+  if (!/\.(?:jpe?g|png|webp)$/i.test(file.name) ||
+      (file.type && !/^image\/(?:jpe?g|png|webp)$/i.test(file.type))) throw new ApiError(415);
+  const result = await call(site, "files?name=" + encodeURIComponent(file.name) + "&purpose=editor", file, key,
+    AbortSignal.any([signal, AbortSignal.timeout(45_000)]));
+  if (result?.kind !== "image" || !/^[0-9a-f]{32}$/.test(result.fileId)) throw new Error("invalid image response");
+  return "asset_upload_" + result.fileId;
+}
+export async function editorImages(site: string, signal: AbortSignal): Promise<EditorImage[]> {
+  if (!site || offline) return [];
+  const { images } = await call(site, "editor-images", undefined, undefined,
+    AbortSignal.any([signal, patience()]));
+  return images.filter((image: EditorImage) =>
+    typeof image.label === "string" && typeof image.hero === "boolean" &&
+    ((image.source === "stock" && /^asset_stock_[A-Za-z0-9_-]+$/.test(image.id)) ||
+      (image.source === "upload" && /^asset_upload_[a-f0-9]{32}$/.test(image.id))));
+}
+export async function editorPhoto(site: string, id: string, signal: AbortSignal) {
+  if (!site || offline || !/^asset_upload_[a-f0-9]{32}$/.test(id))
+    throw new Error("사진을 찾을 수 없어요.");
+  const response = await request(site, "editor-images/" + id, undefined, undefined,
+    AbortSignal.any([signal, patience()]));
+  if (!response.ok || response.headers.get("Content-Type") !== "image/webp")
+    throw new Error("사진을 불러오지 못했어요.");
+  return response.blob();
+}
 // 같은 내용을 다시 보내도 안전해 Idempotency-Key가 필요 없다.
 export const saveDraft = (
   site: string,
-  // baseRelease는 다른 창의 공개를 확인하고 이 초안을 고른 것이다. 사용자에게 묻지 않고 채우지 않는다.
-  draft: Omit<SavedDraft, "savedAt"> & { baseRelease?: string },
-): Promise<SavedDraft> => call(site, "draft", draft, undefined, patience());
+  draft: Omit<SavedDraft, "savedAt">,
+): Promise<SavedDraft> =>
+  call(site, "draft", draft, undefined, patience(), true);
 // 서버가 다른 탭의 저장 때문에 거절했을 때의 이유. 다른 공개나 오래된 revision과 구분한다.
 export const DRAFT_CHANGED = "draft changed elsewhere";
 // site: 로그인한 계정의 사이트("a" 또는 "b"). 다른 사이트는 서버가 403으로 막는다.
+export async function uploadFile(
+  site: string,
+  file: File,
+  key: string,
+): Promise<UploadedFile> {
+  if (offline) {
+    return {
+      fileId: "mock-" + key,
+      name: file.name,
+      kind: /\.(jpe?g|png|webp)$/i.test(file.name) ? "image" : "text",
+      size: file.size,
+    };
+  }
+  const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
+  const res = await fetch(
+    control() +
+      "/v1/sites/founder-" +
+      site +
+      "/files?name=" +
+      encodeURIComponent(file.name),
+    {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: {
+        ...(useSession || !["a", "b"].includes(site)
+          ? {}
+          : { Authorization: "Bearer dev-" + site }),
+        "Content-Type": "application/octet-stream",
+        "Idempotency-Key": key,
+      },
+      body: file,
+      signal: AbortSignal.timeout(30_000),
+    },
+  );
+  if (!res.ok)
+    throw new ApiError(
+      res.status,
+      await res.json().then(
+        (b) => (typeof b?.detail === "string" ? b.detail : ""),
+        () => "",
+      ),
+    );
+  return res.json();
+}
 export const start = (
   site: string,
   // asked는 만들기 전에 물어봤다는 표시다. 만든 뒤에 다시 묻지 않는다.
-  body: { prompt: string; asked?: true },
+  body: { prompt: string; asked?: true; fileIds?: string[]; version?: number },
   key: string,
 ): Promise<Job> =>
   offline
@@ -315,6 +519,11 @@ export const report = (site: string): Promise<Report> =>
   offline
     ? Promise.resolve(b)
     : call(site, "report", undefined, undefined, patience());
+export const reportDetail = (
+  site: string,
+  days: 7 | 30,
+): Promise<ReportDetail> =>
+  call(site, "report/detail?days=" + days, undefined, undefined, patience());
 export const proposal = (site: string, id: string): Promise<Proposal> =>
   offline
     ? Promise.resolve({ ...b, candidateHash: "local" })
@@ -326,6 +535,19 @@ export const proposal = (site: string, id: string): Promise<Proposal> =>
         undefined,
         AbortSignal.timeout(35_000),
       );
+export type HistoryEntry = {
+  generation: number;
+  releaseId: string;
+  specHash: string;
+  mainSpecHash?: string;
+  restoredFrom: number | null;
+};
+export const releaseHistory = (site: string): Promise<HistoryEntry[]> =>
+  call(site, "releases", undefined, undefined, patience());
+export const releasePreview = (site: string, entry: HistoryEntry): Promise<{spec: Spec; pages: ExtraPage[]}> =>
+  call(site, "releases/" + entry.generation + "/preview?targetHash=" + entry.specHash,
+    undefined, undefined, patience());
+
 export async function publish(site: string, body: object, key: string) {
   if (offline)
     return {
@@ -339,16 +561,18 @@ export async function publish(site: string, body: object, key: string) {
             encodeURIComponent(JSON.stringify((body as { spec: Spec }).spec))
           : ""),
     };
-  let result = await call(site, "releases", body, key, patience());
-  const deadline = Date.now() + 35_000;
+  const slow = "slug" in body || ("targetGeneration" in body && domainPublishing);
+  const timeout = () => slow ? AbortSignal.timeout(240_000) : patience();
+  let result = await call(site, "releases", body, key, timeout());
+  const deadline = Date.now() + (slow ? 240_000 : 35_000);
   while (result.status === "pending" && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, slow ? 1200 : 300));
     result = await call(
       site,
       "releases/" + result.requestId,
       undefined,
       undefined,
-      patience(),
+      timeout(),
     );
   }
   return result;
@@ -356,14 +580,8 @@ export async function publish(site: string, body: object, key: string) {
 // 지금 공개된 내용의 해시. 공개한 적이 없으면 undefined다. 이력은 최신순이라 첫 항목이 현재 공개본이다.
 async function latestHash(site: string): Promise<string | undefined> {
   if (offline) return;
-  const history: { specHash: string }[] = await call(
-    site,
-    "releases",
-    undefined,
-    undefined,
-    patience(),
-  );
-  return history[0]?.specHash;
+  const history = await releaseHistory(site);
+  return history[0]?.mainSpecHash ?? history[0]?.specHash;
 }
 // 공개한 초안의 해시. 창업자 B의 이력은 개선안 적용 기록이고 초안 공개와 상관없어 조회하지 않는다.
 export const publishedHash = async (site: string) =>
@@ -374,7 +592,7 @@ export const isApplied = (site: string, candidate: Spec) =>
     ([now, next]) => now === next,
     () => false,
   );
-// 서버의 spec_hash(apps/control-api/releases.py)와 같은 값. Python json.dumps(sort_keys=True)의 표기를 따른다.
+// 서버의 spec_hash(packages/sitespec)와 같은 값. Python json.dumps(sort_keys=True)의 표기를 따른다.
 export async function hashOf(spec: Spec) {
   const dump = (v: unknown): string =>
     Array.isArray(v)
@@ -429,12 +647,138 @@ export async function setCollects(site: string, on: boolean) {
     // 저장할 수 없는 브라우저에서는 이 화면을 닫을 때까지만 기억한다.
   }
 }
-type Publication = {
+// 방문자의 신청을 받고 있는지. 처음에는 꺼져 있다. FE 모의 실행에는 이 API가 없어 늘 꺼져 있다.
+// 바꾸는 중에 화면을 나갔다 오면 바꾸기 전 값을 읽지 않게 끝날 때까지 기다린다.
+let turning: Promise<unknown> = Promise.resolve();
+export type InboxPage = {
+  items: {
+    submissionId: string;
+    receivedAt: string;
+    releaseId: string;
+    status: "received";
+    answers: { id: string; label: string; type: string; value: string }[];
+  }[];
+  next: string | null;
+};
+
+export function submissions(site: string, before: string | undefined, signal: AbortSignal): Promise<InboxPage> {
+  const cursor = before ? "?before=" + encodeURIComponent(before) : "";
+  return call(site, "submissions" + cursor, undefined, undefined, AbortSignal.any([signal, patience()]));
+}
+
+export async function takesForms(site: string): Promise<boolean> {
+  if (offline) return false;
+  await turning;
+  return (await call(site, "forms", undefined, undefined, patience())).open;
+}
+export async function setTakesForms(site: string, open: boolean): Promise<boolean> {
+  if (offline) return open;
+  const timeout = domainPublishing ? AbortSignal.timeout(240_000) : patience();
+  const sent = call(site, "forms", { open }, undefined, timeout);
+  turning = sent.catch(() => {});
+  return (await sent).open;
+}
+// 방문자 로그인과 예약. 모의 실행에는 이 API가 없어 꺼져 있고, 바꾸려 하면 아직 켤 수 없는 서버처럼 답한다.
+export type BookingSession = {
+  sessionId: string;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  closesAt: string;
+  cancelUntil: string;
+  capacity: number;
+  booked: number;
+  open: boolean;
+};
+export type SessionInput = Omit<BookingSession, "sessionId" | "booked" | "closesAt" | "cancelUntil"> & {
+  closesAt?: string;
+  cancelUntil?: string;
+};
+export type BookingRecord = {
+  bookingId: string;
+  status: "confirmed" | "cancelled";
+  cancelledBy: "member" | "founder" | null;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  name: string;
+  phone: string;
+};
+// customers는 방문자 로그인, booking은 예약 접수다.
+export type VisitorSwitch = "customers" | "booking";
+const live = (site: string, path: string, body?: unknown, key?: string) =>
+  offline ? Promise.reject(new ApiError(503)) : call(site, path, body, key, patience());
+export const isOpen = async (site: string, what: VisitorSwitch): Promise<boolean> =>
+  !offline && (await live(site, what)).open;
+export const setOpen = async (site: string, what: VisitorSwitch, open: boolean): Promise<boolean> =>
+  (await live(site, what, { open })).open;
+export const bookingSessions = async (site: string): Promise<BookingSession[]> =>
+  offline ? [] : live(site, "booking/sessions");
+// id가 없으면 새로 만든다. 같은 key로 다시 보내면 하나만 생긴다.
+export const saveSession = (
+  site: string,
+  session: SessionInput,
+  key: string,
+  id?: string,
+): Promise<BookingSession> => live(site, "booking/sessions" + (id ? "/" + id : ""), session, key);
+// 말에서 읽은 회차. 저장하지 않으므로 창업자가 확인하고 넣는다. 말하지 않은 값은 비어 있다.
+export type ProposedSession = {
+  title: string;
+  startsAt: string;
+  endsAt: string | null;
+  capacity: number | null;
+  closesAt: string | null;
+  cancelUntil: string | null;
+};
+export const proposeSessions = (
+  site: string,
+  request: string,
+): Promise<{ sessions: ProposedSession[]; reason: string | null }> =>
+  offline
+    ? Promise.resolve({ sessions: [], reason: "모의 실행에서는 AI가 시간을 만들지 않아요. 직접 더해 주세요." })
+    : call(site, "booking/proposal", { request }, undefined, AbortSignal.timeout(35_000));
+export const bookingRecords = async (
+  site: string,
+  before?: string,
+): Promise<{ items: BookingRecord[]; next: string | null }> =>
+  offline ? { items: [], next: null } : live(site, "bookings" + (before ? "?before=" + before : ""));
+// 되돌릴 수 없다. 다시 보내도 처음 취소한 결과가 온다.
+export const cancelBooking = (site: string, id: string): Promise<BookingRecord> =>
+  live(site, "bookings/" + id + "/cancel", {});
+// AI가 쓴 폼. 저장하지 않으므로 창업자가 확인하고 페이지에 넣는다. 서버는 AI의 답을 25초까지 기다린다.
+export const proposeForm = (
+  site: string,
+  request: string,
+  spec: Spec,
+): Promise<{ form?: FormConfig; reason?: string }> =>
+  offline
+    ? Promise.resolve({ reason: "모의 실행에서는 AI가 폼을 만들지 않아요. 직접 만들어 주세요." })
+    : call(site, "forms/proposal", { request, spec }, undefined, AbortSignal.timeout(35_000));
+// 신청해 보기. 서버는 실제 신청처럼 검사만 하고 저장하거나 알리지 않는다.
+export const tryForm = (
+  site: string,
+  body: { form: FormConfig; answers: Record<string, string>; consent: boolean },
+): Promise<Response> =>
+  offline
+    ? Promise.resolve(new Response(null, { status: 200 }))
+    : request(site, "forms/trial", JSON.stringify(body), undefined, patience());
+export type Publication = {
+  latestRequestId?: string | null;
   status: "never" | "live" | "unpublished";
   reopenUntil: string | null;
 };
-async function publication(site: string): Promise<Publication> {
-  return call(site, "publication", undefined, undefined, patience());
+export type ReleaseResult = {
+  requestId: string;
+  status: "live" | "failed" | "pending";
+  errorCode?: string;
+};
+
+export function releaseResult(site: string, requestId: string): Promise<ReleaseResult> {
+  return call(site, "releases/" + encodeURIComponent(requestId), undefined, undefined, patience());
+}
+
+export async function publication(site: string, includeRequest = false): Promise<Publication> {
+  return call(site, includeRequest ? "publication?includeRequest=true" : "publication", undefined, undefined, AbortSignal.timeout(60_000));
 }
 // 공개를 내렸으면 바로 다시 열 수 있는 마지막 시각. 아니면 빈 값이다.
 export async function closedUntil(site: string): Promise<string> {
@@ -448,12 +792,12 @@ export class PublicationUnknown extends Error {
   }
 }
 
-async function changePublication(site: string, action: "unpublish" | "reopen") {
+async function changePublication(site: string, action: "unpublish" | "reopen", slug?: string, key?: string) {
   try {
-    return (await call(site, action, {}, undefined, patience())) as Publication;
+    return (await call(site, action, slug ? { slug } : {}, key, AbortSignal.timeout(240_000))) as Publication;
   } catch (error) {
     const status = statusOf(error);
-    if (status && status < 500) throw error;
+    if ((status && status < 500) || stockPhotoIssue(error)) throw error;
     // 응답만 유실됐을 수 있으므로 변경을 재전송하지 않고 서버 상태를 확인한다.
     return checkPublication(site);
   }
@@ -482,17 +826,17 @@ export async function unpublish(site: string): Promise<string> {
   return now.reopenUntil;
 }
 // 마지막으로 공개한 내용을 그대로 다시 연다. 그 뒤에 고친 내용은 반영하지 않는다.
-export async function reopen(site: string) {
+export async function reopen(site: string, slug?: string, key?: string) {
   if (offline) {
     await mocked();
     return "";
   }
   try {
-    const now = await changePublication(site, "reopen");
+    const now = await changePublication(site, "reopen", slug, key);
     if (now.status !== "live") throw Error("사이트를 다시 열지 못했습니다.");
     return "";
   } catch (error) {
-    if (statusOf(error) !== 409) throw error;
+    if (statusOf(error) !== 409 || detailOf(error) === "DOMAIN_TAKEN" || stockPhotoIssue(error)) throw error;
     // 기한 만료와 게시 진행 중 모두 409다. 다른 탭에서 이미 열었을 수도 있다.
     const now = await checkPublication(site);
     if (now.status === "live") return "";
@@ -500,3 +844,23 @@ export async function reopen(site: string) {
     throw new PublicationUnknown();
   }
 }
+
+export const domainPublishing =
+  !offline && process.env.NEXT_PUBLIC_DOMAIN_PUBLISH === "1";
+export const namedAddress = (slug: string) => "https://" + slug + ".grigo.site/";
+export const validSlug = (slug: string) =>
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) && !slug.startsWith("xn--");
+export type Workspace = { siteId: string; name: string };
+export type ExtraPage = { title: string; path: string; spec: Spec };
+type PageList = { version: number; pages: ExtraPage[]; changed: boolean };
+
+export const ownedSites = (): Promise<Workspace[]> =>
+  call(null, "", undefined, undefined, patience());
+export const createSite = (name: string, key: string): Promise<Workspace> =>
+  call(null, "", { name }, key, patience());
+export const domains = (site: string): Promise<{ primary: string | null; primaryUrl?: string | null; slugs: string[] }> =>
+  call(site, "domains", undefined, undefined, AbortSignal.timeout(60_000));
+export const checkDomain = (site: string, slug: string): Promise<{available: boolean; reason?: string}> =>
+  call(site, "domains/" + encodeURIComponent(slug), undefined, undefined, AbortSignal.timeout(60_000));
+export const sitePages = (site: string, pages?: ExtraPage[], version?: number): Promise<PageList> =>
+  call(site, "pages", pages ? { pages, version } : undefined, undefined, patience(), !!pages);

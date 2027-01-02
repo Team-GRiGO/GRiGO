@@ -1,5 +1,6 @@
 from typing import Any, Literal, Annotated
 from pydantic import BaseModel, ConfigDict, StringConstraints, Field, TypeAdapter, model_validator
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -8,6 +9,15 @@ ROOT = Path(__file__).resolve().parents[2]
 DEMO = json.loads((ROOT / "fixtures/demo.json").read_text(encoding="utf8"))
 A, B = DEMO["a"], DEMO["b"]
 ID = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")]
+
+
+def spec_hash(spec) -> str:
+    return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+
+
+def release_hash(spec, pages) -> str:
+    # Preserve hashes of historical single-page versions.
+    return spec_hash({"spec": spec, "pages": pages}) if pages else spec_hash(spec)
 
 
 class InvalidOutput(RuntimeError):
@@ -112,6 +122,12 @@ class Landing(Strict):
         return self
 
 
+BRAND_COLOR = r"^#[0-9A-F]{6}$"
+BACKGROUND = r"^(?:white|gray|tint|#[0-9A-F]{6})$"
+IMAGE_KEYS = {"image", "images", "backgroundImage", "photo", "avatar", "avatars", "logo"}
+IMAGE_ID = re.compile(r"asset_[A-Za-z0-9_-]+")
+
+
 class Section(Strict):
     """One section of a component page. The component catalog defines its props."""
 
@@ -119,6 +135,18 @@ class Section(Strict):
     type: Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Za-z]{2,39}$")]
     variant: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z-]{1,39}$")]
     props: dict[str, Any]
+    # Keep old request digests unchanged, including model_dump() in edit/publish.
+    background: Annotated[str, StringConstraints(pattern=BACKGROUND)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
+STANDARD_SECTION_LIMIT = 9
+PHOTO_SECTION_LIMIT = 12
+
+
+def section_limit(page_set):
+    return PHOTO_SECTION_LIMIT if page_set == "photo" else STANDARD_SECTION_LIMIT
 
 
 class Sections(Strict):
@@ -130,14 +158,22 @@ class Sections(Strict):
     theme: Literal["clean-blue", "warm-paper", "bold-mono"]
     tone: Literal["haeyo", "hapnida"] | None = None
     font: Literal["jua", "paperlogy", "wanted-sans", "maru-buri", "pretendard"] | None = None
-    brandColor: Annotated[str, StringConstraints(pattern=r"^#[0-9A-F]{6}$")] | None = None
+    brandColor: Annotated[str, StringConstraints(pattern=BRAND_COLOR)] | None = None
     fill: Literal["gradient", "solid"] | None = None
     space: Literal["narrow", "normal", "wide"] | None = None
-    blocks: list[Section] = Field(min_length=1, max_length=9)
+    # Keep legacy request hashes unchanged when a set was not selected.
+    set: Literal["photo"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    blocks: list[Section] = Field(min_length=1, max_length=PHOTO_SECTION_LIMIT)
+    model_config = ConfigDict(json_schema_extra={
+        "if": {"required": ["set"], "properties": {"set": {"const": "photo"}}},
+        "else": {"properties": {"blocks": {"maxItems": STANDARD_SECTION_LIMIT}}},
+    })
     form: FormConfig | None = None
 
     @model_validator(mode="after")
     def validate_sections(self):
+        if len(self.blocks) > section_limit(self.set):
+            raise ValueError("more than nine sections requires a set")
         if len({b.id for b in self.blocks}) != len(self.blocks):
             raise ValueError("duplicate section")
         if len(json.dumps([b.props for b in self.blocks])) > 100_000:
@@ -147,37 +183,55 @@ class Sections(Strict):
 
 Page = Annotated[Landing | Sections, Field(discriminator="schemaVersion")]
 PAGE = TypeAdapter(Page)
-# Props that people read. The rest (targets, images, icons, links) stay as generated.
+# Only words and approved replacements in existing photo slots are editable.
 WORDS = set(
     "accent alt amount body business copyright description eyebrow field hours items"
     " kicker label line line1 line2 meta name note notice original phone quote role"
     " round source tab tag text title value who".split()
 )
+PHOTO_WORDS = WORDS | {"answer", "question", "period", "monthly", "monthlyLabel", "until"}
 
 
-def reworded(old, new, key=""):
-    """Whether new is old with only its words changed."""
+def reworded(old, new, key="", *, words=WORDS, allow_image=None, hero=False, personal=False):
+    """Preserve shape and navigation, even inside nested cards and arrays."""
     if type(old) is not type(new):
         return False
     if isinstance(old, dict):
-        return old.keys() == new.keys() and all(reworded(old[k], new[k], k) for k in old)
+        return old.keys() == new.keys() and all(
+            reworded(old[k], new[k], k, words=words, allow_image=allow_image, hero=hero,
+                     personal=personal or k in {"logo", "avatar", "avatars", "instructor"})
+            for k in old
+        )
     if isinstance(old, list):
-        return len(old) == len(new) and all(reworded(a, b, key) for a, b in zip(old, new))
-    if isinstance(old, str) and key in WORDS and old.strip():
+        return len(old) == len(new) and all(
+            reworded(a, b, key, words=words, allow_image=allow_image, hero=hero, personal=personal)
+            for a, b in zip(old, new)
+        )
+    if isinstance(old, str) and key in IMAGE_KEYS and old != new:
+        return bool(
+            allow_image and IMAGE_ID.fullmatch(old) and IMAGE_ID.fullmatch(new)
+            and allow_image(new, hero=hero or key == "backgroundImage", personal=personal)
+        )
+    if isinstance(old, str) and key in words and old.strip():
         return bool(new.strip()) and len(new) <= 400 and not set("<>") & (set(new) - set(old))
     return old == new
 
 
-def section_edits(original: dict, spec: dict) -> bool:
+def section_edits(original: dict, spec: dict, *, allow_image=None) -> bool:
     """The header and hero stay on top and the footer at the bottom."""
     old, new = original["blocks"], spec["blocks"]
     top = [b["id"] for b in old if b["type"].startswith(("SiteHeader", "Hero", "SlideHero"))]
     end = [b["id"] for b in old if b["type"].startswith("SiteFooter")]
     ids = [b["id"] for b in new]
     known = {b["id"]: b for b in old}
-    look = lambda page: {k: v for k, v in page.items() if k not in {"blocks", "siteName", "form"}}
+    look = lambda page: {k: v for k, v in page.items() if k not in {"blocks", "siteName", "form", "brandColor"}}
+
+    def valid(value, pattern):
+        return value is None or (isinstance(value, str) and re.fullmatch(pattern, value) is not None)
+
     return (
         look(original) == look(spec)
+        and valid(spec.get("brandColor"), BRAND_COLOR)
         and ids[: len(top)] == top
         and ids[len(ids) - len(end) :] == end
         and len(ids) > len(top) + len(end)
@@ -185,13 +239,19 @@ def section_edits(original: dict, spec: dict) -> bool:
         and all(
             b["id"] in known
             and (b["type"], b["variant"]) == (known[b["id"]]["type"], known[b["id"]]["variant"])
-            and reworded(known[b["id"]]["props"], b["props"])
+            and valid(b.get("background"), BACKGROUND)
+            and reworded(
+                known[b["id"]]["props"], b["props"], allow_image=allow_image,
+                hero=b["type"].startswith(("Hero", "SlideHero")),
+                personal=b["type"] in {"LogoMarquee", "CaseCards"},
+                words=PHOTO_WORDS if original.get("set") == "photo" else WORDS,
+            )
             for b in new
         )
     )
 
 
-def within_edits(original: dict, spec: dict) -> bool:
+def within_edits(original: dict, spec: dict, *, allow_image=None) -> bool:
     """Whether spec only moves, removes or rewords blocks of original."""
     if "siteName" in spec:
         name = spec["siteName"]
@@ -201,11 +261,25 @@ def within_edits(original: dict, spec: dict) -> bool:
     if original["schemaVersion"] != spec["schemaVersion"]:
         return False
     if spec["schemaVersion"] == 2:
-        return section_edits(original, spec)
+        return section_edits(original, spec, allow_image=allow_image)
     allowed = {b["id"]: (b["type"], b.get("targetId")) for b in original["blocks"]}
+    # The founder may also add the button that opens the form, or point one at it.
     return all(
-        allowed.get(b["id"]) == (b["type"], b.get("targetId")) for b in spec["blocks"]
+        allowed.get(b["id"]) == (b["type"], b.get("targetId"))
+        or (b["type"] == "button" and b.get("targetId") == APPLY and allowed.get(b["id"], ("button",))[0] == "button")
+        for b in spec["blocks"]
     )
+
+
+def has_unknown_feature(value) -> bool:
+    """Whether a button opens a feature that is not registered. Other targets are parts of the page."""
+    if isinstance(value, dict):
+        return any(
+            bool(v) and v != APPLY and (k == "action" or k == "target" and v.startswith("open-"))
+            if isinstance(v, str) else has_unknown_feature(v)
+            for k, v in value.items()
+        )
+    return isinstance(value, list) and any(map(has_unknown_feature, value))
 
 
 class ExistingPage(Strict):

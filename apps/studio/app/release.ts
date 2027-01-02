@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { Spec } from "@grigo/renderer";
 import {
   addressOf,
+  domainPublishing,
+  domains,
+  namedAddress,
   closedUntil,
   GIVE_UP_MS,
   hashOf,
@@ -65,9 +68,12 @@ export function useRelease(site: string, spec?: Spec) {
       try {
         const hash = await publishedHash(site);
         if (!hash || stopped) return;
-        const until = await closedUntil(site);
+        const [until, addresses] = await Promise.all([
+          closedUntil(site),
+          domainPublishing ? domains(site) : undefined,
+        ]);
         if (stopped || acted.current) return;
-        setPublished({ url: addressOf(site), hash });
+        setPublished({ url: addresses?.primary ? namedAddress(addresses.primary) : addressOf(site), hash });
         setClosed(until);
       } catch (e) {
         const status = statusOf(e);
@@ -113,6 +119,13 @@ export function useRelease(site: string, spec?: Spec) {
       if (fresh) sessionStorage.setItem(TAB.fresh, "1");
       else sessionStorage.removeItem(TAB.fresh);
     },
+    restored(url: string, hash: string, requestId: string) {
+      // B의 개선안 이력은 Studio 초안의 공개 상태와 별개다.
+      if (site === "b") return;
+      acted.current = true;
+      setPublished({ url, hash, requestId });
+      setClosed("");
+    },
     done(url: string, requestId: string) {
       acted.current = true;
       setPublished({ spec, url, requestId });
@@ -123,7 +136,8 @@ export function useRelease(site: string, spec?: Spec) {
       acted.current = true;
       setClosed(until);
     },
-    reopen() {
+    reopen(url?: string) {
+      if (url) setPublished((previous) => previous && { ...previous, url });
       acted.current = true;
       setClosed("");
     },

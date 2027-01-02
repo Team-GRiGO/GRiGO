@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from packages.cutover import storage_mode
 from packages.sitespec import ROOT, B
 
 load_dotenv(ROOT / ".env")
@@ -21,6 +22,17 @@ CANDIDATE_HASH = hashlib.sha256(
     json.dumps(B["candidate"], sort_keys=True).encode()
 ).hexdigest()
 tokens = HTTPBearer(auto_error=False)
+
+
+def trial_available(flag: str, module: str) -> bool:
+    """The backend-only bundle deliberately omits the local rehearsals."""
+    from importlib.util import find_spec
+
+    if os.getenv(flag) != "1" or find_spec("packages.trial_environment") is None:
+        return False
+    from packages.trial_environment import enabled
+
+    return enabled(flag) and find_spec(module) is not None
 
 
 def owner(
@@ -40,10 +52,15 @@ def owner(
     founder = founder_session(request)
     if not founder:
         raise HTTPException(401, "Founder login required")
-    if auth or not founder.siteId or founder.siteId != siteId:
-        raise HTTPException(403, "Site access denied")
     if real and not approved(founder.userId):
         raise HTTPException(403, "Approved team members only")
+    if not auth and founder.siteId:
+        if founder.siteId == siteId:
+            return founder
+        with db() as conn:
+            if get(conn, founder.userId, "owned-site", siteId):
+                return founder
+    raise HTTPException(403, "Site access denied")
 
 
 def app_for(name):
@@ -58,7 +75,7 @@ def app_for(name):
         allow_origins=origins,
         allow_credentials=True,
         allow_methods=["GET", "POST"],
-        allow_headers=["Authorization", "Idempotency-Key", "Content-Type"],
+        allow_headers=["Authorization", "Idempotency-Key", "Content-Type", "X-GRIGO-Background"],
     )
 
     @app.get("/health")
@@ -69,32 +86,63 @@ def app_for(name):
 
 
 @contextmanager
-def db(scope="control"):
-    storage = os.getenv("GRIGO_STORAGE", "sqlite")
+def db(scope="control", wait=None, *, read_only=False, publish_lane=None):
+    storage = storage_mode()
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and storage != "postgres-test":
         raise RuntimeError("Split test mode requires local PostgreSQL")
     if storage == "postgres-test":
-        with postgres_test_db(scope) as conn:
+        with postgres_test_db(scope, wait, read_only=read_only) as conn:
             yield conn
+        return
+    if storage == "rds":
+        from psycopg_pool import PoolTimeout, TooManyRequests
+
+        from packages.rds import InitialLockTimeout, transaction
+
+        options = {"publish_lane": publish_lane} if publish_lane else {}
+        try:
+            with transaction(scope, wait, read_only=read_only, **options) as raw:
+                yield PostgresConnection(raw)
+        except (PoolTimeout, TooManyRequests, InitialLockTimeout):
+            raise HTTPException(503, "DATABASE_BUSY", headers={"Retry-After": "1"}) from None
         return
     if storage != "sqlite":
         raise RuntimeError("Invalid GRIGO_STORAGE")
     path = ROOT / os.getenv("GRIGO_DATA", ".local-data")
     path.mkdir(exist_ok=True, parents=True)
-    conn = sqlite3.connect(path / "mock.sqlite", timeout=5)
+    timeout = 30 if os.getenv("GRIGO_PUBLISH_STACK") else 5
+    if wait is not None:
+        timeout = wait
+    conn = sqlite3.connect(path / "mock.sqlite", timeout=timeout)
     try:
         with conn:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS records (site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))"
             )
-            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("CREATE INDEX IF NOT EXISTS records_kind ON records(kind)")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS records_daily ON records(id) WHERE kind='daily-job-count'"
+            )
+            if read_only:
+                # A consistent overview needs no reserved SQLite writer lock.
+                conn.execute("PRAGMA query_only = ON")
+                conn.execute("BEGIN")
+            else:
+                conn.execute("BEGIN IMMEDIATE")
             yield conn
     finally:
         conn.close()
 
 
-class TestPostgresConnection:
-    """Translate this mock's simple positional queries for local testing only."""
+def publication_db(*, journal=False):
+    """Reserve separate capacity for the short, nested CloudFront journal writes."""
+    if os.getenv("GRIGO_STORAGE") == "rds" and os.getenv("GRIGO_PUBLISH_STACK"):
+        return db(wait=30, publish_lane="journal" if journal else "publisher")
+    return db()
+
+
+class PostgresConnection:
+    """Translate positional placeholders in the shared record queries."""
 
     def __init__(self, conn):
         self.conn = conn
@@ -103,8 +151,13 @@ class TestPostgresConnection:
         return self.conn.execute(query.replace("?", "%s"), params)
 
 
+# Keep the split database adapters compatible while they migrate to the
+# shared wrapper. Both names must select the same record/upsert behavior.
+TestPostgresConnection = PostgresConnection
+
+
 @contextmanager
-def postgres_test_db(scope="control"):
+def postgres_test_db(scope="control", wait=None, *, read_only=False):
     """Serialize mock transactions in a disposable loopback PostgreSQL instance.
 
     This preserves the SQLite mock's global write lock. It does not implement
@@ -152,12 +205,20 @@ def postgres_test_db(scope="control"):
     with psycopg.connect(dsn, connect_timeout=5) as raw:
         # SQLite BEGIN IMMEDIATE serializes all mock transactions. Lock before
         # creating/reading rows so missing-row checks and once() stay atomic.
+        if wait is not None:
+            raw.execute(f"SET LOCAL lock_timeout = {int(wait * 1000)}")
         raw.execute("SELECT pg_advisory_xact_lock(%s)", (0x475249474F,))
         raw.execute(
             "CREATE TABLE IF NOT EXISTS records "
             "(site TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(site,kind,id))"
         )
-        yield TestPostgresConnection(raw)
+        raw.execute("CREATE INDEX IF NOT EXISTS records_kind ON records(kind)")
+        if read_only:
+            # The local PostgreSQL adapter also initializes the schema on
+            # first use. Start a separate read snapshot after initialization.
+            raw.commit()
+            raw.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        yield PostgresConnection(raw)
 
 
 def get(c, site, kind, key):
@@ -168,7 +229,7 @@ def get(c, site, kind, key):
 
 
 def put(c, site, kind, key, data):
-    if isinstance(c, TestPostgresConnection):
+    if isinstance(c, PostgresConnection):
         sql = ("INSERT INTO records VALUES(?,?,?,?) "
                "ON CONFLICT (site,kind,id) DO UPDATE SET data=EXCLUDED.data")
     else:

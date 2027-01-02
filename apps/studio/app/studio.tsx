@@ -1,13 +1,24 @@
 "use client";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
-import { Avatar, HomeLink, nameOf } from "./logo";
-import { LOGOUT_FAILED, ownerUrl, type Founder } from "./api";
+import { offline } from "@grigo/renderer";
+import { Avatar, HomeLink, nameOf, Star } from "./logo";
+import { selectedFounder } from "./workspaces";
+import { LOGOUT_FAILED, addressOf, domains, me, namedAddress, ownerUrl, publication, releaseResult, type Founder, type Publication, type ReleaseResult } from "./api";
 import { Confirm } from "./confirm";
+import { TrialBriefing } from "./trial-briefing";
 import { Ask, Find } from "./find";
 import { DOWN, Icon, RETRY } from "./icons";
+import { TrialConnections } from "./trial-connections";
 import { usePopup } from "./popup";
+import { TrialDomains } from "./trial-domains";
+import { TrialHosting } from "./trial-hosting";
 import { PromptBox } from "./prompt";
+import { TrialPayments } from "./trial-payments";
 import type { Release } from "./release";
+import { offline as mockStudio } from "@grigo/renderer";
+import { Inbox } from "./inbox";
+import { SupportRequests } from "./support-requests";
+import { TrialRetention } from "./trial-retention";
 import {
   LATER,
   lines,
@@ -48,7 +59,11 @@ export const STEPS = [
 // 색은 아직 바꿀 수 없어 권하지 않는다.
 // 후기 칩은 실제 후기를 먼저 묻는다. 나머지는 누르면 바로 보낸다.
 const REVIEW_CHIP = "고객 후기를 추가해줘";
-const CHIPS = [REVIEW_CHIP, "배너 문구를 바꿔줘"];
+// 신청 받기 칩은 폼을 만드는 화면을 연다.
+const FORM_CHIP = "신청 받기";
+// 예약 받기 칩은 예약을 관리하는 화면을 연다.
+const BOOK_CHIP = "예약 받기";
+const CHIPS = [REVIEW_CHIP, "배너 문구를 바꿔줘", FORM_CHIP, BOOK_CHIP];
 
 // 공개 확인·완료 화면에서는 선택된 탭이 없다.
 // locked는 공개나 접수 요청을 보내고 기다리는 중이다.
@@ -118,7 +133,7 @@ export function StudioNav({
     release === "live"
       ? (["공개 내리기", onTakeDown, locked] as const)
       : release === "closed"
-        ? (["다시 열기", onReopen, locked] as const)
+        ? (["다시 열기", onReopen, locked || checking] as const)
         : ([
             checking && locked
               ? "공개 중…"
@@ -183,19 +198,24 @@ export function StudioNav({
 }
 
 // 확인에 실패했을 때 다시 해 보는 버튼. 누르면 확인하는 중으로 바뀐다.
+// plain은 배경 없는 모양이다. 누르는 넓이는 같다.
 export function RetryButton({
   checking,
   large,
+  plain,
   onClick,
 }: {
   checking: boolean;
   large?: boolean;
+  plain?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       className={
-        "g-btn g-btn--primary g-retry " + (large ? "g-btn--lg" : "g-btn--md")
+        "g-btn g-btn--primary g-retry " +
+        (large ? "g-btn--lg" : "g-btn--md") +
+        (plain ? " g-retry--plain" : "")
       }
       type="button"
       disabled={checking}
@@ -220,11 +240,16 @@ export function RetryButton({
   );
 }
 
+export const FINDING = "만들던 사이트가 있는지 확인하고 있어요";
+
 // 제작 화면을 열기 전에 로그인 상태를 확인하는 화면. 확인하지 못하면 다시 시도하게 한다.
+// draft는 로그인을 확인한 뒤 서버에 만들던 초안이 있는지 확인하는 것이다.
 export function SessionCheck({
+  draft,
   failed,
   onRetry,
 }: {
+  draft?: boolean;
   failed: boolean;
   onRetry: () => Promise<void>;
 }) {
@@ -237,10 +262,15 @@ export function SessionCheck({
       <main className="g-empty g-session">
         {failed ? (
           <div role="alert">
-            <h2>로그인 상태를 확인하지 못했어요</h2>
+            <h2>
+              {draft
+                ? "만들던 사이트를 불러오지 못했어요"
+                : "로그인 상태를 확인하지 못했어요"}
+            </h2>
             <p>잠시 후 다시 시도해 주세요.</p>
             <RetryButton
               large
+              plain={draft}
               checking={busy}
               onClick={() => {
                 lock(true);
@@ -250,7 +280,8 @@ export function SessionCheck({
           </div>
         ) : (
           <p className="g-wait" role="status">
-            로그인 상태를 확인하고 있어요
+            <Star className="g-wait-star" />
+            {draft ? FINDING : "로그인 상태를 확인하고 있어요"}
           </p>
         )}
       </main>
@@ -258,8 +289,8 @@ export function SessionCheck({
   );
 }
 
-// 생성 결과에 페이지 목록이 생기면 응답 값으로 바꾼다.
-export const PAGES = ["메인 페이지", "상세페이지 1", "상세페이지 2"];
+// 모든 사이트에 있는 페이지. 추가한 페이지는 이 뒤에 붙는다.
+export const PAGES = ["메인 페이지"];
 
 // 미리보기 위의 바. 860px 이하에서는 상단 바에 자리가 없어 사이트·분석 탭도 여기에 둔다.
 export function ViewBar({
@@ -269,8 +300,15 @@ export function ViewBar({
   pages,
   page,
   onPage,
+  formLocked,
+  onForm,
+  onBooking,
+  pageNames,
+  addPage,
   ...tabs
 }: TabProps & {
+  pageNames: string[];
+  addPage?: ReactNode;
   siteName: string;
   // 만들거나 고치는 중에는 탭은 옮길 수 있어도 이름은 바꿀 수 없다.
   renameLocked: boolean;
@@ -278,24 +316,50 @@ export function ViewBar({
   pages: boolean;
   page: number;
   onPage: (page: number) => void;
+  formLocked: boolean;
+  onForm: () => void;
+  onBooking: () => void;
 }) {
   return (
     <div className={"g-pages" + (pages ? "" : " g-pages--tabs")}>
       <div className="g-tabs">
         <Tabs {...tabs} />
       </div>
-      {pages && <PagePicker siteName={siteName} page={page} onPage={onPage} />}
+      {pages && <PagePicker pageNames={pageNames} siteName={siteName} page={page} onPage={onPage} />}
       {pages && <RenameSite key={siteName} name={siteName} onRename={onRename} locked={renameLocked} />}
+      {pages && (
+        <button
+          type="button"
+          className="g-pages-form"
+          disabled={formLocked}
+          onClick={onForm}
+        >
+          신청 받기
+        </button>
+      )}
+      {pages && (
+        <button
+          type="button"
+          className="g-pages-form"
+          disabled={formLocked}
+          onClick={onBooking}
+        >
+          예약 받기
+        </button>
+      )}
+      {pages && addPage}
     </div>
   );
 }
 
 // 사이트 이름을 눌러 볼 페이지를 고른다.
 function PagePicker({
+  pageNames,
   siteName,
   page,
   onPage,
 }: {
+  pageNames: string[];
   siteName: string;
   page: number;
   onPage: (page: number) => void;
@@ -316,13 +380,13 @@ function PagePicker({
         onClick={() => setOpen(!open)}
       >
         <b title={siteName}>{siteName}</b>
-        {page > 0 && <span>{PAGES[page]}</span>}
+        {page > 0 && <span>{pageNames[page]}</span>}
         <Icon d={DOWN} />
       </button>
       {open && (
         <ul className="g-pages-list">
-          {PAGES.map((name, i) => (
-            <li key={name}>
+          {pageNames.map((name, i) => (
+            <li key={i}>
               <button
                 type="button"
                 aria-current={page === i ? "page" : undefined}
@@ -350,13 +414,146 @@ const PROVIDERS: Record<Founder["provider"], string> = {
 // 관리 API에 회원탈퇴가 생기면 true로 바꾸고 탈퇴 요청을 연결한다. 그 전에는 탈퇴하기 버튼을 막아 둔다.
 const LEAVE_READY = false;
 
+export function SiteCard({ founder, name, onTab }: {
+  founder: Founder;
+  name: string;
+  onTab?: (tab: Tab) => void;
+}) {
+  const [revision, refresh] = useState(0);
+  const [info, setInfo] = useState<{
+    state: Publication["status"];
+    url: string | null;
+    result: ReleaseResult | null;
+    incomplete: boolean;
+  }>();
+  const [loading, setLoading] = useState(true);
+  const [failed, fail] = useState(false);
+  useEffect(() => {
+    if (offline || !founder.siteId) return;
+    let current = true;
+    async function load() {
+      setLoading(true);
+      fail(false);
+      const signedIn = await me();
+      if (!current) return;
+      const account = signedIn && await selectedFounder(signedIn);
+      if (!current) return;
+      if (!account || account.userId !== founder.userId || account.siteId !== founder.siteId) {
+        window.location.reload();
+        return;
+      }
+      if (!account.siteId) return;
+      const site = account.siteId.replace(/^founder-/, "");
+      const initial = await publication(site, true);
+      const id = initial.latestRequestId;
+      const result = id ? await releaseResult(site, id).catch(() => null) : null;
+      // Reading the request may complete a pending release. Read the live state afterwards.
+      const [state, addresses] = await Promise.all([
+        id ? publication(site, true) : initial,
+        domains(site).catch(() => null),
+      ]);
+      if (!current) return;
+      const sameRequest = state.latestRequestId === id;
+      const url = addresses?.primary
+        ? addresses.primaryUrl || namedAddress(addresses.primary)
+        : addresses && state.status === "live" ? addressOf(site) : null;
+      setInfo({
+        state: state.status,
+        url,
+        result: sameRequest ? result : null,
+        incomplete: !addresses || !sameRequest || (!!id && !result),
+      });
+    }
+    load().catch(() => { if (current) fail(true); })
+      .finally(() => { if (current) setLoading(false); });
+    const update = () => refresh(value => value + 1);
+    window.addEventListener("focus", update);
+    return () => {
+      current = false;
+      window.removeEventListener("focus", update);
+    };
+  }, [founder.userId, founder.siteId, revision]);
+
+  useEffect(() => {
+    if (failed || loading || info?.result?.status !== "pending") return;
+    const timer = window.setTimeout(() => {
+      if (!document.hidden) refresh(value => value + 1);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [failed, loading, info]);
+
+  if (!founder.siteId) return onTab ? (
+    <section className="g-owned-site" aria-label="사이트 관리">
+      <p>아직 만든 사이트가 없어요.</p>
+      <button className="g-btn g-btn--primary" onClick={() => onTab("site")}>첫 사이트 만들기</button>
+    </section>
+  ) : null;
+
+  if (offline) return (
+    <section className="g-owned-site" aria-label="사이트 관리">
+      <div>
+        <h2>{name}</h2>
+        <p>모의 실행에서는 실제 공개 상태와 주소를 확인할 수 없어요.</p>
+      </div>
+      {onTab && <button className="g-btn" onClick={() => onTab("site")}>사이트 편집</button>}
+    </section>
+  );
+
+  return (
+    <section className="g-owned-site" aria-label="사이트 관리" aria-busy={loading}>
+      <div>
+        <h2>{name}</h2>
+        {loading && !info ? <p aria-live="polite">사이트를 확인하고 있어요.</p>
+          : failed ? <p role="alert">사이트 공개 상태를 확인하지 못했어요.</p>
+          : info && (
+            <>
+              <strong>{{ live: "공개 중", never: "미공개", unpublished: "공개 내림" }[info.state]}</strong>
+              {info.url ? (
+                <p>대표 주소 · {info.state === "live" ?
+                  <a href={ownerUrl(info.url)} target="_blank" rel="noopener noreferrer">{info.url}</a> : info.url}</p>
+              ) : !info.incomplete && <p>등록한 대표 주소가 없어요.</p>}
+              {info.result?.status === "pending" && <p>새 공개 요청을 처리하고 있어요.</p>}
+              {info.result?.status === "failed" && (
+                <p role="status">
+                  {info.result.errorCode === "DOMAIN_TAKEN" ? "이미 사용 중인 주소예요."
+                    : info.result.errorCode === "PUBLISH_CANCELLED" ? "공개 요청이 취소됐어요."
+                    : info.result.errorCode === "PUBLISH_TIMEOUT" ? "공개 처리 시간이 초과됐어요."
+                    : "마지막 공개 요청이 실패했어요."}
+                  {info.state === "live" && " 기존 공개본은 계속 볼 수 있어요."}
+                </p>
+              )}
+              {info.incomplete && <p role="alert">주소 또는 최근 공개 결과를 확인하지 못했어요.</p>}
+            </>
+          )}
+      </div>
+      <div className="g-owned-actions">
+        <button className="g-btn" disabled={loading} onClick={() => refresh(value => value + 1)}>다시 확인</button>
+        {onTab && info && !failed && (
+          <>
+            <button className="g-btn" onClick={() => onTab("site")}>사이트 편집</button>
+            {info.state === "live" && <button className="g-btn g-btn--primary" onClick={() => onTab("data")}>방문 분석</button>}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
 // 프로필 탭의 계정 페이지. 로그인 정보와 로그아웃, 회원탈퇴를 둔다.
 export function Account({
+  children,
   founder,
+  siteName,
+  open,
+  onTab,
   onLogout,
 }: {
   founder: Founder;
+  siteName: string;
+  open: boolean;
+  onTab: (tab: Tab) => void;
   onLogout: () => Promise<void>;
+  children?: ReactNode;
 }) {
   const [failed, fail] = useState(false),
     [agreed, agree] = useState(false);
@@ -369,6 +566,9 @@ export function Account({
   return (
     <div className="g-account-page">
       <h1>계정</h1>
+      {process.env.NEXT_PUBLIC_TRIAL_BRIEFING === "1" && founder.siteId && (
+        <TrialBriefing key={founder.userId + ":" + founder.siteId} site={founder.siteId} />
+      )}
       <div className="g-account-card">
         <Avatar founder={founder} />
         <div>
@@ -386,10 +586,22 @@ export function Account({
           로그아웃
         </button>
       </div>
+      <SiteCard key={String(open)} founder={founder} name={siteName} onTab={onTab} />
+      {founder.siteId && (
+        <TrialHosting key={"hosting/" + founder.userId + "/" + founder.siteId} siteId={founder.siteId} />
+      )}
       {failed && (
         <p className="g-account-error" role="alert">
           {LOGOUT_FAILED}
         </p>
+      )}
+      {process.env.NEXT_PUBLIC_TRIAL_CONNECTIONS === "1" &&
+        process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE !== "oauth" && founder.siteId && (
+          <TrialConnections key={founder.userId + "/" + founder.siteId} site={founder.siteId} />
+        )}
+      {children}
+      {!mockStudio && founder.siteId && (
+        <Inbox key={JSON.stringify([founder.userId, founder.siteId])} founder={founder} />
       )}
       <h2>로그인 정보</h2>
       <dl className="g-account-list">
@@ -402,6 +614,15 @@ export function Account({
           <dd>{site}</dd>
         </div>
       </dl>
+      {founder.siteId && <TrialRetention />}
+      {process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && founder.siteId && (
+        <TrialPayments key={founder.userId + "/" + founder.siteId} site={founder.siteId} />
+      )}
+      <SupportRequests key={founder.userId} />
+      {process.env.NEXT_PUBLIC_TRIAL_DOMAINS === "1" &&
+        process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE !== "oauth" && founder.siteId && (
+          <TrialDomains key={founder.userId + "/" + founder.siteId} siteId={founder.siteId} />
+        )}
       {/* 회원탈퇴는 로그아웃과 떨어뜨려 잘못 누르지 않게 한다. */}
       <div className="g-account-acts">
         <button
@@ -464,6 +685,27 @@ function asksOf(messages: Message[]): Ask[] {
 }
 
 // step: 마지막 단계 목록에서 진행 중인 번호. -1이면 멈춤
+export function LongWait({ active }: { active: boolean }) {
+  const [long, setLong] = useState(false);
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!active || !long) return;
+    const log = notice.current?.parentElement;
+    log?.scrollTo?.({ top: log.scrollHeight });
+  }, [active, long]);
+  useEffect(() => {
+    setLong(false);
+    if (!active) return;
+    const timer = setTimeout(() => setLong(true), 120_000);
+    return () => clearTimeout(timer);
+  }, [active]);
+  return active && long ? (
+    <div ref={notice} className="g-ai" role="status">
+      평소보다 오래 걸리고 있어요. 계속 작업 중이며, 완료되면 화면에 보여드릴게요.
+    </div>
+  ) : null;
+}
+
 export function Chat({
   messages,
   step,
@@ -479,6 +721,8 @@ export function Chat({
   onChange,
   onSend,
   sent,
+  restored,
+  onRestored,
   input,
   about,
   onAboutClear,
@@ -490,6 +734,8 @@ export function Chat({
   questions,
   onAnswers,
   onAskReviews,
+  onForm,
+  onBooking,
 }: {
   messages: Message[];
   step: number;
@@ -506,9 +752,12 @@ export function Chat({
   value: string;
   onChange: (value: string) => void;
   // 보내지 않았으면 false
-  onSend: (text: string, attached: number) => boolean;
+  onSend: (text: string, files: File[]) => boolean;
   // 팝업에서 확인한 뒤 보낸 횟수
   sent: number;
+  // 실패·중지 후 되돌려놓을 첨부 파일
+  restored?: { seq: number; files: File[] };
+  onRestored?: () => void;
   input: RefObject<HTMLTextAreaElement | null>;
   about?: string;
   onAboutClear: () => void;
@@ -523,6 +772,8 @@ export function Chat({
   questions?: Questions;
   onAnswers: () => void;
   onAskReviews: () => void;
+  onForm: () => void;
+  onBooking: () => void;
 }) {
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -531,11 +782,11 @@ export function Chat({
   // 다시 만들면 단계 목록이 여러 개가 된다. 마지막 것만 진행 상태를 따른다.
   const current = messages.findLastIndex((m) => m.steps);
   const card = messages.findLastIndex((m) => m.card);
-  function send(attached: number) {
+  function send(files: File[]) {
     const text = value.trim();
     if (!text) return false;
     onChange("");
-    return onSend(text, attached);
+    return onSend(text, files);
   }
   return (
     <section className="g-side" aria-label="채팅">
@@ -603,6 +854,7 @@ export function Chat({
               )}
             </div>
           ))}
+          <LongWait key={current} active={busy && !!onStop && !signal} />
           {reading && (
             <div className="g-ai">
               요청을 읽고 있어요.
@@ -626,7 +878,7 @@ export function Chat({
               questions={questions}
               busy={busy}
               onSubmit={onAnswers}
-              onPick={(text) => onSend(text, 0)}
+              onPick={(text) => onSend(text, [])}
             />
           )}
           {suggest && (
@@ -638,7 +890,13 @@ export function Chat({
                   key={text}
                   disabled={busy}
                   onClick={() =>
-                    text === REVIEW_CHIP ? onAskReviews() : onSend(text, 0)
+                    text === REVIEW_CHIP
+                      ? onAskReviews()
+                      : text === FORM_CHIP
+                        ? onForm()
+                        : text === BOOK_CHIP
+                          ? onBooking()
+                          : onSend(text, [])
                   }
                 >
                   {text}
@@ -656,6 +914,8 @@ export function Chat({
         onChange={onChange}
         onSend={send}
         sent={sent}
+        restored={restored}
+        onRestored={onRestored}
         input={input}
         about={about}
         onAboutClear={onAboutClear}
