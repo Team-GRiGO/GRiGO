@@ -1682,6 +1682,15 @@ def test_photo_retention_notice_corrects_model_explanation(owned, prompt):
     assert not owned.errors
 
 @pytest.mark.parametrize(("prompt", "change_photo"), [
+    ("사진을 그대로 두지 마세요. 다른 걸로 바꿔줘", True),
+    ("사진을 유지하지 않고 바꿔줘", True),
+    ("사진을 그대로 두지 말아 주세요. 제목도 수정해줘", True),
+    ("로고를 다른 걸로 교체해줘. 제목도 수정해줘", True),
+    ("Replace my logo and update the title", True),
+    ("Replace all the icons and update the title", True),
+    ("사진을 삭제하지 마세요. 제목만 수정해줘", False),
+    ("사진은 그대로 두세요. 제목만 수정해줘", False),
+    ("Don't change my logo and update the title", False),
     ("사진은 삭제하지 말고 더 친근하게 고쳐줘", False),
     ("사진은 제거하지 말고 더 친근하게 고쳐줘", False),
     ("사진은 유지하지만 제목은 쉽게 바꿔줘", False),
@@ -1784,3 +1793,40 @@ def test_unrequested_hero_swap_reports_photo_loss(owned):
     center = catalog_example("center-hero")["blocks"][0]
     blocks, reason = owned("첫 화면을 더 친근하게 고쳐줘", lambda blocks: blocks.update({hero["type"]: {**center, "id": hero["id"]}}))
     assert "HeroCenter" in blocks and "사진 1장" in reason
+
+def test_renumbered_renamed_course_photo_identity():
+    from workers.ai.sections.appearance import lost_photos
+
+    old = [{"title": title, "description": "before", "courseId": f"course_{i:03}", "photo": photo}
+           for i, (title, photo) in enumerate(zip("ABC", OWNED), 1)]
+    updated = dict(old[1], title="New title", description="New description", courseId="course_001")
+    last = dict(old[2], courseId="course_002")
+    assert not list(lost_photos(old, [updated, last]))
+    # An ambiguous photo, changed ID, or changed person still cannot identify a survivor.
+    duplicate = [dict(old[0], photo=OWNED[1]), old[1], old[2]]
+    assert list(lost_photos(duplicate, [updated, last]))
+    old_with_ids = [dict(item, id=title) for item, title in zip(old, "ABC")]
+    assert list(lost_photos(old_with_ids, [dict(updated, id="different"), dict(last, id="C")]))
+    old_with_people = [dict(item, who=title) for item, title in zip(old, "ABC")]
+    assert list(lost_photos(old_with_people, [dict(updated, who="different"), dict(last, who="C")]))
+
+
+@components
+def test_delete_first_course_and_rename_surviving_course(owned, reply):
+    del owned.page["set"]
+    owned.page["blocks"] = reply["blocks"]
+    classes = reply["blocks"][3]["props"]
+    classes["cards"] = classes["cards"][:3]
+    for i, card in enumerate(classes["cards"]):
+        card.update(courseId=f"course_{i + 1:03}", photo=OWNED[i])
+
+    def change(blocks):
+        cards = blocks["ClassCards"]["props"]["cards"]
+        del cards[0]
+        cards[0]["title"] = "처음 만나는 시간"
+        for card in cards:
+            del card["courseId"]
+
+    blocks, reason = owned("첫 번째 수업을 삭제하고 두 번째 수업 제목을 바꿔줘", change)
+    assert [card["photo"] for card in blocks["ClassCards"]["props"]["cards"]] == OWNED[1:3]
+    assert (reason, owned.errors) == (None, [])

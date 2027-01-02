@@ -23,10 +23,17 @@ PHOTO = (
 )
 PHOTOS = rf"{PHOTO}(?:들|색)?(?:\s*(?:(?:과|와|이랑|랑|하고|및|,|and)\s*)?{PHOTO}(?:들|색)?)*"
 VISUAL_ACTION = r"바꿔|바꾸|교체|변경|수정|삭제|제거|추가|지워|고쳐"
-NEGATED_KEEP = rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*(?:그대로(?:\s*(?:쓰지|사용하지|두지|유지하지|놔두지))?|유지하지|(?:그냥\s*)?놔두지|지우지|빼지)\s*말고\s*(?:다른\s*(?:걸로|것으로)\s*)?(?:{VISUAL_ACTION})"
+REPLACEMENT = r"(?:(?:다른|새)\s*(?:걸로|것으로)\s*)?"
+# Negating preservation is a request to change a photo; negating removal is not.
+NEGATED_KEEP = (
+    rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*"
+    rf"(?:(?:그대로\s*(?:쓰지|사용하지|두지|유지하지|놔두지)|유지하지|(?:그냥\s*)?놔두지)"
+    rf"\s*(?:(?:말고|않고)\s*{REPLACEMENT}(?:{VISUAL_ACTION})|마세요|마요|말아(?:주세요|줘요?)?)"
+    rf"|(?:그대로|지우지|빼지)\s*말고\s*{REPLACEMENT}(?:{VISUAL_ACTION}))"
+)
 NOT_ONLY = rf"{PHOTOS}\s*만\s*(?:바꾸지|수정하지|변경하지)\s*말고[^.!?\n]{{0,40}}?도\s*(?:(?:쉽게|다르게|새로|같이|함께)\s*)?(?:바꿔|바꾸|변경|수정|고쳐)"
 KEEP_PHOTOS = re.compile(
-    rf"{PHOTOS}\s*(?:은|는|을|를|만|도)?\s*(?:(?:절대|그냥)\s*)?(?:{KEEP}|빼지|지우지|(?:삭제|제거|수정|교체|변경)(?:하지|\s*없이)|말고)(?!\s*(?:하지|두지|쓰지|사용하지|유지하지|지)\s*말고)|"
+    rf"{PHOTOS}\s*(?:은|는|을|를|만|도)?\s*(?:(?:절대|그냥)\s*)?(?:{KEEP}|빼지|지우지|(?:삭제|제거|수정|교체|변경)(?:하지|\s*없이)|말고)(?!\s*(?:하지|두지|쓰지|사용하지|유지하지|지)\s*(?:말고|않고|마세요|마요|말아))|"
     rf"\b(?:keep|preserve|leave|(?:don['’]t|do not) (?:change|touch)|without\s+(?:changing|removing|editing|replacing))\s+(?:(?:the|my|all|these|current)\s+)*{PHOTOS}",
     re.IGNORECASE,
 )
@@ -51,11 +58,11 @@ def copy_only(request):
         return False
     # A photo noun can qualify copy ("logo text"), without asking to alter the logo.
     # But an explicit visual action must not be overridden by the copy-only guard.
-    direct = rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*(?:{VISUAL_ACTION})"
+    direct = rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*{REPLACEMENT}(?:{VISUAL_ACTION})"
     coordinated = rf"(?:{PHOTOS}\s*(?:와|과|및|랑|이랑)\s*(?:{WORDING})|(?:{WORDING})\s*(?:와|과|및|랑|이랑)\s*{PHOTOS})"
     visual_text = KEEP_PHOTOS.sub("", text)
     if re.search(NEGATED_KEEP, text, re.IGNORECASE) or re.search(NOT_ONLY, text, re.IGNORECASE) or asks_about_photos(request) and re.search(
-        rf"{direct}|{coordinated}|\b(?:change|replace|remove|delete|add)\s+(?:the\s+)?{PHOTOS}",
+        rf"{direct}|{coordinated}|\b(?:change|replace|remove|delete|add)\s+(?:(?:the|my|all|these|current)\s+)*{PHOTOS}",
         visual_text, re.IGNORECASE,
     ):
         return False
@@ -110,6 +117,7 @@ def lost_photos(old, new, person=False):
         taken = {id(item) for item in matched.values()}
         # A surviving card can be renamed at the same time as another card is deleted.
         # Match only complete, unique photo sets; never guess identity from list position.
+        # courseId is assigned by the server according to position, not card identity.
         if 0 < len(new) < len(old):
             def by_photos(items, used):
                 result = {}
@@ -126,8 +134,8 @@ def lost_photos(old, new, person=False):
             for key, item in after.items():
                 original = before.get(key)
                 if item is not None and original is not None and (
-                    {k: v for k, v in item.items() if k not in {"title", "label", "description"}}
-                    == {k: v for k, v in original.items() if k not in {"title", "label", "description"}}
+                    {k: v for k, v in item.items() if k not in {"title", "label", "description", "courseId"}}
+                    == {k: v for k, v in original.items() if k not in {"title", "label", "description", "courseId"}}
                 ):
                     matched[id(original)] = item
                     taken.add(id(item))
