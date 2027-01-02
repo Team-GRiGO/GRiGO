@@ -50,6 +50,44 @@ it("이전 API가 기준 공개본을 응답에서 생략해도 같은 초안은
   expect(result.current.isSaved()).toBe(true);
 });
 
+it.each(["수정 직후", "저장 재시도", "늦은 실패"])("%s에 AI 요청을 재전송하면 이전 초안의 저장을 멈추고 작업 종료 후 재개한다", async (scenario) => {
+  vi.useFakeTimers();
+  try {
+    const draft = {
+      jobId: "job",
+      revision: 1,
+      spec: { schemaVersion: 1, blocks: [{ id: "title", type: "title", text: "이전 제목" }] },
+    };
+    const save = vi.spyOn(api, "saveDraft");
+    let fail!: () => void;
+    const delayed = new Promise<never>((_, reject) => { fail = () => reject(new Error("503")); });
+    if (scenario === "저장 재시도") save.mockRejectedValueOnce(new Error("503"));
+    if (scenario === "늦은 실패") save.mockReturnValueOnce(delayed);
+    save.mockResolvedValue({ ...draft, version: 1 });
+    const { result, rerender } = renderHook(
+      (paused) => useDraftSave({ site: "founder-a", checking: false, draft, paused, onExpired: vi.fn(), canChoose: async () => false }),
+      { initialProps: false },
+    );
+    if (scenario === "저장 재시도") await act(async () => { await result.current.flush(); });
+    if (scenario === "늦은 실패") await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    const attempts = scenario === "수정 직후" ? 0 : 1;
+    expect(save).toHaveBeenCalledTimes(attempts);
+    rerender(true);
+    await act(async () => {
+      if (scenario === "늦은 실패") fail();
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    expect(save).toHaveBeenCalledTimes(attempts);
+    expect(result.current.currentVersion()).toBe(0);
+    rerender(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(save).toHaveBeenCalledTimes(attempts + 1);
+    expect(result.current.currentVersion()).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 const photoDraft = (image: string) => ({
   jobId: "job",
   revision: 1,
@@ -57,6 +95,39 @@ const photoDraft = (image: string) => ({
     schemaVersion: 2,
     blocks: [{ id: "hero", type: "HeroFull", text: "", props: { backgroundImage: image } }],
   },
+});
+
+it("사진 확인이 늦게 실패해도 AI 작업 중에는 재저장하지 않고 작업 종료 뒤에만 버전을 올린다", async () => {
+  vi.useFakeTimers();
+  try {
+    const draft = photoDraft("asset_stock_ready");
+    let finish!: (response: Response) => void;
+    const fetch = vi.spyOn(globalThis, "fetch")
+      .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce(Response.json({ ...draft, version: 1 }));
+    const { result, rerender } = renderHook(
+      (paused) => useDraftSave({ site: "a", draft, checking: false, paused, onExpired: vi.fn(), canChoose: async () => false }),
+      { initialProps: false },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(fetch).toHaveBeenCalledOnce();
+    rerender(true);
+    await act(async () => {
+      finish(Response.json({ detail: "STOCK_PHOTO_CHECK_FAILED" }, { status: 503 }));
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(result.current.trouble).toContain("공용 사진을 확인하지 못했어요");
+    expect(result.current.conflict).toBeUndefined();
+    expect(await result.current.savedHereSince(draft, 0)).toBe(false);
+    rerender(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(await result.current.savedHereSince(draft, 0)).toBe(true);
+    expect(result.current.trouble).toBe("");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("보류 사진은 공개 충돌로 처리하지 않고 교체한 뒤 자동 저장을 이어간다", async () => {
@@ -291,6 +362,52 @@ function open(draft: Parameters<typeof useDraftSave>[0]["draft"]) {
     { initialProps: { draft } },
   );
 }
+
+it("공개 충돌에서 서버 초안이 없으면 새 생성에만 버전 0을 쓰고 이 창의 저장 기준은 유지한다", async () => {
+  sessionStorage.setItem(TAB.version, "7");
+  const request = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 }));
+  vi.stubGlobal("fetch", request);
+  const { result } = open(chosen);
+  await expect(result.current.versionOfShown("a", [chosen])).resolves.toBe(0);
+  expect(result.current.currentVersion()).toBe(7);
+  expect(request).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledWith(expect.stringMatching(/\/founder-a\/draft$/), expect.objectContaining({ method: "GET" }));
+});
+
+it.each([401, 403, 429, 503])("공개 충돌에서 초안 조회가 %i로 실패하면 초안이 없다고 간주하지 않는다", async (status) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(null, { status })));
+  const { result } = open(chosen);
+  await expect(result.current.versionOfShown("a", [chosen])).rejects.toMatchObject({ status });
+});
+
+it("재시도 중인 창의 자동 저장은 기다리되 같은 내용을 서버에서 읽은 버전은 채택하지 않는다", async () => {
+  vi.useFakeTimers();
+  try {
+    sessionStorage.setItem(TAB.version, "4");
+    let finish!: (value: api.SavedDraft) => void;
+    const save = vi.spyOn(api, "saveDraft").mockReturnValueOnce(
+      new Promise((resolve) => { finish = resolve; }),
+    );
+    const { result } = open(shipped);
+    expect(await result.current.savedHereSince(shipped, 4)).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(save).toHaveBeenCalledOnce();
+    const pending = result.current.savedHereSince(shipped, 4);
+    await act(async () => {
+      finish({ ...shipped, version: 5 });
+      expect(await pending).toBe(true);
+    });
+    expect(await result.current.savedHereSince(shipped, 5)).toBe(false);
+    vi.spyOn(api, "loadDraft").mockResolvedValueOnce({ ...shipped, version: 6 });
+    await result.current.load("founder-a", () => true);
+    expect(result.current.currentVersion()).toBe(6);
+    expect(await result.current.savedHereSince(shipped, 4)).toBe(false);
+    expect(save).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("저장한 초안을 공개해 기준 공개본이 지워져도 닫을 때 묻지 않고 다시 저장하지 않는다", async () => {
   const save = vi

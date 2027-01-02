@@ -4,6 +4,7 @@ import {
   bookingRecords,
   bookingSessions,
   addressOf,
+  cancelBooking,
   detailOf,
   domainPublishing,
   isOpen,
@@ -15,6 +16,7 @@ import {
   type SessionInput,
   type VisitorSwitch,
 } from "./api";
+import { Confirm } from "./confirm";
 import { plain } from "./forms";
 import { useTitle } from "./publish";
 
@@ -96,6 +98,9 @@ export function BookingSetup({
     typed && old && fixed
       ? { ...draftOf(old), capacity: typed.capacity, closesAt: typed.closesAt, open: typed.open }
       : typed;
+  // 취소할지 묻고 있는 예약
+  const [leaving, ask] = useState<BookingRecord>(),
+    pop = useRef<HTMLDialogElement>(null);
   // 응답을 받지 못해 같은 내용을 다시 보내면 회차가 하나만 생기게 같은 번호를 쓴다.
   const last = useRef({ key: "", body: "" });
 
@@ -175,6 +180,25 @@ export function BookingSetup({
     } finally {
       lock(false);
     }
+  }
+  async function drop(b: BookingRecord) {
+    lock(true);
+    say("");
+    try {
+      const done = await cancelBooking(site, b.bookingId);
+      if (!here.current) return;
+      say(
+        done.cancelledBy === "founder"
+          ? `${b.name}님의 예약을 취소했어요. 예약한 사람에게 직접 알려 주세요.`
+          : `${b.name}님이 먼저 취소한 예약이에요.`,
+      );
+    } catch (e) {
+      failed(e, "취소됐는지 확인하지 못했어요. 아래 목록을 확인해 주세요.");
+    }
+    pop.current?.close();
+    // 정원에 남은 자리도 달라진다.
+    if (here.current) await load();
+    lock(false);
   }
   async function more() {
     lock(true);
@@ -354,13 +378,28 @@ export function BookingSetup({
             <div>
               <b>
                 {b.name}
-                {b.status === "cancelled" && " · 취소함"}
+                {b.status === "cancelled" &&
+                  (b.cancelledBy === "founder" ? " · 내가 취소함" : " · 예약자가 취소함")}
               </b>
               <span>{b.phone}</span>
               <small>
                 {b.title} · {when(b.startsAt, b.endsAt)}
               </small>
             </div>
+            {b.status === "confirmed" && Date.parse(b.startsAt) > Date.now() && (
+              <button
+                type="button"
+                className="g-btn g-btn--md"
+                disabled={busy}
+                aria-label={`${b.name} ${b.title} ${when(b.startsAt, b.endsAt)} 예약 취소`}
+                onClick={() => {
+                  ask(b);
+                  pop.current?.showModal();
+                }}
+              >
+                예약 취소
+              </button>
+            )}
           </li>
         ))}
       </ul>}
@@ -369,6 +408,22 @@ export function BookingSetup({
           더 보기
         </button>
       )}
+      <Confirm
+        pop={pop}
+        title="예약을 취소할까요?"
+        cancel="그대로 두기"
+        action={busy ? "취소하는 중…" : "예약 취소하기"}
+        onAction={() => leaving && void drop(leaving)}
+        busy={busy}
+      >
+        {leaving && (
+          <p>
+            {leaving.name}님 · {leaving.title} · {when(leaving.startsAt, leaving.endsAt)}
+            <br />
+            취소하면 되돌릴 수 없어요. 예약한 사람에게 알림이 가지 않으니 직접 알려 주세요.
+          </p>
+        )}
+      </Confirm>
       <div className="g-pub-acts">
         <button type="button" className="g-btn g-btn--xl" onClick={onBack}>
           편집 화면으로 가기
