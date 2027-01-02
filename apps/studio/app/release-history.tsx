@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Landing } from "@grigo/renderer";
+import { photoRestoreIssue } from "./held-photos";
 import {
   DRAFT_CHANGED, detailOf, ownerUrl, publication, publish, releaseHistory, releasePreview, statusOf,
   type HistoryEntry,
@@ -129,6 +130,16 @@ export function ReleaseHistory({ site, onBack, onExpired, onBusy, onRestored, pr
         return;
       }
       if (status === 501) return load("이 환경에서는 복원할 수 없어요.");
+      // 사진 검사는 복원 접수 전에 끝난다. 일반 5xx와 달리 결과를 다시 조회할 필요가 없다.
+      const photo = status && photoRestoreIssue(status, detailOf(e));
+      if (photo) {
+        setRetry(undefined);
+        setConfirming(false);
+        setError(status === 503
+          ? "공용 사진의 승인 상태를 확인할 수 없어 복원하지 않았어요. 잠시 후 다시 시도해 주세요."
+          : photo.message);
+        return;
+      }
       if (status === 503 && detailOf(e) === "Publishing is paused by operators")
         return load("게시가 일시 중지되어 복원하지 못했어요. 게시가 재개된 뒤 다시 시도해 주세요.");
       if (status === 409 && detailOf(e) === DRAFT_CHANGED)

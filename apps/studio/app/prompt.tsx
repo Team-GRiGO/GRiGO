@@ -10,10 +10,12 @@ import {
 } from "react";
 import { CLOSE, Icon } from "./icons";
 import { LIMIT } from "./questions";
+import { attachmentIdentity } from "./attachment-identity";
 
 const hasFiles = (data: DataTransfer | null) =>
   !!data && Array.from(data.types).includes("Files");
-const fileKey = (f: File) => [f.name, f.size, f.lastModified].join("/");
+// Preserve distinct selections even when name, size and timestamp match.
+const mergeFiles = (...groups: File[][]) => [...new Set(groups.flat())];
 
 function Chip({
   name,
@@ -92,7 +94,8 @@ export function PromptBox({
     [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null),
     list = useRef<HTMLUListElement>(null),
-    count = useRef(0);
+    count = useRef(0),
+    fileKey = useRef(attachmentIdentity());
   // 입력창을 빗나간 파일을 브라우저가 열어 화면을 떠나지 않게 한다.
   useEffect(() => {
     const keep = (e: globalThis.DragEvent) => {
@@ -107,18 +110,12 @@ export function PromptBox({
   }, []);
   // 첨부는 아직 이 입력창에만 있다. 파일을 보내는 계약이 정해지면 onSend로 넘긴다.
   function attach(picked: File[]) {
-    setFiles((now) => {
-      const seen = new Set(now.map(fileKey));
-      return [...now, ...picked.filter((f) => !seen.has(fileKey(f)))];
-    });
+    setFiles((now) => mergeFiles(now, picked));
   }
   useEffect(() => setFiles([]), [sent]);
   useEffect(() => {
     if (!restored?.seq || !restored.files.length) return;
-    setFiles((now) => {
-      const seen = new Set(now.map(fileKey));
-      return [...restored.files.filter((f) => !seen.has(fileKey(f))), ...now];
-    });
+    setFiles((now) => mergeFiles(restored.files, now));
     onRestored?.();
   }, [restored, onRestored]);
   // 파일을 더하면 방금 넣은 칩이 보이게 끝으로 넘긴다. 지울 때는 그대로 둔다.
@@ -179,7 +176,7 @@ export function PromptBox({
         <ul ref={list} className="g-files" aria-label="첨부한 파일">
           {files.map((f) => (
             <Chip
-              key={fileKey(f)}
+              key={fileKey.current("prompt", f)}
               name={f.name}
               onRemove={() => setFiles((now) => now.filter((x) => x !== f))}
             />

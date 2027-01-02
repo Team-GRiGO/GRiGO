@@ -160,10 +160,11 @@ def quote(error, page):
 
 def page_errors(page, facts, assets):
     """facts는 운영자가 준 글이고, 여기에 없는 숫자는 지어낸 것으로 본다."""
-    known = {k: v for k, v in page.items() if k not in STYLE and k != "set"}
     # The component catalog is shared and cached. Copy only the path to this limit.
     catalog = parts.catalog()
     properties = catalog["properties"]
+    # Older manifests lack set. Current component rules must see the server-owned value.
+    known = {k: v for k, v in page.items() if k not in STYLE and (k != "set" or k in properties)}
     sections = {**properties["sections"], "maxItems": section_limit(page.get("set"))}
     schema = {**catalog, "properties": {**properties, "sections": sections}}
     errors = [quote(e, page) for e in validate(schema, known, schema)] + page_rules(known) + parts.errors(page, facts)

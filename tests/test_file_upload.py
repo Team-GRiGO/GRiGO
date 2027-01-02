@@ -250,6 +250,7 @@ def test_attached_answers_are_not_asked_again(monkeypatch):
 
 def test_files_reach_section_pages(monkeypatch):
     # The section code needs private components, so stand-ins check what the jobs hand over.
+    monkeypatch.setattr("jobs.require_receipt", lambda: {})
     page = {"schemaVersion": 2, "pageType": "landing", "siteName": "꽃집", "theme": "clean-blue"}
     page["blocks"] = [{"id": "el_001", "type": "CategoryCards", "variant": "basic", "props": {}}]
     seen = []
