@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 
 from packages import booking, customers, oauth
+from packages.conversions import login_started, login_succeeded
 from packages.local import db, get, put
 from packages.sitespec import Strict
 from packages.workspaces import approved, assignment, ensure
@@ -185,6 +186,9 @@ def login_router(*, founder: bool):
         mock_site: Literal["founder-a", "founder-b"] | None = Query(
             None, include_in_schema=founder, description="Founder mock login only"
         ),
+        entry: str | None = Query(
+            None, include_in_schema=founder, description="landing counts the login attempt"
+        ),
     ):
         if not provider_enabled(provider):
             raise HTTPException(404, "Login provider disabled")
@@ -219,6 +223,9 @@ def login_router(*, founder: bool):
                     int(time()) + STATE_TTL,
                 ),
             )
+            if founder and entry == "landing":
+                # Outlives the state: the provider may answer just after it expires.
+                login_started(conn, login_key(state), int(time()) + 2 * STATE_TTL)
         res = RedirectResponse(
             url, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
         )
@@ -308,10 +315,12 @@ def login_router(*, founder: bool):
         sid = token_urlsafe()
         with login_store("control" if founder else "runtime") as conn:
             member = "mock-" + provider
+            new = not real
             if real:
                 key = digest(provider + ":" + identity)
                 member = get(conn, site, "member", key)
                 if not member:
+                    new = True
                     member = uuid4().hex
                     put(conn, site, "member", key, member)
             if founder:
@@ -321,13 +330,14 @@ def login_router(*, founder: bool):
                     mock_site = state.split(".", 1)[0] if "." in state else default
                     if mock_site != default:
                         member = f"{member}-{mock_site}"
-                member = Founder(
+                profile = Founder(
                     userId=member,
                     provider=provider,
                     name=name,
                     profileImageUrl=photo,
                     siteId=mock_site,
-                ).model_dump_json()
+                )
+                member = profile.model_dump_json()
             conn.execute(
                 "DELETE FROM logins WHERE site=? AND kind='session' AND id=?",
                 (site, login_key(request.cookies.get(session_cookie(site), ""))),
@@ -336,6 +346,8 @@ def login_router(*, founder: bool):
                 "INSERT INTO logins VALUES (?, 'session', ?, ?, ?, ?)",
                 (site, login_key(sid), provider, member, int(time()) + SESSION_TTL),
             )
+            if founder:
+                login_succeeded(conn, login_key(state), profile, new=new, real=real)
         set_cookie(res, session_cookie(site), sid, SESSION_TTL)
         return res
 
