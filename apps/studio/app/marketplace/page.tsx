@@ -16,6 +16,7 @@ type Item = {
   title: string;
   description: string;
   author: string;
+  source?: string;
   license: string;
   price: number;
   modules: string[];
@@ -32,6 +33,7 @@ type Receipt = {
 };
 type Market = {
   items: Product[];
+  nextOffset?: number;
   balance: number;
   receipts: Receipt[];
   creditHistory: { id: string; amount: number; reason: string; at: string }[];
@@ -82,7 +84,9 @@ async function api<T>(path = "", body?: object, key?: string): Promise<T> {
             ? "이미 사용한 콘텐츠는 환불할 수 없어요."
             : detail.detail === "MARKET_REFUNDED"
               ? "이미 환불한 콘텐츠예요."
-              : "요청을 완료하지 못했어요. 다시 시도해 주세요.",
+              : detail.detail === "MARKET_ITEM_SUSPENDED"
+                ? "배포가 중단된 콘텐츠예요. 사용하지 않은 유료 콘텐츠는 보관함에서 환불할 수 있어요."
+                : "요청을 완료하지 못했어요. 다시 시도해 주세요.",
     );
   }
   return res.json();
@@ -119,7 +123,15 @@ export default function Marketplace() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function load() {
-    setMarket(await api<Market>());
+    const first = await api<Market>();
+    const items = [...first.items];
+    let next = first.nextOffset;
+    for (let pages = 0; next !== undefined && pages < 20; pages++) {
+      const page = await api<Market>(`?limit=200&offset=${next}`);
+      items.push(...page.items);
+      next = page.nextOffset;
+    }
+    setMarket({ ...first, items, nextOffset: next });
   }
   async function init() {
     setError("");
@@ -355,7 +367,11 @@ export default function Marketplace() {
                 <p>{selected.description}</p>
                 <dl>
                   <dt>제작자·출처</dt>
-                  <dd>{selected.author}</dd>
+                  <dd>
+                    {selected.source && selected.source !== selected.author
+                      ? `${selected.author} · ${selected.source}`
+                      : selected.author}
+                  </dd>
                   <dt>사용 범위</dt>
                   <dd>{selected.license}</dd>
                   <dt>받은 버전</dt>

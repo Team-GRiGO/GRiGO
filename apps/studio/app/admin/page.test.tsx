@@ -149,6 +149,13 @@ const conversions = {
   login: { started: 1200, succeeded: 800, pending: 0, rate: 2 / 3, status: "final" },
   firstGenerationAccepted: { accounts: 8, accepted: 4, observing: 3, expired: 1, unknown: 2, rate: 0.5, status: "observing" },
 };
+const service = (control: number | null, open: number | null, login: number | null, admin: number | null) =>
+  Object.entries({ control, public: open, login, admin }).map(([service, requests]) => ({ service, requests }));
+const traffic = {
+  asOf: time, start: usage.start, end: usage.end, status: "ok", since: usage.since, updatedAt: time, collectedAt: time,
+  covered: { start: usage.start, end: time }, missingMinutes: 0, landing: 1234,
+  days: [{ date: "2026-12-31", landing: 1234, missingMinutes: 0 }], services: service(1000, 200, 0, 30),
+};
 const json = (body: unknown) => ({ ok: true, json: async () => body });
 
 function mockOperations(
@@ -166,6 +173,7 @@ function mockOperations(
     if (path === "incidents") return json({ asOf: time, mfaUntil: null, checkedAt: time, uncheckedSites: 0, incidents: [] });
     if (path === "usage?period=today") return json(usage);
     if (path === "conversions?period=today") return json(conversions);
+    if (path === "traffic?period=today") return json(traffic);
     throw new Error("Unexpected request: " + path);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -898,25 +906,76 @@ it("사용량 조회가 403이면 세션 역할을 다시 확인한다", async (
   expect(await screen.findByRole("heading", { name: "종류별 사용량" })).toBeTruthy();
 });
 
-const openVisits = async (response: unknown = json(conversions)) => {
-  mockOperations("viewer", (path) => path === "conversions?period=today" ? response : undefined);
+const openVisits = async (response: unknown = json(conversions), views: unknown = json(traffic)) => {
+  mockOperations("viewer", (path) => path === "conversions?period=today" ? response : path === "traffic?period=today" ? views : undefined);
   fireEvent.click(await screen.findByRole("button", { name: "방문 및 전환율" }));
   await screen.findByRole("heading", { name: "첫 생성 관찰" });
+  await waitFor(() => expect(screen.queryByText("불러오는 중")).toBeNull());
 };
+const views = "1,234회정상 수집12. 31. 09:00까지";
 // 숫자 카드 네 개의 글자
 const visitKpis = () => ["랜딩 조회", "로그인 시작", "로그인 완료율", "첫 생성 접수 전환율"]
   .map((name) => screen.getByText(name, { selector: "span" }).parentElement?.textContent?.slice(name.length));
 const observed = () => ["최초 적격 계정", "168시간 내 접수", "관찰 중", "168시간 지남", "기존 이력 미확인"]
   .map((name) => pair(name)?.slice(name.length));
 
-it("전환율은 잠정값을 확정값과 구분하고 랜딩 조회는 수집 전으로 둔다", async () => {
+it("전환율은 잠정값을 확정값과 구분하고 랜딩 조회를 날짜별로 보인다", async () => {
   await openVisits();
   expect(visitKpis()).toEqual([
-    "–수집 전", "1,200회성공 800 · 진행 중 0 · 미완료 400", "66.7%성공 800 / 시작 1,200", "50%접수 4 / 적격 8집계 중",
+    views, "1,200회성공 800 · 진행 중 0 · 미완료 400", "66.7%성공 800 / 시작 1,200", "50%접수 4 / 적격 8집계 중",
   ]);
   expect(observed()).toEqual(["8", "4", "3", "1", "2"]);
   expect(screen.queryByText("기록 꺼짐")).toBeNull();
   expect(screen.queryByText(/KST부터 집계했어요/)).toBeNull();
+  expect(cells("날짜별 랜딩 조회")).toEqual([["2026-12-31", "1,234", "없음"]]);
+});
+
+const empty = { landing: null, days: [], covered: null, collectedAt: null, updatedAt: null, services: service(null, null, null, null) };
+it.each([
+  ["실제 0건", json({ ...traffic, landing: 0 }), /^0회정상 수집/, null],
+  ["꺼짐", json({ ...traffic, ...empty, status: "off", since: null }), /^–수집 꺼짐$/, /꺼 두었어요/],
+  ["수집 전", json({ ...traffic, ...empty, status: "waiting", since: usage.end }), /^–수집 전$/, null],
+  ["첫 집계 전", json({ ...traffic, ...empty, status: "waiting" }), /^–집계 중$/, null],
+  ["반영 지연", json({ ...traffic, status: "delayed" }), /^1,234회반영 지연/, /까지 모은 값이에요/],
+  ["수집 확인 실패", json({ ...traffic, status: "failed" }), /^1,234회수집 확인 실패/, /확인이 필요해요/],
+  ["갱신 실패", json({ ...traffic, status: "stale" }), /^1,234회갱신 실패/, /조회한 값을 보여 드려요/],
+  ["조회 불가", json({ ...traffic, ...empty, status: "unavailable" }), /^–조회 불가$/, /0건이라는 뜻은 아니에요/],
+  ["데이터 누락", json({ ...traffic, missingMinutes: 65 }), /^1,234회정상 수집데이터 누락/, /1시간 5분 동안의 값은 모으지 못해/],
+  ["요청 실패", { ok: false, status: 503 }, /^–조회 실패$/, null],
+])("랜딩 조회는 %s을 구분하고 전환율에 영향을 주지 않는다", async (_, response, kpi, notice) => {
+  await openVisits(undefined, response);
+  expect(visitKpis()[0]).toMatch(kpi);
+  expect(visitKpis()[1]).toMatch(/^1,200회/);
+  if (notice) expect(screen.getByText(notice)).toBeTruthy();
+});
+
+it("현황은 서비스별 API 요청을 보이고 조회 실패는 그 카드에만 표시한다", async () => {
+  mockOperations("viewer");
+  expect(await screen.findByText("1,230건")).toBeTruthy();
+  expect(["관리 API 요청", "공개 API 요청", "로그인 요청", "운영자 API 요청"].map(pair))
+    .toEqual(["관리 API 요청1,000건", "공개 API 요청200건", "로그인 요청0건", "운영자 API 요청30건"]);
+  cleanup();
+  mockOperations("viewer", (path) => path === "traffic?period=today" ? { ok: false, status: 503 } : undefined);
+  await waitFor(() => expect(pair("수집 상태")).toBe("수집 상태조회 실패"));
+  expect(pair("오늘 합계")).toBe("오늘 합계–");
+  expect(pair("로그인 요청")).toBe("로그인 요청–");
+  expect(screen.getByRole("button", { name: /^오늘 AI 작업/ })).toBeTruthy();
+});
+
+it("API 요청은 5분마다 운영자 활동으로 치지 않는 요청으로 다시 불러온다", async () => {
+  vi.useFakeTimers();
+  try {
+    let requests = 0;
+    const fetchMock = mockOperations("viewer", (path) =>
+      path === "traffic?period=today" ? json({ ...traffic, services: [{ service: "login", requests: ++requests }] }) : undefined);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(pair("로그인 요청")).toBe("로그인 요청1건");
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+    expect(pair("로그인 요청")).toBe("로그인 요청2건");
+    expect(fetchMock.mock.calls.filter(([url]) => url.includes("/traffic")).at(-1)![1].headers).toEqual({ "X-GRIGO-Background": "1" });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 const nobody = {
@@ -924,8 +983,8 @@ const nobody = {
   login: { started: 0, succeeded: 0, pending: 0, rate: null, status: "none" },
   firstGenerationAccepted: { accounts: 0, accepted: 0, observing: 0, expired: 0, unknown: 0, rate: null, status: "none" },
 };
-const zeros = ["–수집 전", "0회성공 0 · 진행 중 0 · 미완료 0", "산출 불가성공 0 / 시작 0", "산출 불가접수 0 / 적격 0"];
-const missing = Array(4).fill("–수집 전");
+const zeros = [views, "0회성공 0 · 진행 중 0 · 미완료 0", "산출 불가성공 0 / 시작 0", "산출 불가접수 0 / 적격 0"];
+const missing = [views, ...Array(3).fill("–수집 전")];
 const offNow = "지금은 서버에서 기록을 꺼 두었어요. 꺼져 있는 동안의 로그인과 첫 생성은 수치에 없고, 끄기 전에 시작한 로그인은 끝났어도 미완료로 보일 수 있어요.";
 it.each([
   ["분모 0", {}, zeros, []],

@@ -7,12 +7,14 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from conversions import router as conversions
+from creator_admin import router as creator_admin
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from incidents import router as incidents
 from jobs import expired
 from pydantic import Field, StringConstraints
 from releases import RELEASE_TTL, Publication, active_version, publication_state
 from support_requests import router as support_requests
+from traffic import router as traffic
 from usage import router as usage
 
 from packages.admin_login import Operator, operator
@@ -282,3 +284,5 @@ router.include_router(incidents)
 router.include_router(support_requests)
 router.include_router(usage)
 router.include_router(conversions)
+router.include_router(traffic)
+router.include_router(creator_admin)

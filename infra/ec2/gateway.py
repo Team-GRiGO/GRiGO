@@ -42,6 +42,8 @@ def create_app():
     validate_origin()
     revision = staging.revision(ROOT, ORIGIN)
     configure()
+    if revision:
+        os.environ["GRIGO_TRAFFIC_METRICS"] = "0"  # staging must not add to the production counts
     import boto3
 
     providers = ["google", "kakao"]
@@ -62,6 +64,7 @@ def create_app():
     import runtime
     from admin import router as admin
     from booking import router as booking
+    from catalog_items import router as catalog_items
     from customers import router as customers
     from fastapi import FastAPI
     from files import router as files
@@ -72,6 +75,7 @@ def create_app():
     from support_chat import router as support_chat
     from voice import router as voice
 
+    from packages import traffic
     from packages.login import login_router
 
     app = FastAPI(openapi_url=None)
@@ -83,12 +87,14 @@ def create_app():
     app.include_router(submissions)
     app.include_router(customers)
     app.include_router(booking)
+    app.include_router(catalog_items)
     app.include_router(voice)
     app.include_router(admin)
     app.include_router(support_chat)
     app.include_router(login_router(founder=False))
     app.include_router(runtime.host_router)
     app.include_router(runtime.booking_router)
+    app.include_router(runtime.catalog_router)
     app.include_router(runtime.voice_router)
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
     app.get("/sites/{siteId}/images/{assetId}", response_class=runtime.Response)(runtime.published_image)
@@ -158,6 +164,7 @@ def create_app():
         response.headers["X-Frame-Options"] = "DENY"
         return response
 
+    traffic.install(app)  # after protect, so requests it refuses are counted too
     studio = ROOT / "apps/studio/out"
     runtime_web = ROOT / "apps/runtime-web/out"
 

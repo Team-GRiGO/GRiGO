@@ -23,7 +23,7 @@ def fake_origin(tmp_path, monkeypatch):
                 "GRIGO_AI_MODE", "GRIGO_ROLE", "GRIGO_ENABLE_NAVER",
                 "GRIGO_CONTROL_ORIGIN", "GRIGO_RUNTIME_ORIGIN", "GRIGO_PUBLIC_ORIGIN",
                 "GRIGO_STUDIO_ORIGIN", "GRIGO_STAGE_SHA", "GRIGO_FORMS_API_ORIGIN",
-                "GRIGO_SECTIONS", "GRIGO_PUBLISH_STACK"):
+                "GRIGO_SECTIONS", "GRIGO_PUBLISH_STACK", "GRIGO_TRAFFIC_METRICS"):
         monkeypatch.setenv(key, "")
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("GRIGO_STORAGE", "sqlite")
@@ -163,6 +163,8 @@ def test_https_launch(fake_origin, monkeypatch):
         assert c.get("/v1/sites/founder-a/bookings").status_code == 401
         assert c.get("/sites/founder-b/booking").json() == {"open": False, "sessions": []}
         assert c.get("/sites/founder-b/bookings").status_code == 401
+        assert c.get("/v1/sites/founder-a/catalog/items").status_code == 401
+        assert c.get("/sites/founder-b/catalog").json()["items"] == []
         moved = c.get(origin + "/auth/google/start?site=founder-a")
         assert parse_qs(urlsplit(moved.headers["location"]).query)["site"] == ["founder-a"]
         moved = c.get(origin + "/v1/auth/google/start?entry=landing")
