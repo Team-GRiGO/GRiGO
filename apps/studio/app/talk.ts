@@ -117,6 +117,7 @@ export const PUBLISH_BLOCKS: Record<string, string> = {
   DETAIL_NOT_FOUND: "상세 페이지를 찾지 못했어요. 버튼이 갈 상세 페이지를 선택해 주세요.",
   DUPLICATE_DETAIL_TEMPLATE: "상세 페이지는 여러 항목이 함께 사용해요. 한 개만 남겨 주세요.",
   FEATURE_UNAVAILABLE: "연결한 신청 또는 예약 기능이 꺼져 있어요. 기능을 켜거나 연결을 해제해 주세요.",
+  MODULE_NOT_READY: "이 템플릿에 필요한 기능이 아직 준비되지 않아 공개하지 못했어요.\n신청 받기와 예약 받기에서 필요한 설정을 확인해 주세요.",
   ITEM_NOT_FOUND: "버튼에 연결한 항목을 확인할 수 없어요. 항목 ID와 판매 상태를 확인해 주세요.",
   ITEM_CATALOG_UNAVAILABLE: "상품·서비스 목록을 확인할 수 없어 공개하지 못했어요.",
   INCOMPATIBLE_PAGE_LAYOUT: "공통 메뉴와 추가 페이지의 구성을 함께 쓸 수 없어요. 페이지 구성을 확인해 주세요.",
