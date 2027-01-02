@@ -582,7 +582,11 @@ export function CreatorReview({
       refresh((value) => value + 1);
       return true;
     } catch (error) {
-      if (!path.endsWith("/suspend") || (error instanceof MarketError && error.status < 500)) fail(error);
+      if (
+        !path.endsWith("/suspend") ||
+        (error instanceof MarketError &&
+          (error.status < 500 || error.detail === "OPERATOR_FOUNDER_LINK_REQUIRED"))
+      ) fail(error);
       else {
         setSelected(undefined);
         setError("처리 결과를 확인할 수 없어요. 상세 정보를 다시 열어 반영 여부를 확인해 주세요.");
