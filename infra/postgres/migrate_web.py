@@ -17,6 +17,8 @@ FEATURE_TABLES = {
     "visit_hours": ("runtime", "site,event_id,hour"),
     "submissions": ("runtime", "site,id,request_key,digest,created,release_id,form,answers,member_id,status"),
     "bookings": ("runtime", "site,id,request_key,digest,created,session_id,member_id,session,answers,status,cancelled"),
+    "voice_entries": ("runtime", "site,id,request_key,digest,created,release_id,kind,member_id,config,payload,moderation"),
+    "voice_refinements": ("runtime", "site,entry_id,status,redacted_summary,rating,normalized_choices,pii_masked,updated"),
     "module_notices": ("runtime", "site,module,record_id,created,state,attempt"),
 }
 
@@ -27,6 +29,7 @@ def runtime_visible(site, kind, key, _):
         kind in ("active", "publication")
         or (kind in ("collect", "domains", "published-pages") and key == "current")
         or (kind in ("forms", "customers", "booking") and key == "open")
+        or (kind == "voice" and key in ("open", "config"))
         or (kind == "domain" and site == "studio")
     )
 

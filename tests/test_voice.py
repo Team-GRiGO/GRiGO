@@ -1,0 +1,353 @@
+"""Tests for #191 voice module (surveys & reviews creation, submission, redaction, B12 summary)."""
+
+import logging
+
+import pytest
+from fastapi.testclient import TestClient
+
+from packages import customers, domains, modules
+from packages.local import db, put
+from packages.sitespec import A
+
+SITE_A = "founder-a"
+SITE_B = "founder-b"
+AUTH_A = {"Authorization": "Bearer dev-a"}
+AUTH_B = {"Authorization": "Bearer dev-b"}
+
+# Two distinct industries in test fixtures (never hardcoded in shared code).
+CONFIG_CRAFT = {
+    "review": {
+        "enabled": True,
+        "prompt": "도예 원데이 클래스는 어떠셨나요?",
+        "tags": ["친절한 안내", "쾌적한 작업실", "재방문 의사"],
+        "requireComment": True,
+    },
+    "survey": {
+        "enabled": True,
+        "title": "수강 후 만족도 설문",
+        "questions": [
+            {"id": "overall", "type": "rating", "label": "전반적인 만족도", "required": True},
+            {
+                "id": "channel",
+                "type": "choice",
+                "label": "방문 경로",
+                "required": True,
+                "options": ["검색", "지인 추천", "SNS"],
+            },
+            {"id": "memo", "type": "long", "label": "개선 의견", "required": False},
+        ],
+    },
+    "consentPurpose": "서비스 품질 개선과 안내를 위해 의견을 수집합니다.",
+}
+
+CONFIG_FITNESS = {
+    "review": {
+        "enabled": True,
+        "prompt": "필라테스 체험 수업 후기를 남겨 주세요.",
+        "tags": ["체계적인 코칭", "시설 청결"],
+        "requireComment": False,
+    },
+    "survey": {"enabled": False, "title": "", "questions": []},
+    "consentPurpose": "수업 운영 개선을 위해 후기를 수집합니다.",
+}
+
+
+@pytest.fixture
+def clients(tmp_path, monkeypatch):
+    import main as control_main
+    import runtime as runtime_main
+
+    monkeypatch.setenv("GRIGO_STORAGE", "sqlite")
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.delenv("GRIGO_AUTH_MODE", raising=False)
+    monkeypatch.delenv("GRIGO_FOUNDER_AUTH_MODE", raising=False)
+    monkeypatch.delenv("GRIGO_SPLIT_DB_TEST", raising=False)
+    monkeypatch.setattr(modules, "RECENT", {})
+    with db() as conn:
+        put(conn, SITE_A, "active", "current", {"releaseId": "rel-1", "spec": A["spec"]})
+        put(conn, SITE_B, "active", "current", {"releaseId": "rel-b1", "spec": A["spec"]})
+    return TestClient(control_main.app), TestClient(runtime_main.app)
+
+
+def test_config_creation_validation_and_open_guard(clients):
+    control, runtime = clients
+
+    # Initial state: not configured, closed.
+    r = control.get(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A)
+    assert r.status_code == 200
+    assert r.json() == {"open": False, "voiceVersion": None, "config": None}
+
+    # Cannot open before saving config.
+    r = control.post(f"/v1/sites/{SITE_A}/voice/open", headers=AUTH_A, json={"open": True})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "VOICE_NOT_CONFIGURED"
+
+    # Reject sensitive personal information labels.
+    bad = {
+        **CONFIG_CRAFT,
+        "survey": {
+            "enabled": True,
+            "title": "설문",
+            "questions": [{"id": "ssn", "type": "text", "label": "주민등록번호", "required": True}],
+        },
+    }
+    assert control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=bad).status_code == 422
+
+    # Reject disabling both review and survey.
+    empty = {
+        "review": {"enabled": False, "prompt": "", "tags": [], "requireComment": False},
+        "survey": {"enabled": False, "title": "", "questions": []},
+        "consentPurpose": "개선 목적",
+    }
+    assert control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=empty).status_code == 422
+
+    # Save valid config (industry 1: craft workshop) and open.
+    saved = control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=CONFIG_CRAFT)
+    assert saved.status_code == 200
+    version = saved.json()["voiceVersion"]
+    assert version and saved.json()["open"] is False
+
+    # Still closed for visitors until explicitly opened.
+    offered = runtime.get(f"/sites/{SITE_A}/voice")
+    assert offered.status_code == 200
+    assert offered.json()["open"] is False
+
+    opened = control.post(f"/v1/sites/{SITE_A}/voice/open", headers=AUTH_A, json={"open": True})
+    assert opened.status_code == 200 and opened.json() == {"open": True}
+
+    offered = runtime.get(f"/sites/{SITE_A}/voice")
+    assert offered.status_code == 200
+    assert offered.json()["open"] is True
+    assert offered.json()["voiceVersion"] == version
+
+    # Cross-site founder access denied.
+    assert control.get(f"/v1/sites/{SITE_A}/voice", headers=AUTH_B).status_code == 403
+
+
+def test_anonymous_review_idempotency_redaction_logging_and_b12_summary(clients, caplog):
+    control, runtime = clients
+    saved = control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=CONFIG_CRAFT).json()
+    version = saved["voiceVersion"]
+    control.post(f"/v1/sites/{SITE_A}/voice/open", headers=AUTH_A, json={"open": True})
+
+    raw_phone = "010-9876-5432"
+    raw_email = "visitor@example.com"
+    body = {
+        "kind": "review",
+        "voiceVersion": version,
+        "rating": 4,
+        "comment": f"물레 체험이 좋았어요. 영수증은 {raw_phone} / {raw_email} 으로 보내주세요.",
+        "tags": ["친절한 안내"],
+        "consent": True,
+    }
+    with caplog.at_level(logging.INFO):
+        first = runtime.post(
+            f"/sites/{SITE_A}/voice/entries",
+            headers={"Idempotency-Key": "req-review-1"},
+            json=body,
+        )
+    assert first.status_code == 201
+    accepted = first.json()
+    assert accepted["kind"] == "review"
+    assert accepted["releaseId"] == "rel-1"
+    assert accepted["refinementStatus"] == "ready"
+
+    # Raw text / PII must never appear in operational logs.
+    log_text = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert raw_phone not in log_text
+    assert raw_email not in log_text
+    assert "물레 체험" not in log_text
+    assert accepted["entryId"] in log_text
+
+    # Reusing same Idempotency-Key with different payload -> 409.
+    conflict = runtime.post(
+        f"/sites/{SITE_A}/voice/entries",
+        headers={"Idempotency-Key": "req-review-1"},
+        json={**body, "rating": 2},
+    )
+    assert conflict.status_code == 409
+
+    # Even after closing voice, exact retry returns the original entryId.
+    control.post(f"/v1/sites/{SITE_A}/voice/open", headers=AUTH_A, json={"open": False})
+    retry = runtime.post(
+        f"/sites/{SITE_A}/voice/entries",
+        headers={"Idempotency-Key": "req-review-1"},
+        json=body,
+    )
+    assert retry.status_code == 201
+    assert retry.json()["entryId"] == accepted["entryId"]
+
+    # New submission while closed -> 403.
+    closed_new = runtime.post(
+        f"/sites/{SITE_A}/voice/entries",
+        headers={"Idempotency-Key": "req-review-2"},
+        json=body,
+    )
+    assert closed_new.status_code == 403
+
+    # Founder lists entries: same entryId matches raw payload and redacted refinement.
+    listed = control.get(f"/v1/sites/{SITE_A}/voice/entries", headers=AUTH_A).json()
+    assert len(listed["items"]) == 1
+    item = listed["items"][0]
+    assert item["entryId"] == accepted["entryId"]
+    assert item["memberId"] is None
+    assert item["moderation"] == "pending"
+    assert raw_phone in item["payload"]["comment"]
+    assert item["refinement"]["piiMasked"] is True
+    assert raw_phone not in item["refinement"]["redactedSummary"]
+    assert raw_email not in item["refinement"]["redactedSummary"]
+    assert "[연락처]" in item["refinement"]["redactedSummary"]
+    assert "[이메일]" in item["refinement"]["redactedSummary"]
+
+    # B12: Pending entries are NOT included in approved summary.
+    before_summary = control.get(f"/v1/sites/{SITE_A}/voice/summary", headers=AUTH_A).json()
+    assert before_summary["pendingCount"] == 1
+    assert before_summary["approvedCount"] == 0
+    assert before_summary["reviews"]["count"] == 0
+
+    # Approve entry -> appears in B12 de-identified summary without raw PII.
+    approved = control.post(
+        f"/v1/sites/{SITE_A}/voice/entries/{accepted['entryId']}",
+        headers=AUTH_A,
+        json={"moderation": "approved"},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["moderation"] == "approved"
+
+    after_summary = control.get(
+        f"/v1/sites/{SITE_A}/voice/summary?releaseId=rel-1", headers=AUTH_A
+    ).json()
+    assert after_summary["approvedCount"] == 1
+    assert after_summary["reviews"]["count"] == 1
+    assert after_summary["reviews"]["averageRating"] == 4.0
+    assert after_summary["reviews"]["tagCounts"] == {"친절한 안내": 1}
+    assert raw_phone not in str(after_summary)
+    assert raw_email not in str(after_summary)
+
+    # Hidden entries are excluded again.
+    control.post(
+        f"/v1/sites/{SITE_A}/voice/entries/{accepted['entryId']}",
+        headers=AUTH_A,
+        json={"moderation": "hidden"},
+    )
+    hidden_summary = control.get(f"/v1/sites/{SITE_A}/voice/summary", headers=AUTH_A).json()
+    assert hidden_summary["approvedCount"] == 0
+    assert hidden_summary["hiddenCount"] == 1
+
+
+def test_survey_optional_login_version_conflict_and_second_industry(clients):
+    control, runtime = clients
+    # Industry 1 (craft): survey with optional login attached.
+    saved = control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=CONFIG_CRAFT).json()
+    version = saved["voiceVersion"]
+    control.post(f"/v1/sites/{SITE_A}/voice/open", headers=AUTH_A, json={"open": True})
+
+    # Enable visitor login on SITE_A and sign in via mock OAuth.
+    with db() as conn:
+        customers.set_open(conn, SITE_A, True)
+    runtime.get(f"/auth/google/start?site={SITE_A}", follow_redirects=True)
+
+    # Missing required question -> 422 with field errors.
+    bad = runtime.post(
+        f"/sites/{SITE_A}/voice/entries",
+        headers={"Idempotency-Key": "req-survey-bad"},
+        json={"kind": "survey", "voiceVersion": version, "answers": {}, "consent": True},
+    )
+    assert bad.status_code == 422
+    assert "overall" in bad.json()["detail"]["fields"]
+    assert "channel" in bad.json()["detail"]["fields"]
+
+    ok = runtime.post(
+        f"/sites/{SITE_A}/voice/entries",
+        headers={"Idempotency-Key": "req-survey-1"},
+        json={
+            "kind": "survey",
+            "voiceVersion": version,
+            "answers": {"overall": 5, "channel": "지인 추천", "memo": "https://example.org 참고했어요"},
+            "consent": True,
+        },
+    )
+    assert ok.status_code == 201
+    entry_id = ok.json()["entryId"]
+
+    listed = control.get(f"/v1/sites/{SITE_A}/voice/entries?kind=survey", headers=AUTH_A).json()
+    assert listed["items"][0]["entryId"] == entry_id
+    assert listed["items"][0]["memberId"] == "mock-google"
+    assert "[링크]" in listed["items"][0]["refinement"]["redactedSummary"]
+
+    # Update config (industry 2: fitness) -> old version rejected with 409 VOICE_CHANGED.
+    control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=CONFIG_FITNESS)
+    stale = runtime.post(
+        f"/sites/{SITE_A}/voice/entries",
+        headers={"Idempotency-Key": "req-stale"},
+        json={"kind": "review", "voiceVersion": version, "rating": 5, "comment": "좋아요", "consent": True},
+    )
+    assert stale.status_code == 409
+    assert stale.json()["detail"] == "VOICE_CHANGED"
+
+    # Second industry (fitness) with survey disabled -> survey submission 403, review 201.
+    v2 = control.get(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A).json()["voiceVersion"]
+    assert (
+        runtime.post(
+            f"/sites/{SITE_A}/voice/entries",
+            headers={"Idempotency-Key": "req-fit-survey"},
+            json={"kind": "survey", "voiceVersion": v2, "answers": {}, "consent": True},
+        ).status_code
+        == 403
+    )
+    fit_ok = runtime.post(
+        f"/sites/{SITE_A}/voice/entries",
+        headers={"Idempotency-Key": "req-fit-review"},
+        json={"kind": "review", "voiceVersion": v2, "rating": 5, "tags": ["체계적인 코칭"], "consent": True},
+    )
+    assert fit_ok.status_code == 201
+
+
+def test_static_cors_reuses_forms_origin_check(clients):
+    control, runtime = clients
+    saved = control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=CONFIG_FITNESS).json()
+    control.post(f"/v1/sites/{SITE_A}/voice/open", headers=AUTH_A, json={"open": True})
+    with db() as conn:
+        domains.bind(conn, SITE_A, ["craft-demo"])
+
+    # Registered *.grigo.site origin gets credential-free CORS on preflight, GET /voice, and POST /voice/entries.
+    preflight = runtime.options(
+        f"/sites/{SITE_A}/voice/entries",
+        headers={"Origin": "https://craft-demo.grigo.site"},
+    )
+    assert preflight.status_code == 204
+    assert preflight.headers.get("access-control-allow-origin") == "https://craft-demo.grigo.site"
+    assert "access-control-allow-credentials" not in preflight.headers
+
+    get_voice = runtime.get(
+        f"/sites/{SITE_A}/voice",
+        headers={"Origin": "https://craft-demo.grigo.site"},
+    )
+    assert get_voice.status_code == 200
+    assert get_voice.headers.get("access-control-allow-origin") == "https://craft-demo.grigo.site"
+    assert "access-control-allow-credentials" not in get_voice.headers
+
+    post_voice = runtime.post(
+        f"/sites/{SITE_A}/voice/entries",
+        headers={
+            "Origin": "https://craft-demo.grigo.site",
+            "Idempotency-Key": "req-static-1",
+        },
+        json={"kind": "review", "voiceVersion": saved["voiceVersion"], "rating": 5, "consent": True},
+    )
+    assert post_voice.status_code == 201
+    assert post_voice.headers.get("access-control-allow-origin") == "https://craft-demo.grigo.site"
+
+    # Unregistered origin gets no CORS header.
+    other = runtime.get(
+        f"/sites/{SITE_A}/voice",
+        headers={"Origin": "https://other-site.grigo.site"},
+    )
+    assert other.headers.get("access-control-allow-origin") is None
+
+
+def test_split_mode_returns_501(clients, monkeypatch):
+    control, runtime = clients
+    monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "1")
+    assert control.get(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A).status_code == 501
+    assert runtime.get(f"/sites/{SITE_A}/voice").status_code == 501

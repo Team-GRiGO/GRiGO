@@ -795,6 +795,40 @@
         "title": "Reservation",
         "type": "object"
       },
+      "ReviewConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "prompt": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "requireComment": {
+            "default": false,
+            "title": "Requirecomment",
+            "type": "boolean"
+          },
+          "tags": {
+            "items": {
+              "maxLength": 30,
+              "minLength": 1,
+              "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "title": "ReviewConfig",
+        "type": "object"
+      },
       "Section": {
         "additionalProperties": false,
         "description": "One section of a component page. The component catalog defines its props.",
@@ -1033,6 +1067,32 @@
         "title": "Submission",
         "type": "object"
       },
+      "SurveyConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceQuestion"
+            },
+            "maxItems": 8,
+            "title": "Questions",
+            "type": "array"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "title": "SurveyConfig",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -1071,6 +1131,234 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VoiceAccepted": {
+        "additionalProperties": false,
+        "properties": {
+          "entryId": {
+            "title": "Entryid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "review",
+              "survey"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "receivedAt": {
+            "format": "date-time",
+            "title": "Receivedat",
+            "type": "string"
+          },
+          "refinementStatus": {
+            "enum": [
+              "ready",
+              "needs_review",
+              "failed"
+            ],
+            "title": "Refinementstatus",
+            "type": "string"
+          },
+          "releaseId": {
+            "title": "Releaseid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entryId",
+          "kind",
+          "releaseId",
+          "receivedAt",
+          "refinementStatus"
+        ],
+        "title": "VoiceAccepted",
+        "type": "object"
+      },
+      "VoiceConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "consentPurpose": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Consentpurpose",
+            "type": "string"
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReviewConfig"
+          },
+          "survey": {
+            "$ref": "#/components/schemas/SurveyConfig"
+          }
+        },
+        "required": [
+          "consentPurpose"
+        ],
+        "title": "VoiceConfig",
+        "type": "object"
+      },
+      "VoiceOffered": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          },
+          "voiceVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voiceversion"
+          }
+        },
+        "required": [
+          "open",
+          "voiceVersion",
+          "config"
+        ],
+        "title": "VoiceOffered",
+        "type": "object"
+      },
+      "VoiceQuestion": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "required": {
+            "default": true,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "pattern": "^(rating|choice|text|long)$",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "label"
+        ],
+        "title": "VoiceQuestion",
+        "type": "object"
+      },
+      "VoiceSubmission": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Answers",
+            "type": "object"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "consent": {
+            "title": "Consent",
+            "type": "boolean"
+          },
+          "kind": {
+            "pattern": "^(review|survey)$",
+            "title": "Kind",
+            "type": "string"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "voiceVersion": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Voiceversion",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "voiceVersion",
+          "consent"
+        ],
+        "title": "VoiceSubmission",
         "type": "object"
       }
     }
@@ -1925,6 +2213,121 @@
           }
         },
         "summary": "Submit"
+      }
+    },
+    "/sites/{siteId}/voice": {
+      "get": {
+        "description": "Active survey/review settings for visitors.",
+        "operationId": "voice_offered_sites__siteId__voice_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceOffered"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No public page"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          }
+        },
+        "summary": "Voice Offered"
+      }
+    },
+    "/sites/{siteId}/voice/entries": {
+      "post": {
+        "description": "Submit a survey response or review. Anonymous allowed; attaches memberId when signed in.",
+        "operationId": "submit_voice_sites__siteId__voice_entries_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceSubmission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Voice or this kind is closed"
+          },
+          "404": {
+            "description": "No public page"
+          },
+          "409": {
+            "description": "VOICE_CHANGED, or the key was used for another submission"
+          },
+          "422": {
+            "description": "Invalid request, or detail.fields with a message for each wrong answer"
+          },
+          "429": {
+            "description": "Too many voice submissions"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          }
+        },
+        "summary": "Submit Voice"
       }
     }
   }
