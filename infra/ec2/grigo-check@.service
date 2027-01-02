@@ -1,0 +1,41 @@
+# Opt-in page checker for the web release on the same port. See README.md "Page checker".
+[Unit]
+Description=GRiGO page checker for port %i
+After=network-online.target grigo-web@%i.service
+Wants=network-online.target
+# Stopping the web release also stops its checker. Starting it does not start the checker.
+PartOf=grigo-web@%i.service
+# One checker at a time. systemd ignores a reference to the unit itself.
+Conflicts=grigo-check@8010.service grigo-check@8011.service
+# Conflicts alone does not wait. With an order, the running one stops before the other starts.
+After=grigo-check@8010.service
+ConditionPathExists=/etc/grigo/enable-checks
+
+[Service]
+User=ssm-user
+WorkingDirectory=/opt/grigo/%i
+UMask=0077
+EnvironmentFile=/etc/grigo/alpha.env
+# Empty, or PATH and browser settings that only the checker needs.
+EnvironmentFile=/etc/grigo/enable-checks
+# After the RDS cutover this unit needs its own copy of rds-required.conf.
+# A missing node or browser must fail here, not leave sites quietly unchecked.
+ExecStartPre=/usr/bin/env node infra/ec2/check-browser.mjs
+# The web sets its public origin in code. Without it the checker would open localhost.
+ExecStart=/usr/bin/env GRIGO_PUBLIC_ORIGIN=https://grigo.site PYTHONPATH=/opt/grigo/%i:/opt/grigo/%i/apps/control-api:/opt/grigo/%i/apps/runtime-api /opt/grigo/%i/.venv/bin/python -m workers.checks.main --loop
+# The checker exits cleanly on Ctrl+C.
+KillSignal=SIGINT
+TimeoutStopSec=30
+NoNewPrivileges=true
+Restart=on-failure
+RestartSec=30
+# Starting values, not measured on the server. The web must win over the browser.
+CPUWeight=50
+# No MemoryHigh: it stalls the browser, and a stalled page looks broken.
+MemoryMax=1G
+# The kernel kills the largest process, normally the browser. That counts as a checker error, not as a broken page.
+OOMPolicy=continue
+OOMScoreAdjust=500
+
+[Install]
+WantedBy=multi-user.target
