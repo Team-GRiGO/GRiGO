@@ -17,6 +17,7 @@ import { TrialPayments } from "./trial-payments";
 import { LINK_TARGET_CHANGED, type Release } from "./release";
 import { offline as mockStudio } from "@grigo/renderer";
 import { Inbox } from "./inbox";
+import { Ordering } from "./ordering";
 import { SupportRequests } from "./support-requests";
 import { TrialRetention } from "./trial-retention";
 import {
@@ -589,6 +590,9 @@ export function Account({
         </button>
       </div>
       <SiteCard key={String(open)} founder={founder} name={siteName} onTab={onTab} />
+      {!mockStudio && founder.siteId && (
+        <Ordering key={founder.userId} siteId={founder.siteId} />
+      )}
       {founder.siteId && (
         <TrialHosting key={"hosting/" + founder.userId + "/" + founder.siteId} siteId={founder.siteId} />
       )}
