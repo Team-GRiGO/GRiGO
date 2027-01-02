@@ -29,6 +29,7 @@ FILES = (
     "packages/local.py",
     "packages/cutover.py",
     "packages/usage.py",
+    "packages/costs.py",
     "packages/conversions.py",
     "packages/generation.py",
     "packages/job_runs.py",

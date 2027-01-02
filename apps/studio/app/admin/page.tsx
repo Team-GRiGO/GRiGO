@@ -11,8 +11,9 @@ import {
 } from "./operations";
 import styles from "./page.module.css";
 import { Card, Grid, Icon, Kpi, LookupFailed, More, NoData, Note, Pair, Pill, Shielded, Table, Top, type IconName, type PillKind } from "./ui";
-import { CostView, TaskCalls, TodayCalls, type Period, type Usage } from "./usage";
+import { CostView, TaskCalls, TodayCalls, TodayCost, type Period, type Usage } from "./usage";
 
+const TODAY: Period = { name: "today", start: "", end: "" };
 const menu = [
   { title: "운영 현황", items: [["home", "현황"], ["list", "작업 기록"], ["alert", "장애 관리"]] },
   { title: "서비스 분석", items: [["chart", "방문 및 전환율"], ["coin", "사용량과 비용"]] },
@@ -83,7 +84,7 @@ function StatusView({
             : checker ?? <Pill kind="ok">없음</Pill>} />
         <Kpi icon="bolt" label="오늘 AI 작업" value={jobs === undefined ? null : jobs + (today?.length === taskLimit ? "+" : "")} unit="건"
           onClick={() => onOpen("작업 기록")} sub={<>{!tasks && <LookupFailed />}<TodayCalls usage={usage} /></>} />
-        <Kpi icon="coin" label="AI 추정 비용" value={null} sub={<NoData />} onClick={() => onOpen("사용량과 비용")} />
+        <TodayCost usage={usage} onClick={() => onOpen("사용량과 비용")} />
         <Kpi icon="users" label="지원 요청" value={support ? support.filter((row) => row.status !== "resolved").length : null} unit="건"
           onClick={() => onOpen("고객지원")} sub={support ? "처리 대기 · 진행 중" : <LookupFailed />} />
       </Grid>
@@ -211,7 +212,7 @@ export default function AdminPage() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
-  const [period, setPeriod] = useState<Period>({ name: "today", start: "", end: "" });
+  const [period, setPeriod] = useState(TODAY);
   const [support, setSupport] = useState<SupportRow[] | null>(null);
   const [changes, setChanges] = useState<ControlChange[] | null>(null);
   const [feed, setFeed] = useState<Feed | null>(null);
@@ -455,7 +456,11 @@ export default function AdminPage() {
         {status === "ready" && (
           <>
             {tab === "현황" && overview && (
-              <StatusView {...screen} overview={overview} tasks={tasks} usage={usage} support={support} changes={changes} feed={feed} onOpen={navigate} onAccessError={recheckAccess} />
+              <StatusView {...screen} overview={overview} tasks={tasks} usage={usage} support={support} changes={changes} feed={feed} onOpen={(tab) => {
+                // 현황 카드는 오늘 금액이라 다른 기간을 보던 중이어도 오늘로 연다.
+                if (tab === "사용량과 비용") setPeriod(TODAY);
+                navigate(tab);
+              }} onAccessError={recheckAccess} />
             )}
             {tab === "작업 기록" && tasks && (
               <TaskView {...screen} tasks={tasks} onAccessError={recheckAccess} onControl={(task) => {

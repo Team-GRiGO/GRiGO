@@ -154,6 +154,7 @@ button.kpi:hover { background: var(--g-fill-panel); box-shadow: 0 0 0 1px var(--
 .card .notice,
 .card .error { margin-top: 12px; }
 .error a { color: inherit; font-weight: 700; }
+.note a { display: inline; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font-weight: 600; text-decoration: underline; }
 .message { white-space: pre-wrap; }
 
 .field { display: block; margin-top: 14px; font-size: 13px; font-weight: 600; }
