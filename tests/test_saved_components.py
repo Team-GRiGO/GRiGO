@@ -412,6 +412,36 @@ def test_private_photos_must_stay_in_same_slot_with_valid_receipt(release, tmp_p
         stock_photos.check_page_changes(page, page)
 
 
+def test_hidden_held_photo_can_be_replaced_and_published(release, tmp_path, monkeypatch):
+    """빼 둔 사진도 쓸 수 없게 되면 공개를 막고, 뺀 채로 바꾸면 공개된다."""
+    from packages import section_images
+
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path / "hidden-held"))
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    monkeypatch.setattr(section_images, "_stock", lambda: {"asset_stock_class__01": ("Class", False)})
+
+    def cards(photo):
+        page = section("unused")
+        page["blocks"][0] |= {"props": {"title": "Class", "cards": [{"image": photo}, {"title": "Two"}]}, "hidden": ["cards.0"]}
+        return page
+
+    old, new = cards("asset_stock_withdrawn__01"), cards("asset_stock_class__01")
+    with db() as conn:
+        put(conn, "founder-a", "job", "prior", dict(jobId="prior", revision=1, status="succeeded", spec=old))
+        put(conn, "founder-a", "draft", "current", dict(jobId="prior", spec=old, version=1, savedAt="2027-01-01T00:00:00Z"))
+    url = "/v1/sites/founder-a/"
+    with TestClient(app) as client:
+        def send(path, key, **body):
+            headers = {"Authorization": "Bearer dev-a", "Idempotency-Key": key}
+            return client.post(url + path, headers=headers, json=dict(jobId="prior", revision=1, **body))
+
+        denied = send("releases", "old", spec=old)
+        assert denied.status_code == 409 and denied.json()["detail"] == "STOCK_PHOTO_UNAVAILABLE"
+        saved = send("draft", "save", spec=new, version=1)
+        assert saved.status_code == 200 and saved.json()["spec"]["blocks"][0]["hidden"] == ["cards.0"]
+        assert send("releases", "new", spec=new).status_code in (200, 201, 202)
+
+
 def test_manually_chosen_photo_later_held_is_retained_only_in_its_current_home_slot(release, tmp_path, monkeypatch):
     import jobs
 

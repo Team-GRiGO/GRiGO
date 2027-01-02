@@ -158,6 +158,12 @@ export function useEditor({
       setSelected(ids.length === 1 ? ids[0] : "");
       setChosen(next.length === 1 && next[0].name.endsWith("/") ? [] : next);
     },
+    onLast: (ids) =>
+      setChosen((now) =>
+        now.every((p) => !!p.last === ids.includes(idOf(p)))
+          ? now
+          : now.map((p) => ({ ...p, last: ids.includes(idOf(p)) })),
+      ),
     onRestore: (id) => {
       if (!spec) return;
       change({
@@ -221,12 +227,7 @@ export function useEditor({
     },
     picks,
     unpick: (name: string) =>
-      editor.onParts?.(
-        chosen
-          .filter((p) => p.name !== name)
-          // 하나를 남겼으니 그 섹션은 더는 비지 않는다.
-          .map((p) => (idOf(p) === idOf({ name }) ? { ...p, last: false } : p)),
-      ),
+      editor.onParts?.(chosen.filter((p) => p.name !== name)),
     // 고른 것이 있으면 바로 그 부분에 적용한다.
     pickTool: (next: Tool) =>
       // 여러 부분을 골랐으면 고른 채로 채팅을 연다.

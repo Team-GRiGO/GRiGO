@@ -1462,6 +1462,69 @@ test("섹션 페이지 · 여러 부분을 골라 입력창에 담고 한꺼번�
   await expect(picks).toHaveText(["수업 목록", "주말에 만나요"]);
 });
 
+test("섹션 페이지 · 겹쳐 고른 것을 하나 풀어도 섹션이 비는지 다시 센다", async ({ page }) => {
+  await fakeSections(page);
+  await page.route("**/sections/lengths.js", (route) =>
+    route.fulfill({ contentType: "text/javascript", body: 'export default { Cards: { "cards.title": 20, "cards.note": 20 }, HeroSplit: { "cards.title": 20, "cards.note": 20 } };' }));
+  const block = (id: string, type: string, title: string, note: string) => ({
+    id, type, variant: "basic",
+    props: {
+      cards: [{ title, note }],
+      html: `<section id="${id}" style="padding:60px"><div><article style="padding:40px"><h2>${title}</h2><p>${note}</p></article></div></section>`,
+    },
+  });
+  const spec = { ...socialSpec, blocks: [
+    block("hero", "HeroSplit", "첫 제목", "첫 설명"),
+    block("one", "Cards", "카드 제목", "카드 설명"),
+    block("two", "Cards", "다른 제목", "다른 설명"),
+  ] };
+  let saved: any;
+  await page.route(DRAFT, (route) => {
+    if (route.request().method() === "GET") return route.fulfill(answer({ spec, jobId: "nested", revision: 1, version: 1 }));
+    saved = route.request().postDataJSON();
+    return route.fulfill(answer({ ...saved, version: saved.version + 1 }));
+  });
+  await page.route(POLL, (route) => route.fulfill(answer({ jobId: "nested", status: "succeeded", revision: 1, spec })));
+  await signIn(page);
+  await page.goto("http://127.0.0.1:3000/#make");
+  const frame = page.frameLocator("iframe.section-page");
+  const remove = page.getByRole("toolbar", { name: "편집 도구" }).getByRole("button", { name: "지우기" });
+  const undo = page.getByRole("button", { name: "되돌리기", exact: true });
+  const picks = page.getByRole("list", { name: "요청할 부분" }).getByRole("listitem");
+  const card = (id: string) => frame.locator(`[data-block="${id}"] article`);
+  const more = { modifiers: ["Shift" as const] };
+  const drop = (name: string) => page.getByRole("button", { name: name + " 선택 해제" }).click();
+  await expect(frame.locator("body")).toHaveClass(/edit/);
+
+  // 카드가 남았으면 안의 제목을 풀어도 첫 화면은 빈다.
+  await frame.getByText("첫 제목").click();
+  await card("hero").click({ ...more, position: { x: 8, y: 8 } });
+  await expect(picks).toHaveCount(2);
+  await drop("첫 제목");
+  await expect(picks).toHaveCount(1);
+  await remove.click();
+  await expect(page.getByText("메뉴와 첫 화면, 맨 아래에는 내용이 하나 이상 있어야 해요.")).toBeVisible();
+  await expect(card("hero")).toBeVisible();
+
+  // 카드를 풀어도 안의 것을 모두 골랐으면 섹션째 지운다.
+  await frame.getByText("카드 제목").click();
+  await frame.getByText("카드 설명").click(more);
+  await card("one").click({ ...more, position: { x: 8, y: 8 } });
+  await expect(picks).toHaveCount(3);
+  await picks.filter({ hasText: "카드 ·" }).getByRole("button").click();
+  await expect(picks).toHaveText(["카드 제목", "카드 설명"]);
+  await remove.click();
+  await expect.poll(() => saved?.spec.blocks.map((b: any) => b.id)).toEqual(["hero", "two"]);
+  await undo.click();
+
+  // 실제로 남는 것이 있으면 섹션은 그대로 둔다.
+  await frame.getByText("카드 제목").click();
+  await frame.getByText("카드 설명").click(more);
+  await drop("카드 설명");
+  await remove.click();
+  await expect.poll(() => saved?.spec.blocks.find((b: any) => b.id === "one")?.hidden).toEqual(["cards.0.title"]);
+});
+
 test("섹션 페이지 · 아이콘을 골라서 뺀다", async ({ page }) => {
   await fakeSections(page);
   const html =

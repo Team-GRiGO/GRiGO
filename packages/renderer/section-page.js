@@ -237,12 +237,16 @@ function about(name) {
   // 아이콘(svg)에는 innerText가 없다.
   return { name, kind, text: (e?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 60) };
 }
-function choose(names) {
+// 이것들을 빼면 비는 섹션들
+function emptied(names) {
   const ids = [...new Set(names.map((n) => n.slice(0, n.indexOf("/"))))];
-  const all = ids.filter((id) => {
+  return ids.filter((id) => {
     const keys = names.filter((n) => n.startsWith(id + "/")).map((n) => n.slice(id.length + 1));
     return !keys.includes("") && empties(blocks(id), keys);
   });
+}
+function choose(names) {
+  const all = emptied(names);
   on.parts(names.map((n) => ({ ...about(n), last: all.includes(n.slice(0, n.indexOf("/"))) })));
 }
 function mark(names) {
@@ -489,5 +493,7 @@ window.show = (next, how, handlers) => {
   on = handlers;
   if (again) build();
   if (!writing) dress();
+  // 바깥에서 고른 것을 줄이거나 되돌려도 그 섹션이 비는지 다시 센다.
+  if (view.edit && view.parts?.length) on.last(emptied(view.parts));
 };
 frameElement.dispatchEvent(new Event("ready"));

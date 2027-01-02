@@ -90,6 +90,8 @@ export type Editor = {
   // 고른 부분. "섹션 id/부분 이름"이고, 섹션 전체면 이름이 비어 있다.
   parts?: string[];
   onParts?: (parts: Part[]) => void;
+  // 고른 것을 모두 빼면 비는 섹션들
+  onLast?: (ids: string[]) => void;
   // 이 섹션에서 뺀 부분을 모두 다시 넣는다.
   onRestore?: (id: string) => void;
   // 섹션을 to의 자리로 옮긴다.

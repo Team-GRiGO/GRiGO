@@ -27,6 +27,7 @@ type Frame = Window & {
       text: (id: string, text: string, path: Path) => void;
       move: (id: string, to: string) => void;
       parts: (parts: Part[]) => void;
+      last: (ids: string[]) => void;
       restore: (id: string) => void;
       key: (e: KeyboardEvent) => void;
       apply?: () => void;
@@ -86,6 +87,7 @@ export function Sections({
         text: (id, text, path) => now.current.editor?.onText(id, text, path),
         move: (id, to) => now.current.editor?.onMove(id, to),
         parts: (parts) => now.current.editor?.onParts?.(parts),
+        last: (ids) => now.current.editor?.onLast?.(ids),
         restore: (id) => now.current.editor?.onRestore?.(id),
         // 편집 막대의 단축키는 바깥 문서에서 듣는다.
         key: (e) =>
