@@ -1,0 +1,25 @@
+.g-ordering {
+  margin: 22px 0;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.g-ordering h2 { margin: 20px 0 8px; }
+.g-ordering p { margin: 10px 0; }
+.g-ordering [role="alert"] { color: #9d2929; }
+.g-ordering form {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid #ddd;
+  padding: 16px 0;
+}
+.g-ordering label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.g-ordering input {
+  width: 9rem;
+  max-width: 100%;
+  padding: 8px;
+  border: 1px solid #aaa;
+  border-radius: 8px;
+  font-size: 16px;
+}
+.g-ordering form button { justify-self: start; }

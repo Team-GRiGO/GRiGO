@@ -718,6 +718,30 @@ export async function siteModules(site: string): Promise<ModuleState[]> {
   return call(site, "modules", undefined, undefined, patience());
 }
 // customers는 방문자 로그인, booking은 예약 접수다.
+export type OrderStock = { itemId: string; left: number | null };
+export type OrderItem = { itemId: string; name: string; visible: boolean };
+
+export async function orderingSettings(site: string, signal: AbortSignal) {
+  const timeout = AbortSignal.any([signal, patience()]);
+  const [settings, stock, items]: [{ open: boolean }, OrderStock[], OrderItem[]] = await Promise.all([
+    call(site, "ordering", undefined, undefined, timeout),
+    call(site, "ordering/stock", undefined, undefined, timeout),
+    call(site, "catalog/items", undefined, undefined, timeout),
+  ]);
+  const byId = new Map(stock.map(row => [row.itemId, row.left]));
+  return {
+    open: settings.open,
+    items: items.map(item => {
+      if (!byId.has(item.itemId)) throw new Error("Stock changed during lookup");
+      return { ...item, left: byId.get(item.itemId)! };
+    }),
+  };
+}
+
+export function saveOrdering(site: string, path: string, body: object, key: string, signal: AbortSignal) {
+  return call(site, path, body, key, AbortSignal.any([signal, patience()]));
+}
+
 export type VisitorSwitch = "customers" | "booking";
 const live = (site: string, path: string, body?: unknown, key?: string) =>
   offline ? Promise.reject(new ApiError(503)) : call(site, path, body, key, patience());
