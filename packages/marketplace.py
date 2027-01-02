@@ -71,22 +71,39 @@ CATALOG = {
 }
 
 
+def _team_item(item_id, entry):
+    return dict(
+        id=item_id,
+        author="GRiGO 팀",
+        source="GRiGO 팀",
+        license="GRiGO 사이트에서 사용 및 수정 가능",
+        modules=[],
+        **entry,
+    )
+
+
 def item(item_id, conn=None):
     entry = CATALOG.get(item_id)
     if entry is not None:
-        return dict(
-            id=item_id,
-            author="GRiGO 팀",
-            source="GRiGO 팀",
-            license="GRiGO 사이트에서 사용 및 수정 가능",
-            modules=[],
-            **entry,
-        )
+        return _team_item(item_id, entry)
     if conn is not None:
         from packages import creator
 
         return creator.published_item(conn, item_id)
     raise HTTPException(404, "MARKET_ITEM_UNAVAILABLE")
+
+
+def catalog_items(conn, *, limit: int = 50, offset: int = 0):
+    team_keys = list(CATALOG.keys())
+    page_team = team_keys[offset : offset + limit]
+    items = [_team_item(key, CATALOG[key]) for key in page_team]
+    remaining = limit - len(items)
+    if remaining > 0:
+        from packages import creator
+
+        ext_offset = max(0, offset - len(team_keys))
+        items.extend(creator.published_items(conn, limit=remaining, offset=ext_offset))
+    return items
 
 
 def catalog_ids(conn):

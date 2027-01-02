@@ -759,3 +759,192 @@ def test_creator_item_limit_and_pagination(monkeypatch):
         ).status_code
         == 200
     )
+
+
+def test_receipt_source_rollback_safe_and_catalog_pagination():
+    from packages.local import db, get
+
+    creator = founder_client("creator-cat")
+    buyer = founder_client("buyer-cat")
+    reviewer = admin_client("ops-reviewer", role="admin")
+
+    # Publish 2 external items.
+    ext_ids = []
+    for idx in range(2):
+        res = creator.post(
+            "/v1/marketplace/creator/submissions",
+            headers={"Idempotency-Key": f"ext-pub-{idx}"},
+            json={**CRAFT_SUBMISSION, "title": f"공방 템플릿 {idx}"},
+        )
+        assert res.status_code == 201
+        eid = res.json()["id"]
+        assert (
+            reviewer.post(
+                f"/v1/admin/marketplace/submissions/{eid}/versions/1/review",
+                json={"decision": "approved"},
+            ).status_code
+            == 200
+        )
+        ext_ids.append(eid)
+
+    # Like the first external item and a team item.
+    assert buyer.post(f"/v1/marketplace/items/{ext_ids[0]}/like", json={"liked": True}).status_code == 200
+    assert buyer.post("/v1/marketplace/items/portfolio/like", json={"liked": True}).status_code == 200
+
+    # Paginate across team (4) + external (2) = 6 catalog items.
+    p1 = buyer.get("/v1/marketplace?limit=3&offset=0").json()["items"]
+    p2 = buyer.get("/v1/marketplace?limit=3&offset=3").json()["items"]
+    p3 = buyer.get("/v1/marketplace?limit=3&offset=6").json()["items"]
+    assert len(p1) == 3 and len(p2) == 3 and p3 == []
+    all_items = {i["id"]: i for i in p1 + p2}
+    assert len(all_items) == 6
+    assert all_items["portfolio"]["liked"] is True and all_items["portfolio"]["likes"] == 1
+    assert all_items[ext_ids[0]]["liked"] is True and all_items[ext_ids[0]]["likes"] == 1
+    assert all_items[ext_ids[1]]["liked"] is False and all_items[ext_ids[1]]["likes"] == 0
+
+    # Receive both a team item and an external item: API exposes source, raw receipt omits source for rollback safety.
+    for item_id, expected_source in (
+        ("portfolio", "GRiGO 팀"),
+        (ext_ids[0], CRAFT_SUBMISSION["source"]),
+    ):
+        rec = buyer.post(
+            f"/v1/marketplace/items/{item_id}/receive",
+            headers={"Idempotency-Key": f"rec-{item_id}"},
+            json={"version": 1},
+        )
+        assert rec.status_code == 200
+        rid = rec.json()["id"]
+        assert rec.json()["item"]["source"] == expected_source
+        with db(read_only=True) as c:
+            raw_receipt = get(c, "buyer-cat", "market-receipt", rid)
+            meta = get(c, "buyer-cat", "market-receipt-meta", rid)
+        assert "source" not in raw_receipt["item"]
+        assert meta == {"source": expected_source}
+
+    cat_receipts = {r["item"]["id"]: r for r in buyer.get("/v1/marketplace").json()["receipts"]}
+    assert cat_receipts["portfolio"]["item"]["source"] == "GRiGO 팀"
+    assert cat_receipts[ext_ids[0]]["item"]["source"] == CRAFT_SUBMISSION["source"]
+
+
+def test_quoted_malicious_text_open_report_limit_and_pending_queue_transitions():
+    creator = founder_client("creator-edge")
+    reporter_a = founder_client("reporter-a")
+    reporter_b = founder_client("reporter-b")
+    reviewer = admin_client("ops-reviewer", role="admin")
+
+    item_id = creator.post(
+        "/v1/marketplace/creator/submissions",
+        headers={"Idempotency-Key": "edge-sub-1"},
+        json=CRAFT_SUBMISSION,
+    ).json()["id"]
+
+    # 1. Quoted malicious strings are allowed in review notes, reports, suspension, and appeals; control chars blocked.
+    rej = reviewer.post(
+        f"/v1/admin/marketplace/submissions/{item_id}/versions/1/review",
+        json={"decision": "rejected", "note": "<script> 태그와 javascript: 링크를 제거해 주세요."},
+    )
+    assert rej.status_code == 200
+    assert "<script>" in rej.json()["versions"][0]["reviewNote"]
+
+    # 2. Rejected item -> suspended -> suspension appeal upheld -> returns to 'rejected' (NOT stuck in pending queue).
+    susp = reviewer.post(
+        f"/v1/admin/marketplace/submissions/{item_id}/suspend",
+        json={"reason": "본문에 <iframe src='x'> 의심 문구가 있어 임시 중단합니다."},
+    )
+    assert susp.status_code == 200
+    susp_apl = creator.post(
+        f"/v1/marketplace/creator/submissions/{item_id}/appeals",
+        json={"reason": "<iframe src='x'> 문구는 삭제할 예정이며 악성 코드가 아닙니다."},
+    )
+    assert susp_apl.status_code == 201
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/appeals/{item_id}/{susp_apl.json()['id']}",
+            json={"decision": "upheld", "note": "<iframe 인용 확인, 중단 해제"},
+        ).status_code
+        == 200
+    )
+    pending_ids = [i["id"] for i in reviewer.get("/v1/admin/marketplace/submissions?status=pending").json()["items"]]
+    assert item_id not in pending_ids
+    rejected_items = {
+        i["id"]: i for i in reviewer.get("/v1/admin/marketplace/submissions?status=rejected").json()["items"]
+    }
+    assert item_id in rejected_items and rejected_items[item_id]["status"] == "rejected"
+
+    # 3. Submit v2 and v3 while pending -> approve v3 -> v2 becomes 'superseded' and item leaves pending queue.
+    for ver_idx in (2, 3):
+        assert (
+            creator.post(
+                f"/v1/marketplace/creator/submissions/{item_id}/versions",
+                headers={"Idempotency-Key": f"edge-v{ver_idx}"},
+                json={
+                    "title": f"도예 공방 v{ver_idx}",
+                    "description": f"개선 버전 {ver_idx}입니다.",
+                    "source": CRAFT_SUBMISSION["source"],
+                    "license": "CC-BY-4.0",
+                    "price": 0,
+                    "spec": CRAFT_SPEC,
+                },
+            ).status_code
+            == 201
+        )
+    approved_v3 = reviewer.post(
+        f"/v1/admin/marketplace/submissions/{item_id}/versions/3/review",
+        json={"decision": "approved"},
+    )
+    assert approved_v3.status_code == 200
+    ver_statuses = {v["version"]: v["status"] for v in approved_v3.json()["versions"]}
+    assert ver_statuses[2] == "superseded" and ver_statuses[3] == "approved"
+    pending_after_v3 = [
+        i["id"] for i in reviewer.get("/v1/admin/marketplace/submissions?status=pending").json()["items"]
+    ]
+    assert item_id not in pending_after_v3
+
+    # 4. Reports: quoted <script>/javascript: allowed, control chars 422, 1 open report per (reporter, item), SQL paging.
+    assert (
+        reporter_a.post(
+            f"/v1/marketplace/items/{item_id}/report",
+            headers={"Idempotency-Key": "rep-ctrl"},
+            json={"reason": "malicious", "detail": "제어문자\x00포함 신고"},
+        ).status_code
+        == 422
+    )
+    rep_a = reporter_a.post(
+        f"/v1/marketplace/items/{item_id}/report",
+        headers={"Idempotency-Key": "rep-a-1"},
+        json={"reason": "malicious", "detail": "설명란에 <script> 와 javascript: 링크가 있습니다."},
+    )
+    assert rep_a.status_code == 201
+    # Same reporter with a new Idempotency-Key is blocked while an open report exists.
+    dup_a = reporter_a.post(
+        f"/v1/marketplace/items/{item_id}/report",
+        headers={"Idempotency-Key": "rep-a-2"},
+        json={"reason": "malicious", "detail": "같은 작품 중복 신고 시도입니다."},
+    )
+    assert dup_a.status_code == 409 and dup_a.json()["detail"] == "REPORT_ALREADY_OPEN"
+
+    # Another reporter can still report the same item; SQL limit/offset paginates cleanly.
+    rep_b = reporter_b.post(
+        f"/v1/marketplace/items/{item_id}/report",
+        headers={"Idempotency-Key": "rep-b-1"},
+        json={"reason": "spam", "detail": "홍보성 반복 문구가 포함되어 있습니다."},
+    )
+    assert rep_b.status_code == 201
+    rp1 = reviewer.get("/v1/admin/marketplace/reports?status=open&limit=1&offset=0").json()["items"]
+    rp2 = reviewer.get("/v1/admin/marketplace/reports?status=open&limit=1&offset=1").json()["items"]
+    assert len(rp1) == 1 and len(rp2) == 1 and rp1[0]["id"] != rp2[0]["id"]
+
+    # After closing reporter_a's open report, reporter_a can submit a new report.
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/reports/{item_id}/{rep_a.json()['id']}",
+            json={"status": "dismissed", "note": "<script> 인용 확인 결과 정상"},
+        ).status_code
+        == 200
+    )
+    rep_a_again = reporter_a.post(
+        f"/v1/marketplace/items/{item_id}/report",
+        headers={"Idempotency-Key": "rep-a-3"},
+        json={"reason": "other", "detail": "이전 신고 종결 후 새 신고입니다."},
+    )
+    assert rep_a_again.status_code == 201

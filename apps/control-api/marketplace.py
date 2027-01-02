@@ -1,3 +1,4 @@
+import json
 from time import time
 from typing import Annotated, Literal
 
@@ -79,13 +80,63 @@ def product(c, user, item_id):
     )
 
 
-def receipt_view(receipt):
+def products(c, user, items):
+    if not items:
+        return []
+    like_kinds = ["like:" + data["id"] for data in items]
+    placeholders = ",".join("?" for _ in like_kinds)
+    counts = dict(
+        c.execute(
+            f"SELECT kind, COUNT(*) FROM records "
+            f"WHERE site=? AND kind IN ({placeholders}) AND data=? GROUP BY kind",
+            ("marketplace", *like_kinds, "true"),
+        ).fetchall()
+    )
+    liked = {
+        row[0]
+        for row in c.execute(
+            f"SELECT kind FROM records "
+            f"WHERE site=? AND kind IN ({placeholders}) AND id=? AND data=?",
+            ("marketplace", *like_kinds, user, "true"),
+        ).fetchall()
+    }
+    result = []
+    for data in items:
+        row = dict(data)
+        if row["price"]:
+            row.pop("content", None)
+        kind = "like:" + row["id"]
+        result.append(dict(**row, likes=counts.get(kind, 0), liked=kind in liked))
+    return result
+
+
+def receipt_sources(c, user):
+    rows = c.execute(
+        "SELECT id, data FROM records WHERE site=? AND kind=?",
+        (user, "market-receipt-meta"),
+    ).fetchall()
+    out = {}
+    for rid, raw in rows:
+        meta = json.loads(raw)
+        if "source" in meta:
+            out[rid] = meta["source"]
+    return out
+
+
+def receipt_view(receipt, source=None):
     # Receipts from the first prototype already exposed their contents.
     used = receipt.get("used", True)
     item = dict(receipt["item"])
+    if source is not None and "source" not in item:
+        item["source"] = source
     if receipt["refunded"] or not used:
         item.pop("content", None)
     return {**receipt, "item": item, "used": used}
+
+
+def receipt_view_for(c, user, receipt):
+    meta = get(c, user, "market-receipt-meta", receipt["id"])
+    return receipt_view(receipt, meta.get("source") if meta else None)
 
 
 def receipt_of(c, user, receipt_id):
@@ -96,19 +147,26 @@ def receipt_of(c, user, receipt_id):
 
 
 @router.get("", response_model=MarketCatalog, response_model_exclude_none=True)
-def catalog(user: Caller):
+def catalog(
+    user: Caller,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
     with db(read_only=True) as c:
         granted = get(c, user.userId, "market-credit", "initial") is not None
     if not granted:
         with db() as c:
             market.grant(c, user.userId)
     with db(read_only=True) as c:
+        sources = receipt_sources(c, user.userId)
         return {
-            "items": [product(c, user.userId, key) for key in market.catalog_ids(c)],
+            "items": products(
+                c, user.userId, market.catalog_items(c, limit=limit, offset=offset)
+            ),
             "balance": market.balance(c, user.userId),
             "creditHistory": market.records(c, user.userId, "market-credit"),
             "receipts": [
-                receipt_view(r)
+                receipt_view(r, sources.get(r["id"]))
                 for r in market.records(c, user.userId, "market-receipt")
             ],
         }
@@ -158,8 +216,12 @@ def receive(
                     data["price"],
                     data["title"],
                 )
-            receipt = {"id": receipt_id, "item": data, "refunded": False, "used": False}
+            source = data.get("source")
+            stored_item = {k: v for k, v in data.items() if k != "source"}
+            receipt = {"id": receipt_id, "item": stored_item, "refunded": False, "used": False}
             put(c, user.userId, "market-receipt", receipt_id, receipt)
+            if source is not None:
+                put(c, user.userId, "market-receipt-meta", receipt_id, {"source": source})
             return receipt_id
 
         receipt_id = once(
@@ -172,7 +234,7 @@ def receive(
         )
         if isinstance(receipt_id, dict):
             receipt_id = receipt_id["id"]
-        return receipt_view(receipt_of(c, user.userId, receipt_id))
+        return receipt_view_for(c, user.userId, receipt_of(c, user.userId, receipt_id))
 
 
 @router.post(
@@ -186,7 +248,7 @@ def use(receipt_id: str, user: Caller):
         if receipt["refunded"]:
             raise HTTPException(409, "MARKET_REFUNDED")
         if receipt.get("used", True):
-            return receipt_view(receipt)
+            return receipt_view_for(c, user.userId, receipt)
         data = receipt["item"]
         # Block first-time use of a suspended external creator item; already-used sites stay intact.
         if data["id"] not in market.CATALOG:
@@ -224,7 +286,7 @@ def use(receipt_id: str, user: Caller):
             receipt["siteId"] = site
         receipt["used"] = True
         put(c, user.userId, "market-receipt", receipt_id, receipt)
-        return receipt_view(receipt)
+        return receipt_view_for(c, user.userId, receipt)
 
 
 @router.post(
@@ -247,7 +309,7 @@ def refund(receipt_id: str, user: Caller):
             )
             receipt["refunded"] = True
             put(c, user.userId, "market-receipt", receipt_id, receipt)
-        return receipt_view(receipt)
+        return receipt_view_for(c, user.userId, receipt)
 
 
 @router.post("/creator/submissions", status_code=201)

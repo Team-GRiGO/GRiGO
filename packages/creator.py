@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from pydantic import Field, model_validator
 
 from packages import admin_cognito
-from packages.local import get, once, put
+from packages.local import PostgresConnection, get, once, put
 from packages.sitespec import Landing, Strict
 
 LOG = logging.getLogger(__name__)
@@ -90,6 +90,15 @@ def linked_founder_ids(reviewer_id: str, request_founder_id: str | None = None) 
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
+def assert_plain_text(value: str, *, min_length: int = 0) -> str:
+    if _CONTROL_CHARS.search(value):
+        raise ValueError("control characters are not allowed")
+    cleaned = value.strip()
+    if min_length and len(cleaned) < min_length:
+        raise ValueError(f"text must be at least {min_length} characters")
+    return cleaned
 
 
 def assert_safe_text(value: str, *, allow_angle: bool = False) -> str:
@@ -179,7 +188,7 @@ class ReviewDecision(Strict):
 
     @model_validator(mode="after")
     def validate_note(self):
-        self.note = assert_safe_text(self.note) if self.note else ""
+        self.note = assert_plain_text(self.note) if self.note else ""
         if self.decision == "rejected" and not self.note:
             raise ValueError("rejection requires a review note")
         return self
@@ -190,7 +199,7 @@ class SuspendInput(Strict):
 
     @model_validator(mode="after")
     def validate_reason(self):
-        self.reason = assert_safe_text(self.reason)
+        self.reason = assert_plain_text(self.reason, min_length=5)
         return self
 
 
@@ -200,7 +209,7 @@ class ReportInput(Strict):
 
     @model_validator(mode="after")
     def validate_detail(self):
-        self.detail = assert_safe_text(self.detail)
+        self.detail = assert_plain_text(self.detail, min_length=5)
         return self
 
 
@@ -211,7 +220,7 @@ class ReportResolution(Strict):
 
     @model_validator(mode="after")
     def validate_resolution(self):
-        self.note = assert_safe_text(self.note) if self.note else ""
+        self.note = assert_plain_text(self.note) if self.note else ""
         if self.suspend and self.status != "resolved":
             raise ValueError("suspend requires status='resolved'")
         return self
@@ -223,7 +232,7 @@ class AppealInput(Strict):
 
     @model_validator(mode="after")
     def validate_reason(self):
-        self.reason = assert_safe_text(self.reason)
+        self.reason = assert_plain_text(self.reason, min_length=5)
         return self
 
 
@@ -233,8 +242,14 @@ class AppealDecision(Strict):
 
     @model_validator(mode="after")
     def validate_note(self):
-        self.note = assert_safe_text(self.note)
+        self.note = assert_plain_text(self.note, min_length=2)
         return self
+
+
+def _json_field_sql(c, field: str) -> str:
+    if isinstance(c, PostgresConnection):
+        return f"(data::jsonb)->>'{field}'"
+    return f"json_extract(data, '$.{field}')"
 
 
 def _all(c, kind: str) -> list[dict]:
@@ -242,6 +257,24 @@ def _all(c, kind: str) -> list[dict]:
         "SELECT data FROM records WHERE site=? AND kind=? ORDER BY id",
         (SITE, kind),
     ).fetchall()
+    return [json.loads(row[0]) for row in rows]
+
+
+def _list_records(
+    c, kind: str, *, status: str | None = None, limit: int = 50, offset: int = 0
+) -> list[dict]:
+    if status is not None:
+        expr = _json_field_sql(c, "status")
+        rows = c.execute(
+            f"SELECT data FROM records WHERE site=? AND kind=? AND {expr}=? "
+            "ORDER BY id LIMIT ? OFFSET ?",
+            (SITE, kind, status, limit, offset),
+        ).fetchall()
+    else:
+        rows = c.execute(
+            "SELECT data FROM records WHERE site=? AND kind=? ORDER BY id LIMIT ? OFFSET ?",
+            (SITE, kind, limit, offset),
+        ).fetchall()
     return [json.loads(row[0]) for row in rows]
 
 
@@ -263,10 +296,11 @@ def _appeals_of(c, item_id: str) -> list[dict]:
     return [json.loads(row[0]) for row in rows]
 
 
-def _reports_of(c, item_id: str) -> list[dict]:
+def _reports_of(c, item_id: str, *, limit: int = 50) -> list[dict]:
     rows = c.execute(
-        "SELECT data FROM records WHERE site=? AND kind='creator-report' AND id>=? AND id<? ORDER BY id",
-        (SITE, f"{item_id}:", f"{item_id};"),
+        "SELECT data FROM records WHERE site=? AND kind='creator-report' AND id>=? AND id<? "
+        "ORDER BY id LIMIT ?",
+        (SITE, f"{item_id}:", f"{item_id};", limit),
     ).fetchall()
     return [json.loads(row[0]) for row in rows]
 
@@ -328,21 +362,9 @@ def item_detail(
     return detail
 
 
-def published_item(c, item_id: str) -> dict:
-    """Return the approved, non-suspended marketplace item, or raise 409/404."""
-    item = get_item(c, item_id)
-    if item is None:
-        raise HTTPException(404, "MARKET_ITEM_UNAVAILABLE")
-    if item["status"] == "suspended":
-        raise HTTPException(409, "MARKET_ITEM_SUSPENDED")
-    pub_ver = item.get("publishedVersion")
-    if not pub_ver:
-        raise HTTPException(404, "MARKET_ITEM_UNAVAILABLE")
-    ver = get_version(c, item_id, pub_ver)
-    if ver is None or ver["status"] != "approved":
-        raise HTTPException(404, "MARKET_ITEM_UNAVAILABLE")
+def _published_dict(item: dict, ver: dict) -> dict:
     result = {
-        "id": item_id,
+        "id": item["id"],
         "version": ver["version"],
         "kind": item["kind"],
         "title": ver["title"],
@@ -357,6 +379,53 @@ def published_item(c, item_id: str) -> dict:
         result["spec"] = ver["spec"]
     if ver.get("content") is not None:
         result["content"] = ver["content"]
+    return result
+
+
+def published_item(c, item_id: str) -> dict:
+    """Return the approved, non-suspended marketplace item, or raise 409/404."""
+    item = get_item(c, item_id)
+    if item is None:
+        raise HTTPException(404, "MARKET_ITEM_UNAVAILABLE")
+    if item["status"] == "suspended":
+        raise HTTPException(409, "MARKET_ITEM_SUSPENDED")
+    pub_ver = item.get("publishedVersion")
+    if not pub_ver:
+        raise HTTPException(404, "MARKET_ITEM_UNAVAILABLE")
+    ver = get_version(c, item_id, pub_ver)
+    if ver is None or ver["status"] != "approved":
+        raise HTTPException(404, "MARKET_ITEM_UNAVAILABLE")
+    return _published_dict(item, ver)
+
+
+def published_items(c, *, limit: int = 50, offset: int = 0) -> list[dict]:
+    """Return a paginated slice of published creator items with batched version lookup."""
+    if limit <= 0:
+        return []
+    status_expr = _json_field_sql(c, "status")
+    pub_expr = _json_field_sql(c, "publishedVersion")
+    rows = c.execute(
+        f"SELECT data FROM records WHERE site=? AND kind='creator-item' "
+        f"AND {status_expr}!='suspended' AND {pub_expr} IS NOT NULL "
+        "ORDER BY id LIMIT ? OFFSET ?",
+        (SITE, limit, offset),
+    ).fetchall()
+    if not rows:
+        return []
+    items = [json.loads(row[0]) for row in rows]
+    ver_keys = [f"{item['id']}:v{item['publishedVersion']:06d}" for item in items]
+    placeholders = ",".join("?" for _ in ver_keys)
+    ver_rows = c.execute(
+        f"SELECT id, data FROM records WHERE site=? AND kind='creator-version' "
+        f"AND id IN ({placeholders})",
+        (SITE, *ver_keys),
+    ).fetchall()
+    ver_by_key = {row[0]: json.loads(row[1]) for row in ver_rows}
+    result = []
+    for item, vkey in zip(items, ver_keys):
+        ver = ver_by_key.get(vkey)
+        if ver is not None and ver["status"] == "approved":
+            result.append(_published_dict(item, ver))
     return result
 
 
@@ -535,6 +604,8 @@ def review_version(
         raise HTTPException(403, "SELF_REVIEW_FORBIDDEN")
     if item["status"] == "suspended":
         raise HTTPException(409, "CREATOR_ITEM_SUSPENDED")
+    if ver["status"] == "superseded":
+        raise HTTPException(409, "VERSION_SUPERSEDED")
     if ver["status"] != "pending":
         raise HTTPException(409, "VERSION_ALREADY_REVIEWED")
     pub_ver = item.get("publishedVersion") or 0
@@ -550,6 +621,10 @@ def review_version(
 
     item["updatedAt"] = at
     if body.decision == "approved":
+        for other in _versions_of(c, item_id):
+            if other["version"] < version and other["status"] == "pending":
+                other["status"] = "superseded"
+                _save_version(c, item_id, other)
         item["publishedVersion"] = version
         item["title"] = ver["title"]
         item["description"] = ver["description"]
@@ -585,6 +660,12 @@ def submit_report(c, reporter_id: str, item_id: str, body: ReportInput, idempote
     payload = {"itemId": item_id, **body.model_dump()}
 
     def create(new_id: str) -> str:
+        open_key = f"{item_id}:{reporter_id}"
+        existing_open = get(c, SITE, "creator-report-open", open_key)
+        if existing_open is not None:
+            existing_rec = get(c, SITE, "creator-report", f"{item_id}:{existing_open['reportId']}")
+            if existing_rec is not None and existing_rec["status"] == "open":
+                raise HTTPException(409, "REPORT_ALREADY_OPEN")
         report_id = f"rep_{new_id[:12]}"
         at = _now()
         record = {
@@ -600,6 +681,7 @@ def submit_report(c, reporter_id: str, item_id: str, body: ReportInput, idempote
             "resolvedAt": None,
         }
         put(c, SITE, "creator-report", f"{item_id}:{report_id}", record)
+        put(c, SITE, "creator-report-open", open_key, {"reportId": report_id})
         return report_id
 
     report_id = once(c, reporter_id, "creator-report", idempotency_key, payload, create)
@@ -607,10 +689,7 @@ def submit_report(c, reporter_id: str, item_id: str, body: ReportInput, idempote
 
 
 def list_reports(c, *, status: str | None = None, limit: int = 50, offset: int = 0) -> list[dict]:
-    items = _all(c, "creator-report")
-    if status is not None:
-        items = [r for r in items if r["status"] == status]
-    return items[offset : offset + limit]
+    return _list_records(c, "creator-report", status=status, limit=limit, offset=offset)
 
 
 def resolve_report(
@@ -639,6 +718,10 @@ def resolve_report(
     record["resolvedBy"] = reviewer_id
     record["resolvedAt"] = at
     put(c, SITE, "creator-report", key, record)
+    c.execute(
+        "DELETE FROM records WHERE site=? AND kind=? AND id=?",
+        (SITE, "creator-report-open", f"{item_id}:{record['reporterId']}"),
+    )
     if body.suspend and item is not None:
         suspend_item(c, reviewer_id, item_id, body.note or f"신고 처리({report_id})")
     return record
@@ -700,10 +783,7 @@ def submit_appeal(c, creator_id: str, item_id: str, body: AppealInput) -> dict:
 
 
 def list_appeals(c, *, status: str | None = None, limit: int = 50, offset: int = 0) -> list[dict]:
-    items = _all(c, "creator-appeal")
-    if status is not None:
-        items = [a for a in items if a["status"] == status]
-    return items[offset : offset + limit]
+    return _list_records(c, "creator-appeal", status=status, limit=limit, offset=offset)
 
 
 def decide_appeal(
@@ -737,7 +817,15 @@ def decide_appeal(
         if target == "suspension":
             if item["status"] == "suspended":
                 item["suspendReason"] = None
-                item["status"] = "approved" if item.get("publishedVersion") else "pending"
+                if item.get("publishedVersion"):
+                    item["status"] = "approved"
+                else:
+                    latest = get_version(c, item_id, item["currentVersion"])
+                    item["status"] = (
+                        "pending"
+                        if latest is not None and latest["status"] == "pending"
+                        else "rejected"
+                    )
                 item["updatedAt"] = at
                 put(c, SITE, "creator-item", item_id, item)
         else:
