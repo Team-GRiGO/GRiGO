@@ -325,6 +325,75 @@ def test_split_checker_observes_target_even_before_control_records_stop(routed, 
         assert stored(conn, SITE, incidents.CHECK, "1")["status"] == "void"
 
 
+@pytest.mark.parametrize("healthy, feed_first", [(True, False), (False, True)])
+def test_split_incident_survives_delivery_before_restore_receipt(routed, monkeypatch, healthy, feed_first):
+    from test_admin import COGNITO_SETTINGS
+    from test_incidents import URL, sign_in
+
+    for key, value in COGNITO_SETTINGS.items():
+        monkeypatch.setenv(key, value)
+    operator = TestClient(control_app)
+    sign_in(operator)
+
+    def incident():
+        response = operator.get(URL)
+        assert response.status_code == 200, response.text
+        [found] = response.json()["incidents"]
+        return found
+
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(incidents, "now", lambda: clock[0])
+    monkeypatch.setattr(checks, "browse", lambda *_: [])
+    # The seeded B site is a healthy comparison for A's broken generation.
+    history = control.get("/v1/sites/founder-b/releases", headers=headers("read", "b")).json()
+    with db() as conn:
+        incidents.queue_check(conn, B["siteId"], 1, B["baseRelease"], history[0]["specHash"])
+    one = submit("first", draft(control, "first"))
+    assert run(routed) == (1, 0) and get(one)["status"] == "live"
+    checks.run_once()
+    two = submit("second", draft(control, "second"))
+    assert run(routed) == (1, 0) and get(two)["status"] == "live"
+    monkeypatch.setattr(checks, "browse", lambda site, _: ["BLOCK_MISSING"] if site == SITE else [])
+    checks.run_once()
+    clock[0] += incidents.RETRY
+    checks.run_once()
+    failure = incident()
+    assert failure["status"] == "awaiting_approval" and failure["generation"] == 2
+    approved = operator.post(
+        f"{URL}/{failure['id']}/restore", json={"version": failure["version"]},
+        headers={"Idempotency-Key": "restore"},
+    )
+    assert approved.status_code == 200, approved.text
+    waiting = approved.json()
+    assert waiting["status"] == "restoring"
+    assert run(routed) == (1, 0)
+    assert public.get(PAGE).json()["spec"]["blocks"][0]["text"] == "first"
+    # Reading either the feed or the checks must not confuse the switch with
+    # a different publication while control still shows the old generation.
+    if feed_first:
+        monkeypatch.delenv("GRIGO_TEST_VISIBILITY_OWNER_LIVE_URL")
+        assert incident() == waiting
+    clock[0] += incidents.WATCH
+    checks.run_once()
+    assert incident() == waiting
+    with db() as conn:
+        assert stored(conn, SITE, incidents.CHECK, "2")["status"] == "void"
+    assert get("/releases/" + waiting["restoreRequestId"])["status"] == "live"
+    assert incident()["restoredGeneration"] == 3
+    if healthy:
+        monkeypatch.setattr(checks, "browse", lambda *_: [])
+    checks.run_once()
+    if not healthy:
+        clock[0] += incidents.RETRY
+        checks.run_once()
+    result = incident()
+    assert result["id"] == failure["id"]
+    assert (result["status"], result["reason"]) == (
+        ("closed", "RECOVERED") if healthy else ("manual", "RESTORE_FAILED")
+    )
+    assert [event["kind"] for event in result["events"]].count("restore_published") == 1
+
+
 def test_split_b_baseline_is_virtual_and_closed_rows_stay_private(routed):
     site = B["siteId"]
     path, visitor = "/v1/sites/" + site, "/sites/" + site
