@@ -71,6 +71,7 @@ def create_app():
     from releases import router as releases
     from submissions import router as submissions
     from support_chat import router as support_chat
+    from voice import router as voice
 
     from packages import traffic
     from packages.login import login_router
@@ -83,11 +84,13 @@ def create_app():
     app.include_router(submissions)
     app.include_router(customers)
     app.include_router(booking)
+    app.include_router(voice)
     app.include_router(admin)
     app.include_router(support_chat)
     app.include_router(login_router(founder=False))
     app.include_router(runtime.host_router)
     app.include_router(runtime.booking_router)
+    app.include_router(runtime.voice_router)
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
     app.get("/sites/{siteId}/images/{assetId}", response_class=runtime.Response)(runtime.published_image)
     app.post("/sites/{siteId}/events", status_code=204)(runtime.events)

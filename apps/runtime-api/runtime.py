@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from packages import booking, customers, section_images
+from packages import booking, customers, section_images, voice
 from packages.forms import (
     Submission,
     accepting,
@@ -359,6 +359,74 @@ def cancel(siteId: str, bookingId: str, member: MemberId):
 
 
 app.include_router(booking_router)
+
+
+class VoiceOffered(Strict):
+    open: bool
+    voiceVersion: str | None
+    config: voice.VoiceConfig | None
+
+
+class VoiceAccepted(Strict):
+    entryId: str
+    kind: Literal["review", "survey"]
+    releaseId: str
+    receivedAt: datetime
+    refinementStatus: Literal["ready", "needs_review", "failed"]
+
+
+def voice_ready():
+    if split():
+        raise HTTPException(501, "Voice is unavailable in split DB test mode")
+
+
+voice_router = APIRouter(
+    prefix="/sites/{siteId}",
+    dependencies=[Depends(voice_ready)],
+    responses={501: {"description": "Voice unavailable in split DB test mode"}},
+)
+
+
+@voice_router.get("/voice", response_model=VoiceOffered, responses={404: {"description": "No public page"}})
+def voice_offered(siteId: str, response: Response):
+    """Active survey/review settings for visitors."""
+    response.headers["Cache-Control"] = "no-store"
+    with db("runtime", read_only=True) as c:
+        return voice.offered(c, siteId)
+
+
+@voice_router.post(
+    "/voice/entries",
+    status_code=201,
+    response_model=VoiceAccepted,
+    responses={
+        403: {"description": "Voice or this kind is closed"},
+        404: {"description": "No public page"},
+        409: {"description": "VOICE_CHANGED, or the key was used for another submission"},
+        422: {"description": "Invalid request, or detail.fields with a message for each wrong answer"},
+        429: {"description": "Too many voice submissions"},
+    },
+)
+def submit_voice(
+    siteId: str,
+    body: voice.VoiceSubmission,
+    request: Request,
+    idempotency_key: str = Header(min_length=1, max_length=100),
+):
+    """Submit a survey response or review. Anonymous allowed; attaches memberId when signed in."""
+    member = member_session(request, siteId)
+    with voice.voice_store("runtime") as c:
+        return voice.receive(
+            c,
+            siteId,
+            idempotency_key,
+            body,
+            sender_of(request),
+            member.memberId if member else None,
+        )
+
+
+app.include_router(voice_router)
 
 if trial_available("GRIGO_TRIAL_PAYMENTS", "packages.trial_checkout"):
     from packages.trial_checkout import checkout
