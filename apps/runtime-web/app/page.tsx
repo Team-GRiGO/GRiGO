@@ -347,7 +347,7 @@ export default function Runtime() {
   if (!site && !offline) return <Loading />;
   if (site && sections)
     return (
-      <>
+      <div className={site.pages?.length ? "public-section-layout" : undefined}>
         <PageMenu site={site} />
         {checkout}
         {login}
@@ -365,7 +365,7 @@ export default function Runtime() {
             {message}
           </p>
         )}
-      </>
+      </div>
     );
   return (
     <>

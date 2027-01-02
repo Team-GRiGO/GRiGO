@@ -197,5 +197,8 @@ trap - ERR
 # Let old nginx workers pass on their last requests. The stop then waits for running AI jobs.
 sleep 5
 systemctl disable --now "$old_unit"
+# The old process may have finished an AI job after the public probe.
+# Automatic rollback is over. On failure keep Studio locked for repair.
+check_saved_pages
 rm "$dir/.deploy-pending"
 echo "DEPLOYED $rev on $new"

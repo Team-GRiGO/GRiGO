@@ -387,7 +387,8 @@ def test_deploy():
     assert "--check-export >export-check.log 2>&1" in commands
     assert "-E -s -m scripts.check_saved_components >>export-check.log 2>&1" in commands
     assert 'if [ "$2" = "$new" ]; then check_saved_pages; fi' in commands
-    assert commands.index('point_nginx "$old" "$new"') < commands.rindex("check_saved_pages") < commands.rindex("trap - ERR")
+    switch = commands.index('point_nginx "$old" "$new"')
+    assert switch < commands.index("check_saved_pages", switch) < commands.rindex("trap - ERR")
     line = commands[fetch:].splitlines()[0].split("||")[0]
     assert re.search(r"(?:&>>?\s*\S+\.log|>>?\s*\S+\.log\s+2>&1)", line)
     assert commands.index("trap rollback ERR") < commands.index("/v1/admin/cognito/start")
@@ -406,8 +407,8 @@ def test_deploy_guard_order():
     switch = script.index('point_nginx "$old" "$new"')
     stop = script.index('systemctl disable --now "$old_unit"')
     unlock = script.index("rm " + marker)
-    assert lock < start < probe < switch < script.rindex("check_saved_pages")
-    assert script.rindex("check_saved_pages") < script.rindex("trap - ERR") < stop < unlock < script.index('echo "DEPLOYED')
+    assert lock < start < probe < switch < script.index("check_saved_pages", switch) < script.rindex("trap - ERR")
+    assert script.rindex("trap - ERR") < stop < script.rindex("check_saved_pages") < unlock < script.index('echo "DEPLOYED')
 
 
 def test_generated_files_ignored():
