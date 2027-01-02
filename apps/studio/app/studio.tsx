@@ -721,6 +721,8 @@ export function Chat({
   onChange,
   onSend,
   sent,
+  restored,
+  onRestored,
   input,
   about,
   onAboutClear,
@@ -750,9 +752,12 @@ export function Chat({
   value: string;
   onChange: (value: string) => void;
   // 보내지 않았으면 false
-  onSend: (text: string, attached: number) => boolean;
+  onSend: (text: string, files: File[]) => boolean;
   // 팝업에서 확인한 뒤 보낸 횟수
   sent: number;
+  // 실패·중지 후 되돌려놓을 첨부 파일
+  restored?: { seq: number; files: File[] };
+  onRestored?: () => void;
   input: RefObject<HTMLTextAreaElement | null>;
   about?: string;
   onAboutClear: () => void;
@@ -777,11 +782,11 @@ export function Chat({
   // 다시 만들면 단계 목록이 여러 개가 된다. 마지막 것만 진행 상태를 따른다.
   const current = messages.findLastIndex((m) => m.steps);
   const card = messages.findLastIndex((m) => m.card);
-  function send(attached: number) {
+  function send(files: File[]) {
     const text = value.trim();
     if (!text) return false;
     onChange("");
-    return onSend(text, attached);
+    return onSend(text, files);
   }
   return (
     <section className="g-side" aria-label="채팅">
@@ -873,7 +878,7 @@ export function Chat({
               questions={questions}
               busy={busy}
               onSubmit={onAnswers}
-              onPick={(text) => onSend(text, 0)}
+              onPick={(text) => onSend(text, [])}
             />
           )}
           {suggest && (
@@ -891,7 +896,7 @@ export function Chat({
                         ? onForm()
                         : text === BOOK_CHIP
                           ? onBooking()
-                        : onSend(text, 0)
+                          : onSend(text, [])
                   }
                 >
                   {text}
@@ -909,6 +914,8 @@ export function Chat({
         onChange={onChange}
         onSend={send}
         sent={sent}
+        restored={restored}
+        onRestored={onRestored}
         input={input}
         about={about}
         onAboutClear={onAboutClear}

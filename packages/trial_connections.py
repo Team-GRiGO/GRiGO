@@ -156,7 +156,14 @@ def _notices(c, site, cfg):
     prior = set(cfg.get("priorOrders", ()))
     if "priorOrders" in cfg:
         for record, event in _records(c, site, "trial-outbox"):
-            if record not in prior and event.get("delivery") == "pending":
+            # Legacy queued notices only have the opt-in snapshot above.
+            # New requests bind their generation before any provider call.
+            if (
+                record not in prior
+                and event.get("delivery") == "pending"
+                and cfg.get("generation")
+                and event.get("generation", cfg["generation"]) == cfg["generation"]
+            ):
                 yield "order:" + record
     for record, generation in _records(c, site, "trial-notice-example"):
         if generation == cfg["generation"]:
