@@ -115,7 +115,8 @@ def test_slot_reopens(paused, outcome):
     start("three")
 
 
-def test_cancel_during_model_call_holds_one_of_two_slots_until_return(monkeypatch):
+@pytest.mark.parametrize("lease", ["valid", "expired", "expired-and-pruned"])
+def test_cancel_during_model_call_holds_one_of_two_slots_until_return(monkeypatch, lease):
     """Exercise the real worker and cancellation path with a delayed provider."""
     entered = {key: Event() for key in ("first", "second")}
     release = {key: Event() for key in entered}
@@ -139,6 +140,30 @@ def test_cancel_during_model_call_holds_one_of_two_slots_until_return(monkeypatc
             assert control.get(f"{path}/{job}").json()["errorCode"] == "CANCELLED"
             second = pool.submit(start, "two", prompt="second")
             assert entered["second"].wait(10)
+            if lease != "valid":
+                # The model still has not returned. Simulate a missed heartbeat,
+                # including another process cleaning up the expired lease.
+                with db() as c:
+                    put(c, "founder-a", "job-lease", job, time.time() - 1)
+                    if lease == "expired-and-pruned":
+                        jobs.current(c, "founder-a", job)
+                        ids = get(c, "founder-a", "running-jobs", "current")
+                        put(c, "founder-a", "running-jobs", "current", [i for i in ids if i != job])
+                with db() as c:
+                    jobs.claim(c, "independent", "other")
+                with pytest.raises(HTTPException) as error, db() as c:
+                    jobs.claim(c, "also-owned", "other", ["also-owned", "founder-a"])
+                assert error.value.detail == "CANCELLED_JOBS_DRAINING"
+                # Two local calls plus one remote lease, without counting
+                # the second local call twice for its valid lease.
+                with monkeypatch.context() as patch:
+                    patch.setattr(jobs, "JOBS", 3)
+                    with db() as c:
+                        jobs.claim(c, "independent", "free")
+                    with pytest.raises(HTTPException) as error, db() as c:
+                        put(c, "remote", "job-lease", "third", time.time() + 60)
+                        jobs.claim(c, "independent", "busy")
+                    assert error.value.status_code == 429
             denied = post("three", prompt="third")
             assert denied.status_code == 429
             assert denied.json()["detail"] == "CANCELLED_JOBS_DRAINING"

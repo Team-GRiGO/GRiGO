@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from threading import Event, Lock, Thread
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import Field, ValidationError
 from files import attached
@@ -81,6 +82,8 @@ POOL = ThreadPoolExecutor(JOBS, "ai-job")
 # Jobs holding a thread. A cancelled job holds its thread until the model answers, so
 # stored jobs cannot tell whether POOL is full.
 WORKING: set[Future] = set()
+# Never keep a future alive just to remember which owner it counts against.
+WORKER_IDS: WeakKeyDictionary[Future, tuple[str, str]] = WeakKeyDictionary()
 LEASE_SECONDS = 45
 RECOVERIES = 3  # Bound work that repeatedly kills a worker before it can finish.
 ACCEPTING = Lock()
@@ -173,9 +176,26 @@ def accepting(background):
                 with db() as c:
                     release_lease(c, args[0], args[1], token)
                 raise
-            WORKING.add(job)
-            job.add_done_callback(WORKING.discard)
+            track(job, args[0], args[1])
             background.add_task(wait, job)
+
+
+def track(future, site, job):
+    # Both normal dispatch and recovery register under ACCEPTING.
+    WORKER_IDS[future] = site, job
+    WORKING.add(future)
+    future.add_done_callback(WORKING.discard)
+
+
+def executing_slots(c):
+    # A missed heartbeat revokes the right to save, not an in-flight model
+    # call. Count it once alongside the DB lease, even after another process
+    # prunes running-jobs. A queued or completed future adds no local slot.
+    slots = {WORKER_IDS[f] for f in WORKING.copy() if f in WORKER_IDS and f.running()}
+    leases = c.execute("SELECT site,id,data FROM records WHERE kind='job-lease'")
+    now = time.time()
+    slots.update((site, job) for site, job, data in leases if json.loads(data) > now)
+    return slots
 
 
 def release_lease(c, site, job, token=None):
@@ -255,8 +275,8 @@ def recover_jobs():
     with ACCEPTING:
         waiting = []
         with db() as c:
-            leases = c.execute("SELECT data FROM records WHERE kind='job-lease'").fetchall()
-            available = min(JOBS - len(WORKING), JOBS - sum(json.loads(row[0]) > time.time() for row in leases))
+            executing = executing_slots(c)
+            available = JOBS - max(len(WORKING), len(executing))
             rows = c.execute("SELECT site,id FROM records WHERE kind='job-input' ORDER BY site,id").fetchall()
             for site, job in rows:
                 c.execute("SAVEPOINT recover_job")
@@ -267,7 +287,7 @@ def recover_jobs():
                         if (get(c, site, "job-lease", job) or 0) <= time.time():
                             release_lease(c, site, job)
                         continue
-                    if available <= 0 or (get(c, site, "job-lease", job) or 0) > time.time():
+                    if available <= 0 or (site, job) in executing:
                         continue
                     snapshot = get(c, site, "job-input", job)
                     if snapshot["settings"] != job_settings():
@@ -301,8 +321,7 @@ def recover_jobs():
                 with db() as c:
                     release_lease(c, site, job, token)
                 raise
-            WORKING.add(future)
-            future.add_done_callback(WORKING.discard)
+            track(future, site, job)
 
 
 def recover_loop(stopped):
@@ -322,9 +341,8 @@ def holding_slot(c, site, job):
     )
 
 
-def reserved_slots(c):
-    leases = c.execute("SELECT site,id,data FROM records WHERE kind='job-lease'").fetchall()
-    reserved = {(site, job) for site, job, data in leases if json.loads(data) > time.time()}
+def reserved_slots(c, executing):
+    reserved = executing.copy()
     rows = c.execute(
         "SELECT snapshot.site,snapshot.id,job.data FROM records AS snapshot "
         "JOIN records AS job ON job.site=snapshot.site AND job.id=snapshot.id AND job.kind='job' "
@@ -341,14 +359,16 @@ def claim(c, site, job, sites=None):
     A cancelled job still holds its slot until the worker releases its lease.
     """
     # A job waiting for a thread would use up its time limit before it starts.
-    if len(WORKING) >= JOBS or reserved_slots(c) >= JOBS:
+    executing = executing_slots(c)
+    if len(WORKING) >= JOBS or reserved_slots(c, executing) >= JOBS:
         raise HTTPException(429, "Too many running jobs on the service")
     running = 0
     draining = False
     local_ids = []
     for owned in sites or [site]:
         ids = get(c, owned, "running-jobs", "current") or []
-        active = [i for i in ids if holding_slot(c, owned, i)]
+        active = [i for i in ids if (owned, i) in executing or holding_slot(c, owned, i)]
+        active.extend(i for s, i in executing if s == owned and i not in ids)
         draining |= any(
             (get(c, owned, "job", i) or {}).get("errorCode") == "CANCELLED"
             for i in active

@@ -25,6 +25,8 @@ export type Fix = {
   about?: string;
   // 질문에 답한 내용을 모아 보낸 것이면 그 개수
   answers?: number;
+  // 함께 첨부한 파일. 업로드 뒤 fileIds로 보낸다.
+  files?: File[];
 };
 export const fixOpening = ({
   text,
