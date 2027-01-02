@@ -371,7 +371,7 @@ def _stage(directory, specs, site):
     # A single immutable set identifies exactly the selected photos across
     # every page. A stale filename must never resolve through an older set.
     photos = {}
-    selected = section_images.selected(*specs)
+    selected = section_images.visible(*specs)
     if selected:
         from packages.local import db
 

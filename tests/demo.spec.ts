@@ -1143,6 +1143,32 @@ test("섹션 페이지 · 공개 화면의 소셜 링크는 새 탭에서 열고
   await expect(tel).not.toHaveAttribute("target");
 });
 
+test("섹션 페이지 · 카드를 모두 뺀 탭은 함께 없애고 남은 탭을 연다", async ({ page }) => {
+  await fakeSections(page);
+  const html =
+    '<section data-tabs><h2>수강료</h2><div role="tablist">' +
+    '<button role="tab" aria-controls="p0" aria-selected="true" tabindex="0">평일</button>' +
+    '<button role="tab" aria-controls="p1" aria-selected="false" tabindex="-1">주말</button></div>' +
+    '<div class="weekday" role="tabpanel" id="p0"><p>평일 수업</p></div>' +
+    '<div class="weekend" role="tabpanel" id="p1" hidden><p>주말 수업</p></div></section>';
+  let hidden = ["@weekday.0"];
+  await page.route("**/sites/founder-b", (route) =>
+    route.fulfill({
+      json: { siteId: "founder-b", releaseId: "v9", spec: { ...socialSpec, blocks: socialSpec.blocks.map((b) => (b.id === "courses" ? { ...b, props: { html }, hidden } : b)) } },
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  );
+  await page.goto("http://127.0.0.1:3001/?site=founder-b");
+  const frame = page.frameLocator("iframe.section-page");
+  await expect(frame.getByText("주말 수업")).toBeVisible();
+  await expect(frame.getByRole("tab")).toHaveText(["주말"]);
+  await expect(frame.getByRole("tab")).toHaveAttribute("aria-selected", "true");
+  hidden = ["@weekday.0", "@weekend.0"];
+  await page.reload();
+  await expect(frame.getByRole("heading", { name: "수강료" })).toBeVisible();
+  await expect(frame.getByRole("tab")).toHaveCount(0);
+});
+
 test("섹션 페이지 · 여러 부분을 골라 입력창에 담고 한꺼번에 뺀다", async ({ page }) => {
   await fakeSections(page);
   const html =

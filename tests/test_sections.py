@@ -1,4 +1,5 @@
 import json
+import re
 import random
 from copy import deepcopy
 from inspect import signature
@@ -1322,25 +1323,102 @@ def test_public_page_masks_hidden_words(draft):
     assert control.get(SITE + "draft", headers=AUTH).json()["spec"] == draft["spec"]
 
 
-def test_public_spec_keeps_what_code_reads():
+def shown_to_visitors(props, *hidden, type="Cards"):
     from packages.hidden import public_spec
 
+    return public_spec({"blocks": [{"id": "a", "type": type, "props": props, "hidden": list(hidden)}]})["blocks"][0]["props"]
+
+
+def shape(text):
+    return "".join("0" if c.isdigit() else "가" if c.isalpha() else c for c in text)
+
+
+def test_public_spec_keeps_what_code_reads():
     card = {"title": "김하늘", "date": "2027.01.09", "phone": "010-1234-5678", "image": "asset_photo",
             "url": "https://example.org/me", "button": {"label": "신청", "target": "open-apply"}}
-    spec = {"blocks": [{"id": "a", "props": {"cards": [card, card]}, "hidden": ["cards.0", "cards.1.phone"]}]}
-    first, second = public_spec(spec)["blocks"][0]["props"]["cards"]
-    assert first == {"title": "가가가", "date": "1111.11.11", "phone": "111-1111-1111", "image": "asset_photo",
-                     "url": "https://example.com", "button": {"label": "가가", "target": "open-apply"}}
-    assert second == {**card, "phone": "111-1111-1111"}
-    assert spec["blocks"][0]["props"]["cards"][0] == card
+    props = {"cards": [card, deepcopy(card)]}
+    first, second = shown_to_visitors(props, "cards.0", "cards.1.phone")["cards"]
+    for got, old in ((first["title"], "김하늘"), (first["date"], card["date"]), (first["phone"], card["phone"]),
+                     (first["button"]["label"], "신청"), (second["phone"], card["phone"])):
+        assert got != old and shape(got) == shape(old)
+    assert first["image"] == "asset_photo" and first["url"] == "https://example.com"
+    assert first["button"]["target"] == "open-apply"
+    assert second == {**card, "phone": second["phone"]}
+    assert props["cards"][0] == card
     title = {"title": "매일 줄여 봐요", "accent": "줄여 봐요", "price": "9,000원"}
-    spec = {"blocks": [{"id": "a", "props": title, "hidden": ["accent", "price"]}]}
-    assert public_spec(spec)["blocks"][0]["props"] == {"title": "매일 가가 가가", "accent": "가가 가가", "price": "9,000원"}
-    spec["blocks"][0]["hidden"] = ["title"]
-    assert public_spec(spec)["blocks"][0]["props"] == {"title": "가가 가가 가가", "accent": "가가 가가", "price": "9,000원"}
+    for hidden, kept in (("accent", "매일 "), ("title", "")):
+        seen = shown_to_visitors(title, hidden, "price")
+        assert seen["accent"] != title["accent"] and seen["title"].endswith(seen["accent"])
+        assert seen["title"].startswith(kept) and shape(seen["title"]) == shape(title["title"]) and seen["price"] == "9,000원"
+    assert "매일" not in seen["title"]
     logos = {"items": [{"image": "asset_logo", "alt": "가온 회사"}, {"image": "asset_logo", "alt": "나래 회사"}]}
-    spec = {"blocks": [{"id": "a", "props": logos, "hidden": ["items.0.image"]}]}
-    assert [i["alt"] for i in public_spec(spec)["blocks"][0]["props"]["items"]] == ["가가 가가", "나래 회사"]
+    first, second = shown_to_visitors(logos, "items.0.image")["items"]
+    assert first["alt"] != "가온 회사" and second["alt"] == "나래 회사"
+
+
+def test_masked_words_stay_apart():
+    """화면은 글로 부분을 찾으므로 서로 다른 글이 같은 글로 바뀌면 뺀 부분을 찾지 못한다."""
+    words = ["국어", "영어", "수학", "1월", "2월", "3", "4", "가가"]
+    seen = shown_to_visitors({"cards": [{"title": w} for w in [*words, "국어"]]}, "cards")["cards"]
+    got = [c["title"] for c in seen]
+    assert len(set(got)) == len(words) and got[0] == got[-1]
+    assert not any(a == b for a, b in zip(got[:5], words))
+
+
+@pytest.mark.parametrize(("type", "key", "props"), [
+    ("HeroScreen", "@site-hero-screen__title.0", {"title": {"line1": "<비밀>", "line2": "<비밀>둘"}}),
+    ("FeatureCards", "@site-section-title.0", {"heading": {"title": {"line1": "<비밀>", "line2": "<비밀>둘"}}}),
+    ("AboutSection", "@site-statement.0", {"segments": [{"text": "<비밀>"}, {"text": "<비밀>둘", "muted": True}]}),
+    ("AboutSection", "@site-statement__muted.0", {"segments": [{"text": "그대로"}, {"text": "<비밀>", "muted": True}]}),
+    ("AboutSection", "@site-stat__quote.0", {"stats": {"quote": {"quote": "<비밀>", "label": "그대로"}}}),
+    ("AboutSection", "@div.0", {"stats": {"quote": {"quote": "<비밀>", "label": "그대로"}}}),
+    ("FeaturedNews", "@time.0", {"main": {"date": "<비밀>"}, "items": [{"date": "그대로"}]}),
+    ("FeaturedNews", "items.1@time.0", {"items": [{"date": "그대로"}, {"date": "<비밀>"}]}),
+    ("ScheduleList", "items.0@site-schedule__date.0", {"items": [{"period": "<비밀>"}, {"period": "그대로"}]}),
+    ("NoticeList", "items.0@site-notice__date.0", {"items": [{"date": "<비밀>"}, {"date": "그대로"}]}),
+    ("PriceCards", "groups.0.items.0", {"groups": [{"label": "<비밀>", "items": [{"title": "<비밀>둘"}]},
+                                                  {"label": "그대로", "items": [{"title": "그대로"}]}]}),
+    ("QuoteBubbles", "title", {"title": "<비밀>", "stat": {"value": "<비밀>", "source": "그대로"}}),
+])
+def test_words_drawn_in_a_named_part_are_masked(type, key, props):
+    """값이 아니라 그린 상자의 이름으로 뺀 부분도 그 안의 글을 가린다."""
+    seen = json.dumps(shown_to_visitors(props, key, type=type), ensure_ascii=False)
+    assert "비밀" not in seen
+    assert seen.count("그대로") == json.dumps(props, ensure_ascii=False).count("그대로")
+
+
+def test_hidden_upload_ids_are_replaced():
+    a, b = ("asset_upload_" + c * 32 for c in "ab")
+    props = {"image": a, "cards": [{"image": a}, {"image": b}, {"image": b, "photo": "asset_stock_x"}]}
+    seen = shown_to_visitors(props, "cards.0.image", "cards.1", "cards.2.image", "cards.2.photo")
+    # a는 다른 자리에 보이므로 그대로다. 같은 사진은 같은 ID로 바뀐다.
+    assert seen["image"] == seen["cards"][0]["image"] == a
+    assert b not in json.dumps(seen) and seen["cards"][1]["image"] == seen["cards"][2]["image"]
+    assert re.fullmatch(r"asset_upload_[a-f0-9]{32}", seen["cards"][1]["image"])
+    assert seen["cards"][2]["photo"] == "asset_stock_x"
+
+
+def test_hidden_upload_is_not_served(manual_draft, monkeypatch, tmp_path):
+    """뺀 사진의 원본은 공개 주소로 열리지 않고, 다시 넣으면 열린다."""
+    from packages import stock_photos
+
+    monkeypatch.setattr(stock_photos, "ROOT", tmp_path / "missing-approval")
+    photo = upload_image()
+    select_photo(manual_draft, photo)
+    assert save(manual_draft).status_code == 200
+    block = manual_draft["spec"]["blocks"][2]
+    public = TestClient(runtime)
+    for turn, (hidden, status) in enumerate(((["cards.0.image"], 404), ([], 200), (["cards.0"], 404))):
+        block.pop("hidden", None)
+        if hidden:
+            block["hidden"] = hidden
+        released = control.post(SITE + "releases", headers={**AUTH, "Idempotency-Key": f"release-{turn}"}, json=manual_draft)
+        assert released.status_code == 202, released.text
+        seen = public.get("/sites/founder-a")
+        manual_draft.update(baseRelease=seen.json()["releaseId"], revision=manual_draft["revision"] + 1)
+        assert (photo in seen.text) == (status == 200)
+        assert public.get("/sites/founder-a/images/" + photo).status_code == status
+        assert control.get(SITE + "editor-images/" + photo, headers=AUTH).status_code == 200
 
 
 @components

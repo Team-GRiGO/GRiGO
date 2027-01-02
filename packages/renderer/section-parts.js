@@ -198,6 +198,18 @@ function bare(root) {
   return !copy.textContent.trim() && !copy.querySelector(MEDIA);
 }
 
+// 판이 없어진 탭은 누르면 오류가 나므로 함께 없앤다. 열려 있던 탭이면 남은 첫 탭을 연다.
+function untab(widget, drop) {
+  const panel = (tab) => widget.querySelector("#" + CSS.escape(tab.getAttribute("aria-controls")));
+  const tabs = [...widget.querySelectorAll("[role=tab][aria-controls]")];
+  const left = tabs.filter(panel);
+  for (const tab of tabs) if (!left.includes(tab)) drop(tab);
+  if (!left.length || left.some((tab) => tab.getAttribute("aria-selected") === "true")) return;
+  left[0].setAttribute("aria-selected", "true");
+  left[0].tabIndex = 0;
+  panel(left[0]).hidden = false;
+}
+
 // 뺀 부분을 없앤다. 그래서 비게 된 상자도 함께 없애 빈자리를 남기지 않는다.
 export function hide(parts, hidden, whole) {
   const drop = (e) => {
@@ -211,14 +223,21 @@ export function hide(parts, hidden, whole) {
     }
     if (whole && !root.querySelector("[data-block]") && bare(root)) root.remove();
   };
-  const list = hidden.flatMap((key) => parts.get(key) ?? []);
+  // 카드를 모두 빼면 덜지 않고 그리므로(trim) 카드 상자를 찾지 못한 글도 함께 없앤다.
+  const list = hidden.flatMap((key) =>
+    [...parts].flatMap(([name, found]) =>
+      name === key || name.startsWith(key + ".") || name.startsWith(key + "@") ? found : [],
+    ),
+  );
   const page = list[0]?.getRootNode(); // empties는 화면에 없는 복사본에서 뺀다
   for (const e of list) {
     if (e.getRootNode() !== page) continue;
     const widget = e.closest(WIDGET);
     if (backdrop(e, e.closest("[data-block]"))) delete e.dataset.part;
     else drop(e);
-    if (widget?.getRootNode() === page && !widget.querySelector("[data-part]")) drop(widget);
+    if (widget?.getRootNode() !== page) continue;
+    if (!widget.querySelector("[data-part]")) drop(widget);
+    else if (widget.matches("[data-tabs]")) untab(widget, drop);
   }
 }
 

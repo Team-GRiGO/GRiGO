@@ -149,7 +149,7 @@ def published_image(siteId: str, assetId: str, if_none_match: str = Header(defau
         if not active:
             raise HTTPException(404)
         pages = published_pages(conn, siteId)
-        if assetId not in section_images.selected(active["spec"], *(p["spec"] for p in pages)):
+        if assetId not in section_images.visible(active["spec"], *(p["spec"] for p in pages)):
             raise HTTPException(404)
         digest = section_images.image_digest(conn, siteId, assetId)
     return section_images.serve(siteId, assetId, digest, if_none_match=if_none_match)
