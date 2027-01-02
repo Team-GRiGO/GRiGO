@@ -80,3 +80,28 @@ it("응답 유실 후 같은 요청 키로 재시도하고 서버 상태를 다�
   expect(keys[0]).toBeTruthy();
   expect(keys[1]).toBe(keys[0]);
 });
+
+it.each(["lost", "busy"])("재고 저장 실패(%s) 후 수량을 다시 읽고 이전 요청을 재전송하지 않는다", async failure => {
+  let left = 5;
+  let writes = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method === "POST") {
+      writes++;
+      if (failure === "busy") return reply({ detail: "DATABASE_BUSY" }, 503);
+      // 저장 직후 주문이 들어와 이전과 같은 판매 가능 수량이 됐다.
+      left = 8 - 3;
+      throw new TypeError("lost");
+    }
+    if (url.endsWith("/ordering")) return reply({ open: true });
+    if (url.endsWith("/stock")) return reply([{ itemId: "one", left }]);
+    return reply([{ itemId: "one", name: "꽃", visible: true }]);
+  }));
+  render(<Ordering siteId="founder-a" />);
+  open();
+  fireEvent.change(await screen.findByLabelText("꽃 판매 가능 수량"), { target: { value: "8" } });
+  fireEvent.click(screen.getByText("재고 저장"));
+  expect((await screen.findByRole("alert")).textContent).toContain("재고 저장 결과");
+  expect(screen.queryByText("같은 요청 다시 보내기")).toBeNull();
+  expect(screen.getByText("남은 수량 5개")).toBeTruthy();
+  expect(writes).toBe(1);
+});

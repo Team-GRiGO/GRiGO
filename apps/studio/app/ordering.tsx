@@ -43,12 +43,15 @@ function SettingsPanel({ site }: { site: string }) {
           await saveOrdering(site, change.path, change.body, change.key, controller.signal);
         } catch (reason) {
           if (controller.signal.aborted) return;
+          const code = statusOf(reason);
           if (detailOf(reason) === "STOCK_CHANGED") {
             message = "재고가 바뀌었어요. 최신 수량을 확인한 뒤 다시 입력해 주세요.";
           } else if (detailOf(reason) === "LOGIN_CLOSED") {
             message = "주문을 받으려면 방문자 로그인을 먼저 켜 주세요.";
-          } else if (statusOf(reason) === 503) {
+          } else if (detailOf(reason) === "Ordering is not ready on this server") {
             message = "이 서버에서는 아직 주문을 받을 수 없어요.";
+          } else if (change.path !== "ordering" && (code === undefined || code >= 500)) {
+            message = "재고 저장 결과를 확인하지 못했어요. 현재 수량을 확인한 뒤 필요하면 다시 입력해 주세요.";
           } else {
             throw reason;
           }
@@ -70,7 +73,7 @@ function SettingsPanel({ site }: { site: string }) {
         setError("이 환경에서는 주문 설정을 사용할 수 없어요.");
       } else {
         setError(saving ? "저장 결과를 확인하지 못했어요. 다시 조회해 주세요." : "주문 설정을 불러오지 못했어요.");
-        if (saving && change && (code === undefined || code >= 500)) setRetry(change);
+        if (saving && change?.path === "ordering" && (code === undefined || code >= 500)) setRetry(change);
       }
     } finally {
       if (!controller.signal.aborted) setBusy(false);
