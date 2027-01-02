@@ -473,7 +473,15 @@ def test_photo_migration_matches_the_public_projection(web, tmp_path, monkeypatc
 
 
 def test_visitor_events_host_and_module_permissions(web):
+    from packages import local
+
     setup_site()
+    # The split form adapter still imports the earlier connection name.
+    with web("runtime") as raw:
+        records = local.TestPostgresConnection(raw)
+        assert isinstance(records, PostgresConnection)
+        assert domains.resolve(records, "sample") == SITE
+        assert get(records, SITE, "draft", "current") is None
     visit = visits.Event(eventId="v", visitorId="reader", releaseId="r1", type="visit")
     with visits.visit_store("runtime") as conn:
         assert get(conn, SITE, "draft", "current") is None

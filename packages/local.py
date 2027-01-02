@@ -151,6 +151,11 @@ class PostgresConnection:
         return self.conn.execute(query.replace("?", "%s"), params)
 
 
+# Keep the split database adapters compatible while they migrate to the
+# shared wrapper. Both names must select the same record/upsert behavior.
+TestPostgresConnection = PostgresConnection
+
+
 @contextmanager
 def postgres_test_db(scope="control", wait=None, *, read_only=False):
     """Serialize mock transactions in a disposable loopback PostgreSQL instance.
