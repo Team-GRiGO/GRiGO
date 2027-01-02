@@ -3659,13 +3659,6 @@
             "title": "Ratingdistribution",
             "type": "object"
           },
-          "redactedHighlights": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Redactedhighlights",
-            "type": "array"
-          },
           "tagCounts": {
             "additionalProperties": {
               "type": "integer"
@@ -3678,8 +3671,7 @@
           "count",
           "averageRating",
           "ratingDistribution",
-          "tagCounts",
-          "redactedHighlights"
+          "tagCounts"
         ],
         "title": "ReviewAggregate",
         "type": "object"
@@ -4559,19 +4551,11 @@
             },
             "title": "Questioncounts",
             "type": "object"
-          },
-          "redactedHighlights": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Redactedhighlights",
-            "type": "array"
           }
         },
         "required": [
           "count",
-          "questionCounts",
-          "redactedHighlights"
+          "questionCounts"
         ],
         "title": "SurveyAggregate",
         "type": "object"

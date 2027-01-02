@@ -135,11 +135,15 @@ def test_config_creation_validation_and_open_guard(clients):
         == 422
     )
 
-    # Normal non-sensitive phrases containing '여권' or '운전면허' or '참여 권유' must be allowed.
+    # Normal non-sensitive phrases containing '여권', '운전면허', '주민등록증', or '참여 권유' must be allowed.
     for normal_cfg in (
         {
             **CONFIG_CRAFT,
             "review": {**CONFIG_CRAFT["review"], "prompt": "여권 사진 촬영은 어떠셨나요?"},
+        },
+        {
+            **CONFIG_CRAFT,
+            "review": {**CONFIG_CRAFT["review"], "prompt": "주민등록증 사진 촬영은 어떠셨나요?"},
         },
         {
             **CONFIG_CRAFT,
@@ -274,6 +278,8 @@ def test_anonymous_review_idempotency_redaction_logging_and_b12_summary(clients,
     assert after_summary["reviews"]["count"] == 1
     assert after_summary["reviews"]["averageRating"] == 4.0
     assert after_summary["reviews"]["tagCounts"] == {"친절한 안내": 1}
+    assert "redactedHighlights" not in after_summary["reviews"]
+    assert "물레 체험" not in str(after_summary)
     assert raw_phone not in str(after_summary)
     assert raw_email not in str(after_summary)
 
@@ -423,6 +429,7 @@ def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
         ("+82 10 1234 5678", "5678"),
         ("900101 1234567", "1234567"),
         ("110 123 456789", "456789"),
+        ("123456 01 234567", "234567"),
         ("4000-1234-5678-9010", "4000"),
         ("12345678901234561225", "1225"),
         ("open.kakao.com/o/abcd1234", "kakao.com"),
@@ -518,7 +525,7 @@ def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
 
     old_sum = control.get(f"/v1/sites/{SITE_A}/voice/summary?voiceVersion={v1}", headers=AUTH_A).json()
     assert old_sum["voiceVersion"] == v1
-    assert old_sum["approvedCount"] == 15  # 14 reviews + 1 survey in v1 only (v2 excluded)
+    assert old_sum["approvedCount"] == 16  # 15 reviews + 1 survey in v1 only (v2 excluded)
     assert old_sum["surveys"]["count"] == 1
     assert old_sum["surveys"]["questionCounts"] == {"overall": {"2": 1}, "channel": {"검색": 1}}
 

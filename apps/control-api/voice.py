@@ -64,13 +64,11 @@ class ReviewAggregate(Strict):
     averageRating: float | None
     ratingDistribution: dict[str, int]
     tagCounts: dict[str, int]
-    redactedHighlights: list[str]
 
 
 class SurveyAggregate(Strict):
     count: int
     questionCounts: dict[str, dict[str, int]]
-    redactedHighlights: list[str]
 
 
 class VoiceSummary(Strict):

@@ -36,7 +36,7 @@ MAX_SUMMARY = 300
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _QUESTION_ID = re.compile(r"^[a-z0-9_-]{1,32}$")
 _FORBIDDEN_LABEL = re.compile(
-    r"주민등록|주민번호|여권번호|면허증번호|외국인등록번호|비밀번호|패스워드|password|카드번호|계좌번호|cvc|cvv",
+    r"주민등록번호|주민번호|여권번호|면허증번호|외국인등록번호|비밀번호|패스워드|password|카드번호|계좌번호|cvc|cvv",
     re.IGNORECASE,
 )
 
@@ -52,7 +52,7 @@ _PHONE_RE = re.compile(
     r"(?<!\d)(?:\+?82[\s.\-–()/·_]{0,3}0?|0)\d{1,3}[\s.\-–()/·_]{0,3}\d{3,4}[\s.\-–()/·_]{0,3}\d{4}(?!\d)"
 )
 _RRN_SPACED_RE = re.compile(r"(?<!\d)\d{6}[\s.\-–()/·_]{1,3}\d{7}(?!\d)")
-_ACCOUNT_SPACED_RE = re.compile(r"(?<!\d)\d{3,4}[\s.\-–()/·_]{1,3}\d{2,4}[\s.\-–()/·_]{1,3}\d{4,7}(?!\d)")
+_ACCOUNT_SPACED_RE = re.compile(r"(?<!\d)\d{3,6}[\s.\-–()/·_]{1,3}\d{2,4}[\s.\-–()/·_]{1,3}\d{4,7}(?!\d)")
 _CARD_SPACED_RE = re.compile(r"(?<!\d)\d{4}(?:[\s.\-–()/·_]{1,3}\d{4}){3}(?!\d)")
 _LONG_DIGITS_RE = re.compile(r"(?<!\d)\d(?:[.\-–()/·_]{0,2}\d){9,}(?!\d)")
 
@@ -646,12 +646,10 @@ def summary(
                 "averageRating": None,
                 "ratingDistribution": {str(i): 0 for i in range(1, 6)},
                 "tagCounts": {},
-                "redactedHighlights": [],
             },
             "surveys": {
                 "count": 0,
                 "questionCounts": {},
-                "redactedHighlights": [],
             },
         }
     where, values = "site=?", [site]
@@ -676,7 +674,7 @@ def summary(
         row_where += " AND e.voice_version=?"
         row_values.append(voice_version_filter)
     rows = conn.execute(
-        "SELECT e.kind, e.survey_version, r.redacted_summary, r.rating, r.normalized_choices "
+        "SELECT e.kind, e.survey_version, r.rating, r.normalized_choices "
         "FROM voice_entries e "
         "JOIN voice_refinements r ON r.site=e.site AND r.entry_id=e.id "
         f"WHERE {row_where} ORDER BY e.created DESC, e.id DESC",
@@ -685,15 +683,13 @@ def summary(
 
     rating_dist = {str(i): 0 for i in range(1, 6)}
     tag_counts: dict[str, int] = {}
-    review_highlights: list[str] = []
     review_count = 0
     rating_sum = 0
 
     survey_count = 0
     question_counts: dict[str, dict[str, int]] = {}
-    survey_highlights: list[str] = []
 
-    for entry_kind, entry_survey_version, redacted, rating, norm_json in rows:
+    for entry_kind, entry_survey_version, rating, norm_json in rows:
         norm = json.loads(norm_json) if norm_json else {}
         if entry_kind == "review":
             review_count += 1
@@ -702,8 +698,6 @@ def summary(
                 rating_sum += rating
             for tag in norm.get("tags") or []:
                 tag_counts[tag] = tag_counts.get(tag, 0) + 1
-            if redacted and len(review_highlights) < 10:
-                review_highlights.append(redacted)
         else:
             if not voice_version_filter and (
                 target_survey_version is None or entry_survey_version != target_survey_version
@@ -714,9 +708,8 @@ def summary(
                 bucket = question_counts.setdefault(qid, {})
                 sval = str(val)
                 bucket[sval] = bucket.get(sval, 0) + 1
-            if redacted and len(survey_highlights) < 10:
-                survey_highlights.append(redacted)
 
+    # B12: Return structured numeric/choice aggregates only; free-text stays out of automated AI summary.
     return {
         "releaseId": release_id,
         "voiceVersion": voice_version_filter,
@@ -729,11 +722,9 @@ def summary(
             "averageRating": round(rating_sum / review_count, 2) if review_count else None,
             "ratingDistribution": rating_dist,
             "tagCounts": tag_counts,
-            "redactedHighlights": review_highlights,
         },
         "surveys": {
             "count": survey_count,
             "questionCounts": question_counts,
-            "redactedHighlights": survey_highlights,
         },
     }
