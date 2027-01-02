@@ -12,13 +12,14 @@ import {
 import styles from "./page.module.css";
 import { Card, Grid, Icon, Kpi, LookupFailed, More, NoData, Note, Pair, Pill, Shielded, Table, Top, type IconName, type PillKind } from "./ui";
 import { ApiRequests } from "./traffic";
+import { CreatorReview } from "./creator-review";
 import { CostView, TaskCalls, TodayCalls, TodayCost, type Period, type Usage } from "./usage";
 
 const TODAY: Period = { name: "today", start: "", end: "" };
 const menu = [
   { title: "운영 현황", items: [["home", "현황"], ["list", "작업 기록"], ["alert", "장애 관리"]] },
   { title: "서비스 분석", items: [["chart", "방문 및 전환율"], ["coin", "사용량과 비용"]] },
-  { title: "운영 관리", items: [["shield", "작업 제어"], ["login", "고객지원"]] },
+  { title: "운영 관리", items: [["shield", "작업 제어"], ["login", "고객지원"], ["list", "마켓 심사"]] },
 ] as const satisfies { title: string; items: readonly (readonly [IconName, string])[] }[];
 type Tab = (typeof menu)[number]["items"][number][1];
 const tabs: Tab[] = menu.flatMap((group) => group.items.map(([, name]) => name));
@@ -476,6 +477,7 @@ export default function AdminPage() {
             {tab === "고객지원" && support && (
               <Support rows={support} canEdit={canEdit} operatorId={operator.userId} onRefresh={reload} onAccessError={recheckAccess} />
             )}
+            {tab === "마켓 심사" && <CreatorReview canEdit={canEdit} onAccessError={recheckAccess} />}
           </>
         )}
       </main>

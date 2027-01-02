@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { Landing, type Spec } from "@grigo/renderer";
-import { control, me, ownedSites, type Founder, type ModuleState } from "../api";
+import { me, ownedSites, type Founder, type ModuleState } from "../api";
 import { HomeLink } from "../logo";
 import { ModuleList, moduleName } from "../modules";
 import { forget, TAB } from "../tab";
+import { CreatorCenter, ReportForm } from "./creator";
+import { marketRequest as api } from "./market-api";
 import styles from "./marketplace.module.css";
 
 type Kind = "template" | "article" | "prompt";
@@ -23,7 +25,11 @@ type Item = {
   spec?: Spec;
   content?: string;
 };
-type Product = Item & { likes: number; liked: boolean; requirements: ModuleState[] };
+type Product = Item & {
+  likes: number;
+  liked: boolean;
+  requirements: ModuleState[];
+};
 type Receipt = {
   id: string;
   item: Item;
@@ -57,41 +63,6 @@ function pendingLocalWork() {
   }
 }
 
-async function api<T>(path = "", body?: object, key?: string): Promise<T> {
-  const res = await fetch(control() + "/v1/marketplace" + path, {
-    credentials: "include",
-    cache: "no-store",
-    signal: AbortSignal.timeout(10000),
-    ...(body
-      ? {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(key ? { "Idempotency-Key": key } : {}),
-          },
-          body: JSON.stringify(body),
-        }
-      : {}),
-  });
-  if (!res.ok) {
-    const detail = await res.json().catch(() => ({}));
-    throw new Error(
-      detail.detail === "INSUFFICIENT_CREDITS"
-        ? "크레딧이 부족해요."
-        : detail.detail === "SITE_LIMIT"
-          ? "사이트는 10개까지 만들 수 있어요."
-          : detail.detail === "MARKET_ALREADY_USED"
-            ? "이미 사용한 콘텐츠는 환불할 수 없어요."
-            : detail.detail === "MARKET_REFUNDED"
-              ? "이미 환불한 콘텐츠예요."
-              : detail.detail === "MARKET_ITEM_SUSPENDED"
-                ? "배포가 중단된 콘텐츠예요. 사용하지 않은 유료 콘텐츠는 보관함에서 환불할 수 있어요."
-                : "요청을 완료하지 못했어요. 다시 시도해 주세요.",
-    );
-  }
-  return res.json();
-}
-
 function Preview({ item }: { item: Item }) {
   return (
     <div className={styles.preview}>
@@ -116,7 +87,10 @@ export default function Marketplace() {
   const [filter, setFilter] = useState<Kind | "all">("all");
   const [search, setSearch] = useState("");
   const [popular, setPopular] = useState(false);
-  const [library, setLibrary] = useState(false);
+  const [section, setSection] = useState<"browse" | "library" | "creator">(
+    "browse",
+  );
+  const [creatorVisited, setCreatorVisited] = useState(false);
   const [selected, setSelected] = useState<Item>();
   const [received, setReceived] = useState<Receipt>();
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -286,7 +260,7 @@ export default function Marketplace() {
             <button
               className="g-btn"
               onClick={() => {
-                setLibrary(true);
+                setSection("library");
                 setSelected(undefined);
               }}
             >
@@ -304,27 +278,41 @@ export default function Marketplace() {
           <div className={styles.tabs}>
             <button
               className="g-btn"
-              aria-pressed={!library}
+              aria-pressed={section === "browse"}
               onClick={() => {
-                setLibrary(false);
+                setSection("browse");
                 setSelected(undefined);
+                if (founder && section !== "browse") void run(load);
               }}
             >
               탐색
             </button>
             <button
               className="g-btn"
-              aria-pressed={library}
+              aria-pressed={section === "library"}
               onClick={() => {
-                setLibrary(true);
+                setSection("library");
                 setSelected(undefined);
               }}
             >
               내 보관함
             </button>
+            {founder && (
+              <button
+                className="g-btn"
+                aria-pressed={section === "creator"}
+                onClick={() => {
+                  setCreatorVisited(true);
+                  setSection("creator");
+                  setSelected(undefined);
+                }}
+              >
+                제작자 센터
+              </button>
+            )}
           </div>
         </div>
-        {error && (
+        {error && section !== "creator" && (
           <p role="alert" className={styles.error}>
             {error}
           </p>
@@ -337,7 +325,7 @@ export default function Marketplace() {
             </a>
           </div>
         )}
-        {!market && founder !== null && (
+        {!market && founder !== null && section !== "creator" && (
           <div className={styles.empty}>
             {error ? (
               <button className="g-btn" onClick={() => void init()}>
@@ -348,7 +336,12 @@ export default function Marketplace() {
             )}
           </div>
         )}
-        {market && selected ? (
+        {creatorVisited && founder && (
+          <div hidden={section !== "creator"}>
+            <CreatorCenter key={founder.userId} founder={founder} />
+          </div>
+        )}
+        {section === "creator" ? null : market && selected ? (
           <section className={styles.detail}>
             <button
               className="g-btn"
@@ -379,7 +372,10 @@ export default function Marketplace() {
                   <dt>필요 기능</dt>
                   <dd>
                     {needs?.length ? (
-                      <ModuleList modules={needs} setup={() => "받은 뒤 설정해요"} />
+                      <ModuleList
+                        modules={needs}
+                        setup={() => "받은 뒤 설정해요"}
+                      />
                     ) : (
                       selected.modules.map(moduleName).join(", ") || "없어요"
                     )}
@@ -471,10 +467,17 @@ export default function Marketplace() {
                       </button>
                     </div>
                   )}
+                {founder && (
+                  <ReportForm
+                    key={selected.id}
+                    itemId={selected.id}
+                    founder={founder}
+                  />
+                )}
               </div>
             </div>
           </section>
-        ) : market && library ? (
+        ) : market && section === "library" ? (
           <div className={styles.library}>
             <section>
               <h2>받은 콘텐츠</h2>
