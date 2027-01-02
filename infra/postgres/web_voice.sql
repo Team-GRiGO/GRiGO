@@ -16,13 +16,15 @@ CREATE TABLE grigo.voice_entries (
     site text NOT NULL, id text NOT NULL, request_key text NOT NULL, digest text NOT NULL,
     created text NOT NULL, release_id text NOT NULL,
     kind text NOT NULL CHECK (kind IN ('review','survey')),
-    member_id text, config text NOT NULL CHECK (config IS JSON),
+    member_id text, voice_version text NOT NULL, survey_version text,
+    config text NOT NULL CHECK (config IS JSON),
     payload text NOT NULL CHECK (payload IS JSON),
     moderation text NOT NULL CHECK (moderation IN ('pending','approved','hidden')),
     PRIMARY KEY (site, id), UNIQUE (site, request_key)
 );
 CREATE INDEX voice_entries_received ON grigo.voice_entries (site, created, id);
-CREATE INDEX voice_entries_summary ON grigo.voice_entries (site, release_id, kind, moderation);
+CREATE INDEX voice_entries_summary
+    ON grigo.voice_entries (site, release_id, voice_version, survey_version, kind, moderation);
 CREATE TABLE grigo.voice_refinements (
     site text NOT NULL, entry_id text NOT NULL,
     status text NOT NULL CHECK (status IN ('ready','needs_review','failed')),

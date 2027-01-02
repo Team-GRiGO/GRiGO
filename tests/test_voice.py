@@ -102,6 +102,39 @@ def test_config_creation_validation_and_open_guard(clients):
     }
     assert control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=empty).status_code == 422
 
+    # Reject sensitive personal information in prompt, title, and reserved question id 'consent'.
+    assert (
+        control.post(
+            f"/v1/sites/{SITE_A}/voice",
+            headers=AUTH_A,
+            json={**CONFIG_CRAFT, "review": {**CONFIG_CRAFT["review"], "prompt": "주민등록번호를 남겨 주세요"}},
+        ).status_code
+        == 422
+    )
+    assert (
+        control.post(
+            f"/v1/sites/{SITE_A}/voice",
+            headers=AUTH_A,
+            json={**CONFIG_CRAFT, "review": {**CONFIG_CRAFT["review"], "prompt": "<b>안내</b>"}},
+        ).status_code
+        == 422
+    )
+    assert (
+        control.post(
+            f"/v1/sites/{SITE_A}/voice",
+            headers=AUTH_A,
+            json={
+                **CONFIG_CRAFT,
+                "survey": {
+                    "enabled": True,
+                    "title": "설문",
+                    "questions": [{"id": "consent", "type": "text", "label": "동의 여부", "required": True}],
+                },
+            },
+        ).status_code
+        == 422
+    )
+
     # Save valid config (industry 1: craft workshop) and open.
     saved = control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=CONFIG_CRAFT)
     assert saved.status_code == 200
@@ -360,16 +393,20 @@ def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
     v1 = saved["voiceVersion"]
     control.post(f"/v1/sites/{SITE_A}/voice/open", headers=AUTH_A, json={"open": True})
 
-    # Edge phone/card/long-digit (17+ digits) formats must be fully masked with no leftover digits.
+    # Edge phone/card/long-digit/schemeless-domain formats must be masked; date+time must not be corrupted.
     samples = [
         ("010.1234.5678", "1234"),
         ("010)1234-5678", "5678"),
-        ("010 - 1234 - 5678", "1234"),
+        ("010/1234/5678", "1234"),
+        ("010_1234_5678", "5678"),
+        ("010·1234·5678", "1234"),
         ("4000-1234-5678-9010", "4000"),
         ("12345678901234561225", "1225"),
+        ("open.kakao.com/o/abcd1234", "kakao.com"),
+        ("instagram.com/grigo_test", "instagram.com"),
     ]
     for idx, (raw_val, forbidden_fragment) in enumerate(samples):
-        if idx >= 4:
+        if idx % 4 == 0:
             modules.RECENT.clear()
         res = runtime.post(
             f"/sites/{SITE_A}/voice/entries",
@@ -378,7 +415,7 @@ def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
                 "kind": "review",
                 "voiceVersion": v1,
                 "rating": 5,
-                "comment": f"문의 번호 {raw_val} 입니다",
+                "comment": f"2026-12-25 10:30 방문, 문의 {raw_val} 입니다",
                 "consent": True,
             },
         )
@@ -392,6 +429,7 @@ def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
         assert entry["refinement"]["piiMasked"] is True
         assert forbidden_fragment not in entry["refinement"]["redactedSummary"]
         assert "9010" not in entry["refinement"]["redactedSummary"]
+        assert "2026-12-25 10:30" in entry["refinement"]["redactedSummary"]
 
     # Survey v1 entry (overall = "전반적인 만족도").
     modules.RECENT.clear()
@@ -456,7 +494,7 @@ def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
 
     old_sum = control.get(f"/v1/sites/{SITE_A}/voice/summary?voiceVersion={v1}", headers=AUTH_A).json()
     assert old_sum["voiceVersion"] == v1
-    assert old_sum["approvedCount"] == 6  # 5 reviews + 1 survey in v1 only (v2 excluded)
+    assert old_sum["approvedCount"] == 10  # 9 reviews + 1 survey in v1 only (v2 excluded)
     assert old_sum["surveys"]["count"] == 1
     assert old_sum["surveys"]["questionCounts"] == {"overall": {"2": 1}, "channel": {"검색": 1}}
 

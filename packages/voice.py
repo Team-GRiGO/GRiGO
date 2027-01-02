@@ -42,13 +42,30 @@ _FORBIDDEN_LABEL = re.compile(
 
 # Rule-based de-identification patterns for phase-1 automatic refinement.
 _EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
-_URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
-_PHONE_RE = re.compile(
-    r"(?<!\d)(?:\+?82[\s.\-–()]{0,3})?0\d{1,2}[\s.\-–()]{0,3}\d{3,4}[\s.\-–()]{0,3}\d{4}(?!\d)"
+_URL_RE = re.compile(
+    r"(?:https?://|www\.)\S+|"
+    r"(?<![@\w])(?:[a-z0-9-]+\.)+(?:com|net|org|kr|co\.kr|io|me|site|app|gg|ly|link)(?:/\S*)?(?!\w)",
+    re.IGNORECASE,
 )
-_LONG_DIGITS_RE = re.compile(r"(?<!\d)\d(?:[\s.\-–()]{0,3}\d){9,}(?!\d)")
+_PHONE_RE = re.compile(
+    r"(?<!\d)(?:\+?82[\s.\-–()/·_]{0,3})?0\d{1,2}[\s.\-–()/·_]{0,3}\d{3,4}[\s.\-–()/·_]{0,3}\d{4}(?!\d)"
+)
+_CARD_SPACED_RE = re.compile(r"(?<!\d)\d{4}(?:[\s.\-–()/·_]{1,3}\d{4}){3}(?!\d)")
+_LONG_DIGITS_RE = re.compile(r"(?<!\d)\d(?:[.\-–()/·_]{0,2}\d){9,}(?!\d)")
 
 log = logging.getLogger(__name__)
+
+
+def _check_safe_label(text: str, *, allow_empty: bool = False) -> str:
+    if _CONTROL_CHARS.search(text) or "<" in text or ">" in text:
+        raise ValueError("invalid characters are not allowed")
+    cleaned = text.strip()
+    if not cleaned and not allow_empty:
+        raise ValueError("value cannot be empty")
+    compact = re.sub(r"\s+", "", cleaned)
+    if compact and (SECRETS.search(compact) or _FORBIDDEN_LABEL.search(compact)):
+        raise ValueError("sensitive personal information field is not allowed")
+    return cleaned
 
 
 class VoiceQuestion(Strict):
@@ -62,9 +79,9 @@ class VoiceQuestion(Strict):
     def validate_question(self):
         if not _QUESTION_ID.fullmatch(self.id):
             raise ValueError("question id must use lowercase letters, digits, '-' or '_'")
-        compact_label = re.sub(r"\s+", "", self.label)
-        if SECRETS.search(compact_label) or _FORBIDDEN_LABEL.search(compact_label):
-            raise ValueError("sensitive personal information field is not allowed")
+        if self.id == "consent":
+            raise ValueError("question id 'consent' is reserved")
+        _check_safe_label(self.label)
         if self.type == "choice":
             if not self.options or not (2 <= len(self.options) <= MAX_OPTIONS):
                 raise ValueError(f"choice question requires 2 to {MAX_OPTIONS} options")
@@ -83,9 +100,7 @@ class ReviewConfig(Strict):
 
     @model_validator(mode="after")
     def validate_tags(self):
-        if _CONTROL_CHARS.search(self.prompt):
-            raise ValueError("control characters are not allowed")
-        self.prompt = self.prompt.strip()
+        self.prompt = _check_safe_label(self.prompt, allow_empty=True)
         if len(set(self.tags)) != len(self.tags):
             raise ValueError("review tags must be unique")
         return self
@@ -98,9 +113,7 @@ class SurveyConfig(Strict):
 
     @model_validator(mode="after")
     def validate_survey(self):
-        if _CONTROL_CHARS.search(self.title):
-            raise ValueError("control characters are not allowed")
-        self.title = self.title.strip()
+        self.title = _check_safe_label(self.title, allow_empty=True)
         ids = [q.id for q in self.questions]
         if len(set(ids)) != len(ids):
             raise ValueError("question ids must be unique")
@@ -192,8 +205,8 @@ def voice_store(scope="control"):
         conn.execute(
             """CREATE TABLE IF NOT EXISTS voice_entries (
                 site TEXT, id TEXT, request_key TEXT, digest TEXT, created TEXT,
-                release_id TEXT, kind TEXT, member_id TEXT, config TEXT, payload TEXT,
-                moderation TEXT,
+                release_id TEXT, kind TEXT, member_id TEXT, voice_version TEXT,
+                survey_version TEXT, config TEXT, payload TEXT, moderation TEXT,
                 PRIMARY KEY(site, id), UNIQUE(site, request_key)
             )"""
         )
@@ -201,7 +214,8 @@ def voice_store(scope="control"):
             "CREATE INDEX IF NOT EXISTS voice_entries_received ON voice_entries (site, created, id)"
         )
         conn.execute(
-            "CREATE INDEX IF NOT EXISTS voice_entries_summary ON voice_entries (site, release_id, kind, moderation)"
+            "CREATE INDEX IF NOT EXISTS voice_entries_summary "
+            "ON voice_entries (site, release_id, voice_version, survey_version, kind, moderation)"
         )
         conn.execute(
             """CREATE TABLE IF NOT EXISTS voice_refinements (
@@ -320,6 +334,7 @@ def _mask_pii(text: str) -> tuple[str, bool]:
         (_EMAIL_RE, "[이메일]"),
         (_URL_RE, "[링크]"),
         (_PHONE_RE, "[연락처]"),
+        (_CARD_SPACED_RE, "[번호]"),
         (_LONG_DIGITS_RE, "[번호]"),
     ):
         updated, count = pattern.subn(token, out)
@@ -432,8 +447,10 @@ def receive(
     entry_id = uuid4().hex
     created = stamp(now)
     refined = refine(body.kind, cfg, payload)
+    v_ver = voice_version(cfg)
+    s_ver = survey_version(cfg)
     conn.execute(
-        "INSERT INTO voice_entries VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO voice_entries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             site,
             entry_id,
@@ -443,6 +460,8 @@ def receive(
             page["releaseId"],
             body.kind,
             member_id,
+            v_ver,
+            s_ver,
             json.dumps(cfg, ensure_ascii=False),
             json.dumps(payload, ensure_ascii=False),
             "pending",
@@ -630,29 +649,33 @@ def summary(
                 "redactedHighlights": [],
             },
         }
-    where, values = "e.site=?", [site]
+    where, values = "site=?", [site]
     if release_id is not None:
-        where += " AND e.release_id=?"
+        where += " AND release_id=?"
         values.append(release_id)
-    all_entries = conn.execute(
-        f"SELECT e.id, e.kind, e.config, e.moderation FROM voice_entries e WHERE {where}",
-        values,
-    ).fetchall()
-    counts = {"approved": 0, "pending": 0, "hidden": 0}
-    for _eid, _kind, config_json, mod in all_entries:
-        if voice_version_filter and voice_version(json.loads(config_json)) != voice_version_filter:
-            continue
-        if mod in counts:
-            counts[mod] += 1
+    if voice_version_filter is not None:
+        where += " AND voice_version=?"
+        values.append(voice_version_filter)
+    counts = dict(
+        conn.execute(
+            f"SELECT moderation, COUNT(*) FROM voice_entries WHERE {where} GROUP BY moderation",
+            values,
+        ).fetchall()
+    )
 
+    row_where, row_values = "e.site=? AND e.moderation='approved' AND r.status='ready'", [site]
+    if release_id is not None:
+        row_where += " AND e.release_id=?"
+        row_values.append(release_id)
+    if voice_version_filter is not None:
+        row_where += " AND e.voice_version=?"
+        row_values.append(voice_version_filter)
     rows = conn.execute(
-        "SELECT e.kind, e.release_id, e.config, r.status, r.redacted_summary, r.rating, r.normalized_choices "
+        "SELECT e.kind, e.survey_version, r.redacted_summary, r.rating, r.normalized_choices "
         "FROM voice_entries e "
         "JOIN voice_refinements r ON r.site=e.site AND r.entry_id=e.id "
-        "WHERE e.site=? AND e.moderation='approved' AND r.status='ready'"
-        + (" AND e.release_id=?" if release_id is not None else "")
-        + " ORDER BY e.created DESC, e.id DESC",
-        values,
+        f"WHERE {row_where} ORDER BY e.created DESC, e.id DESC",
+        row_values,
     ).fetchall()
 
     rating_dist = {str(i): 0 for i in range(1, 6)}
@@ -665,11 +688,7 @@ def summary(
     question_counts: dict[str, dict[str, int]] = {}
     survey_highlights: list[str] = []
 
-    for entry_kind, _rel, config_json, _status, redacted, rating, norm_json in rows:
-        entry_cfg = json.loads(config_json)
-        entry_version = voice_version(entry_cfg)
-        if voice_version_filter and entry_version != voice_version_filter:
-            continue
+    for entry_kind, entry_survey_version, redacted, rating, norm_json in rows:
         norm = json.loads(norm_json) if norm_json else {}
         if entry_kind == "review":
             review_count += 1
@@ -682,7 +701,7 @@ def summary(
                 review_highlights.append(redacted)
         else:
             if not voice_version_filter and (
-                target_survey_version is None or survey_version(entry_cfg) != target_survey_version
+                target_survey_version is None or entry_survey_version != target_survey_version
             ):
                 continue
             survey_count += 1
@@ -697,9 +716,9 @@ def summary(
         "releaseId": release_id,
         "voiceVersion": voice_version_filter,
         "surveyVersion": target_survey_version,
-        "approvedCount": counts["approved"],
-        "pendingCount": counts["pending"],
-        "hiddenCount": counts["hidden"],
+        "approvedCount": counts.get("approved", 0),
+        "pendingCount": counts.get("pending", 0),
+        "hiddenCount": counts.get("hidden", 0),
         "reviews": {
             "count": review_count,
             "averageRating": round(rating_sum / review_count, 2) if review_count else None,

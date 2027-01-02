@@ -17,7 +17,10 @@ FEATURE_TABLES = {
     "visit_hours": ("runtime", "site,event_id,hour"),
     "submissions": ("runtime", "site,id,request_key,digest,created,release_id,form,answers,member_id,status"),
     "bookings": ("runtime", "site,id,request_key,digest,created,session_id,member_id,session,answers,status,cancelled"),
-    "voice_entries": ("runtime", "site,id,request_key,digest,created,release_id,kind,member_id,config,payload,moderation"),
+    "voice_entries": (
+        "runtime",
+        "site,id,request_key,digest,created,release_id,kind,member_id,voice_version,survey_version,config,payload,moderation",
+    ),
     "voice_refinements": ("runtime", "site,entry_id,status,redacted_summary,rating,normalized_choices,pii_masked,updated"),
     "module_notices": ("runtime", "site,module,record_id,created,state,attempt"),
 }
