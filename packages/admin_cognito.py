@@ -39,9 +39,9 @@ MFA_TTL = 300
 # The last authenticator reset: {"at", "requestId"}, where requestId is None once re-registered.
 RECOVERY = ("admin", "mfa-recovery", "current")
 RECOVERY_EVENT = "operator-mfa-recovery"
+CLAIM_TTL = 60  # longer than one audit write can take
 LOG = logging.getLogger(__name__)
 _policy_lock = Lock()
-_recovery_lock = Lock()
 # Anyone can cause failures, so a slow audit of them must not use up the server's threads.
 _failure_audits = BoundedSemaphore(4)
 _policy_cache = None
@@ -266,15 +266,22 @@ def audit_login(result, request_id, subject, started):
 
 def audit_registration(subject, started):
     """A login begun after a reset proves that a new authenticator was registered."""
-    with _recovery_lock:
-        with db() as conn:
-            recovery = get(conn, *RECOVERY)
-        if not recovery or not recovery["requestId"] or started <= recovery["at"]:
+    with db() as conn:
+        recovery = get(conn, *RECOVERY)
+        if (not recovery or not recovery["requestId"] or started <= recovery["at"]
+                or time() - recovery.get("claimed", 0) < CLAIM_TTL):
             return
+        # Another server may handle a login at the same moment. Only one of them writes the event.
+        claim = recovery | {"claimed": time()}
+        put(conn, *RECOVERY, claim)
+    stored = False
+    try:
         operator_audit.write(RECOVERY_EVENT, "re-registered", recovery["requestId"], operator=subject)
+        stored = True
+    finally:
         with db() as conn:
-            if get(conn, *RECOVERY) == recovery:
-                put(conn, *RECOVERY, recovery | {"requestId": None})
+            if get(conn, *RECOVERY) == claim:
+                put(conn, *RECOVERY, recovery | ({"requestId": None} if stored else {"claimed": 0}))
 
 
 def mfa_expiry(sid):

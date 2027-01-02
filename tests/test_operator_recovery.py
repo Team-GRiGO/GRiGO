@@ -181,9 +181,13 @@ def run(monkeypatch, capsys):
     return command
 
 
+def marker_in(conn):
+    return get(conn, *admin_cognito.RECOVERY)
+
+
 def marker():
     with db() as conn:
-        return get(conn, *admin_cognito.RECOVERY)
+        return marker_in(conn)
 
 
 def results(aws):
@@ -346,6 +350,25 @@ def test_registration_is_audited_by_a_later_login_if_the_first_audit_failed(aws,
     assert operator.sign_in() == "/admin"
     assert results(aws).count("re-registered") == 1
     assert marker()["requestId"] is None
+
+
+def test_two_servers_audit_one_registration(aws, operator, run, clock):
+    run()
+    clock[0] += 5
+    aws.during["re-registered"] = lambda: admin_cognito.audit_registration(SUB, clock[0])
+    assert operator.sign_in() == "/admin"
+    assert results(aws).count("re-registered") == 1
+    assert marker()["requestId"] is None
+
+
+def test_a_server_killed_while_auditing_leaves_it_to_a_later_login(aws, operator, run, clock):
+    run()
+    with db() as conn:
+        admin_cognito.put(conn, *admin_cognito.RECOVERY, marker_in(conn) | {"claimed": clock[0]})
+    clock[0] += 5
+    assert operator.sign_in() == "/admin" and "re-registered" not in results(aws)
+    clock[0] += admin_cognito.CLAIM_TTL
+    assert operator.sign_in() == "/admin" and results(aws).count("re-registered") == 1
 
 
 def test_login_outcomes_are_audited_without_private_data(aws, operator, caplog):
