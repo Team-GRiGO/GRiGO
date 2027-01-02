@@ -5,7 +5,9 @@ under grigo_web_control without requiring extra DDL.
 """
 
 import json
+import logging
 import re
+from collections import defaultdict
 from datetime import UTC, datetime
 from os import getenv
 from typing import Literal
@@ -14,10 +16,13 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pydantic import Field, model_validator
 
+from packages import admin_cognito
 from packages.local import get, once, put
 from packages.sitespec import Landing, Strict
 
+LOG = logging.getLogger(__name__)
 SITE = "marketplace"
+MAX_ITEMS_PER_CREATOR = 50
 ALLOWED_LICENSES = (
     "GRiGO 자유 이용",
     "CC-BY-4.0",
@@ -47,19 +52,30 @@ _UPLOAD_REF = re.compile(r"\basset_upload_[a-f0-9]+\b", re.IGNORECASE)
 
 
 def linked_founder_ids(reviewer_id: str, request_founder_id: str | None = None) -> set[str]:
-    """Return founder IDs owned by this operator (direct ID, current founder cookie, or GRIGO_ADMIN_FOUNDER_LINKS)."""
+    """Return founder IDs owned by this operator (direct ID, current founder cookie, or GRIGO_ADMIN_FOUNDER_LINKS).
+
+    Under Cognito operator auth (where operator sub differs from founder UUID), each reviewing
+    operator must appear in GRIGO_ADMIN_FOUNDER_LINKS (empty RHS allowed for operators with no
+    founder account, e.g. `ops-sub=`) so self-review checks cannot be silently bypassed.
+    """
     ids = {reviewer_id}
     if request_founder_id:
         ids.add(request_founder_id)
     raw = getenv("GRIGO_ADMIN_FOUNDER_LINKS", "")
+    matched = False
     for entry in raw.split(","):
         op_id, sep, founders = entry.partition("=")
         if not sep or op_id.strip() != reviewer_id:
             continue
+        matched = True
         for fid in founders.split("|"):
             fid = fid.strip()
             if fid:
                 ids.add(fid)
+    if not matched:
+        if admin_cognito.enabled():
+            raise HTTPException(503, "OPERATOR_FOUNDER_LINK_REQUIRED")
+        LOG.warning("CREATOR_SELF_REVIEW_UNLINKED operator=%s", reviewer_id)
     return ids
 
 
@@ -190,6 +206,7 @@ class ReportResolution(Strict):
 
 class AppealInput(Strict):
     reason: str = Field(min_length=5, max_length=1000)
+    version: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def validate_reason(self):
@@ -237,13 +254,56 @@ def _save_version(c, item_id: str, record: dict) -> None:
     put(c, SITE, "creator-version", f"{item_id}:v{record['version']:06d}", record)
 
 
-def item_detail(c, item: dict, *, include_reports: bool = True, versions: list[dict] | None = None) -> dict:
+def _creator_version_view(ver: dict) -> dict:
+    return {k: v for k, v in ver.items() if k not in {"reviewedBy", "submittedBy"}}
+
+
+def _creator_appeal_view(appeal: dict) -> dict:
+    return {k: v for k, v in appeal.items() if k != "decidedBy"}
+
+
+def _reporter_report_view(record: dict) -> dict:
+    return {
+        "id": record["id"],
+        "itemId": record["itemId"],
+        "reason": record["reason"],
+        "detail": record["detail"],
+        "status": record["status"],
+        "createdAt": record["createdAt"],
+    }
+
+
+def item_detail(
+    c,
+    item: dict,
+    *,
+    include_reports: bool = True,
+    public_view: bool = False,
+    versions: list[dict] | None = None,
+    appeals: list[dict] | None = None,
+    reports: list[dict] | None = None,
+) -> dict:
     item_id = item["id"]
     ver_list = versions if versions is not None else _versions_of(c, item_id)
-    appeals = [a for a in _all(c, "creator-appeal") if a["itemId"] == item_id]
-    detail = {**item, "versions": ver_list, "appeals": appeals}
+    appeal_list = (
+        appeals
+        if appeals is not None
+        else [a for a in _all(c, "creator-appeal") if a["itemId"] == item_id]
+    )
+    if public_view:
+        base = {k: v for k, v in item.items() if k != "suspendedBy"}
+        return {
+            **base,
+            "versions": [_creator_version_view(v) for v in ver_list],
+            "appeals": [_creator_appeal_view(a) for a in appeal_list],
+        }
+    detail = {**item, "versions": ver_list, "appeals": appeal_list}
     if include_reports:
-        detail["reports"] = [r for r in _all(c, "creator-report") if r["itemId"] == item_id]
+        detail["reports"] = (
+            reports
+            if reports is not None
+            else [r for r in _all(c, "creator-report") if r["itemId"] == item_id]
+        )
     return detail
 
 
@@ -291,6 +351,9 @@ def submit_new(c, creator_id: str, body: CreatorSubmissionInput, idempotency_key
     payload = body.model_dump(exclude_none=True)
 
     def create(new_id: str) -> str:
+        owned = sum(1 for existing in _all(c, "creator-item") if existing["creatorId"] == creator_id)
+        if owned >= MAX_ITEMS_PER_CREATOR:
+            raise HTTPException(409, "CREATOR_ITEM_LIMIT")
         item_id = f"creator_{new_id[:12]}"
         at = _now()
         item = {
@@ -331,7 +394,7 @@ def submit_new(c, creator_id: str, body: CreatorSubmissionInput, idempotency_key
         return item_id
 
     item_id = once(c, creator_id, "creator-submit", idempotency_key, payload, create)
-    return item_detail(c, get_item(c, item_id), include_reports=False)
+    return item_detail(c, get_item(c, item_id), include_reports=False, public_view=True)
 
 
 def submit_version(
@@ -380,7 +443,7 @@ def submit_version(
         return next_ver
 
     once(c, creator_id, "creator-version", idempotency_key, payload, create)
-    return item_detail(c, get_item(c, item_id), include_reports=False)
+    return item_detail(c, get_item(c, item_id), include_reports=False, public_view=True)
 
 
 def list_submissions(
@@ -389,13 +452,39 @@ def list_submissions(
     creator_id: str | None = None,
     status: str | None = None,
     include_reports: bool = True,
+    public_view: bool = False,
+    limit: int = 50,
+    offset: int = 0,
 ) -> list[dict]:
     items = _all(c, "creator-item")
     if creator_id is not None:
         items = [i for i in items if i["creatorId"] == creator_id]
+    if not items:
+        return []
+
+    versions_by_item: dict[str, list[dict]] = defaultdict(list)
+    for row_id, raw in c.execute(
+        "SELECT id, data FROM records WHERE site=? AND kind='creator-version' ORDER BY id",
+        (SITE,),
+    ).fetchall():
+        item_key = row_id.split(":v", 1)[0]
+        versions_by_item[item_key].append(json.loads(raw))
+    for vlist in versions_by_item.values():
+        vlist.sort(key=lambda v: v["version"])
+
+    appeals_by_item: dict[str, list[dict]] = defaultdict(list)
+    for a in _all(c, "creator-appeal"):
+        appeals_by_item[a["itemId"]].append(a)
+
+    reports_by_item: dict[str, list[dict]] = defaultdict(list)
+    if include_reports and not public_view:
+        for r in _all(c, "creator-report"):
+            reports_by_item[r["itemId"]].append(r)
+
     results = []
     for item in items:
-        versions = _versions_of(c, item["id"])
+        item_id = item["id"]
+        versions = versions_by_item.get(item_id, [])
         if status is not None:
             if status == "pending":
                 has_pending_ver = any(v["status"] == "pending" for v in versions)
@@ -403,8 +492,18 @@ def list_submissions(
                     continue
             elif item["status"] != status:
                 continue
-        results.append(item_detail(c, item, include_reports=include_reports, versions=versions))
-    return results
+        results.append(
+            item_detail(
+                c,
+                item,
+                include_reports=include_reports,
+                public_view=public_view,
+                versions=versions,
+                appeals=appeals_by_item.get(item_id, []),
+                reports=reports_by_item.get(item_id, []) if (include_reports and not public_view) else None,
+            )
+        )
+    return results[offset : offset + limit]
 
 
 def review_version(
@@ -494,21 +593,32 @@ def submit_report(c, reporter_id: str, item_id: str, body: ReportInput, idempote
         return report_id
 
     report_id = once(c, reporter_id, "creator-report", idempotency_key, payload, create)
-    return get(c, SITE, "creator-report", f"{item_id}:{report_id}")
+    return _reporter_report_view(get(c, SITE, "creator-report", f"{item_id}:{report_id}"))
 
 
-def list_reports(c, *, status: str | None = None) -> list[dict]:
+def list_reports(c, *, status: str | None = None, limit: int = 50, offset: int = 0) -> list[dict]:
     items = _all(c, "creator-report")
     if status is not None:
         items = [r for r in items if r["status"] == status]
-    return items
+    return items[offset : offset + limit]
 
 
-def resolve_report(c, reviewer_id: str, item_id: str, report_id: str, body: ReportResolution) -> dict:
+def resolve_report(
+    c,
+    reviewer_id: str,
+    item_id: str,
+    report_id: str,
+    body: ReportResolution,
+    *,
+    request_founder_id: str | None = None,
+) -> dict:
     key = f"{item_id}:{report_id}"
     record = get(c, SITE, "creator-report", key)
     if record is None:
         raise HTTPException(404, "CREATOR_REPORT_NOT_FOUND")
+    item = get_item(c, item_id)
+    if item is not None and item["creatorId"] in linked_founder_ids(reviewer_id, request_founder_id):
+        raise HTTPException(403, "SELF_REVIEW_FORBIDDEN")
     if record["status"] != "open":
         raise HTTPException(409, "REPORT_ALREADY_CLOSED")
     at = _now()
@@ -517,7 +627,7 @@ def resolve_report(c, reviewer_id: str, item_id: str, report_id: str, body: Repo
     record["resolvedBy"] = reviewer_id
     record["resolvedAt"] = at
     put(c, SITE, "creator-report", key, record)
-    if body.suspend and get_item(c, item_id) is not None:
+    if body.suspend and item is not None:
         suspend_item(c, reviewer_id, item_id, body.note or f"신고 처리({report_id})")
     return record
 
@@ -528,9 +638,31 @@ def submit_appeal(c, creator_id: str, item_id: str, body: AppealInput) -> dict:
         raise HTTPException(404, "CREATOR_ITEM_NOT_FOUND")
     if item["creatorId"] != creator_id:
         raise HTTPException(403, "CREATOR_OWNERSHIP_REQUIRED")
-    if item["status"] not in ("rejected", "suspended"):
-        raise HTTPException(409, "APPEAL_NOT_ALLOWED")
-    existing = [a for a in _all(c, "creator-appeal") if a["itemId"] == item_id and a["status"] == "open"]
+
+    if body.version is not None:
+        ver = get_version(c, item_id, body.version)
+        if ver is None or ver["status"] != "rejected":
+            raise HTTPException(409, "APPEAL_NOT_ALLOWED")
+        target = "rejection"
+        target_version = body.version
+    elif item["status"] == "suspended":
+        target = "suspension"
+        target_version = None
+    else:
+        ver = get_version(c, item_id, item["currentVersion"])
+        if ver is None or ver["status"] != "rejected":
+            raise HTTPException(409, "APPEAL_NOT_ALLOWED")
+        target = "rejection"
+        target_version = ver["version"]
+
+    existing = [
+        a
+        for a in _all(c, "creator-appeal")
+        if a["itemId"] == item_id
+        and a["status"] == "open"
+        and a.get("target") == target
+        and a.get("version") == target_version
+    ]
     if existing:
         raise HTTPException(409, "APPEAL_ALREADY_OPEN")
     appeal_id = f"apl_{uuid4().hex[:12]}"
@@ -539,6 +671,8 @@ def submit_appeal(c, creator_id: str, item_id: str, body: AppealInput) -> dict:
         "id": appeal_id,
         "itemId": item_id,
         "creatorId": creator_id,
+        "target": target,
+        "version": target_version,
         "reason": body.reason,
         "status": "open",
         "decisionNote": None,
@@ -547,14 +681,14 @@ def submit_appeal(c, creator_id: str, item_id: str, body: AppealInput) -> dict:
         "decidedAt": None,
     }
     put(c, SITE, "creator-appeal", f"{item_id}:{appeal_id}", record)
-    return record
+    return _creator_appeal_view(record)
 
 
-def list_appeals(c, *, status: str | None = None) -> list[dict]:
+def list_appeals(c, *, status: str | None = None, limit: int = 50, offset: int = 0) -> list[dict]:
     items = _all(c, "creator-appeal")
     if status is not None:
         items = [a for a in items if a["status"] == status]
-    return items
+    return items[offset : offset + limit]
 
 
 def decide_appeal(
@@ -584,15 +718,21 @@ def decide_appeal(
     record["decidedAt"] = at
     put(c, SITE, "creator-appeal", key, record)
     if body.decision == "upheld":
-        item["suspendReason"] = None
-        if item.get("publishedVersion"):
-            item["status"] = "approved"
+        target = record.get("target")
+        if target == "suspension":
+            if item["status"] == "suspended":
+                item["suspendReason"] = None
+                item["status"] = "approved" if item.get("publishedVersion") else "pending"
+                item["updatedAt"] = at
+                put(c, SITE, "creator-item", item_id, item)
         else:
-            item["status"] = "pending"
-            ver = get_version(c, item_id, item["currentVersion"])
+            target_ver_num = record.get("version") or item["currentVersion"]
+            ver = get_version(c, item_id, target_ver_num)
             if ver is not None and ver["status"] == "rejected":
                 ver["status"] = "pending"
                 _save_version(c, item_id, ver)
-        item["updatedAt"] = at
-        put(c, SITE, "creator-item", item_id, item)
+            if item["status"] == "rejected" and not item.get("publishedVersion"):
+                item["status"] = "pending"
+                item["updatedAt"] = at
+                put(c, SITE, "creator-item", item_id, item)
     return record

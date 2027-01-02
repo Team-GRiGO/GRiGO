@@ -1,7 +1,7 @@
 from time import time
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Query
 from jobs import save_draft
 from pydantic import Field
 from sites import Caller
@@ -274,10 +274,23 @@ def create_submission_version(
 
 
 @router.get("/creator/submissions")
-def my_submissions(user: Caller):
+def my_submissions(
+    user: Caller,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
     """List the caller's own creator submissions, versions, and appeals."""
     with db(read_only=True) as c:
-        return {"items": creator.list_submissions(c, creator_id=user.userId, include_reports=False)}
+        return {
+            "items": creator.list_submissions(
+                c,
+                creator_id=user.userId,
+                include_reports=False,
+                public_view=True,
+                limit=limit,
+                offset=offset,
+            )
+        }
 
 
 @router.post("/items/{item_id}/report", status_code=201)

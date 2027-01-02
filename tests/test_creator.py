@@ -350,11 +350,14 @@ def test_report_suspension_blocks_new_downloads_and_appeal_restores():
     assert rep.status_code == 201
     report_id = rep.json()["id"]
 
-    # Creator listing must NEVER expose reporterId or report details.
+    # Creator listing must NEVER expose reporterId, report details, or internal operator IDs.
     mine = creator.get("/v1/marketplace/creator/submissions").json()["items"]
     assert len(mine) == 1
     assert "reports" not in mine[0]
+    assert "suspendedBy" not in mine[0]
+    assert "reviewedBy" not in mine[0]["versions"][0]
     assert "buyer-new" not in str(mine[0])
+    assert "ops-reviewer" not in str(mine[0])
 
     # Operator listing still sees full reports.
     admin_items = {i["id"]: i for i in reviewer.get("/v1/admin/marketplace/submissions").json()["items"]}
@@ -363,11 +366,32 @@ def test_report_suspension_blocks_new_downloads_and_appeal_restores():
     reports = reviewer.get("/v1/admin/marketplace/reports?status=open").json()["items"]
     assert any(r["id"] == report_id for r in reports)
 
+    # Creator cannot dismiss a report on their own item via linked operator account.
+    self_report_op = admin_client("creator-fit", role="admin")
+    assert (
+        self_report_op.post(
+            f"/v1/admin/marketplace/reports/{item_id}/{report_id}",
+            json={"status": "dismissed", "note": "셀프 기각 시도"},
+        ).status_code
+        == 403
+    )
+
     resolved = reviewer.post(
         f"/v1/admin/marketplace/reports/{item_id}/{report_id}",
         json={"status": "resolved", "note": "저작권 소명 요청 및 임시 배포 중단", "suspend": True},
     )
     assert resolved.status_code == 200 and resolved.json()["status"] == "resolved"
+
+    # Reporter idempotent retry must NOT leak internal resolvedBy or resolutionNote.
+    rep_retry = buyer_new.post(
+        f"/v1/marketplace/items/{item_id}/report",
+        headers={"Idempotency-Key": "rep-1"},
+        json={"reason": "copyright", "detail": "출처 표기 확인이 필요한 문구가 포함되어 있습니다."},
+    )
+    assert rep_retry.status_code == 201
+    assert "resolvedBy" not in rep_retry.json()
+    assert "resolutionNote" not in rep_retry.json()
+    assert "ops-reviewer" not in str(rep_retry.json())
 
     # After suspension: removed from catalog, new download blocked (409), unused receipt use blocked (409).
     assert item_id not in [i["id"] for i in buyer_new.get("/v1/marketplace").json()["items"]]
@@ -476,3 +500,185 @@ def test_rejected_item_upheld_appeal_reopens_version_for_approval(monkeypatch):
     assert approved.json()["status"] == "approved"
     assert approved.json()["publishedVersion"] == 1
     assert item_id in [i["id"] for i in buyer.get("/v1/marketplace").json()["items"]]
+
+    # Creator listing hides decidedBy/reviewedBy even after appeal & approval.
+    mine = creator.get("/v1/marketplace/creator/submissions").json()["items"][0]
+    assert "decidedBy" not in mine["appeals"][0]
+    assert "ops-reviewer" not in str(mine)
+
+
+def test_appeal_scoped_to_target_version_and_cognito_link_guard(monkeypatch):
+    creator = founder_client("creator-scope")
+    reviewer = admin_client("ops-reviewer", role="admin")
+
+    item_id = creator.post(
+        "/v1/marketplace/creator/submissions",
+        headers={"Idempotency-Key": "sub-scope-1"},
+        json=CRAFT_SUBMISSION,
+    ).json()["id"]
+
+    # Cognito mode requires operator entry in GRIGO_ADMIN_FOUNDER_LINKS.
+    monkeypatch.setenv("GRIGO_ADMIN_AUTH_MODE", "cognito")
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/submissions/{item_id}/versions/1/review",
+            json={"decision": "rejected", "note": "출처 미기재"},
+        ).status_code
+        == 503
+    )
+    monkeypatch.setenv("GRIGO_ADMIN_FOUNDER_LINKS", "ops-reviewer=")
+
+    # Reject v1 -> open rejection appeal for v1.
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/submissions/{item_id}/versions/1/review",
+            json={"decision": "rejected", "note": "출처 미기재"},
+        ).status_code
+        == 200
+    )
+    v1_appeal = creator.post(
+        f"/v1/marketplace/creator/submissions/{item_id}/appeals",
+        json={"reason": "v1 출처 보완 설명입니다.", "version": 1},
+    )
+    assert v1_appeal.status_code == 201
+    v1_appeal_id = v1_appeal.json()["id"]
+
+    # Submit v2, approve v2, then suspend the item.
+    assert (
+        creator.post(
+            f"/v1/marketplace/creator/submissions/{item_id}/versions",
+            headers={"Idempotency-Key": "sub-scope-v2"},
+            json={
+                "title": "도예 공방 v2",
+                "description": "설명 보강 버전입니다.",
+                "source": CRAFT_SUBMISSION["source"],
+                "license": "CC-BY-4.0",
+                "price": 0,
+                "spec": CRAFT_SPEC,
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/submissions/{item_id}/versions/2/review",
+            json={"decision": "approved"},
+        ).status_code
+        == 200
+    )
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/submissions/{item_id}/suspend",
+            json={"reason": "권리 확인 필요로 임시 중단"},
+        ).status_code
+        == 200
+    )
+
+    # Upholding the old v1 rejection appeal must NOT clear the unrelated suspension.
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/appeals/{item_id}/{v1_appeal_id}",
+            json={"decision": "upheld", "note": "v1 소명 인정"},
+        ).status_code
+        == 200
+    )
+    admin_item = reviewer.get("/v1/admin/marketplace/submissions").json()["items"][0]
+    assert admin_item["status"] == "suspended"
+    assert admin_item["versions"][0]["status"] == "pending"
+
+    # Creator can still submit a separate suspension appeal and restore it.
+    susp_appeal = creator.post(
+        f"/v1/marketplace/creator/submissions/{item_id}/appeals",
+        json={"reason": "배포 중단 해제 소명 자료를 제출합니다."},
+    )
+    assert susp_appeal.status_code == 201 and susp_appeal.json()["target"] == "suspension"
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/appeals/{item_id}/{susp_appeal.json()['id']}",
+            json={"decision": "upheld", "note": "중단 해제"},
+        ).status_code
+        == 200
+    )
+
+    # Approved item with a rejected v3 update can appeal v3 rejection directly.
+    assert (
+        creator.post(
+            f"/v1/marketplace/creator/submissions/{item_id}/versions",
+            headers={"Idempotency-Key": "sub-scope-v3"},
+            json={
+                "title": "도예 공방 v3",
+                "description": "업데이트 버전입니다.",
+                "source": CRAFT_SUBMISSION["source"],
+                "license": "CC-BY-4.0",
+                "price": 0,
+                "spec": CRAFT_SPEC,
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/submissions/{item_id}/versions/3/review",
+            json={"decision": "rejected", "note": "설명 보완 필요"},
+        ).status_code
+        == 200
+    )
+    v3_appeal = creator.post(
+        f"/v1/marketplace/creator/submissions/{item_id}/appeals",
+        json={"reason": "v3 설명 근거를 제출합니다.", "version": 3},
+    )
+    assert v3_appeal.status_code == 201 and v3_appeal.json()["version"] == 3
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/appeals/{item_id}/{v3_appeal.json()['id']}",
+            json={"decision": "upheld", "note": "v3 재심사 허용"},
+        ).status_code
+        == 200
+    )
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/submissions/{item_id}/versions/3/review",
+            json={"decision": "approved"},
+        ).status_code
+        == 200
+    )
+
+
+def test_creator_item_limit_and_pagination(monkeypatch):
+    from packages import creator as creator_mod
+
+    monkeypatch.setattr(creator_mod, "MAX_ITEMS_PER_CREATOR", 2)
+    creator = founder_client("creator-cap")
+    reviewer = admin_client("ops-reviewer", role="admin")
+
+    for i in range(2):
+        assert (
+            creator.post(
+                "/v1/marketplace/creator/submissions",
+                headers={"Idempotency-Key": f"cap-{i}"},
+                json={**FITNESS_PROMPT, "title": f"프롬프트 {i}"},
+            ).status_code
+            == 201
+        )
+
+    # 3rd distinct item hits the per-creator cap, while idempotent retry still succeeds.
+    assert (
+        creator.post(
+            "/v1/marketplace/creator/submissions",
+            headers={"Idempotency-Key": "cap-2"},
+            json={**FITNESS_PROMPT, "title": "프롬프트 2"},
+        ).status_code
+        == 409
+    )
+    assert (
+        creator.post(
+            "/v1/marketplace/creator/submissions",
+            headers={"Idempotency-Key": "cap-0"},
+            json={**FITNESS_PROMPT, "title": "프롬프트 0"},
+        ).status_code
+        == 201
+    )
+
+    page1 = reviewer.get("/v1/admin/marketplace/submissions?limit=1&offset=0").json()["items"]
+    page2 = reviewer.get("/v1/admin/marketplace/submissions?limit=1&offset=1").json()["items"]
+    assert len(page1) == 1 and len(page2) == 1 and page1[0]["id"] != page2[0]["id"]
