@@ -92,15 +92,24 @@ def env(tmp_path, monkeypatch):
 def test_script_blocking_and_source_license_validation():
     creator = founder_client("creator-1")
 
-    # Reserved official team name blocked.
-    assert (
-        creator.post(
-            "/v1/marketplace/creator/submissions",
-            headers={"Idempotency-Key": "bad-author"},
-            json={**CRAFT_SUBMISSION, "author": "GRiGO 팀"},
-        ).status_code
-        == 422
-    )
+    # Reserved official team name blocked in both author and source, including NFD & zero-width bypasses.
+    for fake_team in ("GRiGO 팀", "GRiGO\u200b팀", "GRiGO \u1110\u1175\u11b7"):
+        assert (
+            creator.post(
+                "/v1/marketplace/creator/submissions",
+                headers={"Idempotency-Key": f"bad-author-{len(fake_team)}"},
+                json={**CRAFT_SUBMISSION, "author": fake_team},
+            ).status_code
+            == 422
+        )
+        assert (
+            creator.post(
+                "/v1/marketplace/creator/submissions",
+                headers={"Idempotency-Key": f"bad-source-{len(fake_team)}"},
+                json={**CRAFT_SUBMISSION, "source": fake_team},
+            ).status_code
+            == 422
+        )
 
     # Arbitrary scripts & active HTML blocked in prompt content and template spec.
     for malicious in (
@@ -574,7 +583,8 @@ def test_appeal_scoped_to_target_version_and_cognito_link_guard(monkeypatch):
         == 200
     )
 
-    # Upholding the old v1 rejection appeal must NOT clear the unrelated suspension.
+    # Upholding the old v1 rejection appeal must NOT clear the unrelated suspension,
+    # and since v2 is already published, v1 transitions to 'superseded' instead of 'pending'.
     assert (
         reviewer.post(
             f"/v1/admin/marketplace/appeals/{item_id}/{v1_appeal_id}",
@@ -584,7 +594,16 @@ def test_appeal_scoped_to_target_version_and_cognito_link_guard(monkeypatch):
     )
     admin_item = reviewer.get("/v1/admin/marketplace/submissions").json()["items"][0]
     assert admin_item["status"] == "suspended"
-    assert admin_item["versions"][0]["status"] == "pending"
+    assert admin_item["versions"][0]["status"] == "superseded"
+
+    # Submitting a new appeal for an already-superseded version is blocked.
+    assert (
+        creator.post(
+            f"/v1/marketplace/creator/submissions/{item_id}/appeals",
+            json={"reason": "이미 구버전인 v1에 대한 재이의 시도", "version": 1},
+        ).status_code
+        == 409
+    )
 
     # Creator can still submit a separate suspension appeal and restore it.
     susp_appeal = creator.post(
@@ -648,18 +667,21 @@ def test_creator_item_limit_and_pagination(monkeypatch):
     from packages import creator as creator_mod
 
     monkeypatch.setattr(creator_mod, "MAX_ITEMS_PER_CREATOR", 2)
+    monkeypatch.setattr(creator_mod, "MAX_VERSIONS_PER_ITEM", 2)
     creator = founder_client("creator-cap")
+    buyer = founder_client("buyer-cap")
     reviewer = admin_client("ops-reviewer", role="admin")
 
+    first_id = None
     for i in range(2):
-        assert (
-            creator.post(
-                "/v1/marketplace/creator/submissions",
-                headers={"Idempotency-Key": f"cap-{i}"},
-                json={**FITNESS_PROMPT, "title": f"프롬프트 {i}"},
-            ).status_code
-            == 201
+        res = creator.post(
+            "/v1/marketplace/creator/submissions",
+            headers={"Idempotency-Key": f"cap-{i}"},
+            json={**FITNESS_PROMPT, "title": f"프롬프트 {i}"},
         )
+        assert res.status_code == 201
+        if first_id is None:
+            first_id = res.json()["id"]
 
     # 3rd distinct item hits the per-creator cap, while idempotent retry still succeeds.
     assert (
@@ -679,6 +701,61 @@ def test_creator_item_limit_and_pagination(monkeypatch):
         == 201
     )
 
+    # Per-item version cap blocks v3 while allowing v2.
+    assert (
+        creator.post(
+            f"/v1/marketplace/creator/submissions/{first_id}/versions",
+            headers={"Idempotency-Key": "ver-2"},
+            json={
+                "title": "프롬프트 0 v2",
+                "description": "두 번째 버전입니다.",
+                "source": FITNESS_PROMPT["source"],
+                "license": FITNESS_PROMPT["license"],
+                "price": 1,
+                "content": FITNESS_PROMPT["content"],
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        creator.post(
+            f"/v1/marketplace/creator/submissions/{first_id}/versions",
+            headers={"Idempotency-Key": "ver-3"},
+            json={
+                "title": "프롬프트 0 v3",
+                "description": "세 번째 버전입니다.",
+                "source": FITNESS_PROMPT["source"],
+                "license": FITNESS_PROMPT["license"],
+                "price": 1,
+                "content": FITNESS_PROMPT["content"],
+            },
+        ).status_code
+        == 409
+    )
+
     page1 = reviewer.get("/v1/admin/marketplace/submissions?limit=1&offset=0").json()["items"]
     page2 = reviewer.get("/v1/admin/marketplace/submissions?limit=1&offset=1").json()["items"]
     assert len(page1) == 1 and len(page2) == 1 and page1[0]["id"] != page2[0]["id"]
+
+    # Reporting a built-in team CATALOG item cannot be resolved with suspend=True (409), report stays open.
+    cat_rep = buyer.post(
+        "/v1/marketplace/items/portfolio/report",
+        headers={"Idempotency-Key": "cat-rep-1"},
+        json={"reason": "other", "detail": "공식 카탈로그 템플릿 오탈자 제보입니다."},
+    )
+    assert cat_rep.status_code == 201
+    cat_rep_id = cat_rep.json()["id"]
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/reports/portfolio/{cat_rep_id}",
+            json={"status": "resolved", "note": "중단 시도", "suspend": True},
+        ).status_code
+        == 409
+    )
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/reports/portfolio/{cat_rep_id}",
+            json={"status": "resolved", "note": "팀 확인 완료", "suspend": False},
+        ).status_code
+        == 200
+    )

@@ -7,7 +7,7 @@ under grigo_web_control without requiring extra DDL.
 import json
 import logging
 import re
-from collections import defaultdict
+import unicodedata
 from datetime import UTC, datetime
 from os import getenv
 from typing import Literal
@@ -23,6 +23,7 @@ from packages.sitespec import Landing, Strict
 LOG = logging.getLogger(__name__)
 SITE = "marketplace"
 MAX_ITEMS_PER_CREATOR = 50
+MAX_VERSIONS_PER_ITEM = 50
 ALLOWED_LICENSES = (
     "GRiGO 자유 이용",
     "CC-BY-4.0",
@@ -49,6 +50,14 @@ _SCRIPT_PATTERNS = (
 )
 _RESERVED_AUTHOR = "grigo팀"
 _UPLOAD_REF = re.compile(r"\basset_upload_[a-f0-9]+\b", re.IGNORECASE)
+
+
+def _is_reserved_official(text: str) -> bool:
+    normalized = unicodedata.normalize("NFKC", text)
+    compact = "".join(
+        ch for ch in normalized if not ch.isspace() and unicodedata.category(ch) != "Cf"
+    )
+    return compact.lower() == _RESERVED_AUTHOR
 
 
 def linked_founder_ids(reviewer_id: str, request_founder_id: str | None = None) -> set[str]:
@@ -126,8 +135,10 @@ class CreatorSubmissionInput(Strict):
         self.description = assert_safe_text(self.description)
         self.author = assert_safe_text(self.author)
         self.source = assert_safe_text(self.source)
-        if re.sub(r"\s+", "", self.author).lower() == _RESERVED_AUTHOR:
+        if _is_reserved_official(self.author):
             raise ValueError("reserved official team author name")
+        if _is_reserved_official(self.source):
+            raise ValueError("reserved official team source name")
         if self.kind == "template":
             if self.spec is None or self.content is not None:
                 raise ValueError("template requires spec and must not include content")
@@ -153,6 +164,8 @@ class CreatorVersionInput(Strict):
         self.title = assert_safe_text(self.title)
         self.description = assert_safe_text(self.description)
         self.source = assert_safe_text(self.source)
+        if _is_reserved_official(self.source):
+            raise ValueError("reserved official team source name")
         if self.spec is not None:
             assert_safe_tree(self.spec.model_dump(exclude_none=True))
         if self.content is not None:
@@ -242,6 +255,22 @@ def _versions_of(c, item_id: str) -> list[dict]:
     return versions
 
 
+def _appeals_of(c, item_id: str) -> list[dict]:
+    rows = c.execute(
+        "SELECT data FROM records WHERE site=? AND kind='creator-appeal' AND id>=? AND id<? ORDER BY id",
+        (SITE, f"{item_id}:", f"{item_id};"),
+    ).fetchall()
+    return [json.loads(row[0]) for row in rows]
+
+
+def _reports_of(c, item_id: str) -> list[dict]:
+    rows = c.execute(
+        "SELECT data FROM records WHERE site=? AND kind='creator-report' AND id>=? AND id<? ORDER BY id",
+        (SITE, f"{item_id}:", f"{item_id};"),
+    ).fetchall()
+    return [json.loads(row[0]) for row in rows]
+
+
 def get_item(c, item_id: str) -> dict | None:
     return get(c, SITE, "creator-item", item_id)
 
@@ -285,11 +314,7 @@ def item_detail(
 ) -> dict:
     item_id = item["id"]
     ver_list = versions if versions is not None else _versions_of(c, item_id)
-    appeal_list = (
-        appeals
-        if appeals is not None
-        else [a for a in _all(c, "creator-appeal") if a["itemId"] == item_id]
-    )
+    appeal_list = appeals if appeals is not None else _appeals_of(c, item_id)
     if public_view:
         base = {k: v for k, v in item.items() if k != "suspendedBy"}
         return {
@@ -299,11 +324,7 @@ def item_detail(
         }
     detail = {**item, "versions": ver_list, "appeals": appeal_list}
     if include_reports:
-        detail["reports"] = (
-            reports
-            if reports is not None
-            else [r for r in _all(c, "creator-report") if r["itemId"] == item_id]
-        )
+        detail["reports"] = reports if reports is not None else _reports_of(c, item_id)
     return detail
 
 
@@ -416,6 +437,8 @@ def submit_version(
     payload = {"itemId": item_id, **body.model_dump(exclude_none=True)}
 
     def create(_: str) -> int:
+        if item["currentVersion"] >= MAX_VERSIONS_PER_ITEM:
+            raise HTTPException(409, "CREATOR_VERSION_LIMIT")
         next_ver = item["currentVersion"] + 1
         at = _now()
         ver = {
@@ -462,48 +485,35 @@ def list_submissions(
     if not items:
         return []
 
-    versions_by_item: dict[str, list[dict]] = defaultdict(list)
-    for row_id, raw in c.execute(
-        "SELECT id, data FROM records WHERE site=? AND kind='creator-version' ORDER BY id",
-        (SITE,),
-    ).fetchall():
-        item_key = row_id.split(":v", 1)[0]
-        versions_by_item[item_key].append(json.loads(raw))
-    for vlist in versions_by_item.values():
-        vlist.sort(key=lambda v: v["version"])
-
-    appeals_by_item: dict[str, list[dict]] = defaultdict(list)
-    for a in _all(c, "creator-appeal"):
-        appeals_by_item[a["itemId"]].append(a)
-
-    reports_by_item: dict[str, list[dict]] = defaultdict(list)
-    if include_reports and not public_view:
-        for r in _all(c, "creator-report"):
-            reports_by_item[r["itemId"]].append(r)
-
-    results = []
-    for item in items:
-        item_id = item["id"]
-        versions = versions_by_item.get(item_id, [])
-        if status is not None:
-            if status == "pending":
-                has_pending_ver = any(v["status"] == "pending" for v in versions)
-                if item["status"] == "suspended" or (item["status"] != "pending" and not has_pending_ver):
-                    continue
-            elif item["status"] != status:
+    selected: list[tuple[dict, list[dict] | None]] = []
+    if status == "pending":
+        matched = 0
+        for item in items:
+            if item["status"] == "suspended":
                 continue
-        results.append(
-            item_detail(
-                c,
-                item,
-                include_reports=include_reports,
-                public_view=public_view,
-                versions=versions,
-                appeals=appeals_by_item.get(item_id, []),
-                reports=reports_by_item.get(item_id, []) if (include_reports and not public_view) else None,
-            )
+            versions = _versions_of(c, item["id"])
+            if item["status"] != "pending" and not any(v["status"] == "pending" for v in versions):
+                continue
+            if matched >= offset:
+                selected.append((item, versions))
+                if len(selected) >= limit:
+                    break
+            matched += 1
+    else:
+        if status is not None:
+            items = [i for i in items if i["status"] == status]
+        selected = [(item, None) for item in items[offset : offset + limit]]
+
+    return [
+        item_detail(
+            c,
+            item,
+            include_reports=include_reports,
+            public_view=public_view,
+            versions=versions,
         )
-    return results[offset : offset + limit]
+        for item, versions in selected
+    ]
 
 
 def review_version(
@@ -619,6 +629,8 @@ def resolve_report(
     item = get_item(c, item_id)
     if item is not None and item["creatorId"] in linked_founder_ids(reviewer_id, request_founder_id):
         raise HTTPException(403, "SELF_REVIEW_FORBIDDEN")
+    if body.suspend and item is None:
+        raise HTTPException(409, "CATALOG_ITEM_CANNOT_SUSPEND")
     if record["status"] != "open":
         raise HTTPException(409, "REPORT_ALREADY_CLOSED")
     at = _now()
@@ -643,6 +655,8 @@ def submit_appeal(c, creator_id: str, item_id: str, body: AppealInput) -> dict:
         ver = get_version(c, item_id, body.version)
         if ver is None or ver["status"] != "rejected":
             raise HTTPException(409, "APPEAL_NOT_ALLOWED")
+        if body.version <= (item.get("publishedVersion") or 0):
+            raise HTTPException(409, "VERSION_SUPERSEDED")
         target = "rejection"
         target_version = body.version
     elif item["status"] == "suspended":
@@ -652,14 +666,15 @@ def submit_appeal(c, creator_id: str, item_id: str, body: AppealInput) -> dict:
         ver = get_version(c, item_id, item["currentVersion"])
         if ver is None or ver["status"] != "rejected":
             raise HTTPException(409, "APPEAL_NOT_ALLOWED")
+        if ver["version"] <= (item.get("publishedVersion") or 0):
+            raise HTTPException(409, "VERSION_SUPERSEDED")
         target = "rejection"
         target_version = ver["version"]
 
     existing = [
         a
-        for a in _all(c, "creator-appeal")
-        if a["itemId"] == item_id
-        and a["status"] == "open"
+        for a in _appeals_of(c, item_id)
+        if a["status"] == "open"
         and a.get("target") == target
         and a.get("version") == target_version
     ]
@@ -729,7 +744,8 @@ def decide_appeal(
             target_ver_num = record.get("version") or item["currentVersion"]
             ver = get_version(c, item_id, target_ver_num)
             if ver is not None and ver["status"] == "rejected":
-                ver["status"] = "pending"
+                pub_ver = item.get("publishedVersion") or 0
+                ver["status"] = "superseded" if target_ver_num <= pub_ver else "pending"
                 _save_version(c, item_id, ver)
             if item["status"] == "rejected" and not item.get("publishedVersion"):
                 item["status"] = "pending"
