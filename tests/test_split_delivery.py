@@ -14,14 +14,16 @@ from runtime import app as runtime_app
 from split_fixtures import connections, isolated_databases, role_accounts, split_urls  # noqa: F401
 from test_postgres_boundaries import PROTOTYPE
 from test_releases import draft, headers
+from test_sections import page, select_photo  # noqa: F401
 
-from packages import incidents
+from packages import incidents, stock_photos
 from packages.local import db
 from packages.local import get as stored
 from packages.release_delivery import ReleaseEvent, apply, checksum
 from packages.sitespec import ROOT as PROJECT
 from packages.sitespec import A, B, release_hash
 from packages.split_runtime import active_page, session
+from workers.ai import provider
 from workers.checks import main as checks
 from workers.release.worker import run_once
 
@@ -209,6 +211,63 @@ def test_delivery_restore_guards_confirmed_draft_and_pages(routed):
     for alias in ("classes", "market"):
         assert public.get("/hosts/" + alias).json()["spec"] == first["spec"]
         assert public.get("/hosts/" + alias + "/about").json()["releaseId"] == history[0]["releaseId"]
+
+
+@pytest.mark.parametrize("additional", [False, True])
+def test_reopen_rechecks_stock_photos_before_switch(routed, page, tmp_path, monkeypatch, additional):  # noqa: F811
+    monkeypatch.setattr(stock_photos, "ROOT", tmp_path)
+    photo = tmp_path / "apps/studio/public/sections/photos/stock_reviewed.webp"
+    photo.parent.mkdir(parents=True)
+    photo.write_bytes(b"reviewed")
+    lock = {"photos": {"count": 1}}
+    (tmp_path / "components.lock.json").write_text(json.dumps(lock))
+    receipt = tmp_path / ".local-data/component-release.json"
+    receipt.parent.mkdir()
+    files = {"photos/" + photo.name: hashlib.sha256(photo.read_bytes()).hexdigest()}
+    approved = json.dumps({"lock": lock, "web": {"studio": files}})
+    receipt.write_text(approved)
+
+    monkeypatch.setenv("GRIGO_ROLE", "all")
+    monkeypatch.setattr(provider, "generate", lambda *args, **kwargs: deepcopy(page))
+    select_photo({"spec": page}, "asset_stock_reviewed")
+    job = post("/generations", "draft", {"prompt": A["prompt"]}).json()["jobId"]
+    result = get("/generations/" + job)
+    assert result["status"] == "succeeded"
+    home = {key: result[key] for key in ("jobId", "revision", "spec")}
+    other = extra()
+    if additional:
+        assert post("/draft", "save", home | {"version": get("/draft")["version"]}).status_code == 200
+        other["spec"] = deepcopy(home["spec"])
+        del home["spec"]["blocks"][2]  # The stock card remains only on /about.
+    path = submit("send", home | {"slug": "gallery", "pages": [other], "pagesVersion": 0})
+    assert run(routed) == (1, 0)
+    released = get(path)
+    assert released["status"] == "live"
+    assert post("/unpublish", "close").json()["status"] == "unpublished"
+    opened = post("/reopen", "open").json()
+    assert opened["status"] == "live"
+    closed = post("/unpublish", "pause").json()
+    assert closed["status"] == "unpublished"
+
+    receipt.write_text("{}")
+    assert post("/reopen", "open").json() == opened
+    assert get("/publication") == closed
+    rename = {"slug": "another"}
+    denied = post("/reopen", "retry", rename)
+    assert denied.status_code == 503 and denied.json()["detail"] == "STOCK_PHOTO_CHECK_FAILED"
+    receipt.write_text(approved.replace("stock_reviewed", "stock_other"))
+    denied = post("/reopen", "retry", rename)
+    detail = "STOCK_PHOTO_UNAVAILABLE" + (":about:3" if additional else "")
+    assert denied.status_code == 409 and denied.json()["detail"] == detail
+    assert get("/publication") == closed and get("/domains")["primary"] == "gallery"
+    assert public.get("/hosts/another").status_code == 404
+    for route in (PAGE, "/hosts/gallery/about"):
+        assert public.get(route).json() == {"errorCode": "SITE_UNPUBLISHED"}
+
+    receipt.write_text(approved)
+    assert post("/reopen", "retry", rename).json()["status"] == "live"
+    assert public.get("/hosts/another/about").json()["releaseId"] == released["releaseId"]
+    assert len(get("/releases")) == 1
 
 
 def test_delivery_reopen_is_scoped_and_retry_does_not_rebind(routed):

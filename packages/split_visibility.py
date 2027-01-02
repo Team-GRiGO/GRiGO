@@ -40,7 +40,7 @@ def current(site):
         return _state(raw, site)[1]
 
 
-def change(site, key, action, *, generation, version, pending, slug=None, already_primary=False):
+def change(site, key, action, *, generation, version, pending, check_reopen, slug=None, already_primary=False):
     # Keep the original response separate from the current state. A replay
     # can arrive after a reopen or even after another generation went live.
     request = hashlib.sha256(key.encode()).hexdigest()
@@ -68,6 +68,9 @@ def change(site, key, action, *, generation, version, pending, slug=None, alread
 
             images = raw.execute("SELECT images FROM grigo_delivery.active WHERE site_id=%s", (site,)).fetchone()[0]
             verify(site, images, os.getenv("GRIGO_DELIVERY_TARGET", "live"))
+            # Control can check the matching release's pages without granting
+            # this role access to the unpublished spec. Replays returned above.
+            check_reopen()
             deadline = None
         elif action == "reopen" and slug is not None and not already_primary:
             raise HTTPException(409, "Site is already live")
