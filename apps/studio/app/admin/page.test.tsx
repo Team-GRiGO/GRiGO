@@ -123,16 +123,24 @@ const detail = {
   assignee: null,
   history: [{ action: "created", actor: null, at: time, status: "open" }],
 };
+const basis = {
+  prices: [{
+    model: "gpt-6.1-terra", date: "2027-01-02", input: 1, cacheRead: 0.05, cacheWrite: 1.25, output: 5,
+    longOver: 272000, longInput: 2, longOutput: 1.5, source: "OpenAI 공식 단가", url: "https://developers.openai.com/api/docs/pricing",
+  }],
+  rates: [{ date: "2026-12-31", krw: 1334.8, source: "서울외국환중개 매매기준율", url: "http://www.smbs.biz/ExRate/StdExRate.jsp" }],
+};
 const totals = {
+  cost: { usd: 0.01495, krw: 19.95526, unpriced: 1 },
   tokens: { input: 1600, cacheRead: 400, cacheWrite: 0, output: 400, total: 2000 }, tasks: 1, calls: 3, unconfirmed: 1, running: 1,
 };
 // 2026-12-31 하루(KST). 집계는 그 전에 시작했다.
 const usage = {
   asOf: time, since: "2026-12-01T00:00:00Z", start: "2026-12-31T00:00:00+09:00", end: "2027-01-01T00:00:00+09:00",
-  total: totals, kinds: [{ kind: "generate", ...totals }], days: [{ date: "2026-12-31", ...totals }], sites: [{ siteId: null, ...totals }],
+  total: totals, kinds: [{ kind: "generate", ...totals }], days: [{ date: "2026-12-31", ...totals }], sites: [{ siteId: null, ...totals }], basis,
 };
 const noCalls = {
-  ...usage, total: { tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, total: 0 }, tasks: 0, calls: 0, unconfirmed: 0, running: 0 },
+  ...usage, total: { tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, total: 0 }, cost: { usd: 0, krw: 0, unpriced: 0 }, tasks: 0, calls: 0, unconfirmed: 0, running: 0 },
   kinds: [], days: [], sites: [],
 };
 // 로그인은 모두 정해졌고 첫 생성은 관찰 중인 계정이 남았다.
@@ -182,7 +190,7 @@ it("현황은 실제 값만 세고 조회하지 못한 값은 0으로 보이지 
   expect(await card(/^오늘 AI 작업/)).toContain("1건");
   expect(await card(/^지원 요청/)).toContain("1건");
   expect(await card(/^진행 중 장애/)).toMatch(/–조회 실패$/);
-  expect(await card(/^AI 추정 비용/)).toMatch(/–수집 전$/);
+  expect(await card(/^오늘 AI 추정 비용/)).toMatch(/20원\$0\.01495 · 미산정 1건$/);
   expect(screen.getByRole("heading", { name: "현황" }).closest("header")?.textContent).not.toContain("정상");
   expect(pair("공개 사이트 점검")).toBe("공개 사이트 점검조회 실패");
   expect(pair("AI 생성")).toBe("AI 생성중지");
@@ -765,16 +773,51 @@ const openCost = async () => {
   return screen.findByLabelText("조회 기간", { selector: "select" });
 };
 
-it("조회 전용도 사용량을 보고 캐시를 다시 더하지 않으며 비용은 수집 전으로 둔다", async () => {
+it("조회 전용도 사용량을 보고 캐시를 다시 더하지 않으며 추정 비용을 근거와 함께 본다", async () => {
   mockOperations("viewer");
   await openCost();
   await screen.findByRole("heading", { name: "종류별 사용량" });
-  const line = ["1", "3", "1", "1", "1,600", "400", "400", "2,000"];
+  const line = ["1", "3", "1", "1", "1,600", "400", "400", "2,000", "20원 · 미산정 1건"];
   expect(cells("종류별 사용량")).toEqual([["페이지 생성", ...line]]);
   expect(cells("사이트별 사용량")).toEqual([["사이트 미기록", ...line]]);
   expect(screen.getByText("확인된 토큰").parentElement?.textContent).toBe("확인된 토큰2,000미확인 1건 · 진행 중 1건");
-  expect(pair("확인분")).toBe("확인분수집 전");
+  expect(pair("확인분")).toBe("확인분20원 $0.01495");
+  expect(pair("미산정")).toBe("미산정1건");
+  expect(screen.getByText(/1달러 = 1,334\.80원/).textContent).toContain("2026-12-31 고시");
+  const source = screen.getByRole("link", { name: "OpenAI 공식 단가" });
+  expect([source.getAttribute("href"), source.getAttribute("rel")]).toEqual([basis.prices[0].url, "noopener noreferrer"]);
   expect(pair("직접 귀속")).toBe("직접 귀속수집 전");
+});
+
+it("다른 기간을 보다가 현황의 오늘 비용을 누르면 오늘로 연다", async () => {
+  mockOperations("viewer", (path) => path === "usage?period=month" ? json(usage) : undefined);
+  fireEvent.change(await openCost(), { target: { value: "month" } });
+  fireEvent.click(screen.getByRole("button", { name: "현황" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^오늘 AI 추정 비용/ }));
+  expect((await screen.findByLabelText<HTMLSelectElement>("조회 기간", { selector: "select" })).value).toBe("today");
+});
+
+const costing = (calls: number, running: number, krw: number, unpriced: number) => json({
+  ...noCalls, total: { ...noCalls.total, calls, running, cost: { usd: krw / 1334.8, krw, unpriced } },
+});
+it.each([
+  ["1원 미만", costing(1, 0, 0.4, 0), /비용1원 미만\$0\.0003 · 미산정 0건$/, "확인분1원 미만 $0.0003"],
+  ["호출 없음", json(noCalls), /비용0원\$0\.00 · 미산정 0건$/, "확인분0원 $0.00"],
+  ["모두 미산정", costing(2, 0, 0, 2), /비용미산정미산정 2건$/, "확인분미산정"],
+  ["모두 진행 중", costing(2, 2, 0, 0), /비용진행 중미산정 0건$/, "확인분진행 중"],
+  ["수집 전", json({ ...noCalls, since: usage.end }), /비용–수집 전$/, "확인분수집 전"],
+  ["조회 실패", { ok: false, status: 503 }, /비용–조회 실패$/, undefined],
+])("추정 비용은 %s을 구분한다", async (_, response, today, confirmed) => {
+  mockOperations("viewer", (path) => path === "usage?period=today" ? response : undefined);
+  expect((await screen.findByRole("button", { name: /^오늘 AI 추정 비용/ })).textContent).toMatch(today);
+  await openCost();
+  if (confirmed) {
+    await screen.findByText("확인분");
+    expect(pair("확인분")).toBe(confirmed);
+  } else {
+    await screen.findByRole("alert");
+    expect(screen.queryByText("확인분")).toBeNull();
+  }
 });
 
 it("집계를 시작한 달은 날마다 수집 전, 0건, 사용량을 나누고 오지 않은 날은 뺀다", async () => {
@@ -920,12 +963,12 @@ it("전환율 조회 실패는 0으로 보이지 않고 다시 시도하며 403�
 const job = "a".repeat(32);
 const call = {
   attemptId: "1", order: 1, siteId: "site-a", kind: "generate", model: "fake", startedAt: time, status: "confirmed", result: "ok",
-  input: 700, cacheRead: 200, cacheWrite: null, output: 300, latencyMs: 1500,
+  input: 700, cacheRead: 200, cacheWrite: null, output: 300, latencyMs: 1500, cost: null as { usd: number; krw: number } | null,
 };
-async function openTask(since: string, calls: unknown[], task = {}) {
+async function openTask(since: string, calls: unknown[], task = {}, cost = { usd: 0, krw: 0, unpriced: calls.length }) {
   const fetchMock = mockOperations("viewer", (path) => {
     if (path === "tasks") return json([{ kind: "job", id: job, type: "generate", siteId: "site-a", createdAt: time, outcome: "succeeded", ...task }]);
-    if (path === "usage/calls?taskId=" + job) return json({ since, calls });
+    if (path === "usage/calls?taskId=" + job) return json({ since, calls, cost, basis });
   });
   fireEvent.click(await screen.findByRole("button", { name: "작업 기록" }));
   fireEvent.click(await screen.findByRole("button", { name: "작업 상세 " + job }));
@@ -937,12 +980,23 @@ it("작업 상세는 호출을 차례대로 보이고 모르는 토큰을 0으�
     ...call, attemptId: "2", order: 2, status: "unknown", result: null, input: null, cacheRead: null, output: null, latencyMs: null,
   }]);
   await screen.findByRole("region", { name: "AI 호출 내역" });
-  const rows = cells("AI 호출 내역").map((line) => [line[0], ...line.slice(3, 10)]);
+  const rows = cells("AI 호출 내역").map((line) => [line[0], ...line.slice(3, 11)]);
   expect(rows).toEqual([
-    ["1", "완료", "확인", "700", "200", "모름", "300", "1.5초"],
-    ["2", "모름", "미확인", "모름", "모름", "모름", "모름", "모름"],
+    ["1", "완료", "확인", "700", "200", "모름", "300", "미산정", "1.5초"],
+    ["2", "모름", "미확인", "모름", "모름", "모름", "모름", "미산정", "모름"],
   ]);
   expect(pair("AI 호출 2회 · 미확인 1건 · 진행 중 0건")).toContain("확인된 토큰 1,000");
+});
+
+it("작업 상세는 호출별 추정 비용과 합계를 보이고 미산정과 진행 중을 나눈다", async () => {
+  await openTask(usage.since, [
+    { ...call, cost: { usd: 0.01495, krw: 19.95526 } },
+    { ...call, attemptId: "2", order: 2 },
+    { ...call, attemptId: "3", order: 3, status: "running", result: null },
+  ], {}, { usd: 0.01495, krw: 19.95526, unpriced: 1 });
+  await screen.findByRole("region", { name: "AI 호출 내역" });
+  expect(cells("AI 호출 내역").map((line) => line[9])).toEqual(["20원", "미산정", "진행 중"]);
+  expect(pair("추정 비용 · 미산정 1건")).toBe("추정 비용 · 미산정 1건20원 $0.01495");
 });
 
 it.each([

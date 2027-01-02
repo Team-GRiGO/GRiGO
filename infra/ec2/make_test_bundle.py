@@ -28,6 +28,7 @@ FILES = (
     "packages/__init__.py",
     "packages/local.py",
     "packages/usage.py",
+    "packages/costs.py",
     "packages/conversions.py",
     "packages/generation.py",
     "packages/job_runs.py",

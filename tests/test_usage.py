@@ -2,6 +2,7 @@ import json
 import sqlite3
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -27,7 +28,7 @@ from test_ai_provider import (
     usage_reply,
 )
 
-from packages import local, usage
+from packages import costs, local, usage
 from workers.ai import provider
 
 network = test_ai_provider.network
@@ -135,12 +136,74 @@ def test_attempts(api, fake_model, caplog):
     total = payload["total"]
     assert total == {
         "tokens": {"input": 1600, "cacheRead": 400, "cacheWrite": 0, "output": 400, "total": 2000},
+        "cost": {"usd": 0, "krw": 0, "unpriced": 3},
         "tasks": 1, "calls": 3, "unconfirmed": 1, "running": 0,
     }
     for field, count in total["tokens"].items():
         assert sum(group["tokens"][field] for group in payload["kinds"]) == count
     assert sum(group["calls"] for group in payload["kinds"]) == total["calls"]
     assert detail(api) == calls
+
+
+def priced(counts=(12_000, 4_000, 7_000, 1_000), at=AT, **fields):
+    counts = dict(zip(usage.TOKENS, counts, strict=True))
+    return record(at, model="gpt-6.1-terra", result="ok", usage_status="confirmed") | counts | fields
+
+
+@pytest.mark.parametrize("counts, usd", [
+    ((12_000, 4_000, 7_000, 1_000), "0.01495"),
+    ((272_000, 100_000, 72_000, 1_000), "0.2"),
+    ((272_001, 100_000, 72_000, 1_000), "0.397502"),  # twice 0.195001, and 1.5 times 0.005
+    ((0, 0, 0, 0), "0"),
+])
+def test_cost(counts, usd):
+    assert costs.cost(priced(counts)) == {"usd": Decimal(usd), "krw": Decimal(usd) * Decimal("1334.80")}
+
+
+@pytest.mark.parametrize("call", [
+    *(priced(**{name: None}) for name in usage.TOKENS),
+    priced(model="claude-cli"), priced((10, 6, 5, 1)),
+])
+def test_no_cost(call):
+    assert costs.cost(call) is None
+
+
+def test_rate_of_the_korean_day(monkeypatch):
+    past = [priced(at=AT - timedelta(days=days)) for days in (400, 1, 0)]  # AT is midnight in Korea
+    before = [costs.cost(call) for call in past]
+    later = {"date": "2027-01-02", "krw": Decimal(2000)}
+    monkeypatch.setattr(costs, "RATES", [later, *costs.RATES])
+    assert [costs.cost(call) for call in past] == before
+    day = AT + timedelta(days=1)
+    krw = [costs.cost(priced(at=at))["krw"] for at in (day - TICK, day)]
+    assert krw == [Decimal("19.95526"), Decimal("29.9")]
+
+
+def test_cost_totals(api):
+    for call in (
+        priced(), priced(result="error", kind="edit", siteId=None),
+        priced(cacheWrite=None, at=AT + TICK), priced(model="other", at=AT - TICK),
+        record(model="gpt-6.1-terra"),  # still running
+    ):
+        usage.save(call)
+    params = {"period": "custom", "start": "2026-12-31", "end": "2027-01-02"}
+    payload = api.get(URL, params=params).json()
+    assert payload["total"]["cost"] == {"usd": 0.0299, "krw": 39.91052, "unpriced": 2}
+    assert payload["total"]["running"] == 1
+    for name in ("kinds", "days", "sites"):
+        assert len(payload[name]) == 2
+        for field, value in payload["total"]["cost"].items():
+            assert sum(row["cost"][field] for row in payload[name]) == pytest.approx(value)
+    found = api.get(URL + "/calls", params={"taskId": JOB}).json()
+    one = {"usd": 0.01495, "krw": 19.95526}
+    assert sorted((call["cost"] for call in found["calls"]), key=str) == [None] * 3 + [one] * 2
+    assert found["cost"] == payload["total"]["cost"]
+    assert found["basis"] == payload["basis"]
+    [price], [rate] = payload["basis"].values()
+    assert (price["model"], price["input"], price["cacheRead"], price["date"]) == (
+        "gpt-6.1-terra", 1, 0.05, "2027-01-02",
+    )
+    assert (rate["krw"], rate["date"]) == (1334.8, "2026-12-31")
 
 
 def test_partial_refusal_timeout_and_task_lookup(api, fake_model, caplog):

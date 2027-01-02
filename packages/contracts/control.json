@@ -223,6 +223,31 @@
         "title": "Availability",
         "type": "object"
       },
+      "Basis": {
+        "additionalProperties": false,
+        "properties": {
+          "prices": {
+            "items": {
+              "$ref": "#/components/schemas/Price"
+            },
+            "title": "Prices",
+            "type": "array"
+          },
+          "rates": {
+            "items": {
+              "$ref": "#/components/schemas/Rate"
+            },
+            "title": "Rates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "prices",
+          "rates"
+        ],
+        "title": "Basis",
+        "type": "object"
+      },
       "Block": {
         "additionalProperties": false,
         "properties": {
@@ -503,6 +528,16 @@
             ],
             "title": "Cachewrite"
           },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "input": {
             "anyOf": [
               {
@@ -599,7 +634,8 @@
           "cacheRead",
           "cacheWrite",
           "output",
-          "latencyMs"
+          "latencyMs",
+          "cost"
         ],
         "title": "Call",
         "type": "object"
@@ -607,12 +643,18 @@
       "Calls": {
         "additionalProperties": false,
         "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/Basis"
+          },
           "calls": {
             "items": {
               "$ref": "#/components/schemas/Call"
             },
             "title": "Calls",
             "type": "array"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/CostTotals"
           },
           "since": {
             "format": "date-time",
@@ -622,7 +664,9 @@
         },
         "required": [
           "since",
-          "calls"
+          "cost",
+          "calls",
+          "basis"
         ],
         "title": "Calls",
         "type": "object"
@@ -818,6 +862,49 @@
         "title": "Conversions",
         "type": "object"
       },
+      "Cost": {
+        "additionalProperties": false,
+        "properties": {
+          "krw": {
+            "title": "Krw",
+            "type": "number"
+          },
+          "usd": {
+            "title": "Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "usd",
+          "krw"
+        ],
+        "title": "Cost",
+        "type": "object"
+      },
+      "CostTotals": {
+        "additionalProperties": false,
+        "properties": {
+          "krw": {
+            "title": "Krw",
+            "type": "number"
+          },
+          "unpriced": {
+            "title": "Unpriced",
+            "type": "integer"
+          },
+          "usd": {
+            "title": "Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "usd",
+          "krw",
+          "unpriced"
+        ],
+        "title": "CostTotals",
+        "type": "object"
+      },
       "Credentials": {
         "additionalProperties": false,
         "properties": {
@@ -867,6 +954,9 @@
             "title": "Calls",
             "type": "integer"
           },
+          "cost": {
+            "$ref": "#/components/schemas/CostTotals"
+          },
           "date": {
             "format": "date",
             "title": "Date",
@@ -890,6 +980,7 @@
         },
         "required": [
           "tokens",
+          "cost",
           "tasks",
           "calls",
           "unconfirmed",
@@ -2238,6 +2329,9 @@
             "title": "Calls",
             "type": "integer"
           },
+          "cost": {
+            "$ref": "#/components/schemas/CostTotals"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -2260,6 +2354,7 @@
         },
         "required": [
           "tokens",
+          "cost",
           "tasks",
           "calls",
           "unconfirmed",
@@ -2639,6 +2734,71 @@
         "title": "Pending",
         "type": "object"
       },
+      "Price": {
+        "additionalProperties": false,
+        "properties": {
+          "cacheRead": {
+            "title": "Cacheread",
+            "type": "number"
+          },
+          "cacheWrite": {
+            "title": "Cachewrite",
+            "type": "number"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "input": {
+            "title": "Input",
+            "type": "number"
+          },
+          "longInput": {
+            "title": "Longinput",
+            "type": "number"
+          },
+          "longOutput": {
+            "title": "Longoutput",
+            "type": "number"
+          },
+          "longOver": {
+            "title": "Longover",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "output": {
+            "title": "Output",
+            "type": "number"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "date",
+          "input",
+          "cacheRead",
+          "cacheWrite",
+          "output",
+          "longOver",
+          "longInput",
+          "longOutput",
+          "source",
+          "url"
+        ],
+        "title": "Price",
+        "type": "object"
+      },
       "Progress": {
         "additionalProperties": false,
         "properties": {
@@ -2925,6 +3085,36 @@
           "type"
         ],
         "title": "Question",
+        "type": "object"
+      },
+      "Rate": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "krw": {
+            "title": "Krw",
+            "type": "number"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "krw",
+          "source",
+          "url"
+        ],
+        "title": "Rate",
         "type": "object"
       },
       "Reaction": {
@@ -3815,6 +4005,9 @@
             "title": "Calls",
             "type": "integer"
           },
+          "cost": {
+            "$ref": "#/components/schemas/CostTotals"
+          },
           "running": {
             "title": "Running",
             "type": "integer"
@@ -3844,6 +4037,7 @@
         },
         "required": [
           "tokens",
+          "cost",
           "tasks",
           "calls",
           "unconfirmed",
@@ -4288,6 +4482,9 @@
             "title": "Calls",
             "type": "integer"
           },
+          "cost": {
+            "$ref": "#/components/schemas/CostTotals"
+          },
           "running": {
             "title": "Running",
             "type": "integer"
@@ -4306,6 +4503,7 @@
         },
         "required": [
           "tokens",
+          "cost",
           "tasks",
           "calls",
           "unconfirmed",
@@ -4394,6 +4592,9 @@
             "title": "Asof",
             "type": "string"
           },
+          "basis": {
+            "$ref": "#/components/schemas/Basis"
+          },
           "days": {
             "items": {
               "$ref": "#/components/schemas/DayTotals"
@@ -4442,7 +4643,8 @@
           "total",
           "kinds",
           "days",
-          "sites"
+          "sites",
+          "basis"
         ],
         "title": "Usage",
         "type": "object"
