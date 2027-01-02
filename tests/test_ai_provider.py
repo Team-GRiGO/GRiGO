@@ -146,7 +146,7 @@ def test_iam_errors(monkeypatch, caplog, kind):
     monkeypatch.setenv("GRIGO_AI_AUTH", "iam")
     monkeypatch.setenv("GRIGO_AI_MODEL", "global.amazon.nova-2-lite-v1:0")
     monkeypatch.setenv("GRIGO_AI_REGION", "ap-northeast-2")
-    expected = RuntimeError if kind == "denied" else provider.GenerationTimeout
+    expected = provider.ProviderCallFailed if kind == "denied" else provider.GenerationTimeout
     with caplog.at_level(logging.INFO), pytest.raises(expected) as error:
         provider.generate(PROMPT)
     assert type(error.value) is expected

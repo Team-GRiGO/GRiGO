@@ -1349,6 +1349,7 @@ def test_photo_returns_with_its_alt_text():
 
 
 @pytest.mark.parametrize(("prompt", "asks"), [
+    ("로고를 유지하지 말고 바꿔줘. 제목도 수정해줘", True),
     ("로고를 그대로 유지하지 말고 바꿔줘. 제목도 수정해줘", True),
     ("로고를 그대로 쓰지 말고 바꿔줘", True), ("사진만 바꾸지 말고 제목도 바꿔줘", True),
     ("사진만 바꾸지 말고 두세요", False),
@@ -1628,7 +1629,7 @@ def test_renamed_survivor_does_not_resurrect_deleted_card_photo():
     from workers.ai.sections.appearance import lost_photos
 
     old = [{"title": title, "image": photo} for title, photo in zip("ABC", OWNED)]
-    new = [dict(old[0], title="A prime"), old[2]]
+    new = [dict(old[0], title="A prime", description="New description"), old[2]]
     assert list(lost_photos(old, new)) == []
     # No identity evidence for the renamed card if its photo is gone, too.
     assert (OWNED[0], False) in list(lost_photos(old, [dict(new[0], image="asset_other"), new[1]]))
@@ -1650,14 +1651,16 @@ def test_delete_and_rename_card_preserves_other_photos_without_retry(owned):
         cards = blocks["ItemCards"]["props"]["cards"]
         del cards[1]
         cards[0]["title"] = "처음 만나는 시간"
+        cards[0]["description"] = "편하게 배워요"
 
-    blocks, reason = owned("두 번째 카드를 삭제하고 첫 번째 카드 제목을 바꿔줘", change)
+    blocks, reason = owned("두 번째 카드를 삭제하고 첫 번째 카드 제목과 설명을 바꿔줘", change)
     assert card_photos(blocks) == [OWNED[0], OWNED[2]]
     assert (reason, owned.errors) == (None, [])
 
 @pytest.mark.parametrize(("prompt", "wording"), [
     ("로고 문구만 바꿔줘", True), ("프로필 설명만 바꿔줘", True),
     ("아이콘 제목만 바꿔줘", True), ("로고와 제목을 바꿔줘", False),
+    ("로고를 유지하지 말고 바꿔줘. 제목도 수정해줘", False),
     ("로고를 그대로 유지하지 말고 바꿔줘. 제목도 수정해줘", False),
     ("로고를 그대로 쓰지 말고 바꿔줘. 제목도 수정해줘", False),
     ("프로필을 그대로 두지 말고 교체해줘. 설명도 수정해줘", False),
@@ -1677,3 +1680,57 @@ def test_photo_retention_notice_corrects_model_explanation(owned, prompt):
     assert reason.startswith("문구와 사진을 바꿨어요.")
     assert "최종 결과에서는" in reason and "사진을 유지" in reason
     assert not owned.errors
+
+@pytest.mark.parametrize(("prompt", "change_photo"), [
+    ("로고는 교체하지 말고 제목만 바꿔줘", False),
+    ("아이콘은 변경 없이 제목만 바꿔줘", False),
+    ("사진 말고 제목만 바꿔줘", False),
+    ("사진은 절대 바꾸지 말고 제목만 바꿔줘", False),
+    ("사진을 그냥 놔두지 말고 바꿔줘", True),
+    ("로고를 그냥 놔두지 말고 바꿔줘. 제목도 수정해줘", True),
+    ("로고는 그냥 놔두고 제목만 바꿔줘", False),
+    ("로고는 교체하지 말고 사진을 바꿔줘", True),
+])
+def test_explicit_photo_preservation_precedence(prompt, change_photo):
+    from workers.ai.sections.appearance import asks_about_photos, copy_only
+
+    assert asks_about_photos(prompt) is change_photo
+    assert (not copy_only(prompt) and asks_about_photos(prompt)) is change_photo
+
+def test_deleted_and_edited_card_photo_match_preserves_person_identity():
+    from workers.ai.sections.appearance import lost_photos
+
+    old = [{"title": title, "description": "before", "name": title, "image": photo}
+           for title, photo in zip("ABC", OWNED)]
+    updated = dict(old[0], title="New title", description="New description")
+    assert not list(lost_photos(old, [updated, old[2]]))
+    # Same photo alone is not enough to match the changed person.
+    assert list(lost_photos(old, [dict(updated, name="Different"), old[2]])) == [(OWNED[1], True)]
+
+
+@components
+@pytest.mark.parametrize("failure", [
+    provider.ProviderCallFailed("provider call failed"),
+    provider.Stopped("stopped"),
+    RuntimeError("job execution stopped"),
+])
+def test_photo_retry_only_recovers_provider_call_failure(owned, monkeypatch, failure):
+    request, change = "첫 번째 카드 문구를 쉽게 바꿔줘", rewrite(OTHER, title="처음 만나는 시간")
+    original_ask = provider.ask
+
+    def ask(rules, message, check, *args):
+        def fail_retry(raw):
+            try:
+                return check(raw)
+            except ValueError:
+                raise failure from None
+        return original_ask(rules, message, fail_retry, *args)
+
+    monkeypatch.setattr(provider, "ask", ask)
+    if isinstance(failure, provider.ProviderCallFailed):
+        blocks, reason = owned(request, change)
+        assert card_photos(blocks) == ["asset_banner-art", *OWNED[1:3]]
+        assert "사진 1장" in reason
+    else:
+        with pytest.raises(type(failure), match=str(failure)):
+            owned(request, change)

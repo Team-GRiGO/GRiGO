@@ -22,8 +22,10 @@ PHOTO = (
     r"(?<![a-z])(?:image|photo|picture|background|logo|avatar|icon|thumbnail|illustration|screenshot)s?(?![a-z]))"
 )
 PHOTOS = rf"{PHOTO}(?:들|색)?(?:\s*(?:과|와|이랑|랑|하고|및|,|and)?\s*{PHOTO}(?:들|색)?)*"
+VISUAL_ACTION = r"바꿔|바꾸|교체|변경|수정|삭제|제거|추가|지워|고쳐"
+NEGATED_KEEP = rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*(?:그대로\s*(?:쓰지|사용하지|두지|유지하지)|유지하지|(?:그냥\s*)?놔두지)\s*말고\s*(?:{VISUAL_ACTION})"
 KEEP_PHOTOS = re.compile(
-    rf"{PHOTOS}\s*(?:은|는|을|를|만|도)?\s*(?:{KEEP}|빼지|지우지)(?!\s*(?:하지|두지|쓰지|사용하지|유지하지))|"
+    rf"{PHOTOS}\s*(?:은|는|을|를|만|도)?\s*(?:(?:절대|그냥)\s*)?(?:{KEEP}|빼지|지우지|교체하지|변경\s*없이|말고)(?!\s*(?:하지|두지|쓰지|사용하지|유지하지|지\s*말고))|"
     rf"\b(?:keep|preserve|leave|(?:don['’]t|do not) (?:change|touch))\s+(?:(?:the|my|all|these|current)\s+)*{PHOTOS}",
     re.IGNORECASE,
 )
@@ -33,6 +35,8 @@ QUOTED = re.compile(r"""(?<![A-Za-z])["'“‘][^"'”’\n]+["'”’]""")
 
 def asks_about_photos(request):
     text = QUOTED.sub("", request)
+    if re.search(NEGATED_KEEP, text, re.IGNORECASE):
+        return True
     # "Not only the photo, change the title too" is not a request to keep the photo.
     if re.search(rf"{PHOTOS}\s*만\s*(?:바꾸지|수정하지|변경하지)\s*말고[^.!?\n]{{0,40}}?도\s*(?:바꿔|바꾸|변경|수정|고쳐)", text, re.IGNORECASE):
         return True
@@ -46,12 +50,10 @@ def copy_only(request):
         return False
     # A photo noun can qualify copy ("logo text"), without asking to alter the logo.
     # But an explicit visual action must not be overridden by the copy-only guard.
-    visual_action = r"바꿔|바꾸|교체|변경|수정|삭제|제거|추가|지워|고쳐"
-    direct = rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*(?:{visual_action})"
-    negated_keep = rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*그대로\s*(?:쓰지|사용하지|두지|유지하지)\s*말고\s*(?:{visual_action})"
+    direct = rf"{PHOTOS}\s*(?:은|는|을|를|도|만)?\s*(?:{VISUAL_ACTION})"
     coordinated = rf"(?:{PHOTOS}\s*(?:와|과|및|랑|이랑)\s*(?:{WORDING})|(?:{WORDING})\s*(?:와|과|및|랑|이랑)\s*{PHOTOS})"
     if asks_about_photos(request) and re.search(
-        rf"{direct}|{negated_keep}|{coordinated}|\b(?:change|replace|remove|delete|add)\s+(?:the\s+)?{PHOTOS}",
+        rf"{direct}|{NEGATED_KEEP}|{coordinated}|\b(?:change|replace|remove|delete|add)\s+(?:the\s+)?{PHOTOS}",
         text, re.IGNORECASE,
     ):
         return False
@@ -121,8 +123,8 @@ def lost_photos(old, new, person=False):
             for key, item in after.items():
                 original = before.get(key)
                 if item is not None and original is not None and (
-                    {k: v for k, v in item.items() if k not in {"title", "label"}}
-                    == {k: v for k, v in original.items() if k not in {"title", "label"}}
+                    {k: v for k, v in item.items() if k not in {"title", "label", "description"}}
+                    == {k: v for k, v in original.items() if k not in {"title", "label", "description"}}
                 ):
                     matched[id(original)] = item
                     taken.add(id(item))

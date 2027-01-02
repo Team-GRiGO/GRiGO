@@ -120,6 +120,10 @@ Files = Sequence[tuple[str, str | bytes]]  # name and content; an image is WebP 
 _usage_task = ContextVar("usage_task", default=None)
 
 
+class ProviderCallFailed(RuntimeError):
+    """The provider reported a failed call or its transport failed."""
+
+
 class Stopped(RuntimeError):
     """Nobody waits for the result any more, so nothing was sent."""
 
@@ -403,7 +407,7 @@ def openai(tokens: int = 4096) -> Callable[[str, list[str | bytes], float, dict]
                     word(usage.get("output_tokens")),
                 )
                 if status == "failed":
-                    raise RuntimeError("provider response failed")
+                    raise ProviderCallFailed("provider response failed")
                 used["result"] = "incomplete"
                 raise InvalidOutput("provider response incomplete")
             messages = [item.get("content", []) for item in reply.get("output", [])
@@ -527,7 +531,7 @@ def send_iam(model: str, region: str, body: dict, seconds: float) -> bytes:
             raise GenerationTimeout("provider timeout") from None
         kind = type(error).__name__
         log.warning("provider IAM call failed: %s", kind)
-        raise RuntimeError(f"provider IAM call failed: {kind}") from None
+        raise ProviderCallFailed(f"provider IAM call failed: {kind}") from None
 
 
 def claude(rules: str, parts: list[str | bytes], seconds: float, used: dict) -> bytes:
@@ -593,7 +597,7 @@ def claude(rules: str, parts: list[str | bytes], seconds: float, used: dict) -> 
     except Exception as error:  # noqa: BLE001 - sanitize subprocess errors
         kind = type(error).__name__
         log.warning("provider call failed: claude %s", kind)
-        raise RuntimeError(f"provider call failed: claude {kind}") from None
+        raise ProviderCallFailed(f"provider call failed: claude {kind}") from None
 
 
 def send(request: Request, seconds: float) -> bytes:
@@ -622,14 +626,14 @@ def send(request: Request, seconds: float) -> bytes:
         )
         if error.code == 408:  # Bedrock ModelTimeoutException
             raise GenerationTimeout("provider timeout") from None
-        raise RuntimeError(f"provider call failed: HTTP {error.code}") from None
+        raise ProviderCallFailed(f"provider call failed: HTTP {error.code}") from None
     except Exception as error:  # noqa: BLE001 - sanitize provider errors
         cause = getattr(error, "reason", error)
         if isinstance(cause, TimeoutError):
             raise GenerationTimeout("provider timeout") from None
         cause = cause if isinstance(cause, Exception) else error  # reason can be text
         log.warning("provider call failed: %s", type(cause).__name__)
-        raise RuntimeError(f"provider call failed: {type(error).__name__}") from None
+        raise ProviderCallFailed(f"provider call failed: {type(error).__name__}") from None
 
 
 def parse(raw: bytes, prompt: str) -> dict:

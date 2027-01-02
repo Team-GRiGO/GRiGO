@@ -410,7 +410,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
     rules = edit_rules(limit) + FORM + json.dumps(form, ensure_ascii=False)
     try:
         return provider.ask(rules, message, check, stopped, "sections-edit", TOKENS, files)
-    except (provider.InvalidOutput, provider.GenerationTimeout) as error:
+    except (provider.InvalidOutput, provider.GenerationTimeout, provider.ProviderCallFailed) as error:
         if spare:  # the first answer only had photos to confirm
             return spare[0]
         if held and isinstance(error, provider.InvalidOutput):
