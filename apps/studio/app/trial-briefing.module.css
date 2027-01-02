@@ -140,6 +140,44 @@
 .preview small {
   color: var(--g-text-sub);
 }
+.wording {
+  margin-top: 8px;
+  border-top: 1px solid var(--g-line-strong);
+}
+.wording dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 0;
+  padding: 12px;
+  background: var(--g-bg);
+  border-radius: var(--g-r-field);
+}
+.wording dt {
+  font-weight: 600;
+}
+.wording dd {
+  margin: 0;
+}
+.wording label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.wording input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: var(--g-ink);
+}
+.wording button {
+  margin: 8px 0;
+}
+.wording button:disabled {
+  cursor: not-allowed;
+}
 @media (max-width: 860px), (pointer: coarse) {
   .panel button::after {
     content: "";
@@ -151,7 +189,8 @@
   }
 }
 @media (max-width: 480px) {
-  .form label {
+  .form label,
+  .wording dl {
     grid-template-columns: minmax(0, 1fr);
   }
   .panel {

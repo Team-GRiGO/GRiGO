@@ -485,6 +485,24 @@ it("조회 전용에는 장애 기록만 보이고 복원 검토가 없다", asy
 });
 
 it.each([
+  [409, "STOCK_PHOTO_UNAVAILABLE:about:1,3", "/about 페이지 1, 3번째 섹션"],
+  [409, "STOCK_PHOTO_UNAVAILABLE", "사용할 수 없는 공용 사진"],
+  [503, "STOCK_PHOTO_CHECK_FAILED", "사진 승인 정보"],
+])("복원할 수 없는 사진 %s · %s은 버전 충돌 또는 게시 중지와 구분한다", async (status, detail, message) => {
+  mockOperations("admin", (path) => {
+    if (path === "incidents") return json(incidentFeed);
+    if (path === restorePath) return { ok: false, status, json: async () => ({ detail }) };
+  });
+  await openIncidents();
+  fireEvent.click(screen.getByRole("button", { name: "site-a 복원 검토" }));
+  fireEvent.click(screen.getByRole("button", { name: "site-a 복원 승인" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain(message);
+  expect(alert.textContent).toContain("복원하지 않았어요");
+  expect(screen.queryByRole("region", { name: "site-a 복원 확인" })).toBeNull();
+});
+
+it.each([
   [409, "사이트 상태가 바뀌어"],
   [428, "최근 5분 안에 인증 앱으로"],
 ])("복원 승인이 %s이면 확인을 닫고 최신 상태를 불러온다", async (status, message) => {

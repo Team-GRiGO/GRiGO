@@ -51,6 +51,24 @@ DescribeKeyValueStore/GetKey/UpdateKeys. It checks account, zone and stack
 before cloud writes. For local asset checks with no stack, set
 GRIGO_PUBLISH_LOCAL=1 and GRIGO_PUBLISH_DIR to the test build.
 
+## Publishing uploaded photos
+
+Roll out the router in `preview.yaml` first. Check that the completed stack
+exports `PhotoLayout=site-set-v1`, wait for edge propagation and restart the
+control service to refresh its cached stack outputs. The publisher stops
+before switching an uploaded photo to a router without that capability.
+Retain this compatible router when rolling back the API or a release.
+
+Visitor URLs stay at `/sections/photos/upload_<id>.webp`. Old pointers with
+no `photos` field still resolve through their original build. New pointers
+select a site and an immutable photo set in the same batch as the snapshot.
+Only uploads used on the current main or additional pages enter the set.
+Changing that selection writes a new set so removed names cannot reach old
+objects. The common HTML, JavaScript, CSS, fonts and stock photos keep their
+build keys and are checksum-checked without uploading matching objects again.
+An empty selection blocks upload URLs, and closing the site blocks every path.
+Old objects remain in the private bucket for recovery.
+
 ## Interrupted switch and alias maintenance
 
 After five minutes, status polling, visibility requests and, for an approved

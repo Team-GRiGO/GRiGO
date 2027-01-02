@@ -35,8 +35,10 @@ FILES = (
     "packages/login.py",
     "packages/workspaces.py",
     "packages/domains.py",
+    "packages/section_images.py",
     "packages/edge_recovery.py",
     "packages/publish_assets.py",
+    "packages/stock_photos.py",
     "apps/control-api/sites.py",
     "packages/oauth.py",
     "packages/release_delivery.py",
@@ -51,6 +53,8 @@ FILES = (
     "workers/ai/edit.py",
     "workers/ai/form.py",
     "workers/ai/questions.py",
+    "workers/ai/sections/__init__.py",
+    "workers/ai/sections/legacy.py",
     "infra/ec2/run_local_test.sh",
 )
 

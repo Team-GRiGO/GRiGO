@@ -11,12 +11,14 @@ import { DOWN, Icon, RETRY } from "./icons";
 import { TrialConnections } from "./trial-connections";
 import { usePopup } from "./popup";
 import { TrialDomains } from "./trial-domains";
+import { TrialHosting } from "./trial-hosting";
 import { PromptBox } from "./prompt";
 import { TrialPayments } from "./trial-payments";
 import type { Release } from "./release";
 import { offline as mockStudio } from "@grigo/renderer";
 import { Inbox } from "./inbox";
 import { SupportRequests } from "./support-requests";
+import { TrialRetention } from "./trial-retention";
 import {
   LATER,
   lines,
@@ -585,6 +587,9 @@ export function Account({
         </button>
       </div>
       <SiteCard key={String(open)} founder={founder} name={siteName} onTab={onTab} />
+      {founder.siteId && (
+        <TrialHosting key={"hosting/" + founder.userId + "/" + founder.siteId} siteId={founder.siteId} />
+      )}
       {failed && (
         <p className="g-account-error" role="alert">
           {LOGOUT_FAILED}
@@ -609,6 +614,7 @@ export function Account({
           <dd>{site}</dd>
         </div>
       </dl>
+      {founder.siteId && <TrialRetention />}
       {process.env.NEXT_PUBLIC_TRIAL_PAYMENTS === "1" && founder.siteId && (
         <TrialPayments key={founder.userId + "/" + founder.siteId} site={founder.siteId} />
       )}

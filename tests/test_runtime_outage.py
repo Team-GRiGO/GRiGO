@@ -13,6 +13,8 @@ from packages.sitespec import A, B
 
 SITE = "/sites/founder-a"
 HOST = "/hosts/studio-outage"
+CHECKOUT = "/trial-payments"
+ORDER_KEY = {"Idempotency-Key": "buy-once"}
 
 
 def prepare(control, public):
@@ -35,6 +37,8 @@ def prepare(control, public):
         "startsAt": when.isoformat(), "endsAt": (when + timedelta(hours=1)).isoformat(),
     }
     assert call(site + "booking/sessions", session, "session")[0] == 201
+    merchant = {"merchant": "test-1", "enabled": True, "mode": "test"}
+    assert call(control + "/v1" + SITE + CHECKOUT + "/connection", merchant)[0] == 200
     return call(public + HOST)[1]
 
 
@@ -50,10 +54,47 @@ def login(client, public, provider):
     return profile
 
 
+def order_without_reply(member, checkout, release):
+    offer = member.get(checkout).json()
+    kit, = (item for item in offer["items"] if item["sku"] == "kit")
+    assert offer["mode"] == "test" and offer["releaseId"] == release
+    assert kit["stock"] == 25 and kit["unitPrice"] == 12000
+    body = {
+        "sku": "kit", "quantity": 2, "expectedAmount": 24000, "currency": "KRW",
+        "releaseId": release, "connection": offer["connection"], "simulate": "timeout",
+    }
+    placed = member.post(checkout + "/orders", json=body, headers=ORDER_KEY)
+    assert placed.status_code == 200
+    pending = placed.json()
+    assert pending["state"] == "UNKNOWN" and pending["mode"] == "test"
+    assert pending["amount"] == 24000 and pending["currency"] == "KRW"
+    return body, pending
+
+
+def retry_order(member, checkout, body, pending):
+    orders = checkout + "/orders"
+    before = member.get(checkout).json()
+    assert before["last"] == pending
+    assert [item["stock"] for item in before["items"] if item["sku"] == "kit"] == [23]
+    assert member.post(orders, json=body, headers=ORDER_KEY).json() == pending
+    changed = body | {"quantity": 1, "expectedAmount": 12000}
+    assert member.post(orders, json=changed, headers=ORDER_KEY).status_code == 409
+    other = member.post(orders, json=body, headers={"Idempotency-Key": "another"})
+    assert other.status_code == 409 and other.json()["detail"] == "RECONCILE_FIRST"
+    paid = pending | {"state": "PAID"}
+    for _ in range(2):
+        assert member.post(checkout + "/reconcile", headers=ORDER_KEY).json() == paid
+        assert member.post(orders, json=body, headers=ORDER_KEY).json() == paid
+    offer = member.get(checkout).json()
+    assert offer["last"] == paid
+    assert [item["stock"] for item in offer["items"] if item["sku"] == "kit"] == [23]
+    return paid
+
+
 def test_public_work_survives_control_outage_and_runtime_restart(tmp_path):
     with httpx.Client(trust_env=False, follow_redirects=False) as member:
-        with server("runtime", tmp_path) as public:
-            with server("control", tmp_path) as control:
+        with server("runtime", tmp_path, trial_payments=True) as public:
+            with server("control", tmp_path, trial_payments=True) as control:
                 page = prepare(control, public)
 
             # No founder token, API process, or AI task runner. The runtime's
@@ -80,9 +121,10 @@ def test_public_work_survives_control_outage_and_runtime_restart(tmp_path):
             assert sent.status_code == booked.status_code == 201
             assert booked.json()["status"] == "confirmed"
             assert member.get(site + "/bookings").json()["items"] == [booked.json()]
+            order, pending = order_without_reply(member, site + CHECKOUT, page["releaseId"])
 
         restart = time.monotonic()
-        with server("runtime", tmp_path) as public:
+        with server("runtime", tmp_path, trial_payments=True) as public:
             site = public + SITE
             assert member.get(public + HOST).json() == page
             ready = time.monotonic()
@@ -94,16 +136,23 @@ def test_public_work_survives_control_outage_and_runtime_restart(tmp_path):
             assert resent.status_code == rebooked.status_code == 201
             assert resent.json() == sent.json() and rebooked.json() == booked.json()
             assert member.get(site + "/booking").json()["sessions"][0]["left"] == 0
+            paid = retry_order(member, site + CHECKOUT, order, pending)
             with httpx.Client(trust_env=False, follow_redirects=False) as other:
                 login(other, public, "kakao")
                 assert other.get(site + "/bookings").json()["items"] == []
+                assert "last" not in other.get(site + CHECKOUT).json()
+                lookup = {"orderId": paid["orderId"]}
+                assert other.post(site + CHECKOUT + "/reconcile", json=lookup).status_code == 404
 
-    with server("control", tmp_path) as control:
+    with server("control", tmp_path, trial_payments=True) as control:
         recovered = time.monotonic()
         site = control + "/v1" + SITE
         assert [r["submissionId"] for r in call(site + "/submissions")[1]["items"]] == [sent.json()["submissionId"]]
         assert [r["bookingId"] for r in call(site + "/bookings")[1]["items"]] == [booked.json()["bookingId"]]
         assert sum(call(site + "/report")[1]["dailyVisitors"]) == 1
+        record, = call(site + CHECKOUT)[1]["orders"]
+        assert all(record[key] == value for key, value in paid.items())
+        assert record["formVersion"] == page["formVersion"]
 
     with closing(sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
         counts = db.execute(
@@ -113,9 +162,21 @@ def test_public_work_survives_control_outage_and_runtime_restart(tmp_path):
         assert db.execute("SELECT module, count(*) FROM module_notices GROUP BY module ORDER BY module").fetchall() == [
             ("booking", 1), ("forms", 1)
         ]
+        for kind in ("trial-order", "trial-provider", "trial-ledger", "trial-outbox"):
+            (row,), = db.execute("SELECT data FROM records WHERE kind=?", (kind,)).fetchall()
+            event = json.loads(row)
+            assert event["orderId"] == paid["orderId"] and event["mode"] == "test"
+            assert event["amount"] == 24000
+            if kind == "trial-provider":
+                assert event["decision"] == "approved"
+            if kind == "trial-outbox":
+                assert event["delivery"] == "pending"
+        assert db.execute("SELECT id,data FROM records WHERE kind='trial-reserved'").fetchall() == [("kit", "2")]
     attempts = len((tmp_path / "runtime-attempts").read_bytes().splitlines())
+    assert attempts == 0
     print(f"F11 local control offline {recovered-down:.2f}s, runtime restart {ready-restart:.2f}s, "
-          f"outbound attempts {attempts}, visits/submissions/bookings {'/'.join(map(str, counts))}")
+          f"outbound attempts {attempts}, visits/submissions/bookings {'/'.join(map(str, counts))}, "
+          "trial order UNKNOWN -> PAID, stock 25 -> 23, orders/receipts/ledger/notices 1/1/1/1")
 
 
 def test_only_explicit_identical_retry_recovers_interrupted_publication(tmp_path):
