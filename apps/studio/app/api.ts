@@ -250,13 +250,12 @@ const patience = () => AbortSignal.timeout(10_000);
 async function request(
   site: string | null,
   path: string,
-  body?: unknown,
+  body?: string | Blob,
   key?: string,
   signal?: AbortSignal,
-  keep = false,
+  keepalive = false,
 ) {
   const binary = body instanceof Blob;
-  const json = body && !binary ? JSON.stringify(body) : undefined;
   const useSession = process.env.NEXT_PUBLIC_FOUNDER_AUTH_MODE === "oauth";
   return fetch(
     control() + "/v1/sites" + (site ? "/founder-" + site + "/" + path : ""),
@@ -273,15 +272,35 @@ async function request(
             }
           : {}),
       },
-      body: binary ? body : json,
+      body,
       signal,
-      // 탭을 닫아도 보내던 저장은 끝까지 보낸다. 브라우저가 64KB까지만 받아 큰 페이지는 평소처럼 보낸다.
-      keepalive: keep && !!json && new Blob([json]).size < 60_000,
+      keepalive,
     },
   );
 }
-async function call(...args: Parameters<typeof request>) {
-  const res = await request(...args);
+// 한 탭의 메인·추가 페이지 저장은 keepalive 용량을 공유한다.
+// 합계가 64KiB 한도에 가까워지면 새 저장은 일반 요청으로 바로 보낸다.
+let keepaliveBytes = 0;
+async function call(
+  site: string | null,
+  path: string,
+  body?: unknown,
+  key?: string,
+  signal?: AbortSignal,
+  keep = false,
+) {
+  const payload = body instanceof Blob ? body : body ? JSON.stringify(body) : undefined;
+  const bytes = keep && typeof payload === "string" ? new Blob([payload]).size : 0;
+  const reserved = keepaliveBytes + bytes < 60_000 ? bytes : 0;
+  keepaliveBytes += reserved;
+  try {
+    const res = await request(site, path, payload, key, signal, reserved > 0);
+    return await readJson(res);
+  } finally {
+    keepaliveBytes -= reserved;
+  }
+}
+async function readJson(res: Response) {
   if (!res.ok)
     throw new ApiError(
       res.status,
@@ -742,7 +761,7 @@ export const tryForm = (
 ): Promise<Response> =>
   offline
     ? Promise.resolve(new Response(null, { status: 200 }))
-    : request(site, "forms/trial", body, undefined, patience());
+    : request(site, "forms/trial", JSON.stringify(body), undefined, patience());
 export type Publication = {
   latestRequestId?: string | null;
   status: "never" | "live" | "unpublished";
@@ -844,4 +863,4 @@ export const domains = (site: string): Promise<{ primary: string | null; primary
 export const checkDomain = (site: string, slug: string): Promise<{available: boolean; reason?: string}> =>
   call(site, "domains/" + encodeURIComponent(slug), undefined, undefined, AbortSignal.timeout(60_000));
 export const sitePages = (site: string, pages?: ExtraPage[], version?: number): Promise<PageList> =>
-  call(site, "pages", pages ? { pages, version } : undefined, undefined, patience());
+  call(site, "pages", pages ? { pages, version } : undefined, undefined, patience(), !!pages);
