@@ -205,8 +205,8 @@ def sync_visibility(conn, site, generation, deadline, changed):
             queue_check(conn, site, generation, entry["releaseId"], entry["specHash"])
 
 
-def moved(conn, site, check):
-    """Why the page visitors see is no longer the checked one, or None."""
+def moved(conn, site, check, *, restoring_to=None):
+    """Only incident settlement may accept an approved switch awaiting its receipt."""
     if split():
         from packages.split_runtime import configured
 
@@ -218,7 +218,7 @@ def moved(conn, site, check):
             actual = current(site)
             if not actual or actual[2] is not None:
                 return "UNPUBLISHED"
-            if actual[:2] != (check["generation"], check["releaseId"]):
+            if actual[:2] not in ((check["generation"], check["releaseId"]), restoring_to):
                 return "VERSION_CHANGED"
         elif configured("delivery", owner=False):
             # A checker can have only the same read-only role as visitors.
@@ -234,7 +234,8 @@ def moved(conn, site, check):
                 return "UNPUBLISHED"
             if not delivered:
                 return "UNPUBLISHED"
-            if delivered[0]["releaseId"] != check["releaseId"]:
+            version = delivered[0]["releaseId"]
+            if version != check["releaseId"] and (not restoring_to or version != restoring_to[1]):
                 return "VERSION_CHANGED"
     page = live_page(conn, site)
     if not page:
@@ -311,6 +312,23 @@ def release_failed(conn, site, request_id):
     return release["status"] == "failed"
 
 
+def _pending_restore(conn, site, incident):
+    """A split worker can switch the target before control records delivery."""
+    request_id = incident["restoreRequestId"]
+    if not split() or get(conn, site, "release-pending", "current") != request_id:
+        return None
+    if get(conn, site, "release", request_id)["status"] != "pending":
+        return None
+    snapshot = get(conn, site, "release-input", request_id)
+    if (
+        snapshot.get("incidentId") == incident["id"]
+        and snapshot["baseGeneration"] == incident["generation"]
+        and snapshot["baseRelease"] == incident["releaseId"]
+    ):
+        return incident["generation"] + 1, snapshot["releaseId"]
+    return None
+
+
 def settle(conn):
     """Close or stop open incidents whose page moved on, and delete old ones."""
     for incident in incidents(conn):
@@ -323,14 +341,14 @@ def settle(conn):
                 )
             continue
         generation = incident["restoredGeneration"] or incident["generation"]
-        reason = moved(conn, site, get(conn, site, CHECK, str(generation)))
+        waiting = incident["status"] == "restoring" and incident["restoredGeneration"] is None
+        # Keep only this approved handoff open for queue_check(). Old probes
+        # still see VERSION_CHANGED and cannot influence the restored page.
+        target = _pending_restore(conn, site, incident) if waiting else None
+        reason = moved(conn, site, get(conn, site, CHECK, str(generation)), restoring_to=target)
         if reason:
             close(conn, incident, reason.lower(), reason)
-        elif (
-            incident["status"] == "restoring"
-            and incident["restoredGeneration"] is None
-            and release_failed(conn, site, incident["restoreRequestId"])
-        ):
+        elif waiting and release_failed(conn, site, incident["restoreRequestId"]):
             change(conn, incident, "restore_failed", status="manual", reason="RESTORE_FAILED")
 
 
