@@ -1,9 +1,11 @@
 // 섹션 페이지를 그리는 iframe 안에서 돈다. scripts/sync-components.mjs가 받은 화면 코드 옆(/sections/page.js)에 둔다.
 // sections.tsx가 show()를 부르고, 누르거나 고친 일은 on의 함수로 알려준다.
 import lengths from "./lengths.js";
-import { guideBlock, guidePoint } from "./review/parts.js";
 import { render } from "./review/render.js";
 import { fonts, start } from "./start.js";
+
+// 안내형만 쓰는 파일이다. 없거나 못 불러와도 다른 페이지는 그린다.
+const { guideBlock, guidePoint } = await import("./review/parts.js").catch(() => ({}));
 
 const FIXED = /^(SiteHeader|SiteFooter|Hero|SlideHero)/; // 자리를 바꾸지 않는 섹션
 // 대표 색 하나에서 나머지 색을 만든다.
@@ -54,6 +56,10 @@ function colorsOf(spec) {
 const GUIDE_COLOR = "#3182F6"; // 확정한 화면의 색. 이 색이면 대표 색을 따로 입히지 않는다
 const GUIDE_AT = { GuideRow: "row-1", GuideCompare: "compare", GuideReviews: "reviews", GuideBand: "band" };
 const APPLY = { page: "apply" };
+// 카드가 가리키는 설명 줄. 지운 줄이면 없는 자리(row-0)가 되어 build()가 링크를 뺀다.
+const rowOf = (card) => ({
+  hash: `row-${spec.blocks.filter((b) => b.type === "GuideRow").findIndex((b) => b.id === card.row) + 1}`,
+});
 // 주소는 build()가 바꾼다. 여기서 요소를 만들면 바꾸기 전 주소로 사진을 부른다.
 const guidePhoto = (id) => `<img src="assets/${id.replace(/^asset_|[^\w-]/g, "")}.svg" alt="">`;
 const guideDraw = {
@@ -69,7 +75,7 @@ const guideDraw = {
   },
   HeroPicks: (p, background) =>
     guideBlock.notice({ ...p.notice, to: APPLY }) +
-    guideBlock.hero({ ...p, background, cards: p.cards.map((c, i) => ({ ...c, to: { hash: `row-${i + 1}` } })) }),
+    guideBlock.hero({ ...p, background, cards: p.cards.map((c) => ({ ...c, to: rowOf(c) })) }),
   GuideRow: (p, background, at) =>
     guideBlock.row({ ...p, background, link: { ...p.link, to: APPLY } }, { at, photo: guidePhoto }),
   GuideCompare: (p, background) =>
@@ -83,7 +89,7 @@ const guideDraw = {
       background,
       name: spec.siteName,
       columns: [
-        { title: "서비스", links: (hero?.props.cards ?? []).map((c, i) => ({ label: c.title.replace(/\n/g, " "), to: { hash: `row-${i + 1}` } })) },
+        { title: "서비스", links: (hero?.props.cards ?? []).map((c) => ({ label: c.title.replace(/\n/g, " "), to: rowOf(c) })) },
         { title: "문의", links: [{ label: hero?.props.notice.label ?? "신청하기", to: APPLY }] },
       ],
       company: p.copyright ?? spec.siteName,
@@ -131,6 +137,7 @@ body { margin: 0; }
 .edit[data-tool="text"] [data-block] { cursor: text; }
 .edit [data-block]:hover { outline: 1px solid rgba(17, 18, 22, 0.2); outline-offset: -1px; }
 .edit [data-block].picked, .edit [data-block]:focus-visible { outline: 3px solid #caf301; outline-offset: -3px; box-shadow: inset 0 0 0 4px rgba(17, 18, 22, 0.35); }
+.edit [data-block] [data-block] { outline: none; box-shadow: none; }
 .edit [data-block].over { outline: 3px dashed #1fa8f5; outline-offset: -3px; }
 .fixing { outline: 3px solid #1fa8f5; outline-offset: -3px; }
 [contenteditable] { outline: 2px solid #caf301; outline-offset: 3px; cursor: text; }
@@ -187,6 +194,11 @@ function build() {
     for (const e of part.content.children) e.dataset.block = block.id;
     const header = part.content.querySelector("header");
     if (header && top.length > 1) header.dataset.block = top[0].id;
+    // 맨 위와 맨 아래의 신청 버튼은 첫 화면의 버튼 글을 쓴다. 클릭도 첫 화면의 것으로 센다.
+    const hero = spec.set === "guide" && spec.blocks.find((b) => b.type === "HeroPicks");
+    if (hero)
+      for (const a of part.content.querySelectorAll(':is(header, footer) a[data-action="open-apply"]'))
+        a.dataset.block = hero.id;
     page.append(part.content);
     top = [];
   }
@@ -207,7 +219,7 @@ function build() {
   for (const a of page.querySelectorAll('a[href^="#"]')) {
     const id = a.getAttribute("href").slice(1);
     if (!id || id === "top" || page.querySelector("#" + CSS.escape(id))) continue;
-    if (a.closest("nav") || a.matches(".site-button, .site-more-link, .site-round-link"))
+    if (a.closest("nav, .guide-foot") || a.matches(".site-button, .site-more-link, .site-round-link"))
       (a.closest("li") ?? a).remove();
     else a.removeAttribute("href");
   }
@@ -288,11 +300,14 @@ function write(target) {
   const outer = blockOf(e);
   outer.draggable = false;
   writing = e;
+  const space = e.style.whiteSpace;
+  const broken = text.includes("\n"); // 두 줄로 쓴 글은 고쳐도 줄바꿈을 남긴다
+  if (broken) e.style.whiteSpace = "pre-line";
   e.textContent = text;
   e.contentEditable = "plaintext-only";
   e.focus();
   getSelection().selectAllChildren(e);
-  const clean = () => e.textContent.replace(/[<>]/g, "").replace(/\s+/g, " ");
+  const clean = () => e.textContent.replace(/[<>]/g, "").replace(broken ? /[^\S\n]+/g : /\s+/g, " ");
   e.oninput = () => {
     if (clean().trim().length <= max) return;
     e.textContent = clean().trim().slice(0, max);
@@ -306,8 +321,9 @@ function write(target) {
     e.oninput = e.onblur = e.onkeydown = null;
     e.removeAttribute("contenteditable");
     e.innerHTML = before;
+    e.style.whiteSpace = space;
     outer.draggable = !FIXED.test(block.type);
-    on.text(block.id, save ? now : "", path);
+    on.text(block.id, save && now !== text ? now : "", path);
   };
   e.onblur = () => done(true);
   e.onkeydown = (event) => {

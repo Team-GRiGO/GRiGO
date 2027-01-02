@@ -13,9 +13,10 @@
           "description": "맨 위 한 줄 안내 띠. 누르면 신청 화면이 열린다",
           "properties": {
             "title": { "type": "string", "minLength": 1, "maxLength": 20, "description": "지금 신청할 수 있는 것" },
-            "label": { "type": "string", "minLength": 1, "maxLength": 8, "description": "~하기처럼 동작으로 끝낸다. 맨 위 메뉴의 신청 버튼에도 나온다" }
+            "label": { "type": "string", "minLength": 1, "maxLength": 8, "description": "~하기처럼 동작으로 끝낸다. 맨 위 메뉴의 신청 버튼에도 나온다" },
+            "action": { "$ref": "#/$defs/ApplyAction" }
           },
-          "required": ["title", "label"],
+          "required": ["title", "label", "action"],
           "additionalProperties": false
         },
         "title": { "type": "string", "minLength": 1, "maxLength": 36, "description": "두 줄로 쓰고 사이에 줄바꿈 문자를 넣는다. 첫 줄은 방문자의 고민이나 바람, 둘째 줄은 무엇을 도울지 묻는 말" },
@@ -28,7 +29,8 @@
             "type": "object",
             "properties": {
               "title": { "type": "string", "minLength": 1, "maxLength": 16, "description": "두 줄로 쓰고 사이에 줄바꿈 문자를 넣는다. 둘째 줄이 서비스 이름이다" },
-              "description": { "type": "string", "minLength": 1, "maxLength": 20, "description": "한 문장" }
+              "description": { "type": "string", "minLength": 1, "maxLength": 20, "description": "한 문장" },
+              "row": { "$ref": "#/$defs/ElementId", "x-owner": "server" }
             },
             "required": ["title", "description"],
             "additionalProperties": false
@@ -70,6 +72,7 @@
       "props": {
         "label": { "type": "string", "minLength": 1, "maxLength": 14, "description": "제목 위 한 마디. 제목과 이어 읽힌다" },
         "title": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "action": { "$ref": "#/$defs/ApplyAction" },
         "cards": {
           "type": "array",
           "minItems": 3,
@@ -86,7 +89,7 @@
           }
         }
       },
-      "required": ["label", "title", "cards"]
+      "required": ["label", "title", "action", "cards"]
     },
     "GuideReviews": {
       "variant": "marquee",
@@ -116,9 +119,10 @@
       "props": {
         "title": { "type": "string", "minLength": 1, "maxLength": 28, "description": "한 문장" },
         "description": { "type": "string", "minLength": 1, "maxLength": 50, "description": "두 줄로 쓰고 사이에 줄바꿈 문자를 넣는다" },
-        "label": { "type": "string", "minLength": 1, "maxLength": 8, "description": "~하기처럼 동작으로 끝낸다" }
+        "label": { "type": "string", "minLength": 1, "maxLength": 8, "description": "~하기처럼 동작으로 끝낸다" },
+        "action": { "$ref": "#/$defs/ApplyAction" }
       },
-      "required": ["title", "description", "label"]
+      "required": ["title", "description", "label", "action"]
     }
   },
   "targets": ["GuideRow", "GuideCompare", "GuideReviews", "GuideBand"]

@@ -13,6 +13,7 @@ pytest.importorskip("workers.ai.sections.components.build", reason="private comp
 
 from workers.ai import provider
 from workers.ai.sections import parts, photos, template
+from workers.ai.sections.edit import usable
 from workers.ai.sections.generate import generate, page_errors, to_page
 
 MENU = ". 아메리카노 4,500원, 라떼 5,500원, 케이크 7천 원"
@@ -72,6 +73,7 @@ def test_order_follows_the_catalog():
     (CAFE + MENU, True), ("동네 식당 소개" + MENU, True), ("미용실 가격표를 보여줘. 커트 2만 원, 펌 8만 원, 염색 7만 원", True),
     (CAFE, True), ("동네 식당 소개", True), ("미용실 가격표를 보여줘", True),  # 받은 메뉴가 없으면 예시로 채운다
     ("제빵 원데이 클래스" + MENU, False), ("카페 학원" + MENU, False), (CODING, False), ("동네 카페, 메뉴판은 빼줘" + MENU, False),
+    ("동네 카페 소개, 메뉴는 빼줘", False), ("동네 카페, 메뉴 없이 소개만", False),
 ])
 def test_menu_board(request_text, board):
     names = types(request_text)
@@ -81,6 +83,8 @@ def test_menu_board(request_text, board):
 def test_refused_sections_are_left_out():
     assert "ReviewCards" in types(CODING)
     assert not {"ReviewCards", "StepCards"} & set(types(CODING + ". 후기는 빼줘. 단계 안내는 필요 없어"))
+    kept = types(CODING + ". 문의는 부담 없이 전화 주세요. 가격은 부담 없이 1회 2만 원")
+    assert {"ContactBand", "PriceCards"} <= set(kept)
 
 
 @pytest.mark.parametrize("request_text, color", [
@@ -162,6 +166,19 @@ def test_example_menu_has_no_made_up_price(ask):
     ask["edit"] = price
     with pytest.raises(ValueError, match="요청에 없는 숫자"):
         generate(CAFE)
+
+
+def test_missing_sections_can_be_added_later(ask):
+    spec = generate(CODING)["spec"]
+    assert "PriceCards" not in [b["type"] for b in spec["blocks"]]
+    for request, name in (("가격 섹션 추가해줘. 커트 2만 원", "PriceCards"), ("오시는 길을 넣어줘", "PlaceInfo"), ("자주 묻는 질문 추가", "FaqList")):
+        assert name in usable(to_page(spec), request)
+    assert set(usable(to_page(spec), "다른 섹션을 추가해줘")) <= set(template.rule()["sections"])
+
+
+def test_rules_use_the_template_limit(ask):
+    generate(CODING)
+    assert not re.search(r"헤더와 푸터를 포함해 최대 9개", ask["rules"])
 
 
 def test_no_photo_request_keeps_text_only(ask):

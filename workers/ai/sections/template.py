@@ -18,7 +18,7 @@ DATA = load_json(Path(__file__).with_name("looks.json"))
 # 배치를 하나로 정한다. 적지 않은 섹션은 카탈로그의 첫 배치를 쓴다. 상담 띠는 사진을 넣을 때 photo로 바꾼다.
 VARIANTS = {"ContactBand": "plain"}
 FRAME = {"SiteHeader", "HeroStats", "SiteFooter"}
-REFUSABLE = {**compose.FREE, **compose.GIVEN, "PriceCards": "가격|요금|수강료|이용료", "PlaceInfo": "오시는 ?길|위치|지도|약도", "FaqList": "자주 ?묻는|질문|FAQ", "MenuBoard": "메뉴판|가격표", "GuideCompare": "비교", "GuideReviews": compose.GIVEN["ReviewCards"]}
+REFUSABLE = {**compose.FREE, **compose.GIVEN, "PriceCards": "가격|요금|수강료|이용료", "PlaceInfo": "오시는 ?길|위치|지도|약도", "FaqList": "자주 ?묻는|질문|FAQ", "MenuBoard": "메뉴판|가격표|(?<!상단 )메뉴(?!바)", "GuideCompare": "비교", "GuideReviews": compose.GIVEN["ReviewCards"]}
 LESSON = re.compile("수업|강의|강좌|교육|클래스|학원|배우")
 NO_PHOTO = re.compile("사진 ?(은|을|이|도)? ?(없이|없는(?!데)|필요 ?없|빼(?! ?지)|안 ?넣|(넣|쓰)지 ?(마|말|않))")
 
@@ -27,14 +27,14 @@ def rule():
     return parts.catalog()["x-sets"][SET]
 
 
-def pick(topic):
-    """업종에 맞는 템플릿."""
-    return GUIDE if topic in DATA["guideTopics"] else SET
+def pick(topic, request=""):
+    """업종에 맞는 템플릿. 그 업종을 가르치는 수업이면 사진형을 쓴다."""
+    return GUIDE if topic in DATA["guideTopics"] and not LESSON.search(request) else SET
 
 
-def color(topic):
+def color(topic, request=""):
     """업종에 맞는 시안 색. 화면 코드(section-page.js)가 이 값을 보고 나머지 색을 시안대로 넣는다."""
-    if pick(topic) == GUIDE:
+    if pick(topic, request) == GUIDE:
         return parts.GUIDE["color"]
     looks = DATA["looks"]
     return next((x["color"] for x in looks.values() if topic in x["topics"]), looks[DATA["default"]]["color"])
@@ -42,11 +42,11 @@ def color(topic):
 
 def plan(request, topic):
     """[{type, variant, required}]. 자료가 있어야 쓰는 섹션은 선택 자리라 자료가 없으면 AI가 뺀다. 메뉴판은 받은 메뉴가 없어도 예시로 채운다."""
-    if pick(topic) == GUIDE:
+    if pick(topic, request) == GUIDE:
         return guide_plan(request)
     template, defs = rule(), parts.catalog()["$defs"]
     board = "MenuBoard" in template["sections"] and not compose.refused(REFUSABLE["MenuBoard"], request) and (
-        bool(re.search(REFUSABLE["MenuBoard"], request)) or topic in DATA["menuTopics"] and not LESSON.search(request))
+        bool(re.search("메뉴판|가격표", request)) or topic in DATA["menuTopics"] and not LESSON.search(request))
     skip = set(template["sections"]["MenuBoard"]["replaces"]) if board else {"MenuBoard"}
     skip |= {name for name, words in REFUSABLE.items() if name not in FRAME and compose.refused(words, request)}
     return [
@@ -67,12 +67,15 @@ def guide_plan(request):
 
 def settle_guide(page, topic):
     coins = topic in DATA["coinTopics"]
+    rows = [s["id"] for s in page["sections"] if s["type"] == "GuideRow"]
     for s in page["sections"]:
         p = s["props"]
         if s["type"] == "SiteHeader":  # 설명 줄은 세 개라 같은 곳으로 가는 메뉴가 겹칠 수 있다
             p["menu"] = list({m["target"]: m for m in reversed(p["menu"])}.values())[::-1]
         if s["type"] == "HeroPicks":
             p["coins"] = coins
+            for card, row in zip(p["cards"], rows):  # 줄을 옮기거나 지워도 카드가 제 설명 줄을 가리킨다
+                card["row"] = row
         if s["type"] == "SiteFooter":
             p["links"] = ["terms", "privacy", "refund"]
     arts = iter(parts.GUIDE["sections"]["GuideRow"]["props"]["visual"]["anyOf"][1]["properties"]["art"]["enum"] if coins else ())

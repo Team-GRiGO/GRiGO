@@ -10,7 +10,7 @@ from workers.ai import provider
 from workers.ai.edit import FORM_WORDS
 from packages.sitespec import section_limit
 
-from . import compose, legacy, parts, photos
+from . import compose, legacy, parts, photos, template
 from .appearance import copy_only, retain_photos
 from .components.build import FOOTERS, HEADERS
 from .generate import (
@@ -20,6 +20,7 @@ from .generate import (
     STYLE,
     TOKENS,
     answer,
+    guide_text,
     guides,
     page_errors,
     photo_list,
@@ -52,10 +53,7 @@ RULES = """
 
 
 def edit_rules(limit):
-    instructions = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8")
-    # The pinned guide also mentions the page limit. Keep per-card rules intact.
-    instructions = re.sub(r"(?<=헤더와 푸터를 포함해 최대 )\d+(?=개)", str(limit), instructions)
-    return instructions + RULES.replace("{section_limit}", str(limit))
+    return guide_text(limit) + RULES.replace("{section_limit}", str(limit))
 
 
 def change_schema(choices, images, targets, ids, current=None):
@@ -114,6 +112,10 @@ def apply(page, changes):
             new = sections[ids.index(change["id"])] = {**copy.deepcopy(change["section"]), "id": change["id"]}
             if new["type"] == old["type"] and "copyright" in old["props"]:  # AI에게 맡기지 않는 칸
                 new["props"]["copyright"] = old["props"]["copyright"]
+            if new["type"] == old["type"] == "HeroPicks":
+                for card, before in zip(new["props"]["cards"], old["props"]["cards"]):
+                    card.pop("row", None)
+                    card.update({k: before[k] for k in ("row",) if k in before})
         elif op == "remove":
             del sections[ids.index(change["id"])]
         elif op == "move":
@@ -191,10 +193,12 @@ def usable(page, request, images=(), picked=None):
         except ValueError:
             del heroes[name]
     words = {**compose.FREE, **compose.GIVEN}
+    if page.get("set") == template.SET:  # 템플릿에 있는 섹션만 더한다. 자료가 없어 빠진 섹션도 나중에 더할 수 있다
+        words = {k: v for k, v in template.REFUSABLE.items() if k in template.rule()["sections"]}
     names = [name for name, pattern in words.items() if re.search(pattern, request)]
     more = "추가|넣어|더해" if picked in compose.HEROES else "추가|넣어|더해|섹션|다른"  # 첫 화면을 고르고 "다른 섹션으로"는 바꿔 달라는 말이다
     if not names and re.search(more, request):
-        names = list(compose.FREE)
+        names = [name for name in compose.FREE if name in words]
     defs = parts.catalog()["$defs"]
     if legacy.needs_migration(page["sections"], defs):
         raise ValueError("이전 섹션이 남아 있어요. 저장된 페이지를 먼저 변환한 뒤 수정해 주세요.")

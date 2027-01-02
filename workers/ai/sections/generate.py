@@ -136,7 +136,7 @@ def photo_list(images):
 
 
 # ---------------------------------------------------------------- 검사
-CODES = {"courseId", "headColor", "action", "target", "icon", "tone", "links", "kind", "graphic", "card"}  # 화면에 글로 나오지 않는 칸
+CODES = {"courseId", "headColor", "action", "target", "icon", "tone", "links", "kind", "graphic", "card", "row"}  # 화면에 글로 나오지 않는 칸
 
 
 def texts(node):
@@ -215,11 +215,17 @@ def follows(sections, plan):
     return not any(slot["required"] for slot in rest)
 
 
-def rules_for(plan):
+def guide_text(limit):
+    """카탈로그의 작성 규칙. 고정한 글에 적힌 섹션 한도를 이 페이지의 한도로 바꾼다."""
+    text = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8")
+    return re.sub(r"(?<=헤더와 푸터를 포함해 최대 )\d+(?=개)", str(limit), text)
+
+
+def rules_for(plan, limit):
     """카탈로그의 작성 규칙에서 이 구성에 없는 섹션을 말하는 줄을 뺀다."""
     every = {x["$ref"].rsplit("/", 1)[1] for x in parts.catalog()["$defs"]["Section"]["anyOf"]}
     used = {x["type"] for x in plan}
-    lines = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8").splitlines()
+    lines = guide_text(limit).splitlines()
     return "\n".join(x for x in lines if every & set(re.findall(r"[A-Z][A-Za-z]+", x)) <= used)
 
 
@@ -242,7 +248,7 @@ def finish(data, prompt, images, plan, facts, topic=None):
     page = {k: v for k, v in data.items() if k not in ("reason", "notes", *LOCKED)}
     if not follows(page["sections"], plan):
         raise ValueError("구성의 순서, variant, 필수 자리가 맞지 않음. 아래를 지킨다.\n" + outline(plan))
-    page |= SERVER | {"theme": template.THEME, "set": template.pick(topic), "sections": [{**s, "id": f"el_{i:03}"} for i, s in enumerate(page["sections"], 1)]}
+    page |= SERVER | {"theme": template.THEME, "set": template.pick(topic, prompt), "sections": [{**s, "id": f"el_{i:03}"} for i, s in enumerate(page["sections"], 1)]}
     page.setdefault("siteName", "우리 수업")
     page = parts.short_menu(parts.fill(page), prompt)
     template.fill_photos(template.settle(page, topic), images)
@@ -285,10 +291,11 @@ def generate(prompt, stopped=lambda: False, files=()):
         return {"page": page, "reason": data.get("reason"),
                 "notes": [note.model_dump() for note in notices]}
 
-    rules = rules_for(plan) + RULES + (GUIDE_RULES if template.pick(topic) == template.GUIDE else "") + NOTE_RULES + selection_guide(plan) + FORM + json.dumps(form, ensure_ascii=False)
+    chosen = template.pick(topic, prompt)
+    rules = rules_for(plan, section_limit(chosen)) + RULES + (GUIDE_RULES if chosen == template.GUIDE else "") + NOTE_RULES + selection_guide(plan) + FORM + json.dumps(form, ensure_ascii=False)
     done = provider.ask(rules, message, check, stopped, "sections", TOKENS, files)
     page = done["page"]
-    page["brandColor"] = template.color(topic)
+    page["brandColor"] = template.color(topic, prompt)
     result = {"spec": to_spec(page), "reason": done["reason"]}
     if done.get("notes"):
         result["notes"] = done["notes"]

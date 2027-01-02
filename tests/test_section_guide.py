@@ -7,6 +7,7 @@ from copy import deepcopy
 import pytest
 
 from packages.sitespec import PAGE, ROOT, within_edits
+from packages.visits import has_button
 
 pytest.importorskip("workers.ai.sections.components.build", reason="private components missing")
 
@@ -23,13 +24,13 @@ ROW = {"title": "자료만 보내면 끝나요", "description": "나머지는 �
 CARD = {"title": "처음 맡길 때", "description": "처음이라 궁금할 때"}
 PROPS = {
     "SiteHeader": {"menu": [{"label": "서비스", "target": "GuideRow"}, {"label": "더 보기", "target": "GuideRow"}, {"label": "비교", "target": "GuideCompare"}]},
-    "HeroPicks": {"notice": {"title": "상담 예약", "label": "신청하기"}, "title": "어려운 일, 하나씩\n무엇부터 도울까요?",
+    "HeroPicks": {"notice": {"title": "상담 예약", "label": "신청하기", "action": "open-apply"}, "title": "어려운 일, 하나씩\n무엇부터 도울까요?",
                   "cards": [{"title": "맡기는\n" + x, "description": "끝까지 챙겨요"} for x in ("하나", "둘", "셋")]},
     "GuideRow": ROW,
-    "GuideCompare": {"label": "내게 맞는", "title": "서비스 비교하기", "cards": [CARD] * 3},
+    "GuideCompare": {"label": "내게 맞는", "title": "서비스 비교하기", "action": "open-apply", "cards": [CARD] * 3},
     "GuideReviews": {"title": "먼저 맡긴 분들의 말", "quotes": [
         {"text": a, "who": b} for a, b in (("친절해요", "김하나"), ("빨라요", "이두나"), ("좋아요", "박세나"), ("편해요", "최네나"))]},
-    "GuideBand": {"title": "다음 일정도 미리 알려 드려요", "description": "날짜를 외우지 않아도\n저희가 챙겨요.", "label": "신청하기"},
+    "GuideBand": {"title": "다음 일정도 미리 알려 드려요", "description": "날짜를 외우지 않아도\n저희가 챙겨요.", "label": "신청하기", "action": "open-apply"},
     "SiteFooter": {"links": ["terms"]},
 }
 
@@ -98,6 +99,32 @@ def test_refused_parts_and_photos(ask):
     assert "GuideCompare" not in names
     spec = generate(HOME + ", 사진 없이")["spec"]
     assert "asset_" not in json.dumps(spec) and [v["kind"] for v in rows(spec)] == ["none"] * 3
+
+
+@pytest.mark.parametrize("request_text", ["인테리어 디자인 수업 소개", "세무사 시험 강의 홈페이지"])
+def test_lessons_use_the_photo_template(request_text):
+    topic = next(iter(photos.match(request_text)), None)
+    assert topic in template.DATA["guideTopics"]
+    assert template.pick(topic, request_text) == template.SET
+    assert template.color(topic, request_text) != parts.GUIDE["color"]
+    assert "HeroPicks" not in [x["type"] for x in template.plan(request_text, topic)]
+
+
+@pytest.mark.parametrize("request_text", [TAX, HOME])
+def test_cards_point_at_rows_and_buttons_count(ask, request_text):
+    spec = generate(request_text)["spec"]
+    ids = [b["id"] for b in spec["blocks"] if b["type"] == "GuideRow"]
+    hero = spec["blocks"][1]
+    assert [c["row"] for c in hero["props"]["cards"]] == ids
+    assert {b["type"] for b in spec["blocks"] if has_button(b)} == {"HeroPicks", "GuideRow", "GuideCompare", "GuideBand"}
+    assert '"row":' not in ask["rules"]
+    new = deepcopy(hero["props"])
+    new["title"] = "새 제목"
+    for card in new["cards"]:
+        del card["row"]
+    ask["answer"] = {"changes": [{"op": "replace", "id": hero["id"], "section": {"type": "HeroPicks", "variant": "cards", "props": new}}]}
+    changed = edit(spec, "첫 화면 제목을 새로 써줘", hero["id"])["spec"]["blocks"][1]["props"]
+    assert changed["title"] == "새 제목" and [c["row"] for c in changed["cards"]] == ids
 
 
 def test_configured_topics():
