@@ -7,6 +7,7 @@ import pytest
 import runtime
 from fastapi.testclient import TestClient
 from split_fixtures import connections, isolated_databases, role_accounts, split_urls  # noqa: F401
+from test_booking import GOOD, add, manage
 from test_customers import login, me, start
 from test_customers import switch as customers
 from test_visits import control, detail, public, report, send, switch
@@ -45,7 +46,7 @@ def publish(urls):
     assert release.status_code == 202
     request = ROOT + "/releases/" + release.json()["requestId"]
     assert control.get(request, headers=AUTH).json()["status"] == "pending"
-    assert visibility("unpublish", "before").status_code == 409
+    assert visibility("reopen", "before").status_code == 409
     assert public.get(PAGE).status_code == 404
     with psycopg.connect(urls["control"], autocommit=True) as worker:
         assert run_once(worker, lambda target: psycopg.connect(urls[target])) == (1, 0)
@@ -111,12 +112,48 @@ def test_member_and_booking_guard(connected):
         assert me(browser, SITE) == {}
         assert customers(True).status_code == 200
         assert me(browser, SITE) == member
+        pending = start(browser, SITE).headers["location"]
         assert visibility("unpublish", "closed").status_code == 200
         assert start(browser, SITE).status_code == 404
-        assert me(browser, SITE) == {}
+        assert browser.get(pending).status_code == 404
+        assert me(browser, SITE) == member
     with (session(SITE, "customers", owner=True) as db,
           pytest.raises(psycopg.errors.InsufficientPrivilege), db.transaction()):
         db.execute("SELECT answers FROM grigo_booking.bookings")
+
+
+def test_unpublished_site_keeps_existing_members_own_bookings_only(connected):
+    publish(connected)
+    assert customers(True).status_code == 200
+    assert manage("booking", {"open": True}).status_code == 200
+    slot = add()
+    body = {"sessionId": slot["sessionId"], "sessionVersion": slot["sessionVersion"],
+            "answers": GOOD, "consent": True}
+    path = PAGE + "/bookings"
+    headers = {"Idempotency-Key": "first"}
+    with (TestClient(runtime.app, follow_redirects=False) as member,
+          TestClient(runtime.app, follow_redirects=False) as other):
+        assert login(member, SITE).status_code == 307
+        callback = other.get("/auth/kakao/start", params={"site": SITE}).headers["location"]
+        assert other.get(callback).status_code == 307
+        accepted = member.post(path, headers=headers, json=body)
+        assert accepted.status_code == 201
+        item = accepted.json()
+        cancel = path + "/" + item["bookingId"] + "/cancel"
+        assert visibility("unpublish", "closed").status_code == 200
+        assert member.get(path).json() == {"items": [item], "next": None}
+        assert other.get(path).json() == {"items": [], "next": None}
+        assert other.post(cancel).status_code == 404
+        assert other.post(path, headers=headers, json=body).status_code == 404
+        assert member.post(path, headers=headers, json=body).json() == item
+        assert manage("booking", {"open": False}).status_code == 200
+        assert customers(False).status_code == 409
+        cancelled = member.post(cancel).json()
+        assert cancelled["status"] == "cancelled"
+        assert member.post(cancel).json() == cancelled
+        assert manage("booking/sessions").json() == [slot]
+        assert customers(False).status_code == 200
+        assert member.get(path).status_code == member.post(cancel).status_code == 401
 
 
 def test_unpublish_retry_reopen_and_deadline(connected):

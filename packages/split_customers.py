@@ -11,10 +11,15 @@ def _open(raw, site):
 
 
 def accepting(site, *, owner=False):
+    """Existing sessions follow the login switch even while the page is offline.
+
+    Members can still view and cancel their own bookings. New sign-ins check
+    publication in admit() and new bookings check it in booking.reserve().
+    """
     if not configured("customers", owner=owner):
         return False
     with session(site, "customers", owner=owner) as raw:
-        return _open(raw, site) and (owner or bool(active_page(raw, site)))
+        return _open(raw, site)
 
 
 def admit(site):
