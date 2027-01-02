@@ -1312,3 +1312,100 @@ def test_submission_lists_return_version_summaries_and_detail_endpoints_return_p
     assert admin_ver.status_code == 200
     assert admin_ver.json()["content"] == FITNESS_PROMPT["content"]
     assert admin_ver.json()["submittedBy"] == "creator-sum"
+
+
+def test_overlapping_suspensions_require_all_resolved_and_block_self_suspend(monkeypatch):
+    monkeypatch.setenv("GRIGO_ADMIN_FOUNDER_LINKS", "ops-self-sub=creator-susp")
+    creator = founder_client("creator-susp")
+    buyer = founder_client("buyer-susp")
+    self_op = admin_client("ops-self-sub", role="admin")
+    reviewer = admin_client("ops-reviewer", role="admin")
+
+    item_id = creator.post(
+        "/v1/marketplace/creator/submissions",
+        headers={"Idempotency-Key": "susp-overlap-1"},
+        json=CRAFT_SUBMISSION,
+    ).json()["id"]
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/submissions/{item_id}/versions/1/review",
+            json={"decision": "approved"},
+        ).status_code
+        == 200
+    )
+
+    # Linked operator cannot suspend their own item.
+    assert (
+        self_op.post(
+            f"/v1/admin/marketplace/submissions/{item_id}/suspend",
+            json={"reason": "본인 작품 중단 사유 덮어쓰기 시도"},
+        ).status_code
+        == 403
+    )
+
+    # Suspend A (copyright), then suspend B (spam) while A is unresolved.
+    susp_a = reviewer.post(
+        f"/v1/admin/marketplace/submissions/{item_id}/suspend",
+        json={"reason": "A: 저작권 침해 신고 확인 필요"},
+    )
+    assert susp_a.status_code == 200
+    sid_a = susp_a.json()["suspendId"]
+
+    susp_b = reviewer.post(
+        f"/v1/admin/marketplace/submissions/{item_id}/suspend",
+        json={"reason": "B: 스팸성 홍보 문구 신고 접수"},
+    )
+    assert susp_b.status_code == 200
+    sid_b = susp_b.json()["suspendId"]
+    assert [s["id"] for s in susp_b.json()["activeSuspensions"]] == [sid_a, sid_b]
+
+    # Creator listing exposes activeSuspensions without leaking suspendedBy.
+    mine = creator.get(f"/v1/marketplace/creator/submissions/{item_id}").json()
+    assert [s["id"] for s in mine["activeSuspensions"]] == [sid_a, sid_b]
+    assert "ops-reviewer" not in str(mine)
+
+    # Creator appeals ONLY B (newer) and B is upheld -> A is still active, so item MUST stay suspended!
+    apl_b = creator.post(
+        f"/v1/marketplace/creator/submissions/{item_id}/appeals",
+        json={"reason": "B: 스팸 문구가 아님을 소명합니다.", "suspendId": sid_b},
+    )
+    assert apl_b.status_code == 201 and apl_b.json()["suspendId"] == sid_b
+    upheld_b = reviewer.post(
+        f"/v1/admin/marketplace/appeals/{item_id}/{apl_b.json()['id']}",
+        json={"decision": "upheld", "note": "B 사유는 소명 인정"},
+    )
+    assert upheld_b.status_code == 200
+    assert upheld_b.json()["restored"] is False
+    assert upheld_b.json()["itemStatus"] == "suspended"
+
+    # Item stays removed from catalog and its active suspension rolls back to A.
+    assert item_id not in [i["id"] for i in buyer.get("/v1/marketplace").json()["items"]]
+    detail = reviewer.get(f"/v1/admin/marketplace/submissions/{item_id}").json()
+    assert detail["status"] == "suspended"
+    assert detail["suspendId"] == sid_a
+    assert detail["suspendReason"] == "A: 저작권 침해 신고 확인 필요"
+    assert [s["id"] for s in detail["activeSuspensions"]] == [sid_a]
+
+    # Appealing already-resolved suspension B is now rejected.
+    assert (
+        creator.post(
+            f"/v1/marketplace/creator/submissions/{item_id}/appeals",
+            json={"reason": "이미 해제된 B에 대한 재이의 시도", "suspendId": sid_b},
+        ).status_code
+        == 409
+    )
+
+    # Now appealing and upholding A clears the last active suspension -> item is restored.
+    apl_a = creator.post(
+        f"/v1/marketplace/creator/submissions/{item_id}/appeals",
+        json={"reason": "A: 저작권 원작자 증빙 자료를 제출합니다."},
+    )
+    assert apl_a.status_code == 201 and apl_a.json()["suspendId"] == sid_a
+    upheld_a = reviewer.post(
+        f"/v1/admin/marketplace/appeals/{item_id}/{apl_a.json()['id']}",
+        json={"decision": "upheld", "note": "A 사유 증빙 확인, 최종 복구"},
+    )
+    assert upheld_a.status_code == 200
+    assert upheld_a.json()["restored"] is True
+    assert upheld_a.json()["itemStatus"] == "approved"
+    assert item_id in [i["id"] for i in buyer.get("/v1/marketplace").json()["items"]]

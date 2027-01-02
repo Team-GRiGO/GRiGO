@@ -193,6 +193,19 @@
             "title": "Reason",
             "type": "string"
           },
+          "suspendId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suspendid"
+          },
           "version": {
             "anyOf": [
               {

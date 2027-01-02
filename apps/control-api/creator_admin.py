@@ -66,11 +66,23 @@ def review_version(
 
 
 @router.post("/submissions/{item_id}/suspend")
-def suspend_submission(item_id: str, body: creator.SuspendInput, op: AdminCaller):
+def suspend_submission(
+    item_id: str,
+    body: creator.SuspendInput,
+    op: AdminCaller,
+    request: Request,
+):
     """Suspend distribution of a creator item; blocks new downloads while keeping existing uses."""
     _require_admin(op)
+    founder = founder_session(request)
     with db() as c:
-        return creator.suspend_item(c, op.userId, item_id, body.reason)
+        return creator.suspend_item(
+            c,
+            op.userId,
+            item_id,
+            body.reason,
+            request_founder_id=founder.userId if founder else None,
+        )
 
 
 @router.get("/reports")

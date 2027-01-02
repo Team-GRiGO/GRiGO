@@ -24,6 +24,7 @@ LOG = logging.getLogger(__name__)
 SITE = "marketplace"
 MAX_ITEMS_PER_CREATOR = 50
 MAX_VERSIONS_PER_ITEM = 50
+MAX_ACTIVE_SUSPENSIONS = 50
 ALLOWED_LICENSES = (
     "GRiGO 자유 이용",
     "CC-BY-4.0",
@@ -233,10 +234,13 @@ class ReportResolution(Strict):
 class AppealInput(Strict):
     reason: str = Field(min_length=5, max_length=1000)
     version: int | None = Field(default=None, ge=1)
+    suspendId: str | None = Field(default=None, min_length=1, max_length=64)
 
     @model_validator(mode="after")
     def validate_reason(self):
         self.reason = assert_plain_text(self.reason, min_length=5)
+        if self.version is not None and self.suspendId is not None:
+            raise ValueError("cannot specify both version and suspendId")
         return self
 
 
@@ -373,6 +377,11 @@ def item_detail(
     ]
     if public_view:
         base = {k: v for k, v in item.items() if k != "suspendedBy"}
+        if "activeSuspensions" in base:
+            base["activeSuspensions"] = [
+                {k: v for k, v in s.items() if k != "suspendedBy"}
+                for s in base["activeSuspensions"]
+            ]
         return {
             **base,
             "versions": formatted_versions,
@@ -747,13 +756,51 @@ def review_version(
     return item_detail(c, item)
 
 
-def suspend_item(c, reviewer_id: str, item_id: str, reason: str) -> dict:
+def _active_suspensions(item: dict) -> list[dict]:
+    active = item.get("activeSuspensions")
+    if isinstance(active, list):
+        return list(active)
+    if item.get("status") == "suspended" and item.get("suspendId"):
+        return [
+            {
+                "id": item["suspendId"],
+                "reason": item.get("suspendReason"),
+                "suspendedBy": item.get("suspendedBy"),
+                "createdAt": item.get("updatedAt"),
+            }
+        ]
+    return []
+
+
+def suspend_item(
+    c,
+    reviewer_id: str,
+    item_id: str,
+    reason: str,
+    *,
+    request_founder_id: str | None = None,
+) -> dict:
     item = get_item(c, item_id)
     if item is None:
         raise HTTPException(404, "CREATOR_ITEM_NOT_FOUND")
+    if item["creatorId"] in linked_founder_ids(reviewer_id, request_founder_id):
+        raise HTTPException(403, "SELF_REVIEW_FORBIDDEN")
+    suspensions = _active_suspensions(item)
+    if len(suspensions) >= MAX_ACTIVE_SUSPENSIONS:
+        raise HTTPException(409, "CREATOR_SUSPENSION_LIMIT")
     at = _now()
+    suspend_id = f"susp_{uuid4().hex[:12]}"
+    suspensions.append(
+        {
+            "id": suspend_id,
+            "reason": reason,
+            "suspendedBy": reviewer_id,
+            "createdAt": at,
+        }
+    )
     item["status"] = "suspended"
-    item["suspendId"] = f"susp_{uuid4().hex[:12]}"
+    item["activeSuspensions"] = suspensions
+    item["suspendId"] = suspend_id
     item["suspendReason"] = reason
     item["suspendedBy"] = reviewer_id
     item["updatedAt"] = at
@@ -833,7 +880,13 @@ def resolve_report(
         (SITE, "creator-report-open", f"{item_id}:{record['reporterId']}"),
     )
     if body.suspend and item is not None:
-        suspend_item(c, reviewer_id, item_id, body.note or f"신고 처리({report_id})")
+        suspend_item(
+            c,
+            reviewer_id,
+            item_id,
+            body.note or f"신고 처리({report_id})",
+            request_founder_id=request_founder_id,
+        )
     return record
 
 
@@ -853,10 +906,18 @@ def submit_appeal(c, creator_id: str, item_id: str, body: AppealInput) -> dict:
         target = "rejection"
         target_version = body.version
         target_suspend_id = None
-    elif item["status"] == "suspended":
+    elif body.suspendId is not None:
+        suspensions = _active_suspensions(item)
+        if item["status"] != "suspended" or body.suspendId not in {s["id"] for s in suspensions}:
+            raise HTTPException(409, "APPEAL_NOT_ALLOWED")
         target = "suspension"
         target_version = None
-        target_suspend_id = item.get("suspendId")
+        target_suspend_id = body.suspendId
+    elif item["status"] == "suspended":
+        suspensions = _active_suspensions(item)
+        target = "suspension"
+        target_version = None
+        target_suspend_id = suspensions[-1]["id"] if suspensions else item.get("suspendId")
     else:
         ver = get_version(c, item_id, item["currentVersion"])
         if ver is None or ver["status"] != "rejected":
@@ -930,15 +991,29 @@ def decide_appeal(
     if body.decision == "upheld":
         target = record.get("target")
         if target == "suspension":
-            if item["status"] == "suspended" and item.get("suspendId") == record.get("suspendId"):
-                item["suspendId"] = None
-                item["suspendReason"] = None
-                item["status"] = (
-                    "approved" if item.get("publishedVersion") else _unpublished_status(c, item_id)
-                )
-                item["updatedAt"] = at
-                put(c, SITE, "creator-item", item_id, item)
-                restored = True
+            if item["status"] == "suspended":
+                suspensions = _active_suspensions(item)
+                target_sid = record.get("suspendId")
+                remaining = [s for s in suspensions if s["id"] != target_sid]
+                if len(remaining) < len(suspensions):
+                    item["activeSuspensions"] = remaining
+                    if remaining:
+                        latest_susp = remaining[-1]
+                        item["suspendId"] = latest_susp["id"]
+                        item["suspendReason"] = latest_susp["reason"]
+                        item["suspendedBy"] = latest_susp.get("suspendedBy")
+                    else:
+                        item["suspendId"] = None
+                        item["suspendReason"] = None
+                        item["suspendedBy"] = None
+                        item["status"] = (
+                            "approved"
+                            if item.get("publishedVersion")
+                            else _unpublished_status(c, item_id)
+                        )
+                        restored = True
+                    item["updatedAt"] = at
+                    put(c, SITE, "creator-item", item_id, item)
         else:
             target_ver_num = record.get("version") or item["currentVersion"]
             ver = get_version(c, item_id, target_ver_num)
