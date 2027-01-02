@@ -343,7 +343,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
                 new["brandColor"] = page["brandColor"]
             else:
                 new.pop("brandColor", None)
-        lost, missing = {}, 0
+        lost, missing, restored = {}, 0, False
         for block in new["sections"] if keep_photos else []:
             old = previous.get(block["id"])
             if not old:
@@ -358,7 +358,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
                     block["props"] = written
                     # A new layout may have no room for the old photo.
                     if len(errors) <= len(page_errors(new, facts, images)):
-                        block["props"] = kept
+                        block["props"], restored = kept, True
             if new_hero:
                 continue
             pair = old["props"], block["props"]
@@ -381,6 +381,9 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
             errors.append("쓸 수 없는 공용 사진이 남아 있습니다. 승인된 후보로 바꾸거나 제거하세요.")
         if len(types) < 3 or parts.place(new["sections"][0]) != parts.place(page["sections"][0]) or (before[-1] in FOOTERS and types[-1] not in FOOTERS):
             errors.append("맨 위 메뉴와 맨 아래 정보는 지울 수 없다")
+        if restored and not missing:
+            notice = "기존 사진은 그대로 유지했어요. 바꾸려면 ‘첫 번째 카드 사진을 바꿔줘’처럼 요청해 주세요."
+            data["reason"] = " ".join(filter(None, (data.get("reason"), notice)))
         if new == page and "강좌명" in (data.get("reason") or ""):
             errors.append("강좌명을 되묻지 말고 페이지와 요청에서 제목을 정해 수정하세요.")
         elif new == page and not data.get("reason") and data.get("form") is not True:

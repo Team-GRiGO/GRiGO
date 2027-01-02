@@ -1131,6 +1131,7 @@ def card_photos(blocks):
 
 
 OTHER, NONE = {"kind": "photo", "image": "asset_banner-art"}, {"kind": "none"}
+KEPT = "기존 사진은 그대로 유지했어요. 바꾸려면 ‘첫 번째 카드 사진을 바꿔줘’처럼 요청해 주세요."
 
 
 def rewrite(visual, band=None, title=None):
@@ -1160,7 +1161,17 @@ def test_unrequested_photo_change_is_put_back(owned, prompt, change):
     assert card_photos(blocks) == OWNED[:3]
     assert blocks["ContactBand"]["props"]["image"] == OWNED[3]
     assert blocks["ItemCards"]["props"]["cards"][0]["description"] == "편하게 배워요"
-    assert (reason, owned.errors) == (None, [])
+    assert (reason, owned.errors) == (KEPT, [])
+
+
+@components
+def test_photo_only_answer_explains_the_kept_photo(owned):
+    def change(blocks):
+        blocks["ItemCards"]["props"]["cards"][0]["visual"] = OTHER
+
+    blocks, reason = owned("첫 번째 카드를 커피 내리는 장면으로 바꿔줘", change)
+    assert card_photos(blocks) == OWNED[:3]
+    assert (reason, owned.errors) == (KEPT, [])
 
 
 @components
@@ -1214,6 +1225,18 @@ def test_deleted_card_takes_only_its_own_photo(owned):
         cards[1]["visual"] = OTHER
 
     blocks, reason = owned("두 번째 카드를 삭제해줘", change)
+    assert card_photos(blocks) == [OWNED[0], OWNED[2]]
+    assert (reason, owned.errors) == (KEPT, [])
+
+
+@components
+def test_deleted_card_photo_is_not_asked_back_when_another_is_renamed(owned):
+    def change(blocks):
+        cards = blocks["ItemCards"]["props"]["cards"]
+        del cards[1]
+        cards[0]["title"] = "처음 만나는 시간"
+
+    blocks, reason = owned("두 번째 카드를 삭제하고 첫 번째 카드 제목을 바꿔줘", change)
     assert card_photos(blocks) == [OWNED[0], OWNED[2]]
     assert (reason, owned.errors) == (None, [])
 
@@ -1337,6 +1360,20 @@ def test_lost_photos_of_items_without_a_title():
     assert len(list(lost_photos(covers, swapped))) == 2
 
 
+def test_lost_photos_when_one_card_is_deleted_and_another_renamed():
+    from workers.ai.sections.appearance import lost_photos
+
+    a, b, c = ({"title": key, "description": key, "image": image} for key, image in zip("ABC", OWNED))
+    renamed = {**a, "title": "새 제목", "description": "새 설명"}
+    replaced = {**renamed, "image": "asset_new"}
+    assert not list(lost_photos([a, b, c], [renamed, c]))
+    assert [person for _, person in lost_photos([a, b, c], [replaced, c])] == [True]
+    assert list(lost_photos([a, b, c], [replaced, b, c])) == [(OWNED[0], False)]
+    plain = {"title": "B", "description": "B"}
+    assert list(lost_photos([a, plain, c], [replaced, c])) == [(OWNED[0], True)]  # the deleted card had no photo
+    assert not list(lost_photos([a, plain, c], [plain, c]))
+
+
 def test_photo_returns_with_its_alt_text():
     from workers.ai.sections.appearance import retain_photos
 
@@ -1349,6 +1386,12 @@ def test_photo_returns_with_its_alt_text():
 @pytest.mark.parametrize(("prompt", "asks"), [
     ("사진을 바꿔줘", True), ("로고 바꿔줘", True), ("Change the photos", True), ("photo를 바꿔줘", True), ("카드를 아이콘으로 바꿔줘", True),
     ("배경은 그대로 두고 사진만 바꿔줘", True), ("사진을 그대로 두지 말고 바꿔줘", True),
+    ("로고를 그대로 쓰지 말고 바꿔줘", True), ("사진을 그대로 사용하지 말고 바꿔줘", True),
+    ("사진을 그대로 놔두지 말고 바꿔줘", True), ("사진을 놔두지 말고 바꿔줘", True),
+    ("사진만 바꾸지 말고 제목도 바꿔줘", True), ("사진만 바꾸지 말고 두세요", False),
+    ("사진만 바꾸지 말고, 제목도 바꿔줘", True), ("사진만 바꾸지 말고 나머지를 고쳐줘", False),
+    ("사진만 건드리지 말고 나머지는 어떻게 바꿔도 돼", False), ("사진만 건드리지 말고 제목은 다시 써도  괜찮아", False),
+    ("사진 " * 40 + "바꿔줘", True),  # must not take exponential time
     ("이 섹션을 더 친근하게 고쳐줘", False), ("제목을 ‘사진 수업’으로 바꿔줘", False),
     ("사진은 그대로 두고 문구만 바꿔줘", False), ("배경은 유지하고 더 친근하게", False),
     ("사진 바꾸지 말고 친근하게", False), ("배경 사진과 로고는 그대로 두고 친근하게", False),

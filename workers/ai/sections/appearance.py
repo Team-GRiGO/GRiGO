@@ -21,9 +21,11 @@ PHOTO = (
     r"(?:사진|이미지|그림|배경|포토|로고|프로필|아바타|아이콘|썸네일|일러스트|갤러리|캡처|스크린샷|"
     r"(?<![a-z])(?:image|photo|picture|background|logo|avatar|icon|thumbnail|illustration|screenshot)s?(?![a-z]))"
 )
-PHOTOS = rf"{PHOTO}(?:들|색)?(?:\s*(?:과|와|이랑|랑|하고|및|,|and)?\s*{PHOTO}(?:들|색)?)*"
+PHOTOS = rf"{PHOTO}(?:들|색)?(?:\s*(?:(?:과|와|이랑|랑|하고|및|,|and)\s*)?{PHOTO}(?:들|색)?)*"
+# "사진만 바꾸지 말고 제목도" means the title too, not "keep the photo". "바꿔도 돼" (may change) is no such "too".
+NOT_ONLY = rf"만(?!\s*\S+지\s*말고[\s,][^.!?\n]*\S도\s+(?!\s|{KEEP}|돼|되|괜찮|좋|상관))"
 KEEP_PHOTOS = re.compile(
-    rf"{PHOTOS}\s*(?:은|는|을|를|만|도)?\s*(?:{KEEP}|빼지|지우지)(?!\s*(?:하지|두지))|"
+    rf"{PHOTOS}\s*(?:은|는|을|를|{NOT_ONLY}|도)?\s*(?:{KEEP}|빼지|지우지)(?!\s*(?:하|두|쓰|사용하|놔두|유지하)지|지\s*말)|"
     rf"\b(?:keep|preserve|leave|(?:don['’]t|do not) (?:change|touch))\s+(?:(?:the|my|all|these|current)\s+)*{PHOTOS}",
     re.IGNORECASE,
 )
@@ -73,7 +75,10 @@ def unique_items(items):
 
 
 def lost_photos(old, new, person=False):
-    """(photo, person) for each owner photo gone from its place. person: its item names someone else now, or nobody."""
+    """(photo, person) for each owner photo gone from its place. person: never ask for it back.
+
+    Its item names someone else now, or nobody, or may be the one that was deleted.
+    """
     if isinstance(old, str):
         if old != new and old.startswith(("asset_stock_", "asset_upload_")):
             yield old, person
@@ -89,18 +94,25 @@ def lost_photos(old, new, person=False):
         # shortcut: photos swapped between two renamed cards look unchanged, compare slots once cards have stable IDs.
         taken = {id(item) for item in matched.values()}
         rest = Counter(p for item in new if id(item) not in taken for p in owner_photos(item))
-        # An item without any identity still counts as kept if it is unchanged.
-        deleted = 0 < len(new) < len(old) and all(
-            id(item) in taken or isinstance(item, dict) and item in old for item in new)
+        shorter = 0 < len(new) < len(old) and all(isinstance(item, dict) for item in old)
+        unknown, losses = sum(id(item) not in taken for item in new), []
         for item in old:
             if id(item) in matched:
                 yield from lost_photos(item, matched[id(item)], person)
-            elif not deleted:
-                for photo, someone in lost_photos(item, None, person):
-                    if rest[photo]:
-                        rest[photo] -= 1
-                    else:
-                        yield photo, someone
+                continue
+            photos, gone = list(lost_photos(item, None, person)), []
+            for photo, someone in photos:
+                if rest[photo]:
+                    rest[photo] -= 1
+                else:
+                    gone.append((photo, someone or shorter))
+            if gone:
+                losses.append(gone)
+            elif photos or item in new:
+                unknown -= 1  # found again by its photos, or unchanged
+        # In a shorter list the rest was deleted, except for as many items as are still unexplained in the new one.
+        for gone in losses[:max(unknown, 0)] if shorter else losses:
+            yield from gone
 
 
 def owner_photos(value):
