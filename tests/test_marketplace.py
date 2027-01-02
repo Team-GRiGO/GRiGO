@@ -93,6 +93,12 @@ def test_catalog_concurrent_purchase_refund_and_clone(monkeypatch):
         response.json() for response in responses if response.status_code == 200
     )
     assert receive(receipt["item"]["id"], receipt["item"]["id"]).json() == receipt
+    assert receive(receipt["item"]["id"], "repeat-new-key").json() == receipt
+    assert (
+        not receipt["used"]
+        and "siteId" not in receipt
+        and "content" not in receipt["item"]
+    )
     assert client.get(ROOT).json()["balance"] == 0
     refund = ROOT + f"/receipts/{receipt['id']}/refund"
     assert other.post(refund).status_code == 404
@@ -102,7 +108,54 @@ def test_catalog_concurrent_purchase_refund_and_clone(monkeypatch):
             for response in pool.map(lambda _: client.post(refund), range(4))
         )
     assert client.get(ROOT).json()["balance"] == 1
-    clone = receive("portfolio", "free").json()
+    assert client.post(ROOT + f"/receipts/{receipt['id']}/use").status_code == 409
+    assert (
+        "content"
+        not in next(
+            r for r in client.get(ROOT).json()["receipts"] if r["id"] == receipt["id"]
+        )["item"]
+    )
+    # A new purchase can use the refunded credit, but reveal makes refund unavailable.
+    prompt = receive("landing-prompt", "prompt-use").json()
+    assert "content" not in prompt["item"]
+    used = client.post(ROOT + f"/receipts/{prompt['id']}/use").json()
+    assert used["used"] and used["item"]["content"]
+    assert client.post(ROOT + f"/receipts/{prompt['id']}/refund").status_code == 409
+    assert receive("landing-prompt", "another-key").json() == used
+    assert client.get(ROOT).json()["balance"] == 0
+    business = other.post(
+        ROOT + "/items/business/receive",
+        json={"version": 1},
+        headers={"Idempotency-Key": "business"},
+    ).json()
+    with ThreadPoolExecutor(2) as pool:
+        outcomes = list(
+            pool.map(
+                lambda action: other.post(
+                    ROOT + f"/receipts/{business['id']}/{action}"
+                ),
+                ["use", "refund"],
+            )
+        )
+    assert sorted(response.status_code for response in outcomes) == [200, 409]
+    final = next(
+        r for r in other.get(ROOT).json()["receipts"] if r["id"] == business["id"]
+    )
+    assert final["used"] != final["refunded"]
+    assert ("siteId" in final) == final["used"]
+    assert other.get(ROOT).json()["balance"] == int(final["refunded"])
+    pending = receive("portfolio", "free").json()
+    assert "siteId" not in pending and not pending["used"]
+    with ThreadPoolExecutor(2) as pool:
+        clones = list(
+            pool.map(
+                lambda _: client.post(ROOT + f"/receipts/{pending['id']}/use").json(),
+                range(2),
+            )
+        )
+    clone = clones[0]
+    assert clones[1] == clone
+    assert receive("portfolio", "repeat-free").json() == clone
     assert clone["siteId"] != old
     draft = client.get(f"/v1/sites/{clone['siteId']}/draft").json()
     assert draft["spec"] == clone["item"]["spec"]
@@ -117,7 +170,10 @@ def test_catalog_concurrent_purchase_refund_and_clone(monkeypatch):
         headers={"Idempotency-Key": "publish-cloned-template"},
     )
     assert publish.status_code == 202
-    assert client.get(f"/v1/sites/{clone['siteId']}/publication").json()["status"] == "live"
+    assert (
+        client.get(f"/v1/sites/{clone['siteId']}/publication").json()["status"]
+        == "live"
+    )
     monkeypatch.delitem(CATALOG, "portfolio")
     assert receive("portfolio", "another").status_code == 404
     assert clone in client.get(ROOT).json()["receipts"]
@@ -162,6 +218,7 @@ def test_ai_api_releases_failed_work_and_charges_success(monkeypatch):
         json={"version": 1},
         headers={"Idempotency-Key": "clone"},
     ).json()
+    clone = client.post(ROOT + f"/receipts/{clone['id']}/use").json()
     draft = client.get(f"/v1/sites/{clone['siteId']}/draft").json()
     edit = client.post(
         f"/v1/sites/{clone['siteId']}/generations/{draft['jobId']}/edits",

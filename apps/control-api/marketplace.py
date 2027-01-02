@@ -44,6 +44,7 @@ class MarketReceipt(Strict):
     id: str
     item: MarketItem
     refunded: bool
+    used: bool
     siteId: str | None = None
 
 
@@ -65,27 +66,57 @@ def product(c, user, item_id):
     data = market.item(item_id)
     if data["price"]:
         data.pop("content", None)
-    likes = market.records(c, "marketplace", "like:" + item_id)
+    likes = c.execute(
+        "SELECT COUNT(*) FROM records WHERE site=? AND kind=? AND data=?",
+        ("marketplace", "like:" + item_id, "true"),
+    ).fetchone()[0]
     return dict(
         **data,
-        likes=sum(value is True for value in likes),
+        likes=likes,
         liked=get(c, "marketplace", "like:" + item_id, user) is True,
     )
 
 
+def receipt_view(receipt):
+    # Receipts from the first prototype already exposed their contents.
+    used = receipt.get("used", True)
+    item = dict(receipt["item"])
+    if receipt["refunded"] or not used:
+        item.pop("content", None)
+    return {**receipt, "item": item, "used": used}
+
+
+def receipt_of(c, user, receipt_id):
+    receipt = get(c, user, "market-receipt", receipt_id)
+    if receipt is None:
+        raise HTTPException(404, "MARKET_RECEIPT_NOT_FOUND")
+    return receipt
+
+
 @router.get("", response_model=MarketCatalog, response_model_exclude_none=True)
 def catalog(user: Caller):
-    with db() as c:
-        market.grant(c, user.userId)
+    with db(read_only=True) as c:
+        granted = get(c, user.userId, "market-credit", "initial") is not None
+    if not granted:
+        with db() as c:
+            market.grant(c, user.userId)
+    with db(read_only=True) as c:
         return {
             "items": [product(c, user.userId, key) for key in market.CATALOG],
             "balance": market.balance(c, user.userId),
             "creditHistory": market.records(c, user.userId, "market-credit"),
-            "receipts": market.records(c, user.userId, "market-receipt"),
+            "receipts": [
+                receipt_view(r)
+                for r in market.records(c, user.userId, "market-receipt")
+            ],
         }
 
 
-@router.post("/items/{item_id}/like", response_model=MarketProduct, response_model_exclude_none=True)
+@router.post(
+    "/items/{item_id}/like",
+    response_model=MarketProduct,
+    response_model_exclude_none=True,
+)
 def like(item_id: str, body: Like, user: Caller):
     market.item(item_id)
     with db() as c:
@@ -93,7 +124,11 @@ def like(item_id: str, body: Like, user: Caller):
         return product(c, user.userId, item_id)
 
 
-@router.post("/items/{item_id}/receive", response_model=MarketReceipt, response_model_exclude_none=True)
+@router.post(
+    "/items/{item_id}/receive",
+    response_model=MarketReceipt,
+    response_model_exclude_none=True,
+)
 def receive(
     item_id: str,
     body: Receive,
@@ -106,6 +141,13 @@ def receive(
             data = market.item(item_id)
             if data["version"] != body.version:
                 raise HTTPException(409, "MARKET_VERSION_CHANGED")
+            for receipt in market.records(c, user.userId, "market-receipt"):
+                if (
+                    not receipt["refunded"]
+                    and receipt["item"]["id"] == item_id
+                    and receipt["item"]["version"] == body.version
+                ):
+                    return receipt["id"]
             if data["price"]:
                 market.debit(
                     c,
@@ -114,33 +156,11 @@ def receive(
                     data["price"],
                     data["title"],
                 )
-            receipt = {"id": receipt_id, "item": data, "refunded": False}
-            if data["kind"] == "template":
-                default = user.siteId or workspaces.assignment(c, user.userId)
-                workspace = workspaces.create_workspace(
-                    c, user.userId, default, data["title"]
-                )
-                site = workspace["siteId"]
-                spec = data["spec"]
-                put(
-                    c,
-                    site,
-                    "job",
-                    receipt_id,
-                    {
-                        "jobId": receipt_id,
-                        "status": "succeeded",
-                        "spec": spec,
-                        "revision": 1,
-                        "baseRelease": None,
-                    },
-                )
-                save_draft(c, site, receipt_id, spec)
-                receipt["siteId"] = site
+            receipt = {"id": receipt_id, "item": data, "refunded": False, "used": False}
             put(c, user.userId, "market-receipt", receipt_id, receipt)
-            return receipt
+            return receipt_id
 
-        return once(
+        receipt_id = once(
             c,
             user.userId,
             "market-receive",
@@ -148,15 +168,62 @@ def receive(
             {"itemId": item_id, "version": body.version},
             create,
         )
+        if isinstance(receipt_id, dict):
+            receipt_id = receipt_id["id"]
+        return receipt_view(receipt_of(c, user.userId, receipt_id))
 
 
-@router.post("/receipts/{receipt_id}/refund", response_model=MarketReceipt, response_model_exclude_none=True)
+@router.post(
+    "/receipts/{receipt_id}/use",
+    response_model=MarketReceipt,
+    response_model_exclude_none=True,
+)
+def use(receipt_id: str, user: Caller):
+    with db() as c:
+        receipt = receipt_of(c, user.userId, receipt_id)
+        if receipt["refunded"]:
+            raise HTTPException(409, "MARKET_REFUNDED")
+        if receipt.get("used", True):
+            return receipt_view(receipt)
+        data = receipt["item"]
+        if data["kind"] == "template":
+            default = user.siteId or workspaces.assignment(c, user.userId)
+            workspace = workspaces.create_workspace(
+                c, user.userId, default, data["title"]
+            )
+            site = workspace["siteId"]
+            spec = data["spec"]
+            put(
+                c,
+                site,
+                "job",
+                receipt_id,
+                {
+                    "jobId": receipt_id,
+                    "status": "succeeded",
+                    "spec": spec,
+                    "revision": 1,
+                    "baseRelease": None,
+                },
+            )
+            save_draft(c, site, receipt_id, spec)
+            receipt["siteId"] = site
+        receipt["used"] = True
+        put(c, user.userId, "market-receipt", receipt_id, receipt)
+        return receipt_view(receipt)
+
+
+@router.post(
+    "/receipts/{receipt_id}/refund",
+    response_model=MarketReceipt,
+    response_model_exclude_none=True,
+)
 def refund(receipt_id: str, user: Caller):
     with db() as c:
-        receipt = get(c, user.userId, "market-receipt", receipt_id)
-        if receipt is None:
-            raise HTTPException(404, "MARKET_RECEIPT_NOT_FOUND")
+        receipt = receipt_of(c, user.userId, receipt_id)
         if receipt["item"]["price"] and not receipt["refunded"]:
+            if receipt.get("used", True):
+                raise HTTPException(409, "MARKET_ALREADY_USED")
             market.entry(
                 c,
                 user.userId,
@@ -166,4 +233,4 @@ def refund(receipt_id: str, user: Caller):
             )
             receipt["refunded"] = True
             put(c, user.userId, "market-receipt", receipt_id, receipt)
-        return receipt
+        return receipt_view(receipt)

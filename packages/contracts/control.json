@@ -2820,12 +2820,17 @@
               }
             ],
             "title": "Siteid"
+          },
+          "used": {
+            "title": "Used",
+            "type": "boolean"
           }
         },
         "required": [
           "id",
           "item",
-          "refunded"
+          "refunded",
+          "used"
         ],
         "title": "MarketReceipt",
         "type": "object"
@@ -6405,6 +6410,45 @@
           }
         },
         "summary": "Refund"
+      }
+    },
+    "/v1/marketplace/receipts/{receipt_id}/use": {
+      "post": {
+        "operationId": "use_v1_marketplace_receipts__receipt_id__use_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "receipt_id",
+            "required": true,
+            "schema": {
+              "title": "Receipt Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Use"
       }
     },
     "/v1/sites": {

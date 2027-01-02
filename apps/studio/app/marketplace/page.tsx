@@ -22,7 +22,13 @@ type Item = {
   content?: string;
 };
 type Product = Item & { likes: number; liked: boolean };
-type Receipt = { id: string; item: Item; refunded: boolean; siteId?: string };
+type Receipt = {
+  id: string;
+  item: Item;
+  refunded: boolean;
+  used: boolean;
+  siteId?: string;
+};
 type Market = {
   items: Product[];
   balance: number;
@@ -31,7 +37,7 @@ type Market = {
 };
 const labels = { template: "템플릿", article: "아티클", prompt: "프롬프트" };
 const actions = {
-  template: "템플릿 사용하기",
+  template: "템플릿 받기",
   article: "글 읽기",
   prompt: "프롬프트 받기",
 };
@@ -59,7 +65,11 @@ async function api<T>(path = "", body?: object, key?: string): Promise<T> {
         ? "크레딧이 부족해요."
         : detail.detail === "SITE_LIMIT"
           ? "사이트는 10개까지 만들 수 있어요."
-          : "요청을 완료하지 못했어요. 다시 시도해 주세요.",
+          : detail.detail === "MARKET_ALREADY_USED"
+            ? "이미 사용한 콘텐츠는 환불할 수 없어요."
+            : detail.detail === "MARKET_REFUNDED"
+              ? "이미 환불한 콘텐츠예요."
+              : "요청을 완료하지 못했어요. 다시 시도해 주세요.",
     );
   }
   return res.json();
@@ -123,9 +133,18 @@ export default function Marketplace() {
       setBusy(false);
     }
   }
+  function owned(item: Item) {
+    return market?.receipts.find(
+      (receipt) =>
+        !receipt.refunded &&
+        receipt.item.id === item.id &&
+        receipt.item.version === item.version,
+    );
+  }
   function open(item: Item, receipt?: Receipt) {
-    setSelected(item);
-    setReceived(receipt);
+    const existing = receipt || owned(item);
+    setSelected(existing?.item || item);
+    setReceived(existing);
     setFields({});
     setError("");
   }
@@ -134,14 +153,24 @@ export default function Marketplace() {
       const storage = `grigo-market-receive:${founder?.userId}:${item.id}:${item.version}`;
       const key = sessionStorage.getItem(storage) || crypto.randomUUID();
       sessionStorage.setItem(storage, key);
-      const receipt = await api<Receipt>(
+      let receipt = await api<Receipt>(
         `/items/${item.id}/receive`,
         { version: item.version },
         key,
       );
       sessionStorage.removeItem(storage);
+      if (item.kind === "article" && !item.price && !receipt.used)
+        receipt = await api<Receipt>(`/receipts/${receipt.id}/use`, {});
       setReceived(receipt);
       setSelected(receipt.item);
+      await load();
+    });
+  }
+  function useReceipt(receipt: Receipt) {
+    void run(async () => {
+      const used = await api<Receipt>(`/receipts/${receipt.id}/use`, {});
+      setReceived(used);
+      setSelected(used.item);
       await load();
     });
   }
@@ -296,21 +325,44 @@ export default function Marketplace() {
                   </button>
                 )}
                 {received?.refunded && <p>환불한 상품이에요.</p>}
+                {received && !received.refunded && !received.used && (
+                  <div className={styles.prompt}>
+                    {selected.kind === "template" && (
+                      <p>내 사이트에 새 비공개 초안 1개를 만들어요.</p>
+                    )}
+                    {!!selected.price && (
+                      <p>사용을 시작하면 환불할 수 없어요.</p>
+                    )}
+                    <button
+                      className="g-btn g-btn--primary"
+                      disabled={busy}
+                      onClick={() => useReceipt(received)}
+                    >
+                      {selected.kind === "template"
+                        ? "새 초안 만들기"
+                        : selected.kind === "article"
+                          ? "글 열기"
+                          : "프롬프트 열기"}
+                    </button>
+                  </div>
+                )}
                 {received && !received.refunded && received.siteId && (
                   <button
                     className="g-btn g-btn--primary"
                     onClick={() => openSite(received)}
                   >
-                    새 초안 열기
+                    기존 초안 열기
                   </button>
                 )}
                 {received &&
                   !received.refunded &&
+                  received.used &&
                   selected.kind === "article" && (
                     <p className={styles.content}>{received.item.content}</p>
                   )}
                 {received &&
                   !received.refunded &&
+                  received.used &&
                   selected.kind === "prompt" && (
                     <div className={styles.prompt}>
                       <p>{received.item.content}</p>
@@ -354,20 +406,22 @@ export default function Marketplace() {
                         ? `${receipt.item.price} 크레딧`
                         : "무료"}
                   </span>
-                  {!receipt.refunded && !!receipt.item.price && (
-                    <button
-                      className="g-btn"
-                      disabled={busy}
-                      onClick={() =>
-                        void run(async () => {
-                          await api(`/receipts/${receipt.id}/refund`, {});
-                          await load();
-                        })
-                      }
-                    >
-                      환불
-                    </button>
-                  )}
+                  {!receipt.refunded &&
+                    !receipt.used &&
+                    !!receipt.item.price && (
+                      <button
+                        className="g-btn"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(async () => {
+                            await api(`/receipts/${receipt.id}/refund`, {});
+                            await load();
+                          })
+                        }
+                      >
+                        환불
+                      </button>
+                    )}
                 </div>
               ))}
             </section>
@@ -433,6 +487,7 @@ export default function Marketplace() {
                       <div className={styles.cardText}>
                         <small>
                           {labels[item.kind]} · {item.author}
+                          {owned(item) && " · 받은 콘텐츠"}
                         </small>
                         <h2>{item.title}</h2>
                         <p>{item.description}</p>
