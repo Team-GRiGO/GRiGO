@@ -1,4 +1,5 @@
 import { isSections, validPagePath, type LinkTarget, type PageKind, type Spec } from "@grigo/renderer";
+import { catalogHref, won } from "./catalog";
 import styles from "./page-links.module.css";
 
 type Item = { id: string; name: string; price: number; image?: string };
@@ -10,6 +11,8 @@ export type PublicRoutes = {
   items?: Item[];
   item?: Item;
   formVersion?: string;
+  // 보이는 상품이 있는 동안만 온다. 정적 공개본에는 없다.
+  catalog?: boolean;
   homeAcceptsForms?: boolean;
   homeFormTitle?: string;
   collect?: boolean;
@@ -82,10 +85,10 @@ export function needsApplyLink(site: PublicRoutes, drawn?: Document | null) {
   return !drawn?.querySelector('a[data-action="open-apply"]:not([inert], [inert] *, [hidden], [hidden] *)');
 }
 
-function imagePath(asset?: string) {
+function imagePath(asset: string | undefined, photo?: (asset: string) => string) {
   if (!asset || !/^asset_[A-Za-z0-9_-]{1,96}$/.test(asset)) return;
   const name = asset.slice(6);
-  if (name.startsWith("upload_")) return;
+  if (name.startsWith("upload_")) return photo?.(asset);
   return name.startsWith("stock_")
     ? "/sections/photos/" + name + ".webp"
     : "/sections/assets/" + name + ".svg";
@@ -100,37 +103,43 @@ function jump(doc: Document | null | undefined, id: string) {
   block.scrollIntoView({ block: "start" });
 }
 
-export function PageMenu({ site, published, drawn, feature }: {
+export function PageMenu({ site, published, drawn, feature, photo, products }: {
   site?: PublicRoutes;
   published: boolean;
   drawn?: Document | null;
   feature: (name: "apply" | "booking") => void;
+  photo?: (asset: string) => string;
+  // 상품 화면을 보는 중. 홈의 섹션으로 가는 버튼은 여기서 쓸 수 없다.
+  products?: boolean;
 }) {
   if (!site) return null;
-  const apply = needsApplyLink(site, drawn);
+  const apply = !products && needsApplyLink(site, drawn);
+  const links = products ? undefined : site.spec.links;
   const title = (site.current ? site.homeFormTitle : site.spec.form?.title)?.trim() || "양식 열기";
-  if (!apply && !site.pages?.length && !site.spec.links?.length && !site.item) return null;
-  const image = imagePath(site.item?.image);
+  const shop = products || site.catalog;
+  if (!apply && !shop && !site.pages?.length && !links?.length && !site.item) return null;
+  const image = imagePath(site.item?.image, photo);
   return (
     <div className={styles.routes}>
-      {!!site.pages?.length && <nav className="public-pages" aria-label="페이지 이동">
-        <a href={address(site.siteId, "", published)} aria-current={!site.current ? "page" : undefined}>홈</a>
-        {site.pages.map(({ pageId, path, title, kind }) => kind !== "detail" && validPagePath(path) && (
+      {(shop || !!site.pages?.length) && <nav className="public-pages" aria-label="페이지 이동">
+        <a href={address(site.siteId, "", published)} aria-current={!site.current && !products ? "page" : undefined}>홈</a>
+        {site.pages?.map(({ pageId, path, title, kind }) => kind !== "detail" && validPagePath(path) && (
           <a key={pageId ?? path} href={address(site.siteId, path, published)}
             aria-current={site.current === path ? "page" : undefined}>{title}</a>
         ))}
+        {shop && <a href={catalogHref(site.siteId)} aria-current={products ? "page" : undefined}>상품·서비스</a>}
       </nav>}
       {site.item && <section className={styles.item} aria-label="상품·서비스 정보">
         {image && <img src={image} alt="" />}
         <h2>{site.item.name}</h2>
-        <strong>{site.item.price.toLocaleString("ko-KR")}원</strong>
+        <strong>{won(site.item.price)}</strong>
       </section>}
-      {(apply || !!site.spec.links?.length) &&
+      {(apply || !!links?.length) &&
         <nav className={styles.buttons} aria-label="바로가기">
           {apply && (site.current
             ? <a href={homeApplyHref(site, published)}>{title}</a>
             : <button type="button" aria-haspopup="dialog" onClick={() => feature("apply")}>{title}</button>)}
-          {site.spec.links?.map(({ id, label, target }) => {
+          {links?.map(({ id, label, target }) => {
             if (target.kind === "section")
               return <button type="button" key={id} onClick={() => jump(drawn, target.sectionId)}>{label}</button>;
             if (target.kind === "feature" && !site.current)

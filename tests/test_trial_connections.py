@@ -961,7 +961,7 @@ def test_detail_metadata_is_per_item_and_follows_only_the_public_snapshot(client
         ],
     }
     with db() as c:
-        put(c, "founder-a", "trial-page-item", "draft", {"available": True})
+        put(c, "founder-a", "catalog-item", "draft", {"visible": True})
     search = published_catalog(client, "r1", detail)
     assert_search_urls(
         search, ["", "products?item=item_one", "products?item=" + second["id"]]
@@ -1017,6 +1017,7 @@ def test_search_routes_do_not_trust_invalid_ids_or_hidden_content():
 def test_search_canonical_matches_the_installed_visitor_api(client):
     from runtime import app as runtime
     from runtime import published_page
+    from test_page_links import catalog_row
 
     from packages import domains
     from packages.sitespec import A as sample
@@ -1046,6 +1047,7 @@ def test_search_canonical_matches_the_installed_visitor_api(client):
             {"releaseId": "r1", "spec": sample["spec"]},
         )
         put(c, "founder-a", "published-pages", "current", catalog)
+        put(c, "founder-a", "catalog-item", "session", catalog_row("오전", 1000))
     search = client.get(A, headers=AUTH).json()["search"]
     assert_search_urls(search, paths)
     visitor = TestClient(runtime)
