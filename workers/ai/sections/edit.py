@@ -5,7 +5,7 @@ import json
 import os
 import re
 
-from packages.hidden import bare, leaves
+from packages.hidden import MONEY, bare, leaves
 from packages.stock_photos import HERO_SCOPE, edit_choices, references, require_available
 from workers.ai import provider
 from workers.ai.edit import FORM_WORDS
@@ -363,15 +363,15 @@ def follow(old, new, path):
 
 
 def keep_hidden(old, new):
-    """창업자가 뺀 부분을 AI가 고친 뒤에도 뺀 채로 둔다. 어디로 갔는지 알 수 없어 다시 보이는 개수도 준다."""
+    """창업자가 뺀 부분을 AI가 고친 뒤에도 뺀 채로 둔다. 어디로 갔는지 알 수 없어 다시 보이는 부분들도 준다."""
     was = {b["id"]: b for b in old["blocks"] if b.get("hidden")}
-    shown = 0
+    lost = []
     for block in new["blocks"]:
         before = was.get(block["id"])
         if not before:
             continue
         same = all(before[k] == block[k] for k in ("type", "variant"))
-        keys = []
+        keys = {}
         for name in before["hidden"]:
             key, mark, deco = name.partition("@")
             try:
@@ -381,35 +381,57 @@ def keep_hidden(old, new):
                 # 꾸밈은 그 카드 안의 순서로 부르므로 카드의 모양이 그대로여야 한다.
                 if mark and any(shape(was_here) != shape(here) for _, was_here, here in found):
                     raise ValueError
-                keys += [".".join(path) + mark + deco for path, _, _ in found]
+                for path, _, _ in found:
+                    keys.setdefault(".".join(path) + mark + deco, name)
             except (ValueError, IndexError, KeyError):
-                shown += 1
+                lost.append((block["id"], name))
         if keys:
-            keys = list(dict.fromkeys(keys))
-            block["hidden"], over = keys[:200], keys[200:]  # 저장할 수 있는 개수
-            shown += len(over)
-    return new, shown
+            block["hidden"] = list(keys)[:200]  # 저장할 수 있는 개수
+            lost += [(block["id"], name) for name in list(keys.values())[200:]]
+    return new, lost
 
 
 def joined(text):
     return "".join(text.split())
 
 
-def check_hidden(old, new, request, shown):
-    """뺀 글을 보이는 칸에 옮겨 쓰거나, 뺀 것만 남은 섹션을 만들지 못하게 한다. 다시 보인다고 알리는 글은 막지 않는다."""
+def uses(spec, off):
+    """뺀 값이나(off) 보이는 값들. (자리, 값, 그 값이 든 가장 작은 묶음)"""
+    for block in spec["blocks"]:
+        for path, value, gone in leaves(block):
+            if gone == off:
+                at = max((n for n, k in enumerate(path) if not k.isdigit()), default=0)
+                yield path, value, value_at(block["props"], ".".join(path[:at])) if at else block["props"]
+
+
+def check_hidden(old, new, request, lost=()):
+    """뺀 글과 사진을 보이는 칸에 옮겨 쓰거나, 뺀 것만 남은 섹션을 만들지 못하게 한다.
+
+    다시 보인다고 알리는 부분(lost)은 막지 않는다."""
     if not any(b.get("hidden") for b in old["blocks"]):
         return
+    old = {**old, "blocks": [{**b, "hidden": [k for k in b.get("hidden") or [] if (b["id"], k) not in lost]} for b in old["blocks"]]}
+    hidden, before, after = list(uses(old, True)), list(uses(old, False)), list(uses(new, False))
 
-    def words(spec, off):
-        return {joined(v) for b in spec["blocks"] for path, v, gone in leaves(b)
-                if gone == off and path[-1] != "label" and not v.startswith("asset_")}
-    before, after = words(old, False), words(new, False)
+    def asset(text):
+        return text.startswith("asset_")
 
-    for text in () if shown else words(old, True):
-        # 짧은 말은 우연히 같을 수 있다.
-        if len(text) < 6 or text in joined(request) or any(text in v for v in before):
+    was, now = ({v for _, v, _ in some if asset(v)} for some in (before, after))
+    if {v for _, v, _ in hidden if asset(v)} & now - was:
+        raise ValueError("뺀부분의 사진을 방문자에게 보이는 자리에 옮겨 쓰지 마세요. 다른 사진을 고르세요.")
+    was, now = ({joined(v) for path, v, _ in some if path[-1] != "label" and not asset(v)} for some in (before, after))
+    for path, text, group in hidden:
+        plain = joined(text)
+        if asset(text) or path[-1] == "label" or plain in joined(request):
             continue
-        if any(text in v for v in after):
+        # 짧은 말은 우연히 같을 수 있어, 같은 묶음이 통째로 새로 보일 때만 막는다.
+        if len(plain) >= 6:
+            copied = any(plain in v for v in now) and not any(plain in v for v in was)
+        elif next((k for k in reversed(path) if not k.isdigit()), "") in PHOTO_WORDS | MONEY:
+            copied = (text, group) in [(v, g) for _, v, g in after] and (text, group) not in [(v, g) for _, v, g in before]
+        else:
+            copied = False
+        if copied:
             raise ValueError("뺀부분의 글을 방문자에게 보이는 칸에 옮겨 쓰지 마세요.")
     full = {b["id"] for b in old["blocks"] if not bare(b)}
     for block in new["blocks"]:
@@ -440,13 +462,13 @@ def seen(spec):
 
 def finish(old, new, reason=None, request=""):
     """뺀 부분을 이어 붙인 결과. 창업자가 화면에서 알 수 없는 것은 reason에 적는다."""
-    kept, shown = keep_hidden(old, new)
-    check_hidden(old, kept, request, shown)
+    kept, lost = keep_hidden(old, new)
+    check_hidden(old, kept, request, lost)
     look = lambda spec: {k: v for k, v in spec.items() if k not in ("blocks", "form")}
     unseen = kept["blocks"] != old["blocks"] and look(kept) == look(old) and seen(kept) == seen(old)
     notes = [
         reason,
-        f"빼 두었던 부분 {shown}개가 다시 보여요. 확인해 주세요." if shown else None,
+        f"빼 두었던 부분 {len(lost)}개가 다시 보여요. 확인해 주세요." if lost else None,
         "뺀 부분이라 화면에는 보이지 않아요." if unseen else None,
     ]
     return {"spec": kept, "reason": "\n".join(filter(None, notes)) or None}
@@ -582,11 +604,13 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
             choices = usable(page, request, images, "HeroFull")
             choices.pop("HeroFull", None)
         current = None
+    seen_now = {v for _, v, _ in uses(spec, False)}
+    off = [v for v in dict.fromkeys(v for _, v, _ in uses(spec, True)) if v.startswith("asset_") and v not in seen_now]
     form = change_schema(choices, images, set(choices), [s["id"] for s in page["sections"]], current)
     now = {k: v for k, v in page.items() if k not in ("siteId", "courseId", "baseVersion", "set")}
     message = "\n\n".join([
         f"<섹션안내>\n{guides(choices)}\n</섹션안내>",
-        photo_list(images),
+        photo_list({**images, **{v: "창업자가 뺀 사진. 지금 자리에만 그대로 두고 다른 곳에 쓰지 마세요" for v in off if v in images}}),
         *(["현재 페이지에서 다음 공용 사진은 쓸 수 없습니다. 요청 범위와 관계없이 승인된 후보로 바꾸거나 제거하세요. "
            + ", ".join(sorted(held))] if held else []),
         f"<최초요청>\n{prompt or '없음'}\n</최초요청>",

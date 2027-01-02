@@ -1110,9 +1110,9 @@ def test_edit_keeps_hidden_parts(reply):
     del changed["blocks"][4]["hidden"], changed["blocks"][3]["hidden"]
     changed["blocks"][4]["variant"] = "other"
     changed["blocks"][3]["props"]["cards"].pop()
-    kept, shown = keep_hidden(page, changed)
+    kept, lost = keep_hidden(page, changed)
     assert not any("hidden" in b for b in kept["blocks"][4:])
-    assert shown >= 1
+    assert lost
 
 
 @components
@@ -1124,8 +1124,8 @@ def test_hidden_cards_follow_ai_edits():
         block = {"id": "el_1", "type": "Cards", "variant": "basic"}
         old = {"blocks": [{**block, "props": {"cards": [{"title": t} for t in "가나다"]}, "hidden": list(hidden)}]}
         new = {"blocks": [{**block, "props": {"cards": [{"title": t} for t in cards]}}]}
-        kept, shown = keep_hidden(old, new)
-        return kept["blocks"][0].get("hidden"), shown
+        kept, lost = keep_hidden(old, new)
+        return kept["blocks"][0].get("hidden"), len(lost)
 
     assert run("가나다", "cards.0", "cards.1.title") == (["cards.0", "cards.1.title"], 0)
     assert run("다나가", "cards.0", "cards.0@site-icon.0") == (["cards.2", "cards.2@site-icon.0"], 0)
@@ -1150,9 +1150,9 @@ def test_hidden_card_stays_hidden_when_moved_or_copied():
     def run(cards, *hidden, old=(a, b, c)):
         block = {"id": "el_1", "type": "Cards", "variant": "basic"}
         before = {"blocks": [{**block, "props": {"cards": deepcopy(list(old))}, "hidden": list(hidden)}]}
-        kept, shown = keep_hidden(before, {"blocks": [{**block, "props": {"cards": deepcopy(cards)}}]})
-        assert shown or secret not in json.dumps(public_spec(kept), ensure_ascii=False)
-        return kept["blocks"][0].get("hidden"), shown
+        kept, lost = keep_hidden(before, {"blocks": [{**block, "props": {"cards": deepcopy(cards)}}]})
+        assert lost or secret not in json.dumps(public_spec(kept), ensure_ascii=False)
+        return kept["blocks"][0].get("hidden"), len(lost)
 
     a2, b2 = {**a, "title": "새 가"}, {**b, "title": "새 나"}
     assert run([b2, a2, c], "cards.0") == (["cards.1"], 0)
@@ -1195,6 +1195,104 @@ def test_hidden_words_are_not_reused():
     assert run(lambda b: b[1]["props"].update(title=secret), f"제목을 {secret}으로")["reason"] is None
     # 모양을 바꿔 뺀 부분을 못 찾으면 막지 않고 알린다.
     assert "다시 보여요" in run(lambda b: b[0].update(variant="other"))["reason"]
+
+
+@components
+@pytest.mark.parametrize("sort", ["asset_upload_" + "a" * 32, "asset_stock_class__01"])
+def test_hidden_photo_is_not_moved_to_a_visible_place(sort):
+    """뺀 사진을 다른 카드나 섹션의 사진과 맞바꾸면 거절한다. 카드째 옮기면 뺀 채로 따라간다."""
+    from packages.section_images import visible
+    from workers.ai.sections.edit import finish
+
+    def card(title, photo):
+        return {"title": title, "description": title + " 소개", "visual": {"image": photo}}
+
+    cards = [card("첫 수업", sort), card("둘째 수업", "asset_two")]
+    old = {"blocks": [
+        {"id": "el_1", "type": "ItemCards", "variant": "basic", "props": {"title": "수업", "cards": cards}, "hidden": ["cards.0.visual.image"]},
+        {"id": "el_2", "type": "ContactBand", "variant": "basic", "props": {"title": "상담", "image": "asset_three"}},
+    ]}
+
+    def run(change, old=old):
+        new = deepcopy(old)
+        new["blocks"][0].pop("hidden", None)
+        change(new["blocks"][0]["props"]["cards"], new["blocks"])
+        return finish(old, new)
+
+    def swap(c, b):
+        c[0]["visual"], c[1]["visual"] = c[1]["visual"], c[0]["visual"]
+
+    def swap_section(c, b):
+        c[0]["visual"]["image"], b[1]["props"]["image"] = b[1]["props"]["image"], c[0]["visual"]["image"]
+
+    def add(c, b):
+        b.append({"id": "el_3", "type": "ContactBand", "variant": "basic", "props": {"title": "새로", "image": sort}})
+
+    for change in (swap, swap_section, add):
+        with pytest.raises(ValueError, match="사진을"):
+            run(change)
+    # 제목과 사진뿐인 카드는 어느 것이 옮겨졌는지 몰라 다시 보인다고 알린다.
+    bare = deepcopy(old)
+    for c in bare["blocks"][0]["props"]["cards"]:
+        del c["description"]
+    assert "다시 보여요" in run(swap, bare)["reason"]
+    moved = run(lambda c, b: c.reverse())["spec"]
+    assert moved["blocks"][0]["hidden"] == ["cards.1.visual.image"] and sort not in visible(moved)
+    assert run(lambda c, b: c[1]["visual"].update(image="asset_new"))["reason"] is None
+    # 다른 곳에 이미 보이던 사진은 뺀 사진이 아니다.
+    both = deepcopy(old)
+    both["blocks"][1]["props"]["image"] = sort
+    run(lambda c, b: c[1]["visual"].update(image=sort), both)
+    # 다른 부분이 다시 보인다고 알릴 때도 사진은 막는다.
+    two = deepcopy(old)
+    two["blocks"][1] |= {"hidden": ["title"]}
+
+    def lose(c, b):
+        b[1]["variant"] = "other"
+        swap(c, b)
+
+    with pytest.raises(ValueError, match="사진을"):
+        run(lose, two)
+
+
+@components
+def test_ai_answer_cannot_show_a_hidden_photo(reply):
+    """AI 답부터 저장할 결과까지 거쳐도 뺀 사진이 보이지 않고, AI에게 뺀 사진이라고 알린다."""
+    from workers.ai.sections.edit import edit, to_spec
+    from workers.ai.sections.parts import fill
+
+    spec = to_spec(fill(json.loads((COMPONENTS / "examples/site-photo-set.json").read_text("utf8"))))
+    spec |= {"pageType": "landing"}
+    block = next(b for b in spec["blocks"] if b["type"] == "ItemCards")
+    first, second = block["props"]["cards"][:2]
+    photo = first["visual"]["image"]
+    block["hidden"] = ["cards.0.visual.image"]
+    section = {k: deepcopy(block[k]) for k in ("type", "variant", "props")}
+    cards = section["props"]["cards"]
+    cards[0]["visual"]["image"], cards[1]["visual"]["image"] = second["visual"]["image"], photo
+    reply["answer"] = {"changes": [{"op": "replace", "id": block["id"], "section": section}], "reason": None}
+    with pytest.raises(ValueError, match="사진을"):
+        edit(deepcopy(spec), "두 번째 카드 사진을 바꿔줘")
+    assert f"{photo} (창업자가 뺀 사진" in reply["message"]
+
+
+@components
+def test_copied_section_does_not_show_short_hidden_words():
+    """뺀 가격처럼 짧은 글도, 든 카드나 섹션을 통째로 복제하면 거절한다."""
+    from workers.ai.sections.edit import finish
+
+    cards = [{"title": "가", "price": "731원"}, {"title": "나", "price": "900원"}]
+    block = {"id": "el_1", "type": "Cards", "variant": "basic", "props": {"title": "수업", "cards": cards}}
+
+    def run(props, *hidden):
+        old = {"blocks": [{**block, "hidden": list(hidden)}]}
+        return finish(old, {"blocks": [deepcopy(block), {**block, "id": "el_2", "props": props}]})
+
+    for hidden in ("cards.0", "cards.0.price", "title"):
+        with pytest.raises(ValueError, match="글을"):
+            run(deepcopy(block["props"]), hidden)
+    # 짧은 말이 우연히 같은 다른 카드는 막지 않는다.
+    assert run({"title": "새 수업", "cards": [{"title": "다", "price": "731원"}]}, "cards.0")["reason"] is None
 
 
 @components
