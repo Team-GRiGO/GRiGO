@@ -481,6 +481,41 @@ def test_public_role_reads_only_released_image_digests(web, tmp_path, monkeypatc
         assert conn.execute("SELECT * FROM grigo.published_image_digests").fetchall() == []
 
 
+def test_public_role_reads_only_shown_catalog_items_and_their_photos(web, tmp_path, monkeypatch):
+    from packages import catalog, page_links, section_images
+
+    with monkeypatch.context() as source_env:
+        source_env.setenv("GRIGO_STORAGE", "sqlite")
+        source_env.setenv("GRIGO_DATA", str(tmp_path))
+        first, extra, private, _ = store_image_fixture()
+        rows = {
+            key: dict(name=name, description='"visible": true', price=1000, category=None, image=image,
+                      visible=visible, createdAt="")
+            for key, name, image, visible in (("item_a", "Shown", private, True), ("item_b", "Hidden", None, False))
+        }
+        with db() as conn:
+            for key, row in rows.items():
+                put(conn, SITE, catalog.KIND, key, row)
+    with sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True) as source:
+        for apply in (False, True, False):
+            migrate(source, web, apply=apply)
+    with db("runtime", read_only=True) as conn:
+        assert [key for key, _ in section_images.catalog_rows(conn, SITE)] == ["item_a"]
+        assert [i["name"] for i in catalog.search(conn, SITE)["items"]] == ["Shown"]
+        assert catalog.showing(conn, SITE) and page_links.catalog_item(conn, SITE, "item_b") is None
+        assert set(conn.execute("SELECT asset FROM grigo.published_image_digests")) == {(first,), (extra,), (private,)}
+    with db() as conn:
+        assert catalog.save(conn, SITE, catalog.ItemInput(name="New", price=1))["name"] == "New"
+        put(conn, SITE, catalog.KIND, "item_a", rows["item_a"] | {"visible": False})
+        catalog.remove(conn, SITE, "item_b")
+        assert get(conn, SITE, catalog.KIND, "item_b") is None
+    with db("runtime", read_only=True) as conn:
+        assert [i["name"] for i in catalog.search(conn, SITE)["items"]] == ["New"]
+        assert set(conn.execute("SELECT asset FROM grigo.published_image_digests")) == {(first,), (extra,)}
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), db("runtime") as conn:
+        put(conn, SITE, catalog.KIND, "item_x", rows["item_a"])
+
+
 def test_photo_migration_matches_the_public_projection(web, tmp_path, monkeypatch):
     with monkeypatch.context() as source_env:
         source_env.setenv("GRIGO_STORAGE", "sqlite")

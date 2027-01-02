@@ -179,6 +179,8 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | POST booking/proposal | {request}에 적은 말에서 AI가 반복 조건을 읽고 서버가 날짜를 계산해 회차를 제안한다. 저장하지 않는다. 말하지 않은 제목은 빈 글자, 끝과 정원은 null이다. 한 번에 60개까지다. 하루 횟수는 폼 제안과 함께 센다. AI 응답을 쓸 수 없으면 502 |
 | GET bookings | 받은 예약을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 회차 내용은 예약할 때 그대로다. cancelledBy는 취소한 쪽(member, founder)이고 취소하지 않았으면 null이다 |
 | POST bookings/{bookingId}/cancel | 창업자의 예약 취소. 방문자의 취소 기한과 상관없이 시작 전까지 되고, 시작했으면 409(SESSION_STARTED)다. 되돌릴 수 없다. 이미 취소한 예약이면 먼저 취소한 결과를 200으로 준다. 예약자에게 알림은 가지 않는다 |
+| GET catalog/items, POST catalog/items, POST catalog/items/{itemId} | 상품·서비스 전체 목록(숨긴 것 포함, 최신순), 만들기, 고치기. 본문은 {name, price}이고 description, category, image, visible은 선택이다. 고치기는 모든 값을 바꾼다. price는 원 단위 정수, image는 POST files?purpose=editor로 올린 사진의 asset_upload_{fileId}다. 만들 때만 Idempotency-Key를 보낸다. 다시 공개하지 않아도 바로 적용된다. 사이트마다 200개까지(409 ITEM_LIMIT)이고, 사진은 페이지 사진과 합쳐 50장까지다 |
+| POST catalog/items/{itemId}/remove | 상품을 완전히 지운다 → 204. 다시 보내도 204다. 잠시 숨기려면 visible을 false로 고친다 |
 | POST submissions/{submissionId} | 신청의 상태를 {status}로 바꾼다. received(접수됨)와 done(처리함)을 오갈 수 있다 |
 | GET submissions | 받은 신청을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 항목 이름은 신청할 때의 폼 그대로다. 폼을 바꾸거나 페이지를 되돌려도 남는다 |
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 이력이 없는 구버전 B도 기존 공개본이 fixtures/legacy-b.json의 v2와 일치하면 해당 예시의 신청 코드 안내 시안을 사용한다. V1 내용을 V3로 복원하면 시안을 다시 조회해 새 baseRelease(v3)와 새 Idempotency-Key로 V4를 적용한다. 이전 V1 기준 요청은 새 키로 보내면 409다. 202 pending 후 live 또는 failed까지 조회 |
@@ -188,7 +190,11 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET /sites/{siteId}/booking | 8001에서 지금 예약할 수 있는 회차와 남은 자리. 예약을 받지 않으면 open이 false다 |
 | POST /sites/{siteId}/bookings | 8001에서 로그인한 뒤 {sessionId, sessionVersion, answers: {name, phone}, consent: true}와 Idempotency-Key → 201. 한 사람이 회차마다 한 자리다. 로그인 안 함 401, 끔 403, 회차 없음 404, 409는 SESSION_FULL·SESSION_CLOSED·SESSION_CHANGED·ALREADY_BOOKED, 틀린 답 422, 10분에 5건 초과 429 |
 | GET /sites/{siteId}/bookings, POST /sites/{siteId}/bookings/{bookingId}/cancel | 8001에서 본인 예약 목록과 취소. 예약이나 공개를 끈 뒤에도 취소할 수 있다. 여러 번 취소해도 결과가 같다. 취소 기한이 지나면 409(CANCEL_CLOSED) |
+| GET /sites/{siteId}/catalog | 8001에서 상품·서비스 검색. q(모든 단어가 이름·설명·분류에 있어야 함), category, minPrice, maxPrice를 함께 적용하고 sort는 new·priceAsc·priceDesc·name이다. 24개씩 주고 더 있으면 next를 offset으로 보낸다. categories는 조건과 상관없이 보이는 상품 전체의 분류다. 숨긴 상품은 개수에도 들어가지 않는다 |
+| GET /sites/{siteId}/catalog/{itemId} | 8001에서 상품 하나. 숨겼거나 지웠거나 다른 사이트의 상품이면 404다. 보이는 상품이 있을 때만 GET /sites/{siteId}에 catalog: true가 온다 |
 | GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료. 세 주소 모두 ?site={siteId}로 사이트를 고르고 없으면 founder-b다. 로그인은 사이트마다 따로다. 공개본이 없는 사이트는 404, 로그인을 끈 사이트는 403, 형식이 틀린 siteId는 422. 브라우저로 연 404와 403은 그 사이트의 ?loginError=1로 돌아간다 |
+
+상품·서비스는 방문자 화면의 `?site={siteId}&products=1`에서 검색하고 `products={itemId}`에서 상세를 본다. 검색 조건도 주소에 남아 링크로 나눌 수 있다. 보이는 상품이 있으면 공개 페이지 메뉴에 `상품·서비스`가 나온다. `*.grigo.site` 정적 공개본에는 아직 없고, 창업자 관리 화면도 아직 없어 위의 관리 API로 등록한다.
 
 화면에서는 Studio 편집 화면의 `예약 받기`(좁은 화면은 채팅의 같은 이름 칩)에서 방문자 로그인과 예약 접수를 켜고, 회차와 예약한 사람을 관리한다. 예약을 켠 사이트의 공개 페이지에는 맨 위 줄에 `예약하기`가 나온다. 신청 폼이 없으면 페이지의 신청 버튼도 예약 창을 연다. 날짜와 시간은 보는 기기와 상관없이 한국 시간이다. 로그인한 방문자는 맨 위 줄의 `내 예약`에서 본인 예약을 보고 취소한다. 예약 접수를 멈춘 사이트에서는 예약한 적이 있는 방문자에게만 나온다. 공개를 내린 사이트에 시작하지 않은 예약이 남아 있으면 GET /sites/{siteId}의 503에 bookings: true가 오고, 점검 중 화면의 `내 예약 확인`으로 로그인해 취소할 수 있다. 창업자는 `예약 받기`의 예약한 사람 목록에서 취소한다.
 
@@ -346,7 +352,7 @@ AI 사용량은 한국 시간 기준으로 오늘, 이번 달, 직접 지정한 
 
 Use a dedicated Cognito user pool with managed login branding version 2 and support for ACR level 4 and password/TOTP AMR claims, administrator-created users, and required authenticator-app MFA. Disable public registration, other MFA methods, self-service recovery and external identity providers. Create a public app client with the authorization-code grant and the openid scope. Register the exact HTTPS control API callback at /v1/admin/cognito/callback. Studio and the control API need HTTPS origins on the same site for the operations session cookie.
 
-`main`에 병합하기 전에 EC2의 `/etc/grigo/alpha.env`에 `GRIGO_ADMIN_AUTH_MODE=cognito`와 `.env.example`의 풀 ID, 앱 클라이언트 ID, 지정 운영자 `sub`를 설정한다. Control API 역할에 지정 풀·앱 클라이언트·도메인 조회와 풀 MFA 설정 읽기 권한을 부여한다. 콜백 쿼리 문자열은 접근 로그에서 제외한다. 배포 게이트웨이는 창업자 인증을 OAuth로 실행하므로 기존 ID/PW로 운영자 API에 접근할 수 없다.
+`main`에 병합하기 전에 EC2의 `/etc/grigo/alpha.env`에 `GRIGO_ADMIN_AUTH_MODE=cognito`와 `.env.example`의 풀 ID, 앱 클라이언트 ID, 지정 운영자 `sub`를 설정한다. 외부 제작자 마켓플레이스 심사·중단·신고 처리·이의 결정을 수행하는 운영자는 자기 심사 방지를 위해 `GRIGO_ADMIN_FOUNDER_LINKS`에도 반드시 등록해야 한다(`sub1=founderId1|founderId2,sub2=` 형식; 창업자 계정이 없는 운영자는 `sub=`처럼 등호 오른쪽을 비워 적는다). Cognito 모드에서 `GRIGO_ADMIN_FOUNDER_LINKS`에 없는 운영자 `sub`가 심사·중단·신고 처리·이의 결정을 호출하면 `503 OPERATOR_FOUNDER_LINK_REQUIRED`가 반환된다. Control API 역할에 지정 풀·앱 클라이언트·도메인 조회와 풀 MFA 설정 읽기 권한을 부여한다. 콜백 쿼리 문자열은 접근 로그에서 제외한다. 배포 게이트웨이는 창업자 인증을 OAuth로 실행하므로 기존 ID/PW로 운영자 API에 접근할 수 없다.
 
 자동 배포는 새 릴리스의 `/admin` 응답과 Cognito 로그인 시작 요청의 `307` 및 콜백 주소를 확인한 뒤 nginx 트래픽을 전환한다. 확인에 실패하면 기존 릴리스를 유지한다. 병합 전 격리 환경에서 실제 TOTP 로그인과 `/v1/admin/me`, 긴급 중지 상태 조회를 확인하고, 배포 후 운영 주소에서 다시 확인한다.
 
