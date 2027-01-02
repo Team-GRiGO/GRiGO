@@ -1288,6 +1288,7 @@ const socialSpec = {
 async function fakeSections(page: Page) {
   const files: Record<string, string> = {
     "review/render.js": 'export const render = ({ sections }) => sections.map((s) => s.props.html).join("");',
+    "review/parts.js": "export const guideBlock = {}, guidePoint = () => '';",
     "start.js": "export const start = []; export const fonts = [];",
     "lengths.js": "export default {};",
     "site.css": "",

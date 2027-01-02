@@ -1,11 +1,9 @@
 // 섹션 페이지를 그리는 iframe 안에서 돈다. scripts/sync-components.mjs가 받은 화면 코드 옆(/sections/page.js)에 둔다.
 // sections.tsx가 show()를 부르고, 누르거나 고친 일은 on의 함수로 알려준다.
 import lengths from "./lengths.js";
+import { guideBlock, guidePoint } from "./review/parts.js";
 import { render } from "./review/render.js";
 import { fonts, start } from "./start.js";
-
-// 안내형만 쓰는 파일이다. 없거나 못 불러와도 다른 페이지는 그린다.
-const { guideBlock, guidePoint } = await import("./review/parts.js").catch(() => ({}));
 
 const FIXED = /^(SiteHeader|SiteFooter|Hero|SlideHero)/; // 자리를 바꾸지 않는 섹션
 // 대표 색 하나에서 나머지 색을 만든다.
