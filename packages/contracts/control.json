@@ -6634,6 +6634,34 @@
         "title": "VoiceModerationUpdate",
         "type": "object"
       },
+      "VoiceProposal": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "VoiceProposal",
+        "type": "object"
+      },
       "VoiceQuestion": {
         "additionalProperties": false,
         "properties": {
@@ -6731,6 +6759,51 @@
           "piiMasked"
         ],
         "title": "VoiceRefinement",
+        "type": "object"
+      },
+      "VoiceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "request": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Request",
+            "type": "string"
+          },
+          "spec": {
+            "discriminator": {
+              "mapping": {
+                "1": "#/components/schemas/Landing",
+                "2": "#/components/schemas/Sections"
+              },
+              "propertyName": "schemaVersion"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Landing"
+              },
+              {
+                "$ref": "#/components/schemas/Sections"
+              }
+            ],
+            "title": "Spec"
+          }
+        },
+        "required": [
+          "request",
+          "spec"
+        ],
+        "title": "VoiceRequest",
         "type": "object"
       },
       "VoiceSettings": {
@@ -12668,6 +12741,70 @@
           }
         ],
         "summary": "Update Voice Open"
+      }
+    },
+    "/v1/sites/{siteId}/voice/proposal": {
+      "post": {
+        "description": "A survey and review setup written by the AI for the founder to check. Nothing is stored or published.",
+        "operationId": "propose_voice_v1_sites__siteId__voice_proposal_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceProposal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests now or today"
+          },
+          "501": {
+            "description": "Voice unavailable in split DB test mode"
+          },
+          "502": {
+            "description": "The AI gave no usable setup"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Propose Voice"
       }
     },
     "/v1/sites/{siteId}/voice/summary": {

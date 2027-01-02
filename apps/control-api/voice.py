@@ -1,11 +1,14 @@
+import os
 from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from jobs import Caller, asking
+from pydantic import Field
 
 from packages import voice
 from packages.local import db, owner
-from packages.sitespec import Strict
+from packages.sitespec import B, Page, Strict
 from packages.visits import split
 
 router = APIRouter(prefix="/v1/sites/{siteId}", dependencies=[Depends(owner)])
@@ -20,6 +23,19 @@ class VoiceSettings(Strict):
     open: bool
     voiceVersion: str | None
     config: voice.VoiceConfig | None
+
+
+class VoiceRequest(Strict):
+    request: str = Field(min_length=1, max_length=2000)
+    spec: Page
+    # The setup on the screen, saved or not.
+    config: voice.VoiceConfig | None = None
+
+
+class VoiceProposal(Strict):
+    config: voice.VoiceConfig | None = None
+    # What surveys and reviews cannot do, in the model's words.
+    reason: str | None = None
 
 
 class VoiceRefinement(Strict):
@@ -118,6 +134,38 @@ def update_voice_open(siteId: str, body: VoiceSwitch):
     with db() as conn:
         voice.set_open(conn, siteId, body.open)
     return body
+
+
+@router.post(
+    "/voice/proposal",
+    response_model=VoiceProposal,
+    response_model_exclude_none=True,
+    responses={
+        429: {"description": "Too many requests now or today"},
+        502: {"description": "The AI gave no usable setup"},
+        **SPLIT,
+    },
+)
+def propose_voice(siteId: str, body: VoiceRequest, caller: Caller):
+    """A survey and review setup written by the AI for the founder to check. Nothing is stored or published."""
+    _require_not_split()
+    if siteId == B["siteId"]:
+        raise HTTPException(403)
+    if os.getenv("GRIGO_ROLE") == "be1":
+        raise HTTPException(502, "The AI is off on this server")
+    from workers.ai.provider import usage_task
+    from workers.ai.voice import write_voice
+
+    try:
+        # Shares the daily limit of form proposals.
+        with asking(siteId, "-forms", caller), usage_task(site_id=siteId):
+            now = body.config and body.config.model_dump(exclude_none=True)
+            return write_voice(body.request, body.spec.model_dump(exclude_none=True), now)
+    except HTTPException:
+        raise
+    except Exception:
+        # The provider already logged why, without the request.
+        raise HTTPException(502, "The proposal is unavailable") from None
 
 
 @router.get(
