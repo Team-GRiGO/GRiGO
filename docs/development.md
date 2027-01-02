@@ -176,7 +176,9 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET customers, POST customers | 방문자 로그인을 받을지. 본문은 {"open": true}이고 바로 적용된다. 처음에는 false다. B는 배포 점검에 쓰여 항상 true이고 바꾸면 403이다. 끄면 새 로그인은 403이고 이미 로그인한 방문자도 로그아웃 상태로 본다. 회원 번호는 남는다. 실제 로그인을 쓰는 서버는 GRIGO_CUSTOMERS=1과 GRIGO_FORWARDED_HOPS가 모두 없을 때 켜기가 503이다. Idempotency-Key가 없다 |
 | GET booking, POST booking | 예약을 받을지. 처음에는 false다. 방문자 로그인이 꺼져 있으면 켤 때 409(LOGIN_CLOSED)다. 예약이 켜져 있거나 앞으로의 회차에 예약이 있으면 거꾸로 POST customers로 로그인을 끌 수 없다(409 BOOKING_NEEDS_LOGIN). 실제 로그인을 쓰는 서버는 GRIGO_BOOKING=1과 GRIGO_FORWARDED_HOPS가 모두 없으면 켤 때 503이다 |
 | GET booking/sessions, POST booking/sessions, POST booking/sessions/{sessionId} | 시작 전인 회차 목록, 만들기, 고치기. 본문은 {title, startsAt, endsAt, capacity}이고 closesAt(예약 마감), cancelUntil(취소 기한), open은 선택이다. 시각에는 시간대가 있어야 한다. 만들 때만 Idempotency-Key를 보낸다. 고칠 때는 모든 값을 보낸다. 예약자가 있으면 정원을 예약 수보다 줄이거나 제목·시각·취소 기한을 바꿀 수 없다(409) |
-| GET bookings | 받은 예약을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 회차 내용은 예약할 때 그대로다 |
+| GET bookings | 받은 예약을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 회차 내용은 예약할 때 그대로다. cancelledBy는 취소한 쪽(member, founder)이고 취소하지 않았으면 null이다 |
+| POST bookings/{bookingId}/cancel | 창업자의 예약 취소. 방문자의 취소 기한과 상관없이 시작 전까지 되고, 시작했으면 409(SESSION_STARTED)다. 되돌릴 수 없다. 이미 취소한 예약이면 먼저 취소한 결과를 200으로 준다. 예약자에게 알림은 가지 않는다 |
+| POST submissions/{submissionId} | 신청의 상태를 {status}로 바꾼다. received(접수됨)와 done(처리함)을 오갈 수 있다 |
 | GET submissions | 받은 신청을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 항목 이름은 신청할 때의 폼 그대로다. 폼을 바꾸거나 페이지를 되돌려도 남는다 |
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 이력이 없는 구버전 B도 기존 공개본이 fixtures/legacy-b.json의 v2와 일치하면 해당 예시의 신청 코드 안내 시안을 사용한다. V1 내용을 V3로 복원하면 시안을 다시 조회해 새 baseRelease(v3)와 새 Idempotency-Key로 V4를 적용한다. 이전 V1 기준 요청은 새 키로 보내면 409다. 202 pending 후 live 또는 failed까지 조회 |
 | GET /sites/{siteId} | 8001 공개 API에서 B의 최신 releaseId와 내용을 확인한다. 복원도 새 번호를 발급한다. A는 첫 게시 전 404. collect가 true일 때만 공개 페이지가 방문 기록을 보낸다. login은 방문자 로그인을 받을 때만 true로 오고, 그때만 공개 페이지 위에 로그인 버튼이 나온다 |
@@ -187,7 +189,7 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET /sites/{siteId}/bookings, POST /sites/{siteId}/bookings/{bookingId}/cancel | 8001에서 본인 예약 목록과 취소. 예약이나 공개를 끈 뒤에도 취소할 수 있다. 여러 번 취소해도 결과가 같다. 취소 기한이 지나면 409(CANCEL_CLOSED) |
 | GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료. 세 주소 모두 ?site={siteId}로 사이트를 고르고 없으면 founder-b다. 로그인은 사이트마다 따로다. 공개본이 없는 사이트는 404, 로그인을 끈 사이트는 403, 형식이 틀린 siteId는 422. 브라우저로 연 404와 403은 그 사이트의 ?loginError=1로 돌아간다 |
 
-화면에서는 Studio 편집 화면의 `예약 받기`(좁은 화면은 채팅의 같은 이름 칩)에서 방문자 로그인과 예약 접수를 켜고, 회차와 예약한 사람을 관리한다. 예약을 켠 사이트의 공개 페이지에는 맨 위 줄에 `예약하기`가 나온다. 신청 폼이 없으면 페이지의 신청 버튼도 예약 창을 연다. 날짜와 시간은 보는 기기와 상관없이 한국 시간이다. 방문자가 본인 예약을 보고 취소하는 화면은 #205에서 만든다.
+화면에서는 Studio 편집 화면의 `예약 받기`(좁은 화면은 채팅의 같은 이름 칩)에서 방문자 로그인과 예약 접수를 켜고, 회차와 예약한 사람을 관리한다. 예약을 켠 사이트의 공개 페이지에는 맨 위 줄에 `예약하기`가 나온다. 신청 폼이 없으면 페이지의 신청 버튼도 예약 창을 연다. 날짜와 시간은 보는 기기와 상관없이 한국 시간이다. 로그인한 방문자는 맨 위 줄의 `내 예약`에서 본인 예약을 보고 취소한다. 예약 접수를 멈춘 사이트에서는 예약한 적이 있는 방문자에게만 나온다. 공개를 내린 사이트에 시작하지 않은 예약이 남아 있으면 GET /sites/{siteId}의 503에 bookings: true가 오고, 점검 중 화면의 `내 예약 확인`으로 로그인해 취소할 수 있다. 창업자는 `예약 받기`의 예약한 사람 목록에서 취소한다.
 
 생성과 수정은 소유자 한 명의 모든 사이트를 합쳐 동시에 2건, 서비스 전체에서 20건까지 받는다. 한도를 넘어 429로 거절된 요청은 하루 횟수를 쓰지 않는다. 같은 관리 API 프로세스에서 취소된 작업은 임대가 만료돼도 AI 호출이 끝날 때까지 자리를 차지한다. 다른 프로세스의 실행 여부는 DB 임대로만 판단한다. 이 때문에 소유자 한도에 걸리면 `CANCELLED_JOBS_DRAINING`이 온다. 잠시 후 같은 요청을 다시 보낼 수 있다.
 

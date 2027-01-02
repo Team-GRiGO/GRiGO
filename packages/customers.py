@@ -23,9 +23,9 @@ def set_open(conn, site, on):
     modules.set_open(conn, MODULE, site, on)
 
 
-def admit(conn, site):
-    """Refuse a login where there is no public page or the founder closed it."""
-    if site != DEMO and not live_page(conn, site):
+def admit(conn, site, booked):
+    """Refuse a login where the founder closed it, or there is no public page and nobody booked ahead."""
+    if site != DEMO and not booked and not live_page(conn, site):
         raise HTTPException(404, "no public page")
     if not accepting(conn, site):
         raise HTTPException(403, "login is closed")

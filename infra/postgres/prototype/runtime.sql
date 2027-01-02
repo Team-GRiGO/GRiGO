@@ -73,6 +73,17 @@ ALTER TABLE grigo_booking.bookings ENABLE ROW LEVEL SECURITY;
 CREATE POLICY site_scope ON grigo_booking.bookings
     USING (site = NULLIF(current_setting('grigo.tenant_id', true), ''))
     WITH CHECK (site = NULLIF(current_setting('grigo.tenant_id', true), ''));
+-- The bookings a founder cancelled. The others were cancelled by their member.
+CREATE TABLE grigo_booking.booking_founder_cancels (
+    site text NOT NULL,
+    id text NOT NULL,
+    PRIMARY KEY (site, id),
+    FOREIGN KEY (site, id) REFERENCES grigo_booking.bookings (site, id)
+);
+ALTER TABLE grigo_booking.booking_founder_cancels ENABLE ROW LEVEL SECURITY;
+CREATE POLICY site_scope ON grigo_booking.booking_founder_cancels
+    USING (site = NULLIF(current_setting('grigo.tenant_id', true), ''))
+    WITH CHECK (site = NULLIF(current_setting('grigo.tenant_id', true), ''));
 -- packages/modules.py, shared by every module. record_id is an id in the module's own table.
 CREATE SCHEMA grigo_modules;
 CREATE TABLE grigo_modules.module_notices (

@@ -1,5 +1,6 @@
 // 사이트 주인이 공개를 내린 동안 방문자에게 보이는 화면. 누가 왜 내렸는지는 알리지 않는다.
-export function Closed() {
+// children은 예약자가 본인 예약을 확인하는 버튼이다.
+export function Closed({ children }: { children?: React.ReactNode }) {
   return (
     <main className="closed">
       <svg
@@ -21,6 +22,7 @@ export function Closed() {
         <br />
         나중에 다시 방문해 주세요.
       </p>
+      {children}
     </main>
   );
 }
