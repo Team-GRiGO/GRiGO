@@ -24,12 +24,15 @@ FORM = {
 }
 
 
+def catalog_row(name, price, visible=True):
+    return dict(name=name, description="private", price=price, category=None, image=None, visible=visible, createdAt="")
+
+
 @pytest.fixture
 def clients(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
     monkeypatch.setenv("GRIGO_ROLE", "all")
     monkeypatch.setenv("GRIGO_AI_MODE", "mock")
-    monkeypatch.setenv("GRIGO_TRIAL_PAGE_ITEMS", "1")
     monkeypatch.setenv("GRIGO_PAGE_LINKS", "1")
     monkeypatch.setenv("GRIGO_STORAGE", "sqlite")
     monkeypatch.setenv("GRIGO_DELAY", "0")
@@ -38,10 +41,7 @@ def clients(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     with db() as conn:
         put(conn, SITE, "forms", "open", True)
-        put(conn, SITE, "trial-page-item", "item_one", {
-            "available": True, "public": dict(id="item_one", name="오전 프로그램", price=24000),
-            "internal": "private",
-        })
+        put(conn, SITE, "catalog-item", "item_one", catalog_row("오전 프로그램", 24000))
     with TestClient(app, headers=AUTH) as owner, TestClient(runtime) as visitor:
         yield owner, visitor
 
@@ -246,12 +246,12 @@ def test_item_lookup_is_site_owned_and_release_bound(clients, monkeypatch):
     with db() as conn:
         with pytest.raises(HTTPException, match="ITEM_NOT_FOUND"):
             page_links.prepare(conn, "another", dict(A["spec"], links=links), pages)
-    monkeypatch.delenv("GRIGO_TRIAL_PAGE_ITEMS")
-    assert publish(owner, "disabled", pages, links).json()["detail"] == "ITEM_CATALOG_UNAVAILABLE"
-    monkeypatch.setenv("GRIGO_TRIAL_PAGE_ITEMS", "1")
+        with monkeypatch.context() as static:
+            static.setenv("GRIGO_PUBLISH_STACK", "test")
+            with pytest.raises(HTTPException, match="ITEM_CATALOG_UNAVAILABLE"):
+                page_links.prepare(conn, SITE, dict(A["spec"], links=links), pages)
     assert publish(owner, "open", pages, links).status_code == 202
     with db() as conn:
-        put(conn, SITE, "trial-page-item", "item_one", {"available": False})
         home, detail = incidents.views(conn, SITE)
         assert detail["url"] == home["url"] + "&page=more&item=item_one"
         domains.bind(conn, SITE, ["demo-one"])
@@ -263,6 +263,15 @@ def test_item_lookup_is_site_owned_and_release_bound(clients, monkeypatch):
     assert response.status_code == 200 and response.json()["item"] == expected
     for suffix in ("/more", "/more?item=missing", "?item=item_one"):
         assert visitor.get("/hosts/demo-one" + suffix).status_code == 404
+    with db() as conn:
+        put(conn, SITE, "catalog-item", "item_one", catalog_row("오전 프로그램", 30000))
+    assert visitor.get("/hosts/demo-one/more?item=item_one").json()["item"]["price"] == 30000
+    # Hiding it takes effect without publishing again.
+    with db() as conn:
+        put(conn, SITE, "catalog-item", "item_one", catalog_row("오전 프로그램", 30000, visible=False))
+        assert len(incidents.views(conn, SITE)) == 1
+    assert "items" not in visitor.get("/sites/" + SITE).json()
+    assert visitor.get("/hosts/demo-one/more?item=item_one").status_code == 404
     version = owner.get(ROOT + "pages").json()["version"]
     assert publish(owner, "closed", pages, links, version).json()["detail"] == "ITEM_NOT_FOUND"
 
@@ -446,9 +455,7 @@ def test_check_visits_both_detail_entries_and_skips_empty_template(clients, monk
     assert publish(owner, "template", pages, []).status_code == 202
     with db() as conn:
         assert len(incidents.views(conn, SITE)) == 1
-        put(conn, SITE, "trial-page-item", "item_two", {
-            "available": True, "public": {"id": "item_two", "name": "오후 프로그램", "price": 30000},
-        })
+        put(conn, SITE, "catalog-item", "item_two", catalog_row("오후 프로그램", 30000))
     links = [button(key, kind="item", pageId="p_more", itemId=key) for key in ("item_one", "item_two")]
     version = owner.get(ROOT + "pages").json()["version"]
     assert publish(owner, "listed", pages, links, version).status_code == 202
@@ -467,9 +474,7 @@ def test_check_samples_detail_boundaries_without_skipping_other_pages(clients, m
     keys = [f"item_{i}" for i in range(13 * 12)]
     with db() as conn:
         for key in keys:
-            put(conn, SITE, "trial-page-item", key, {
-                "available": True, "public": {"id": key, "name": "안내", "price": 12000},
-            })
+            put(conn, SITE, "catalog-item", key, catalog_row("안내", 12000))
     links = [button(key, kind="item", pageId="p_more", itemId=key) for key in keys]
     pages = [article(kind="detail")] + [article(f"info-{i}", pageId=f"p_info_{i}") for i in range(11)]
     for i, page in enumerate(pages, 1):
@@ -479,8 +484,8 @@ def test_check_samples_detail_boundaries_without_skipping_other_pages(clients, m
     assert [item["id"] for item in published["items"]] == keys
     with db() as conn:
         dynamic = incidents.views(conn, SITE)
-        # The worker still probes the same snapshot after later catalog edits.
-        put(conn, SITE, "trial-page-item", keys[-1], {"available": False})
+        # A hidden item in between changes nothing the worker samples.
+        put(conn, SITE, "catalog-item", keys[1], catalog_row("안내", 12000, visible=False))
     probes = []
 
     def browse(site, view):

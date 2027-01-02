@@ -62,6 +62,7 @@ def create_app():
     import runtime
     from admin import router as admin
     from booking import router as booking
+    from catalog_items import router as catalog_items
     from customers import router as customers
     from fastapi import FastAPI
     from files import router as files
@@ -83,12 +84,14 @@ def create_app():
     app.include_router(submissions)
     app.include_router(customers)
     app.include_router(booking)
+    app.include_router(catalog_items)
     app.include_router(voice)
     app.include_router(admin)
     app.include_router(support_chat)
     app.include_router(login_router(founder=False))
     app.include_router(runtime.host_router)
     app.include_router(runtime.booking_router)
+    app.include_router(runtime.catalog_router)
     app.include_router(runtime.voice_router)
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
     app.get("/sites/{siteId}/images/{assetId}", response_class=runtime.Response)(runtime.published_image)

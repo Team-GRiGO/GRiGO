@@ -39,6 +39,7 @@ runuser -u ssm-user -- test -s /etc/pki/grigo/seoul.pem
    psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/web_features.sql &&
    psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/web_images.sql &&
    psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/web_voice.sql &&
+   psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/web_catalog.sql &&
    python -m infra.postgres.migrate_web &&
    python -m infra.postgres.migrate_web --apply &&
    python -m infra.postgres.migrate_web
@@ -181,7 +182,7 @@ systemctl start "grigo-web@${PORT:?set active port}"
 
 ### 전환 직전 필수 시험
 
-운영과 분리된 PostgreSQL 17에서 두 로그인 역할을 준비한다. 운영자 시험 전용 빈 DB에는 `web.sql → oauth.sql → web_features.sql → web_images.sql → web_voice.sql`을 순서대로 적용한다. GRIGO_TEST_PG_PORT, GRIGO_TEST_PG_DB, GRIGO_OAUTH_PG_PORT, PGPASSWORD는 로컬 시험 환경에서만 지정한다.
+운영과 분리된 PostgreSQL 17에서 두 로그인 역할을 준비한다. 운영자 시험 전용 빈 DB에는 `web.sql → oauth.sql → web_features.sql → web_images.sql → web_voice.sql → web_catalog.sql`을 순서대로 적용한다. GRIGO_TEST_PG_PORT, GRIGO_TEST_PG_DB, GRIGO_OAUTH_PG_PORT, PGPASSWORD는 로컬 시험 환경에서만 지정한다.
 
 ```sh
 python -m pytest -q -rs tests/test_rds_admin.py tests/test_rds_oauth.py tests/test_rds_cutover.py tests/test_rds_features.py
