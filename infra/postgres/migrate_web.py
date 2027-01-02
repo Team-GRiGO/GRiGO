@@ -12,6 +12,7 @@ import psycopg
 # swap fields or drop a new one.
 FEATURE_TABLES = {
     "booking_sessions": ("control", "site,id,title,starts,ends,closes,cancel_until,capacity,open"),
+    "booking_founder_cancels": ("control", "site,id"),
     "visits": ("runtime", "site,event_id,day,release_id,visitor_id,type,block_id"),
     "visit_hours": ("runtime", "site,event_id,hour"),
     "submissions": ("runtime", "site,id,request_key,digest,created,release_id,form,answers,member_id,status"),

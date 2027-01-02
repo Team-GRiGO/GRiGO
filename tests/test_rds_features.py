@@ -507,24 +507,113 @@ def test_visitor_events_host_and_module_permissions(web):
     assert not forms.static_origin_allowed("founder-b", "https://sample.grigo.site")
     booking_id = take_requests()
     with forms.form_store() as conn:
-        assert forms.listing(conn, SITE)["items"][0]["answers"][0]["value"] == "Test"
+        first_sub = forms.listing(conn, SITE)["items"][0]
+        assert first_sub["answers"][0]["value"] == "Test"
+        assert forms.mark(conn, SITE, first_sub["submissionId"], "done")["status"] == "done"
         assert conn.execute("SELECT count(*) FROM module_notices").fetchone() == (2,)
     with booking.booking_store("runtime") as conn:
+        assert booking.ahead(conn, SITE)
         assert booking.cancel(conn, SITE, "member1", booking_id)["status"] == "cancelled"
         assert booking.offered(conn, SITE)["sessions"][0]["left"] == 1
     assert modules.deliver(lambda *args: True) == 2
     assert modules.deliver(lambda *args: True) == 0
     for scope, query in (
         ("control", "INSERT INTO visits VALUES ('s','k','d','r','v','visit',NULL)"),
-        ("control", "UPDATE bookings SET status='confirmed'"),
+        ("control", "UPDATE bookings SET member_id='other'"),
+        ("control", "UPDATE submissions SET answers='{}'"),
         ("runtime", "SELECT answers FROM submissions"),
         ("runtime", "SELECT * FROM module_notices"),
         ("runtime", "UPDATE booking_sessions SET capacity=10"),
         ("runtime", "UPDATE bookings SET member_id='other'"),
+        ("runtime", "INSERT INTO booking_founder_cancels VALUES ('s','b')"),
     ):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             with web(scope) as conn:
                 conn.execute(query)
+
+
+def test_founder_booking_cancel_and_conversions_on_rds(web, monkeypatch):
+    from packages import conversions
+    from packages.login import Founder
+
+    monkeypatch.setenv("GRIGO_CONVERSIONS", "1")
+    setup_site()
+    booking_id = take_requests()
+    with booking.booking_store() as conn:
+        cancelled = booking.cancel(conn, SITE, None, booking_id)
+        assert cancelled["status"] == "cancelled"
+        assert cancelled["cancelledBy"] == "founder"
+    with booking.booking_store("runtime") as conn:
+        assert booking.mine(conn, SITE, "member1", booking_id)["cancelledBy"] == "founder"
+
+    founder = Founder(userId="u-conv", provider="google", name="Conv", profileImageUrl=None, siteId=SITE)
+    now_ts = int(datetime.now(UTC).timestamp())
+    with login_store() as conn:
+        conversions.login_started(conn, "attempt-rds-1", now_ts + 600)
+        conversions.login_succeeded(conn, "attempt-rds-1", founder, new=True, real=False)
+        conversions.generation_accepted(conn, founder)
+    with db("runtime") as conn:
+        assert conn.execute("SELECT * FROM logins WHERE kind='landing'").fetchall() == []
+    now_dt = datetime.now(UTC)
+    _, logins_summary, accounts = conversions.period(
+        now_dt - timedelta(minutes=5), now_dt + timedelta(minutes=5), now_dt, timedelta(minutes=5)
+    )
+    assert logins_summary[:2] == (1, 1)
+    assert len(accounts) == 1 and accounts[0][1] is True and accounts[0][2] is not None
+
+
+def test_job_finish_survives_long_writer_lock(web, monkeypatch):
+    import jobs
+
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_ROLE", "be1")
+    job_id = "job-lock-7s"
+    with db() as conn:
+        put(conn, SITE, "job", job_id, {"jobId": job_id, "status": "running", "baseRelease": None})
+        jobs.save_input(conn, SITE, job_id, "make page", None, 0)
+
+    acquired = Event()
+
+    def hold_writer():
+        with web("control") as writer:
+            rds.lock(writer)
+            acquired.set()
+            writer.execute("SELECT pg_sleep(7)")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        holder = pool.submit(hold_writer)
+        assert acquired.wait(timeout=5)
+        jobs.finish(SITE, job_id, "make page", None, 0)
+        holder.result(timeout=12)
+
+    with db() as conn:
+        assert get(conn, SITE, "job", job_id)["status"] == "succeeded"
+        assert get(conn, SITE, "job-input", job_id) is None
+
+
+def test_job_finish_preserves_recovery_input_on_database_busy(web, monkeypatch):
+    from contextlib import contextmanager
+
+    import jobs
+
+    monkeypatch.setenv("GRIGO_DELAY", "0")
+    monkeypatch.setenv("GRIGO_ROLE", "be1")
+    job_id = "job-busy-keep"
+    with db() as conn:
+        put(conn, SITE, "job", job_id, {"jobId": job_id, "status": "running", "baseRelease": None})
+        jobs.save_input(conn, SITE, job_id, "make page", None, 0)
+
+    @contextmanager
+    def busy_db(*args, **kwargs):
+        raise HTTPException(503, "DATABASE_BUSY", headers={"Retry-After": "1"})
+        yield
+
+    monkeypatch.setattr(jobs, "db", busy_db)
+    jobs.finish(SITE, job_id, "make page", None, 0)
+
+    with db() as conn:
+        assert get(conn, SITE, "job", job_id)["status"] == "running"
+        assert get(conn, SITE, "job-input", job_id) is not None
 
 
 def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, monkeypatch):
@@ -534,7 +623,9 @@ def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, mon
         setup_site()
         with login_store():
             pass
-        take_requests()
+        booking_id = take_requests()
+        with booking.booking_store() as conn:
+            booking.cancel(conn, SITE, None, booking_id)
         with visits.visit_store("runtime") as conn:
             conn.execute("INSERT INTO visits VALUES ('s','v','2026-12-30','r','sample','visit',NULL)")
             conn.execute("INSERT INTO visit_hours VALUES ('s','v',14)")
@@ -542,7 +633,10 @@ def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, mon
     try:
         migrate(source, web)
         with web("control") as conn:
-            for table in ("booking_sessions", "visits", "visit_hours", "submissions", "bookings", "module_notices"):
+            for table in (
+                "booking_sessions", "booking_founder_cancels", "visits", "visit_hours",
+                "submissions", "bookings", "module_notices",
+            ):
                 assert conn.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
         def interrupt_runtime(scope):
             if scope == "runtime":

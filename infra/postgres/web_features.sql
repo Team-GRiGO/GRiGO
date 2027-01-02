@@ -37,6 +37,9 @@ ALTER POLICY visitor_links ON grigo.oauth_links USING (site NOT IN ('studio','ad
 CREATE TABLE grigo.operator_sessions PARTITION OF grigo.logins
     FOR VALUES IN ('cognito-flow', 'cognito-session', 'cognito-mfa');
 ALTER TABLE grigo.operator_sessions ADD CHECK (site = 'admin');
+CREATE TABLE grigo.conversion_landings PARTITION OF grigo.logins
+    FOR VALUES IN ('landing');
+ALTER TABLE grigo.conversion_landings ADD CHECK (site = 'studio');
 ALTER POLICY visitor_login ON grigo.logins
     USING (site NOT IN ('studio','admin') AND kind IN ('state','session'));
 CREATE POLICY operator_activity ON grigo.logins AS RESTRICTIVE FOR UPDATE TO grigo_web_control
@@ -64,7 +67,7 @@ CREATE TABLE grigo.submissions (
     PRIMARY KEY (site, id), UNIQUE (site, request_key)
 );
 CREATE INDEX submissions_received ON grigo.submissions (site, created, id);
-GRANT SELECT ON grigo.submissions TO grigo_web_control;
+GRANT SELECT, UPDATE(status) ON grigo.submissions TO grigo_web_control;
 -- Retry and daily limits require metadata only. Never return earlier answers to runtime.
 GRANT SELECT(site,id,created,request_key,digest), INSERT ON grigo.submissions TO grigo_web_runtime;
 
@@ -90,11 +93,17 @@ CREATE TABLE grigo.bookings (
     PRIMARY KEY (site,id), UNIQUE (site,request_key),
     FOREIGN KEY (site,session_id) REFERENCES grigo.booking_sessions DEFERRABLE INITIALLY DEFERRED
 );
+CREATE TABLE grigo.booking_founder_cancels (
+    site text NOT NULL, id text NOT NULL,
+    PRIMARY KEY (site, id)
+);
 CREATE INDEX bookings_session ON grigo.bookings (site,session_id,status);
 CREATE UNIQUE INDEX bookings_one_seat ON grigo.bookings (site,session_id,member_id) WHERE status = 'confirmed';
 GRANT SELECT, INSERT, UPDATE(title, starts, ends, closes, cancel_until, capacity, open)
     ON grigo.booking_sessions TO grigo_web_control;
 GRANT SELECT ON grigo.booking_sessions TO grigo_web_runtime;
-GRANT SELECT ON grigo.bookings TO grigo_web_control;
+GRANT SELECT, UPDATE(status,cancelled) ON grigo.bookings TO grigo_web_control;
 GRANT SELECT, INSERT, UPDATE(status,cancelled) ON grigo.bookings TO grigo_web_runtime;
+GRANT SELECT, INSERT ON grigo.booking_founder_cancels TO grigo_web_control;
+GRANT SELECT ON grigo.booking_founder_cancels TO grigo_web_runtime;
 COMMIT;
