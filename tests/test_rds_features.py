@@ -806,3 +806,74 @@ def test_voice_migration_on_rds(web, tmp_path, monkeypatch):
     with voice.voice_store() as conn:
         items = voice.listing(conn, SITE)["items"]
         assert len(items) == 1 and items[0]["refinement"]["piiMasked"] is True
+
+
+def test_orders_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
+    from packages import catalog, orders
+
+    def sell_and_order():
+        with orders.order_store() as conn:
+            customers.set_open(conn, SITE, True)
+            orders.set_open(conn, SITE, True)
+            item = catalog.save(conn, SITE, catalog.ItemInput(name="Cup", price=catalog.MAX_PRICE))["itemId"]
+            orders.set_stock(conn, SITE, item, orders.StockInput(left=3, was=None))
+        body = orders.OrderInput(
+            items=[{"itemId": item, "quantity": 2, "price": catalog.MAX_PRICE}], answers=ANSWER, consent=True
+        )
+        with orders.order_store("runtime") as conn:
+            return item, body, orders.place(conn, SITE, "member1", "order", body)
+
+    with monkeypatch.context() as original:
+        original.setenv("GRIGO_STORAGE", "sqlite")
+        original.setenv("GRIGO_DATA", str(tmp_path))
+        setup_site()
+        with login_store():
+            pass
+        item, body, placed = sell_and_order()
+    with sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True) as source:
+        migrate(source, web)
+        migrate(source, web, apply=True)
+        migrate(source, web)
+    with db("runtime", read_only=True) as conn:
+        assert orders.offered(conn, SITE) == {"open": True, "items": [{"itemId": item, "left": 1}]}
+
+    modules.RECENT.clear()
+
+    def last(member):
+        one = body.model_copy(update={"items": [body.items[0].model_copy(update={"quantity": 1})]})
+        try:
+            with orders.order_store("runtime") as conn:
+                return orders.place(conn, SITE, member, "last", one)["status"]
+        except HTTPException as error:
+            return error.detail
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        assert sorted(pool.map(last, [f"m{n}" for n in range(6)])) == ["OUT_OF_STOCK"] * 5 + ["waiting"]
+    monkeypatch.setattr(orders, "PAGE_SIZE", 1)
+    with orders.order_store("runtime") as conn:
+        assert orders.listing(conn, SITE, "nobody") == {"items": [], "next": None}
+        assert orders.place(conn, SITE, "member1", "order", body) == placed
+        assert placed["total"] == 2 * catalog.MAX_PRICE
+        for _ in range(2):
+            assert orders.cancel(conn, SITE, "member1", placed["orderId"])["status"] == "cancelled"
+    with orders.order_store("runtime") as conn:
+        newer = orders.place(conn, SITE, "member1", "newer", body)
+        assert orders.listing(conn, SITE, "member1") == {"items": [newer], "next": newer["orderId"]}
+        older = orders.listing(conn, SITE, "member1", newer["orderId"])
+        assert [o["orderId"] for o in older["items"]] == [placed["orderId"]] and older["next"] is None
+        orders.cancel(conn, SITE, "member1", newer["orderId"])
+    with orders.order_store() as conn:
+        assert orders.stock(conn, SITE) == [{"itemId": item, "left": 2}]
+        assert orders.set_stock(conn, SITE, item, orders.StockInput(left=9, was=2))["left"] == 9
+    for scope, query in (
+        ("runtime", "UPDATE order_stock SET stock=10"),
+        ("runtime", "INSERT INTO order_stock VALUES ('s','i',1)"),
+        ("runtime", "DELETE FROM orders"),
+        ("runtime", "UPDATE orders SET total=0"),
+        ("runtime", "UPDATE order_items SET price=0"),
+        ("control", "UPDATE orders SET status='cancelled'"),
+        ("control", "DELETE FROM orders"),
+    ):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with web(scope) as conn:
+                conn.execute(query)

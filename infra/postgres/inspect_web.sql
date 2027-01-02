@@ -36,7 +36,7 @@ SELECT grantee,table_name,string_agg(privilege_type,',' ORDER BY privilege_type)
 SELECT grantee, table_name, privilege_type, string_agg(column_name, ',' ORDER BY column_name) AS columns
  FROM information_schema.column_privileges
  WHERE table_schema='grigo' AND grantee IN ('grigo_web_control','grigo_web_runtime')
-   AND table_name IN ('submissions','module_notices','bookings','logins','voice_entries','voice_refinements')
+   AND table_name IN ('submissions','module_notices','bookings','orders','order_stock','logins','voice_entries','voice_refinements')
    AND privilege_type IN ('SELECT','UPDATE')
  GROUP BY 1,2,3 ORDER BY 1,2,3;
 ROLLBACK;

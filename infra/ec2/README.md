@@ -113,6 +113,12 @@ Booking stays closed with real login until both `GRIGO_BOOKING=1` and `GRIGO_FOR
 are set and visitor login is open on the site. It stores names and phone numbers, so decide
 the privacy notice, the retention period and deletion (#195) first.
 
+## Orders
+
+Ordering stays closed with real login until both `GRIGO_ORDERS=1` and `GRIGO_FORWARDED_HOPS`
+are set and visitor login is open on the site. It stores names and phone numbers, so #195 comes
+first here too. Keep it off until payment (#187) exists: every order expires after 30 minutes.
+
 ## Visitor applications (forms)
 
 Forms stay closed with real login until both `GRIGO_FORMS=1` and `GRIGO_FORWARDED_HOPS`

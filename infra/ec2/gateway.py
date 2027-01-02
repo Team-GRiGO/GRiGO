@@ -68,6 +68,7 @@ def create_app():
     from files import router as files
     from jobs import router as jobs
     from marketplace import router as marketplace
+    from ordering import router as ordering
     from releases import router as releases
     from submissions import router as submissions
     from support_chat import router as support_chat
@@ -85,6 +86,7 @@ def create_app():
     app.include_router(customers)
     app.include_router(booking)
     app.include_router(catalog_items)
+    app.include_router(ordering)
     app.include_router(voice)
     app.include_router(admin)
     app.include_router(support_chat)
@@ -92,6 +94,7 @@ def create_app():
     app.include_router(runtime.host_router)
     app.include_router(runtime.booking_router)
     app.include_router(runtime.catalog_router)
+    app.include_router(runtime.ordering_router)
     app.include_router(runtime.voice_router)
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
     app.get("/sites/{siteId}/images/{assetId}", response_class=runtime.Response)(runtime.published_image)
