@@ -1,6 +1,7 @@
-"""Site trial credits. All writes share the job/result database transaction."""
+"""Account trial credits. All writes share the job/result database transaction."""
 
 import json
+import os
 import time
 from contextvars import ContextVar
 from fastapi import HTTPException
@@ -81,31 +82,67 @@ def recover_recommendations(c, site):
             settle(c, site, job, False)
 
 
+def trial_account(c, site, caller):
+    if caller is None:  # Local dev tokens are tied to one site.
+        return site
+    account = "ai-trial:" + caller.userId
+    for action in ACTIONS:
+        key = "initial:" + action
+        if get(c, account, "credit-grant", key):
+            continue
+        amount = int(os.getenv("GRIGO_AI_TRIAL_" + action.upper(), "0"))
+        if amount > 0:
+            grant(c, account, key, action, amount)
+    return account
+
+
+def can_assist(c, site, caller, action):
+    """Check funding for unbilled preparation without spending a second credit."""
+    from workers.ai.provider import LIVE
+
+    if caller is None or os.getenv("GRIGO_AI_MODE") not in LIVE:
+        return True
+    if balance(c, trial_account(c, site, caller))[action]:
+        return True
+    price = int(os.getenv("GRIGO_AI_CREDIT_PRICE", "0"))
+    if price <= 0:
+        return False
+    marketplace.grant(c, caller.userId)
+    return marketplace.balance(c, caller.userId) >= price
+
+
 def reserve(c, site, job, action, *, caller=None):
+    from workers.ai.provider import LIVE
+
     if get(c, site, "credit-job", job):
         raise HTTPException(409, "job already reserved")
-    remaining = balance(c, site)
-    # A paid account reservation takes precedence over a site test grant.
-    market = action in ("generate", "edit") and marketplace.reserve_ai(c, caller, site, job)
-    trial = not market and remaining[action] is not None
+    account = trial_account(c, site, caller)
+    remaining = balance(c, account)
+    trial = bool(remaining[action])
+    price = 0
     if trial:
-        if remaining[action] == 0:
-            raise HTTPException(429, "Trial credits exhausted")
         remaining[action] -= 1
-        put(c, site, "credits", "balance", remaining)
+        put(c, account, "credits", "balance", remaining)
+    elif marketplace.reserve_ai(c, caller, site, job):
+        price = get(c, site, "market-ai-reservation", job)["price"]
+    elif remaining[action] == 0 or (caller is not None and os.getenv("GRIGO_AI_MODE") in LIVE):
+        raise HTTPException(429, "Trial credits exhausted")
     started = time.time()
     if action == "recommend":
         pending = pending_recommendations(c, site)
         pending[job] = started
         put(c, site, "credits", "pending-recommendations", pending)
-    put(c, site, "credit-job", job, dict(jobId=job, action=action, trial=trial, at=started))
+    if trial:
+        put(c, site, "credit-owner", job, account)
+    put(c, site, "credit-job", job, dict(
+        jobId=job, action=action, trial=trial, at=started, price=price,
+    ))
 
 
 def settle(c, site, job, saved, calls=None):
     entry = get(c, site, "credit-job", job)
     # Jobs reserved before the growth rollout may only have a marketplace record.
-    if not entry or entry["action"] != "recommend":
-        marketplace.settle_ai(c, site, job, "succeeded" if saved else "failed")
+    marketplace.settle_ai(c, site, job, "succeeded" if saved else "failed")
     if not entry:
         return
     if "saved" in entry:
@@ -130,9 +167,10 @@ def settle(c, site, job, saved, calls=None):
         pending.pop(job, None)
         put(c, site, "credits", "pending-recommendations", pending)
     if entry["trial"] and not saved:
-        remaining = balance(c, site)
+        account = get(c, site, "credit-owner", job) or site
+        remaining = balance(c, account)
         remaining[action] += 1
-        put(c, site, "credits", "balance", remaining)
+        put(c, account, "credits", "balance", remaining)
     put(c, site, "credit-job", job, dict(entry, saved=saved))
     usage = get(c, site, "credits", "usage") or dict.fromkeys(ACTIONS, 0)
     if saved:
@@ -142,9 +180,12 @@ def settle(c, site, job, saved, calls=None):
     put(c, site, "credits", "history", [dict(entry, saved=saved), *history[:19]])
 
 
-def summary(c, site):
+def summary(c, site, caller=None):
+    remaining = balance(c, trial_account(c, site, caller))
+    if caller is not None:
+        remaining = {key: value or 0 for key, value in remaining.items()}
     return dict(
-        remaining=balance(c, site),
+        remaining=remaining,
         usage=get(c, site, "credits", "usage") or dict.fromkeys(ACTIONS, 0),
         history=get(c, site, "credits", "history") or [],
         preference=get(c, site, "credits", "preference"),

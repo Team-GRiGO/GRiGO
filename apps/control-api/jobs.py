@@ -18,7 +18,7 @@ from files import attached
 from pydantic import Field, ValidationError
 from releases import current_generation, pending_request, proposal_pages, spec_hash
 
-from packages import credits, forms, section_images
+from packages import credits, forms, marketplace, section_images
 from packages.conversions import generation_accepted
 from packages.generation import Notes
 from packages.generation import checked as checked_notes
@@ -120,12 +120,12 @@ class Preference(Strict):
 
 
 @router.get("/credits")
-def credit_summary(siteId: str):
+def credit_summary(siteId: str, caller: Caller):
     with db() as c:
         for job in get(c, siteId, "running-jobs", "current") or []:
             current(c, siteId, job)
         credits.recover_recommendations(c, siteId)
-        return credits.summary(c, siteId)
+        return credits.summary(c, siteId, caller)
 
 
 @router.post("/credits/preference")
@@ -845,6 +845,9 @@ def asking(site, counter, caller):
             sites = quota_sites(c, site, caller)
             if len(ASKING) >= QUESTIONS or sum(active in sites for active in ASKING) >= SITE_JOBS:
                 raise HTTPException(429, "Too many running questions")
+            action = "generate" if counter == "-questions" else "recommend"
+            if not credits.can_assist(c, site, caller, action):
+                raise HTTPException(429, "Trial credits exhausted")
             # Counted apart across the same sites, so asking never uses up the pages left for today.
             consume_generation(c, site, counter, sites=sites)
         ASKING.append(site)
@@ -972,7 +975,10 @@ def edit(
         # Drafts saved before this API have no prompt.
         prompt = get(c, siteId, "job-prompt", jobId) or ""
         put(c, siteId, "job-prompt", new, prompt)
-        put(c, siteId, "job-meta", new, dict(type="edit", createdAt=time.time()))
+        meta = dict(type="edit", createdAt=time.time())
+        if needed := marketplace.required_modules(c, siteId, jobId):
+            meta["modules"] = needed
+        put(c, siteId, "job-meta", new, meta)
         change = dict(spec=page, request=body.request, selected=body.selected)
         start(siteId, new, prompt, base_release, draft_base, change, files)
         return result
@@ -1071,6 +1077,17 @@ def draft(siteId: str):
         return saved
 
 
+@router.get("/modules", response_model=list[marketplace.ModuleState])
+def modules(siteId: str):
+    """What the draft's template needs before publishing. Empty for a page without such a template."""
+    with db() as c:
+        saved = saved_draft(c, siteId)
+        if not saved:
+            return []
+        needed = marketplace.required_modules(c, siteId, saved["jobId"])
+        return marketplace.module_states(needed, saved["spec"], c, siteId)
+
+
 @router.post("/draft", response_model=Draft, response_model_exclude_none=True)
 def update_draft(siteId: str, body: DraftSave):
     """Save edits made on the screen. Sending the same content again is safe."""
@@ -1138,7 +1155,7 @@ def period(siteId: str, base: str, days: Literal["1","7","30"], yesterday: bool=
 
 
 @router.get("/report", response_model=Report, response_model_exclude_none=True)
-def report(siteId: str):
+def report(siteId: str, caller: Caller):
     if siteId != B["siteId"]:
         with visit_store() as c:
             result = visit_report(c, siteId)
@@ -1150,7 +1167,7 @@ def report(siteId: str):
                 siteId, result["baseRelease"], result["asOf"], result["asOf"]
             )
         if result.get("journey", {}) and result["journey"]["visits"]:
-            result["journey"]["summary"] = summarize(siteId, result)
+            result["journey"]["summary"] = summarize(siteId, result, caller)
         return result
     with db() as c:
         base = comparison_base(c)
@@ -1282,7 +1299,7 @@ def choose(site: str, report_id: str, ready: dict, caller: Founder | None) -> di
                 return found
             credits.recover_recommendations(c, site)
             consume_generation(c, site, sites=quota_sites(c, site, caller))
-            credits.reserve(c, site, job, "recommend")
+            credits.reserve(c, site, job, "recommend", caller=caller)
     except HTTPException:
         # Roll back both the daily quota and the reservation before falling back.
         return ready

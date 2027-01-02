@@ -191,6 +191,101 @@
         "title": "BookedList",
         "type": "object"
       },
+      "CatalogItem": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "itemId": {
+            "title": "Itemid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "itemId",
+          "name",
+          "description",
+          "price",
+          "category",
+          "image"
+        ],
+        "title": "CatalogItem",
+        "type": "object"
+      },
+      "CatalogPage": {
+        "additionalProperties": false,
+        "properties": {
+          "categories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "next",
+          "categories"
+        ],
+        "title": "CatalogPage",
+        "type": "object"
+      },
       "DetailTarget": {
         "additionalProperties": false,
         "properties": {
@@ -779,6 +874,18 @@
       "Public": {
         "additionalProperties": false,
         "properties": {
+          "catalog": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog"
+          },
           "collect": {
             "anyOf": [
               {
@@ -928,6 +1035,18 @@
       "PublishedPage": {
         "additionalProperties": false,
         "properties": {
+          "catalog": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog"
+          },
           "collect": {
             "anyOf": [
               {
@@ -2452,6 +2571,199 @@
         "summary": "Cancel"
       }
     },
+    "/sites/{siteId}/catalog": {
+      "get": {
+        "description": "The shown items that meet every condition. Hidden items are never counted or returned.",
+        "operationId": "search_catalog_sites__siteId__catalog_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 100,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 30,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "minPrice",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 99999999999,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Minprice"
+            }
+          },
+          {
+            "in": "query",
+            "name": "maxPrice",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 99999999999,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Maxprice"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "new",
+              "enum": [
+                "new",
+                "priceAsc",
+                "priceDesc",
+                "name"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 200,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No public page"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Catalog unavailable in split DB test mode"
+          }
+        },
+        "summary": "Search Catalog"
+      }
+    },
+    "/sites/{siteId}/catalog/{itemId}": {
+      "get": {
+        "operationId": "catalog_item_sites__siteId__catalog__itemId__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "itemId",
+            "required": true,
+            "schema": {
+              "pattern": "^item_[0-9a-f]{32}$",
+              "title": "Itemid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No public page, or no such item to show"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Catalog unavailable in split DB test mode"
+          }
+        },
+        "summary": "Catalog Item"
+      }
+    },
     "/sites/{siteId}/events": {
       "post": {
         "description": "Store one visit, seen block or button click. The server sets the time.",
@@ -2512,7 +2824,7 @@
     },
     "/sites/{siteId}/images/{assetId}": {
       "get": {
-        "description": "Only photos referenced by the current public generation are visible.",
+        "description": "Only photos of the current public generation and of shown catalog items are visible.",
         "operationId": "published_image_sites__siteId__images__assetId__get",
         "parameters": [
           {
@@ -2576,7 +2888,7 @@
             }
           },
           "404": {
-            "description": "Image not in the current public release or unavailable"
+            "description": "Image not in the current public release or catalog, or unavailable"
           },
           "422": {
             "content": {

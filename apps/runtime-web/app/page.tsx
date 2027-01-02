@@ -4,6 +4,7 @@ import { Apply, Landing, isSections, offline, Sections, Spec } from "@grigo/rend
 import { stagingRevision } from "../../../packages/renderer/staging-mark";
 import demo from "../../../fixtures/demo.json";
 import { Booking, comeBack, MINE, MyBookings } from "./booking";
+import { Catalog } from "./catalog";
 import { Closed } from "./closed";
 import { TrialCheckout } from "./trial-checkout";
 import { markOwner, useCollect } from "./collect";
@@ -47,6 +48,7 @@ type PublicSite = PublicRoutes & {
 
 export default function Runtime() {
   const [trialSite, setTrialSite] = useState("");
+  const [products, browse] = useState(false);
   const [site, set] = useState<PublicSite>();
   const publicPhoto = useCallback((id: string) => staticPublish
     ? "/sections/photos/" + id.slice(6) + ".webp"
@@ -70,7 +72,7 @@ export default function Runtime() {
     [instead, show] = useState<"" | "closed" | "missing" | "broken">("");
   // 섹션 페이지가 다 그려진 iframe의 문서
   const [drawn, ready] = useState<Document | null>();
-  const sections = !!site && isSections(site.spec);
+  const sections = !!site && !products && isSections(site.spec);
   const [consent, decide] = useState<boolean>();
   useEffect(() => {
     if (!site?.collect) return;
@@ -195,9 +197,12 @@ export default function Runtime() {
           });
         if (!r.ok) throw Error();
         return r.json().then((found: PublicSite) => {
-          const page = readPage(found, params.get("page") ?? "", params.get("item"));
+          const shop = params.has("products");
+          const page = shop ? found : readPage(found, params.get("page") ?? "", params.get("item"));
           if (!page) return show("missing");
-          set(page);
+          browse(shop);
+          // 방문 기록은 홈의 섹션 기준이라 상품 화면에서는 보내지 않는다.
+          set(shop ? { ...page, collect: false } : page);
           if (params.has("loginError"))
             say(
               found.login
@@ -395,7 +400,7 @@ export default function Runtime() {
   if (instead === "broken") return <Broken />;
   // 모의 모드는 기다리지 않는다. 편집본을 읽지 못하면 아래에서 그 안내만 보여준다.
   if (!site && !offline) return <Loading />;
-  const menu = <PageMenu site={site} drawn={drawn} published={staticPublish} feature={feature} />;
+  const menu = <PageMenu site={site} drawn={drawn} published={staticPublish} feature={feature} photo={publicPhoto} products={products} />;
   const feedback = pending && (offer === "checking" || offer === "failed") ? (
     <div role="status" className={styles.bookingNotice}>
       {offer === "checking" ? "예약 가능 여부를 확인하고 있어요." : <>
@@ -406,7 +411,7 @@ export default function Runtime() {
   ) : null;
   if (site && sections)
     return (
-      <div className={site.pages?.length || site.spec.links?.length || needsApplyLink(site, drawn)
+      <div className={site.catalog || site.pages?.length || site.spec.links?.length || needsApplyLink(site, drawn)
         ? styles.shell : undefined}>
         {notice}
         {menu}
@@ -428,6 +433,15 @@ export default function Runtime() {
           </p>
         )}
       </div>
+    );
+  if (site && products)
+    return (
+      <>
+        {menu}
+        {login}
+        {message && <p className="section-say" role="status">{message}</p>}
+        <Catalog api={api} site={site.siteId} name={site.spec.siteName} color={site.spec.brandColor} photo={publicPhoto} />
+      </>
     );
   return (
     <>

@@ -3525,6 +3525,19 @@ test("방문 기록 · 공개 API가 켜졌다고 알리지 않으면 보내지 
   expect(sent).toEqual([]);
 });
 
+test("방문 기록 · 거절 후에도 신청 화면을 쓰고 새로고침해도 수집하지 않는다", async ({ page }) => {
+  await collecting(page);
+  const sent: string[] = [];
+  page.on("request", (r) => r.url().endsWith("/events") && sent.push(r.url()));
+  await page.goto("http://127.0.0.1:3001/?site=founder-b");
+  await page.getByRole("button", { name: "거절", exact: true }).click();
+  await page.reload();
+  await page.getByRole("button", { name: /수강 신청/ }).click();
+  await expect(page.getByText("지금은 온라인 신청을 받지 않고 있어요.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "동의", exact: true })).toHaveCount(0);
+  expect(sent).toEqual([]);
+});
+
 test("방문 기록 · 직전 사이트만 분류하고 원본 주소는 보내지 않는다", async ({ page }) => {
   await collecting(page);
   const url = "http://127.0.0.1:3001/?site=founder-b";

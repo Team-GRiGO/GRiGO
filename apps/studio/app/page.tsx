@@ -2157,6 +2157,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                     return send(site, { ...made, ...extras.fieldsForPublish(slug, !!made.spec.links?.length) });
                   }}
                   onForm={() => openForm()}
+                  onBooking={openBooking}
                   onBack={() => {
                     go("a");
                     if (!photoPage || photoPage.notice !== notice) return;

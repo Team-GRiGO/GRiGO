@@ -48,7 +48,7 @@ export function CreditPanel({
           ·{" "}
           {data.remaining[action] === null
             ? "차감 없음"
-            : "잔여 " + data.remaining[action] + "회 · 작업당 1회"}
+            : "계정 체험 잔여 " + data.remaining[action] + "회"}
         </div>
       ))}
       {!compact && (
@@ -64,10 +64,10 @@ export function CreditPanel({
                 {h.saved
                   ? h.trial
                     ? "저장 완료 · 1회 차감"
-                    : "저장 완료 · 무료"
+                    : h.price ? `저장 완료 · ${h.price}크레딧 차감` : "저장 완료 · 무료"
                   : h.trial
                     ? "변경 없음·실패·취소 · 1회 복구"
-                    : "미저장 · 무료"}
+                    : h.price ? `미저장 · ${h.price}크레딧 복구` : "미저장 · 무료"}
                 {h.calls?.map((call, j) => (
                   <small style={{ display: "block" }} key={j}>
                     {call.model} · {call.attempt}차 · 입력{" "}

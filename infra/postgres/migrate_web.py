@@ -28,14 +28,15 @@ FEATURE_TABLES = {
 }
 
 
-def runtime_visible(site, kind, key, _):
-    # Must match the SELECT-only runtime_public policy in web_features.sql.
+def runtime_visible(site, kind, key, data):
+    # Must match the SELECT-only runtime_public policy in web_catalog.sql.
     return (
         kind in ("active", "publication")
         or (kind in ("collect", "domains", "published-pages") and key == "current")
         or (kind in ("forms", "customers", "booking") and key == "open")
         or (kind == "voice" and key in ("open", "config"))
         or (kind == "domain" and site == "studio")
+        or (kind == "catalog-item" and json.loads(data)["visible"])
     )
 
 
@@ -80,15 +81,20 @@ def verify_published_images(records, conn, apply):
 
     wanted = {"active": "current", "published-pages": "current", "publication": "reopenUntil", "files": "editor"}
     photos = {}
+    shown = {}
     for site, kind, key, data in records:
         if wanted.get(kind) == key:
             photos.setdefault(site, {})[kind] = json.loads(data)
+        elif kind == "catalog-item":
+            item = json.loads(data)
+            if item["visible"] and item["image"]:
+                shown.setdefault(site, set()).add(item["image"])
     expected = set()
     for site, values in photos.items():
         if not values.get("active") or values.get("publication") is not None:
             continue
         pages = [values["active"], *(values.get("published-pages") or [])]
-        assets = selected(*(page.get("spec", {}) for page in pages))
+        assets = selected(*(page.get("spec", {}) for page in pages)) | shown.get(site, set())
         for asset in assets:
             digest = (values.get("files") or {}).get(asset, {}).get("digest")
             if not digest:

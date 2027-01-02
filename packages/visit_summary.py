@@ -44,7 +44,7 @@ def choices(report):
     return [opening, behavior, advice]
 
 
-def summarize(site, report):
+def summarize(site, report, caller=None):
     if report["journey"].get("limited"):
         return dict(mode="basic", lines=[
             "오늘 모을 수 있는 방문 기록 수를 채웠어요.",
@@ -59,6 +59,7 @@ def summarize(site, report):
     if setting != "1" or os.getenv("GRIGO_ROLE") == "be1":
         return fallback
     try:
+        from packages.credits import can_assist
         from workers.ai.provider import LIVE, ask, read
 
         if os.getenv("GRIGO_AI_MODE") not in LIVE:
@@ -67,7 +68,7 @@ def summarize(site, report):
         hour = datetime.now(KST).isoformat(timespec="hours")
         slot = dict(hour=hour, release=report["baseRelease"], options=options)
         with db() as c:
-            if blocked(c, site, "ai"):
+            if blocked(c, site, "ai") or not can_assist(c, site, caller, "recommend"):
                 return fallback
             old = get(c, site, "visit-summary", "latest") or {}
             if old.get("hour") == hour:

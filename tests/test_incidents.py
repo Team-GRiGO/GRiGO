@@ -17,6 +17,7 @@ from test_visits import SECTIONS
 from packages import (
     admin_cognito,
     admin_login,
+    catalog,
     domains,
     edge_recovery,
     incidents,
@@ -108,19 +109,16 @@ def test_operator_can_restore_a_checked_site_without_turning_intake_back_on(site
 
 
 @pytest.mark.parametrize("after_selection", [False, True])
-@pytest.mark.parametrize("catalog_off", [False, True])
-def test_operator_skips_unavailable_item_and_requires_fresh_approval(site, after_selection, catalog_off):
-    from test_page_links import article, button
+@pytest.mark.parametrize("removed", [False, True])
+def test_operator_skips_unavailable_item_and_requires_fresh_approval(site, after_selection, removed):
+    from test_page_links import article, button, catalog_row
 
     site.patch.setenv("GRIGO_PAGE_LINKS", "1")
-    site.patch.setenv("GRIGO_TRIAL_PAGE_ITEMS", "1")
     site.patch.setenv("GRIGO_AI_MODE", "mock")
     site.broken.clear()
     worker.run_once()
     with db() as conn:
-        put(conn, A, "trial-page-item", "item_one", {
-            "available": True, "public": {"id": "item_one", "name": "Workshop", "price": 24000},
-        })
+        put(conn, A, "catalog-item", "item_one", catalog_row("Workshop", 24000))
     body = draft(site.control, "V3")
     body["spec"]["links"] = [button("details", kind="item", pageId="p_more", itemId="item_one")]
     body.update(pages=[article(kind="detail")], pagesVersion=0)
@@ -134,22 +132,25 @@ def test_operator_skips_unavailable_item_and_requires_fresh_approval(site, after
     if after_selection:
         original = fail_twice(site)
         assert original["target"]["generation"] == 3
-    if catalog_off:
-        site.patch.delenv("GRIGO_TRIAL_PAGE_ITEMS")
-    else:
-        with db() as conn:
-            put(conn, A, "trial-page-item", "item_one", {"available": False})
+    with db() as conn:
+        if removed:
+            catalog.remove(conn, A, "item_one")
+        else:
+            put(conn, A, "catalog-item", "item_one", catalog_row("Workshop", 24000, visible=False))
     if after_selection:
         rejected = approve(site, original)
         assert rejected.status_code == 422
-        assert rejected.json()["detail"] == ("ITEM_CATALOG_UNAVAILABLE" if catalog_off else "ITEM_NOT_FOUND")
+        assert rejected.json()["detail"] == "ITEM_NOT_FOUND"
         [incident] = feed(site)
         assert incident["version"] > original["version"]
         assert approve(site, original).status_code == 409
     else:
         incident = fail_twice(site)
     assert incident["status"] == "awaiting_approval" and incident["target"]["generation"] == 2
-    assert "restore_approved" not in kinds(incident) and live(site) == before
+    now = live(site)
+    # Only the sign that the shop has something to show is gone with its last item.
+    assert before.pop("catalog") and "catalog" not in now
+    assert "restore_approved" not in kinds(incident) and now == before
     assert approve(site, incident, "fresh").status_code == 200
     assert live(site)["spec"] == site.v2["spec"]
 

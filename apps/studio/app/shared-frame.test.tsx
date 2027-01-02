@@ -35,7 +35,8 @@ const extra: ExtraPage = {
 beforeEach(() => {
   vi.stubGlobal("React", React);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ open: false })));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+    Response.json(String(url).endsWith("/modules") ? [] : { open: false })));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -56,7 +57,7 @@ it("공개 확인에서 추가 페이지를 고르면 새 홈 테마와 메뉴�
   const noop = vi.fn();
   const { container } = render(<PublishCheck site="a" pages={[extra]} spec={home} address=""
     release="draft" busy={false} notice="" collect={false} saving={false}
-    onCollect={noop} onPublish={noop} onForm={noop} onBack={noop} onTakeDown={noop} />);
+    onCollect={noop} onPublish={noop} onForm={noop} onBooking={noop} onBack={noop} onTakeDown={noop} />);
   fireEvent.change(screen.getByLabelText("미리 볼 페이지"), { target: { value: "info" } });
   const frame = container.querySelector("iframe")!;
   const show = vi.fn();

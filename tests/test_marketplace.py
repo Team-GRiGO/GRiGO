@@ -9,7 +9,7 @@ from packages import credits
 from packages.conversions import has_job
 from packages.local import db, get
 from packages.login import Founder, digest, login_store
-from packages.marketplace import CATALOG, balance, reserve_ai, settle_ai
+from packages.marketplace import CATALOG, MODULES, balance, reserve_ai, settle_ai
 
 
 def signed(name):
@@ -215,7 +215,7 @@ def test_market_reservation_never_spends_a_second_site_credit(monkeypatch):
     monkeypatch.setenv("GRIGO_AI_CREDIT_PRICE", "1")
     user = Founder(userId="owner", provider="google", name=None, profileImageUrl=None)
     with db() as c:
-        for action, saved in (("generate", True), ("edit", False)):
+        for action, saved in (("generate", True), ("edit", False), ("recommend", False)):
             credits.grant(c, "site", action, action, 1)
             credits.reserve(c, "site", action, action, caller=user)
             assert credits.balance(c, "site")[action] == 1
@@ -279,3 +279,160 @@ def test_ai_api_releases_failed_work_and_charges_success(monkeypatch):
     assert (
         generate("다른 사이트", "no-credit").json()["detail"] == "INSUFFICIENT_CREDITS"
     )
+
+
+FORM = {
+    "title": "참가 신청",
+    "purpose": "참가 확인",
+    "submitLabel": "신청하기",
+    "doneMessage": "곧 연락드려요.",
+    "fields": [{"id": "email", "type": "email", "label": "이메일", "required": True}],
+}
+
+
+def module_site(monkeypatch, *needed):
+    """A signed-in founder's unpublished copy of a template that needs these features."""
+    monkeypatch.setenv("GRIGO_FOUNDER_AUTH_MODE", "oauth")
+    monkeypatch.setenv("GRIGO_FORWARDED_HOPS", "1")
+    for name in ("GRIGO_DELAY", "GRIGO_PUBLISH_DELAY", "GRIGO_AI_CREDIT_PRICE"):
+        monkeypatch.setenv(name, "0")
+    for name in ("FORMS", "BOOKING", "CUSTOMERS"):
+        monkeypatch.setenv("GRIGO_" + name, "1")
+    monkeypatch.delenv("GRIGO_TEAM_USER_IDS", raising=False)
+    monkeypatch.setitem(
+        CATALOG, "needs", {**CATALOG["portfolio"], "modules": list(needed)}
+    )
+    client = signed("owner")
+    client.post("/v1/auth/site")
+    receipt = client.post(
+        ROOT + "/items/needs/receive",
+        json={"version": 1},
+        headers={"Idempotency-Key": "needs"},
+    ).json()
+    site = client.post(ROOT + f"/receipts/{receipt['id']}/use").json()["siteId"]
+    return client, f"/v1/sites/{site}", site
+
+
+def publish(client, site, key, base=None, **change):
+    draft = client.get(site + "/draft").json()
+    spec = draft["spec"] | change
+    return client.post(
+        site + "/releases",
+        json={"jobId": draft["jobId"], "revision": draft["revision"], "spec": spec}
+        | ({"baseRelease": base} if base else {}),
+        headers={"Idempotency-Key": key},
+    )
+
+
+def refused(response):
+    return (response.status_code, response.json()["detail"]) == (
+        422,
+        "MODULE_NOT_READY",
+    )
+
+
+def test_required_booking_is_shown_first_and_checked_when_publishing(monkeypatch):
+    monkeypatch.delenv("GRIGO_MARKET_TRIAL_CREDITS", raising=False)
+    client, site, site_id = module_site(monkeypatch, "booking")
+    shown = client.get(ROOT).json()
+    setup = [
+        {"id": name, "state": "setup", "missing": ["open"]}
+        for name in ("customers", "booking")
+    ]
+    items = {item["id"]: item for item in shown["items"]}
+    assert items["needs"]["requirements"] == setup
+    assert items["portfolio"]["requirements"] == []
+    assert items["class-booking"]["requirements"] == setup
+    # A team template never asks for something no server can run.
+    assert all(set(item.get("modules", [])) <= set(MODULES) for item in CATALOG.values())
+    # Receiving and copying switch nothing on, create no environment and cost nothing more.
+    assert shown["balance"] == 0
+    assert shown["creditHistory"] == []
+    assert client.get(site + "/modules").json() == setup
+    with db() as c:
+        kinds = {
+            row[0]
+            for row in c.execute("SELECT kind FROM records WHERE site=?", (site_id,))
+        }
+    assert kinds == {"workspace", "job", "draft", "market-template-job"}
+    assert signed("other").get(site + "/modules").status_code == 403
+
+    assert refused(publish(client, site, "off"))
+    assert client.post(site + "/customers", json={"open": True}).status_code == 200
+    assert refused(publish(client, site, "login-only"))
+    assert client.post(site + "/booking", json={"open": True}).status_code == 200
+    assert {m["state"] for m in client.get(site + "/modules").json()} == {"ready"}
+    assert publish(client, site, "on").status_code == 202
+    assert publish(client, site, "second", siteName="새 이름").status_code == 202
+
+    # Closing stops a new publication, not a restore, and the restore does not reopen it.
+    assert client.post(site + "/booking", json={"open": False}).status_code == 200
+    assert refused(publish(client, site, "closed"))
+    first = client.get(site + "/releases").json()[-1]
+    back = client.post(
+        site + "/releases",
+        json={
+            "expectedGeneration": 2,
+            "targetGeneration": 1,
+            "targetHash": first["specHash"],
+        },
+        headers={"Idempotency-Key": "back"},
+    )
+    assert back.status_code == 202
+    assert client.get(site + "/booking").json() == {"open": False}
+    assert client.post(site + "/unpublish", headers={"Idempotency-Key": "down"}).status_code == 200
+    assert client.post(site + "/reopen", headers={"Idempotency-Key": "up"}).status_code == 200
+    assert client.get(site + "/booking").json() == {"open": False}
+
+    # Without visitor login on this server the founder could never open booking.
+    monkeypatch.delenv("GRIGO_CUSTOMERS")
+    assert [m["state"] for m in client.get(site + "/modules").json()] == ["unsupported"] * 2
+
+
+def test_required_form_survives_ai_edits_but_not_a_new_page(monkeypatch):
+    client, site, _ = module_site(monkeypatch, "forms")
+    assert client.get(site + "/modules").json()[0]["missing"] == ["form", "open"]
+    client.post(site + "/forms", json={"open": True})
+    for key in ("edit", "edit-again"):
+        draft = client.get(site + "/draft").json()
+        assert (
+            client.post(
+                f"{site}/generations/{draft['jobId']}/edits",
+                json={
+                    "revision": draft["revision"],
+                    "spec": draft["spec"],
+                    "request": "제목을 더 짧게 바꿔줘.",
+                },
+                headers={"Idempotency-Key": key},
+            ).status_code
+            == 202
+        )
+        assert client.get(site + "/draft").json()["jobId"] != draft["jobId"]
+    assert client.get(site + "/modules").json()[0]["missing"] == ["form"]
+    assert refused(publish(client, site, "no-form"))
+    assert publish(client, site, "form", form=FORM).status_code == 202
+
+    client.post(site + "/forms", json={"open": False})
+    made = client.post(
+        site + "/generations",
+        json={"prompt": "동네 서점 소개 사이트"},
+        headers={"Idempotency-Key": "new-page"},
+    )
+    assert made.status_code == 202
+    assert client.get(site + "/modules").json() == []
+    base = client.get(site + "/releases").json()[0]["releaseId"]
+    assert publish(client, site, "new-page", base=base).status_code == 202
+
+
+def test_unregistered_or_switched_off_modules_are_unsupported(monkeypatch):
+    client, site, _ = module_site(monkeypatch, "payments", "forms")
+    monkeypatch.delenv("GRIGO_FORMS")
+    unsupported = [
+        {"id": name, "state": "unsupported", "missing": []}
+        for name in ("payments", "forms")
+    ]
+    items = {item["id"]: item for item in client.get(ROOT).json()["items"]}
+    assert items["needs"]["requirements"] == unsupported
+    assert client.get(site + "/modules").json() == unsupported
+    assert client.post(site + "/forms", json={"open": True}).status_code == 503
+    assert refused(publish(client, site, "unsupported", form=FORM))

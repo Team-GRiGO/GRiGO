@@ -1,10 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from main import app
 from packages import credits
 from packages.local import db
+from packages.login import Founder
 
 client = TestClient(app)
 site = "founder-a"
@@ -175,3 +177,28 @@ def test_cancel_before_model_distinguishes_no_call_from_unknown():
     assert credits.estimate(read()["history"], {})["generate"]["unknown"] == 1
     jobs.finish(site, "early", "test", None, 0)
     assert credits.estimate(read()["history"], {})["generate"]["averageKrw"] == 0
+
+
+@pytest.mark.parametrize("action", credits.ACTIONS)
+def test_account_trial_is_shared_and_refunded_once(monkeypatch, action):
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    monkeypatch.setenv("GRIGO_AI_CREDIT_PRICE", "0")
+    user = Founder(userId="shared", provider="google", name=None, profileImageUrl=None)
+    with db() as c:
+        credits.grant(c, "a", "legacy", action, 5)
+        assert not credits.can_assist(c, "a", user, action)
+        with pytest.raises(HTTPException) as denied:
+            credits.reserve(c, "a", "unfunded", action, caller=user)
+        assert denied.value.status_code == 429
+        monkeypatch.setenv("GRIGO_AI_TRIAL_" + action.upper(), "2")
+        assert credits.can_assist(c, "a", user, action)
+        credits.reserve(c, "a", "one", action, caller=user)
+        credits.reserve(c, "b", "two", action, caller=user)
+        assert credits.summary(c, "a", user)["remaining"][action] == 0
+        with pytest.raises(HTTPException):
+            credits.reserve(c, "b", "three", action, caller=user)
+        credits.settle(c, "a", "one", False)
+        credits.settle(c, "a", "one", False)
+        credits.settle(c, "b", "two", True)
+        assert credits.summary(c, "b", user)["remaining"][action] == 1
+        assert credits.balance(c, "a")[action] == 5
