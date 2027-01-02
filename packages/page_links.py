@@ -175,6 +175,15 @@ def visible_items(pages):
     return [entry for page in pages for entry in page.get("entries", [])]
 
 
+def live_entries(conn, site, page):
+    """The items published with a detail page, as they are now. Hidden and removed ones are left out."""
+    from packages.section_images import catalog_rows
+
+    entries = page.get("entries")
+    shown = dict(catalog_rows(conn, site, shown=True)) if entries else {}
+    return [entry_of(e["id"], shown[e["id"]]) for e in entries or () if e["id"] in shown]
+
+
 class LinkUnavailable(HTTPException):
     """A release cannot use a stale or unsupported link target."""
 
@@ -182,28 +191,19 @@ class LinkUnavailable(HTTPException):
         super().__init__(422, detail)
 
 
-def trial_item(conn, site, item_id):
-    """#206 adapter boundary. Never source price or media from a link."""
-    from packages.local import get
-    from packages.oauth import real_login
-
-    if (os.getenv("GRIGO_TRIAL_PAGE_ITEMS") != "1" or os.getenv("GRIGO_STORAGE", "sqlite") != "sqlite"
-            or os.getenv("GRIGO_AI_MODE") != "mock" or os.getenv("GRIGO_PUBLISH_STACK")
-            or real_login(True) or real_login()):
-        raise LinkUnavailable("ITEM_CATALOG_UNAVAILABLE")
-    item = get(conn, site, "trial-page-item", item_id)
-    if not isinstance(item, dict) or item.get("available") is not True:
-        raise LinkUnavailable("ITEM_NOT_FOUND")
-    try:
-        result = PublicItem.model_validate(item["public"])
-    except (KeyError, ValidationError):
-        raise LinkUnavailable("ITEM_NOT_FOUND") from None
-    if result.id != item_id or (result.image and result.image.startswith("asset_upload_")):
-        raise LinkUnavailable("ITEM_NOT_FOUND")
-    return result.model_dump(exclude_none=True)
+def entry_of(item_id, item):
+    return {"id": item_id, **{k: item[k] for k in ("name", "price", "image") if item[k] is not None}}
 
 
-def prepare(conn, site, home, pages, *, restore=False, recovery=False):
+def catalog_item(conn, site, item_id):
+    """Name, price and photo come from the site's catalog, never from a link. None when visitors may not see it."""
+    from packages import catalog
+
+    item = catalog.shown_item(conn, site, item_id)
+    return item and entry_of(item_id, item)
+
+
+def prepare(conn, site, home, pages, *, restore=False, recovery=False, reopening=False):
     """Resolve links before recording a request. No DB changes on rejection."""
     from packages import booking, forms
     from packages.sitespec import PAGE
@@ -241,9 +241,15 @@ def prepare(conn, site, home, pages, *, restore=False, recovery=False):
                 destination = by_id.get(target["pageId"])
                 if not destination or destination["kind"] != "detail":
                     raise LinkUnavailable("DETAIL_NOT_FOUND")
+                # A static release carries its items to the CDN, where hiding one could not reach them.
+                if os.getenv("GRIGO_PUBLISH_STACK"):
+                    raise LinkUnavailable("ITEM_CATALOG_UNAVAILABLE")
                 item = target["itemId"]
                 if item not in entries:
-                    entries[item] = trial_item(conn, site, item)
+                    entries[item] = catalog_item(conn, site, item)
+                    # The same release comes back, and live_entries leaves out what was hidden meanwhile.
+                    if not entries[item] and not reopening:
+                        raise LinkUnavailable("ITEM_NOT_FOUND")
             elif kind == "feature":
                 if target["feature"] == "apply":
                     enabled = home.get("form") and (closed_ok or forms.accepting(conn, site))

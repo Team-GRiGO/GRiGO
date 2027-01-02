@@ -216,6 +216,10 @@
   margin: 24px 0;
   font-size: 14px;
 }
+.info > .needs {
+  margin: 0 0 24px;
+  font-size: 14px;
+}
 .info dt {
   color: var(--g-mute);
 }

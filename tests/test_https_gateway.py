@@ -163,6 +163,8 @@ def test_https_launch(fake_origin, monkeypatch):
         assert c.get("/v1/sites/founder-a/bookings").status_code == 401
         assert c.get("/sites/founder-b/booking").json() == {"open": False, "sessions": []}
         assert c.get("/sites/founder-b/bookings").status_code == 401
+        assert c.get("/v1/sites/founder-a/catalog/items").status_code == 401
+        assert c.get("/sites/founder-b/catalog").json()["items"] == []
         moved = c.get(origin + "/auth/google/start?site=founder-a")
         assert parse_qs(urlsplit(moved.headers["location"]).query)["site"] == ["founder-a"]
         moved = c.get(origin + "/v1/auth/google/start?entry=landing")

@@ -37,6 +37,8 @@ class MarketItem(Strict):
 
 
 class MarketProduct(MarketItem):
+    # Shown before receiving: what a new copy still needs on this server.
+    requirements: list[market.ModuleState]
     likes: int
     liked: bool
 
@@ -73,6 +75,7 @@ def product(c, user, item_id):
     ).fetchone()[0]
     return dict(
         **data,
+        requirements=market.module_states(data["modules"], data.get("spec")),
         likes=likes,
         liked=get(c, "marketplace", "like:" + item_id, user) is True,
     )
@@ -213,7 +216,12 @@ def use(receipt_id: str, user: Caller):
                 site,
                 "market-template-job",
                 receipt_id,
-                {"itemId": data["id"], "version": data["version"], "createdAt": time()},
+                {
+                    "itemId": data["id"],
+                    "version": data["version"],
+                    "modules": data["modules"],
+                    "createdAt": time(),
+                },
             )
             receipt["siteId"] = site
         receipt["used"] = True
