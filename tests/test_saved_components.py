@@ -235,9 +235,15 @@ def test_delivered_receipt_survives_photo_approval_change(release, tmp_path, mon
         else:
             (tmp_path / "apps/studio/out/sections/photos" / PHOTO).write_bytes(b"changed")
 
-        # A receipt acknowledges an already visible release exactly once.
-        assert releases.pending_request(conn, site) is None
-        assert releases.pending_request(conn, site) is None
+        # A receipt acknowledges an already visible release exactly once,
+        # even if a link target has also closed after the switch.
+        def closed(*args, **kwargs):
+            raise releases.page_links.LinkUnavailable("FEATURE_UNAVAILABLE")
+
+        with monkeypatch.context() as changed:
+            changed.setattr(releases.page_links, "prepare", closed)
+            assert releases.pending_request(conn, site) is None
+            assert releases.pending_request(conn, site) is None
         assert get(conn, site, "release", request)["status"] == "live"
         assert get(conn, site, "release-generation", "current") == 1
         assert get(conn, site, "release-history", "1")["spec"] == page

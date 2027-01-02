@@ -627,11 +627,14 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     # The address is checked again under the same writer lock as activation.
     # A feature might have been closed since preflight. Do not switch the
     # live version or expose the staged data if any target stopped working.
-    try:
-        page_links.prepare(conn, site, spec, pages, restore=True, recovery=bool(snapshot.get("incidentId")))
-    except HTTPException:
-        fail(conn, site, request_id, "LINK_TARGET_CHANGED")
-        return
+    # A delivery receipt records a switch that has already happened. A later
+    # closure must not leave the visitor and control copies disagreeing.
+    if not delivered:
+        try:
+            page_links.prepare(conn, site, spec, pages, restore=True, recovery=bool(snapshot.get("incidentId")))
+        except HTTPException:
+            fail(conn, site, request_id, "LINK_TARGET_CHANGED")
+            return
     # A competing publication can claim it between acceptance and activation.
     slug = snapshot["source"].get("slug")
     if slug and domains.unavailable(conn, site, slug):

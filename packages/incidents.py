@@ -343,7 +343,7 @@ def comparison(conn, site, failed):
 
 
 def good_version(conn, site, generation):
-    """The newest intact checked version whose stock photos can still be used."""
+    """The newest intact checked version with usable photos and links."""
     for number in range(generation - 1, 0, -1):
         entry = get(conn, site, "release-history", str(number))
         check = get(conn, site, CHECK, str(number))
@@ -363,7 +363,10 @@ def good_version(conn, site, generation):
         except ValidationError:
             continue
         try:
+            page_links.prepare(conn, site, entry["spec"], entry.get("pages", []), restore=True, recovery=True)
             stock_photos.require_available(entry["spec"], entry.get("pages", []))
+        except page_links.LinkUnavailable:
+            continue
         except HTTPException as error:
             if error.status_code == 409 and error.detail == "STOCK_PHOTO_UNAVAILABLE":
                 continue
@@ -424,9 +427,9 @@ def photo_check_failed(conn, incident, check, error):
         change(conn, incident, "checker_error", status="checking", reason=None, target=None)
 
 
-def refresh_after_photo_rejection(conn, incident, error):
+def refresh_after_target_rejection(conn, incident, error):
     """A replacement target requires its own version and a fresh approval."""
-    if error.status_code == 409:
+    if error.status_code == 409 or isinstance(error, page_links.LinkUnavailable):
         try:
             judge(conn, incident, (), True, before=incident["target"]["generation"])
             return error

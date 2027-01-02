@@ -175,6 +175,13 @@ def visible_items(pages):
     return [entry for page in pages for entry in page.get("entries", [])]
 
 
+class LinkUnavailable(HTTPException):
+    """A release cannot use a stale or unsupported link target."""
+
+    def __init__(self, detail: str):
+        super().__init__(422, detail)
+
+
 def trial_item(conn, site, item_id):
     """#206 adapter boundary. Never source price or media from a link."""
     from packages.local import get
@@ -183,16 +190,16 @@ def trial_item(conn, site, item_id):
     if (os.getenv("GRIGO_TRIAL_PAGE_ITEMS") != "1" or os.getenv("GRIGO_STORAGE", "sqlite") != "sqlite"
             or os.getenv("GRIGO_AI_MODE") != "mock" or os.getenv("GRIGO_PUBLISH_STACK")
             or real_login(True) or real_login()):
-        raise HTTPException(422, "ITEM_CATALOG_UNAVAILABLE")
+        raise LinkUnavailable("ITEM_CATALOG_UNAVAILABLE")
     item = get(conn, site, "trial-page-item", item_id)
     if not isinstance(item, dict) or item.get("available") is not True:
-        raise HTTPException(422, "ITEM_NOT_FOUND")
+        raise LinkUnavailable("ITEM_NOT_FOUND")
     try:
         result = PublicItem.model_validate(item["public"])
     except (KeyError, ValidationError):
-        raise HTTPException(422, "ITEM_NOT_FOUND") from None
+        raise LinkUnavailable("ITEM_NOT_FOUND") from None
     if result.id != item_id or (result.image and result.image.startswith("asset_upload_")):
-        raise HTTPException(422, "ITEM_NOT_FOUND")
+        raise LinkUnavailable("ITEM_NOT_FOUND")
     return result.model_dump(exclude_none=True)
 
 
@@ -205,7 +212,7 @@ def prepare(conn, site, home, pages, *, restore=False, recovery=False):
         return pages
     by_id = {p["pageId"]: p for p in pages if p.get("pageId")}
     if sum(p.get("kind") == "detail" for p in pages) > 1:
-        raise HTTPException(422, "DUPLICATE_DETAIL_TEMPLATE")
+        raise LinkUnavailable("DUPLICATE_DETAIL_TEMPLATE")
     # Owner publication still requires an open feature. An operator repairing
     # a broken release, or reopening a stopped site, must not reopen intake.
     # In both cases the archived form and the delivery capabilities still apply.
@@ -216,24 +223,24 @@ def prepare(conn, site, home, pages, *, restore=False, recovery=False):
         try:
             PAGE.validate_python(spec)
         except ValidationError:
-            raise HTTPException(422, "INCOMPATIBLE_PAGE_LAYOUT") from None
+            raise LinkUnavailable("INCOMPATIBLE_PAGE_LAYOUT") from None
         sections = {b["id"] for b in spec["blocks"]}
         for link in spec.get("links") or ():
             target = link["target"]
             kind = target["kind"]
             if kind == "section":
                 if target["sectionId"] not in sections:
-                    raise HTTPException(422, "SECTION_NOT_FOUND")
+                    raise LinkUnavailable("SECTION_NOT_FOUND")
             elif kind == "page":
                 destination = by_id.get(target["pageId"])
                 if (target["pageId"] != "home" and not destination) or (
                     destination and destination["kind"] == "detail"
                 ):
-                    raise HTTPException(422, "PAGE_NOT_FOUND")
+                    raise LinkUnavailable("PAGE_NOT_FOUND")
             elif kind == "item":
                 destination = by_id.get(target["pageId"])
                 if not destination or destination["kind"] != "detail":
-                    raise HTTPException(422, "DETAIL_NOT_FOUND")
+                    raise LinkUnavailable("DETAIL_NOT_FOUND")
                 item = target["itemId"]
                 if item not in entries:
                     entries[item] = trial_item(conn, site, item)
@@ -243,12 +250,12 @@ def prepare(conn, site, home, pages, *, restore=False, recovery=False):
                 else:
                     enabled = not os.getenv("GRIGO_PUBLISH_STACK") and (closed_ok or booking.accepting(conn, site))
                 if not enabled:
-                    raise HTTPException(422, "FEATURE_UNAVAILABLE")
+                    raise LinkUnavailable("FEATURE_UNAVAILABLE")
     if entries and not restore:
         output = [
             {**p, "entries": list(entries.values())} if p.get("kind") == "detail" else p
             for p in output
         ]
     if restore and {i["id"] for i in visible_items(output)} != set(entries):
-        raise HTTPException(422, "ITEM_SNAPSHOT_MISMATCH")
+        raise LinkUnavailable("ITEM_SNAPSHOT_MISMATCH")
     return output

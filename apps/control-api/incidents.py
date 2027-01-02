@@ -14,11 +14,12 @@ from packages.incidents import (
     change,
     checked_at,
     incidents,
-    refresh_after_photo_rejection,
+    refresh_after_target_rejection,
     settle,
     unchecked_sites,
 )
 from packages.local import db, get, once
+from packages.page_links import LinkUnavailable
 from packages.sitespec import Strict
 
 Caller = Annotated[Operator, Depends(operator)]
@@ -92,6 +93,7 @@ def approve_restore(
         if not (
             (error.status_code == 409 and str(error.detail).partition(":")[0] == "STOCK_PHOTO_UNAVAILABLE")
             or (error.status_code == 503 and error.detail == "STOCK_PHOTO_CHECK_FAILED")
+            or isinstance(error, LinkUnavailable)
         ):
             raise
         # Roll back any release work first. An operator or the checker may
@@ -100,7 +102,7 @@ def approve_restore(
             settle(conn)
             current = get(conn, "*", INCIDENT, id)
             if current and current["status"] == "awaiting_approval" and current["version"] == body.version:
-                error = refresh_after_photo_rejection(conn, current, error)
+                error = refresh_after_target_rejection(conn, current, error)
         raise error
 
 

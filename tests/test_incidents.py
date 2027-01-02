@@ -107,6 +107,53 @@ def test_operator_can_restore_a_checked_site_without_turning_intake_back_on(site
         assert not module.accepting(conn, A)
 
 
+@pytest.mark.parametrize("after_selection", [False, True])
+@pytest.mark.parametrize("catalog_off", [False, True])
+def test_operator_skips_unavailable_item_and_requires_fresh_approval(site, after_selection, catalog_off):
+    from test_page_links import article, button
+
+    site.patch.setenv("GRIGO_PAGE_LINKS", "1")
+    site.patch.setenv("GRIGO_TRIAL_PAGE_ITEMS", "1")
+    site.patch.setenv("GRIGO_AI_MODE", "mock")
+    site.broken.clear()
+    worker.run_once()
+    with db() as conn:
+        put(conn, A, "trial-page-item", "item_one", {
+            "available": True, "public": {"id": "item_one", "name": "Workshop", "price": 24000},
+        })
+    body = draft(site.control, "V3")
+    body["spec"]["links"] = [button("details", kind="item", pageId="p_more", itemId="item_one")]
+    body.update(pages=[article(kind="detail")], pagesVersion=0)
+    response = site.control.post(RELEASES, headers=headers("linked"), json=body)
+    assert response.status_code == 202, response.text
+    worker.run_once()
+    assert check(3)["status"] == "passed"
+    publish(site, "V4", pages=[], pagesVersion=1)
+    before = live(site)
+    site.broken.add((A, before["releaseId"]))
+    if after_selection:
+        original = fail_twice(site)
+        assert original["target"]["generation"] == 3
+    if catalog_off:
+        site.patch.delenv("GRIGO_TRIAL_PAGE_ITEMS")
+    else:
+        with db() as conn:
+            put(conn, A, "trial-page-item", "item_one", {"available": False})
+    if after_selection:
+        rejected = approve(site, original)
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"] == ("ITEM_CATALOG_UNAVAILABLE" if catalog_off else "ITEM_NOT_FOUND")
+        [incident] = feed(site)
+        assert incident["version"] > original["version"]
+        assert approve(site, original).status_code == 409
+    else:
+        incident = fail_twice(site)
+    assert incident["status"] == "awaiting_approval" and incident["target"]["generation"] == 2
+    assert "restore_approved" not in kinds(incident) and live(site) == before
+    assert approve(site, incident, "fresh").status_code == 200
+    assert live(site)["spec"] == site.v2["spec"]
+
+
 def add_site(env, name, age, spec=releases.A["spec"]):
     """Another live site. A lower age passed its check later, and OTHER is the oldest."""
     with db() as conn:
