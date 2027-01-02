@@ -12,7 +12,7 @@ function subscribe(update: () => void) {
 }
 
 function visible() {
-  return location.pathname === "/" && ["", "#login"].includes(location.hash);
+  return location.pathname === "/" && location.hash === "";
 }
 
 export function SupportChat() {
