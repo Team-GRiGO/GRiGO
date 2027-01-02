@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { contentOf, offline } from "@grigo/renderer";
 import {
   DRAFT_CHANGED,
+  PAGE_LINKS_PAUSED,
   detailOf,
   loadDraft,
   saveDraft,
@@ -255,6 +256,11 @@ export function useDraftSave({
       if (status === 401) {
         halt("stopped");
         return onExpired();
+      }
+      if (detailOf(e) === "PAGE_LINKS_NOT_ENABLED") {
+        rejected.current = keyOf(d);
+        rejectedMessage.current = PAGE_LINKS_PAUSED;
+        return tellRejected();
       }
       const photo = stockPhotoIssue(e);
       if (status === 409 && photo) {

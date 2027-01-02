@@ -54,6 +54,7 @@ FILES = (
     "packages/booking.py",
     "packages/voice.py",
     "packages/modules.py",
+    "packages/page_links.py",
     "workers/ai/provider.py",
     "workers/ai/edit.py",
     "workers/ai/form.py",

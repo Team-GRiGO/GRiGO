@@ -4,6 +4,35 @@
       "AdditionalPage": {
         "additionalProperties": false,
         "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "article",
+                  "list",
+                  "detail",
+                  "feature"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "pageId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pageid"
+          },
           "path": {
             "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
             "title": "Path",
@@ -990,6 +1019,33 @@
         "title": "DayTotals",
         "type": "object"
       },
+      "DetailTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "itemId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Itemid",
+            "type": "string"
+          },
+          "kind": {
+            "const": "item",
+            "title": "Kind",
+            "type": "string"
+          },
+          "pageId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Pageid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "pageId",
+          "itemId"
+        ],
+        "title": "DetailTarget",
+        "type": "object"
+      },
       "Done": {
         "additionalProperties": false,
         "properties": {
@@ -1186,6 +1242,18 @@
           "changed": {
             "title": "Changed",
             "type": "boolean"
+          },
+          "linksEnabled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linksenabled"
           },
           "pages": {
             "items": {
@@ -1547,6 +1615,30 @@
           "blocks"
         ],
         "title": "ExistingPage",
+        "type": "object"
+      },
+      "FeatureTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "feature": {
+            "enum": [
+              "apply",
+              "booking"
+            ],
+            "title": "Feature",
+            "type": "string"
+          },
+          "kind": {
+            "const": "feature",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "feature"
+        ],
+        "title": "FeatureTarget",
         "type": "object"
       },
       "FirstGenerationAccepted": {
@@ -2386,6 +2478,21 @@
               }
             ]
           },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SiteButton"
+                },
+                "maxItems": 12,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links"
+          },
           "pageType": {
             "const": "landing",
             "title": "Pagetype",
@@ -2693,6 +2800,27 @@
           "version"
         ],
         "title": "PageSave",
+        "type": "object"
+      },
+      "PageTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "page",
+            "title": "Kind",
+            "type": "string"
+          },
+          "pageId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Pageid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "pageId"
+        ],
+        "title": "PageTarget",
         "type": "object"
       },
       "Part": {
@@ -3776,6 +3904,27 @@
         "title": "Section",
         "type": "object"
       },
+      "SectionTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "section",
+            "title": "Kind",
+            "type": "string"
+          },
+          "sectionId": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Sectionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "sectionId"
+        ],
+        "title": "SectionTarget",
+        "type": "object"
+      },
       "Sections": {
         "additionalProperties": false,
         "description": "A page made of component sections. workers/ai/sections checks the props.",
@@ -3860,6 +4009,21 @@
                 "type": "null"
               }
             ]
+          },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SiteButton"
+                },
+                "maxItems": 12,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links"
           },
           "pageType": {
             "const": "landing",
@@ -4134,6 +4298,56 @@
           "siteId"
         ],
         "title": "Site",
+        "type": "object"
+      },
+      "SiteButton": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 60,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Label",
+            "type": "string"
+          },
+          "target": {
+            "discriminator": {
+              "mapping": {
+                "feature": "#/components/schemas/FeatureTarget",
+                "item": "#/components/schemas/DetailTarget",
+                "page": "#/components/schemas/PageTarget",
+                "section": "#/components/schemas/SectionTarget"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SectionTarget"
+              },
+              {
+                "$ref": "#/components/schemas/PageTarget"
+              },
+              {
+                "$ref": "#/components/schemas/DetailTarget"
+              },
+              {
+                "$ref": "#/components/schemas/FeatureTarget"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "target"
+        ],
+        "title": "SiteButton",
         "type": "object"
       },
       "SiteOverview": {

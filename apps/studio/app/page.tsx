@@ -1,6 +1,6 @@
 "use client";
 import { attachmentIdentity } from "./attachment-identity";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { contentOf, type FormConfig, Landing, offline, Spec, textOf } from "@grigo/renderer";
 import { StudioPhotos } from "./editor-images";
 import {
@@ -8,6 +8,7 @@ import {
   DRAFT_CHANGED,
   detailOf,
   domainPublishing,
+  localPageLinks,
   namedAddress,
   domains,
   start,
@@ -72,7 +73,7 @@ import {
   withAnswers,
 } from "./questions";
 import { ClosedNotice, PublishCheck, PublishDone, TakeDown } from "./publish";
-import { reopenExpired, useRelease } from "./release";
+import { publishFailure, reopenExpired, useRelease } from "./release";
 import { ReleaseHistory } from "./release-history";
 import {
   Account,
@@ -87,6 +88,8 @@ import {
   ViewBar,
 } from "./studio";
 import { AddPage, SitePicker, selectedFounder, usePages } from "./workspaces";
+import { linkWarning, PageSettings } from "./page-links";
+import { sharedFrame } from "./shared-frame";
 import { useDraftSave } from "./save";
 import {
   type Asked,
@@ -225,6 +228,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   const [finding, setFinding] = useState<"" | "checking" | "failed">("");
   const looking = useRef(0); // 로그아웃하거나 다시 확인하면 올려 늦은 응답을 버린다.
   const extras = usePages(site, page, busy, say);
+  const visibleExtra = useMemo(() => spec && extras.active
+    ? sharedFrame(spec, extras.active) : extras.active?.spec, [spec, extras.active]);
+  const shared = visibleExtra !== extras.active?.spec;
+  const localPages = localPageLinks && extras.enabled && !!(extras.pages.length || spec?.links?.length);
+  function removePage() {
+    extras.editor.reset();
+    editing.clear();
+    extras.save(extras.pages.filter((_, index) => index !== page - 1));
+    setPage(0);
+  }
   const { published, closed, release: mainRelease, open, ...publication } = useRelease(
     site,
     spec,
@@ -1427,6 +1440,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         dropUploadedCache(site, attachedFiles);
       if (turn !== run.current) return;
       if (status === 401) return expire();
+      if (detailOf(e) === "PAGE_LINKS_NOT_ENABLED")
+        return unfixed(next, PUBLISH_BLOCKS.PAGE_LINKS_NOT_ENABLED);
       if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
         await saving.changed(site);
         if (turn === run.current) unfixed(next, SAVED_ELSEWHERE);
@@ -1569,12 +1584,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
           say("다른 사이트가 이 주소를 먼저 사용했어요. 새 주소를 선택해 다시 공개해 주세요.");
           return;
         }
-        say(
-          own
-            ? "공개하지 못했어요.\n방문자에게 보이는 화면은 바뀌지 않았어요.\n접수 번호 " +
-                result.requestId
-            : "공개 실패 · 기존 공개본 유지 · " + result.requestId,
-        );
+        say(publishFailure(result, own));
         return;
       }
       if (result.status === "pending") {
@@ -1589,7 +1599,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       if (own && result.status === "live") {
         sessionStorage.removeItem(TAB.sent);
         await extras.published();
-        publication.done(result.publicUrl, result.requestId);
+        publication.done(localPages ? addressOf(site) : result.publicUrl, result.requestId);
         editing.published(made!.jobId);
         setView((now) => (now === "check" ? "done" : now));
         return;
@@ -1626,7 +1636,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       } else if (own && detailOf(e) === "DOMAIN_TAKEN") {
         dropKey(hash,key);
         say("다른 사이트가 먼저 등록한 주소입니다. 새 주소를 입력해 주세요.");
-      } else if (own && PUBLISH_BLOCKS[detailOf(e)]) {
+      } else if (own && Object.hasOwn(PUBLISH_BLOCKS, detailOf(e))) {
         say(PUBLISH_BLOCKS[detailOf(e)]);
       } else if (own && status !== 401)
         say(
@@ -1682,11 +1692,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         return;
       }
       if (photo) return say("사이트를 다시 열지 못했어요.\n" + photo);
-      say(
-        detailOf(e) === "DOMAIN_TAKEN" ? "이미 사용 중인 주소입니다. 다른 주소를 입력해 주세요." : e instanceof PublicationUnknown
-          ? e.message
-          : "사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.",
-      );
+      const reason = detailOf(e);
+      if (Object.hasOwn(PUBLISH_BLOCKS, reason)) say(PUBLISH_BLOCKS[reason]);
+      else if (reason === "DOMAIN_TAKEN") say("이미 사용 중인 주소입니다. 다른 주소를 입력해 주세요.");
+      else say(e instanceof PublicationUnknown ? e.message : "사이트를 다시 열지 못했어요. 잠시 후 다시 눌러주세요.");
     } finally {
       lock(false);
     }
@@ -1825,7 +1834,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         checking={view === "check"}
         canPublish={!!spec && !busy && !locked && extras.ready && !choice && !saving.conflict}
         // 바로 공개하지 않고 공개할 화면을 먼저 보여준다.
-        onPublish={() => go("check")}
+        onPublish={() => {
+          const warning = extras.enabled && spec && linkWarning(spec, extras.pages);
+          if (warning) return say(warning);
+          go("check");
+        }}
         onTakeDown={askTakeDown}
         onReopen={() => domainPublishing ? go("check") : reopenSite()}
       />
@@ -1905,7 +1918,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               onTab={onTab}
               locked={busy}
               siteName={spec ? nameOfSite(spec) : "내 사이트"}
-              renameLocked={busy || locked || !extras.ready}
+              renameLocked={busy || locked || !extras.ready || (extras.enabled && extras.readOnly)}
               onRename={(siteName) => {
                 if (!made || locked || busy || !site) return;
                 const next = { ...made, spec: renameSite(made.spec, siteName) };
@@ -1924,25 +1937,31 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               onBooking={openBooking}
               pageNames={[...PAGES, ...extras.pages.map((item) => item.title)]}
               addPage={extras.enabled && spec && <>
-                {extras.active && (
+                {extras.linksEnabled ? <PageSettings key={page} home={spec} pages={extras.pages} index={page - 1}
+                  disabled={busy || locked || !extras.ready || extras.readOnly}
+                  save={(next, home) => {
+                    if (next.some((item, index) => item !== extras.pages[index])) extras.save(next);
+                    if (home) editing.editor.change(home);
+                    // 예전 편집 기록에 있던 링크가 새 설정을 덮어쓰지 않게 한다.
+                    if (extras.active && (!extras.active.pageId ||
+                        extras.active.spec.links !== next[page - 1].spec.links)) extras.editor.reset();
+                  }}
+                  remove={removePage}
+                /> : extras.active && !extras.readOnly && (
                   <button type="button" disabled={busy || locked || !extras.ready}
                     onClick={() => {
-                      if (!window.confirm("선택한 페이지를 삭제할까요? 다음 공개부터 주소에서 제외됩니다.")) return;
-                      extras.editor.reset();
-                      editing.clear();
-                      extras.save(extras.pages.filter((_, index) => index !== page - 1));
-                      setPage(0);
+                      if (window.confirm("선택한 페이지를 삭제할까요? 다음 공개부터 주소에서 제외됩니다.")) removePage();
                     }}>
                     현재 페이지 삭제
                   </button>
                 )}
-                <AddPage spec={spec} pages={extras.pages}
+                {(!extras.readOnly || extras.writing) && <AddPage spec={spec} pages={extras.pages} linksEnabled={extras.linksEnabled}
                 disabled={!extras.ready || busy || locked}
                 onAdd={(next) => {
                   extras.editor.reset();
                   extras.save([...extras.pages,next]);
                   setPage(extras.pages.length + 1);
-                }}/></>}
+                }}/>}</>}
               onPage={(next) => {extras.editor.reset(); editing.clear(); setPage(next);}}
             />
           )}
@@ -1968,6 +1987,11 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                 </> : "다시 열기 기한이 지났어요. ‘공개하기’로 현재 초안을 공개해 주세요."}
               </div>
             )}
+            {view === "a" && shared && (
+              <div className="g-closed" role="status">
+                상단 메뉴와 하단 정보는 모든 페이지가 함께 써요. 메인 페이지에서 수정해 주세요.
+              </div>
+            )}
             {/* 오른쪽 내용은 AI 생성 화면이 정해질 때까지 기존 것을 그대로 쓴다. */}
             {view === "a" ? (
               <div
@@ -1982,9 +2006,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                     (extras.active ? extras.editor : editing).clear();
                 }}
               >
-                {extras.active ? (
-                  <Landing key={extras.active.path} spec={extras.active.spec}
-                    editor={locked || busy ? undefined : extras.editor.editor}
+                {extras.active && visibleExtra ? (
+                  <Landing key={extras.active.pageId ?? extras.active.path} spec={visibleExtra}
+                    editor={locked || busy || extras.readOnly ? undefined :
+                      { ...extras.editor.editor, sharedFrame: shared }}
                     label={extras.active.title}/>
                 ) : spec ? (
                   <Landing
@@ -2078,6 +2103,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               (spec || release === "closed") && (
                 <PublishCheck
                   site={site}
+                  localPages={localPages}
                   pages={extras.pages}
                   spec={spec}
                   address={addressOf(site, published?.url)}
@@ -2090,7 +2116,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
                   onPublish={(slug) => {
                     if (release === "closed") return reopenSite(slug);
                     if (!made || !extras.ready || busy) return;
-                    return send(site, slug ? {...made, slug, pages:extras.pages, pagesVersion:extras.version} : made);
+                    return send(site, { ...made, ...extras.fieldsForPublish(slug, !!made.spec.links?.length) });
                   }}
                   onForm={() => openForm()}
                   onBack={() => {
@@ -2111,6 +2137,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             ) : view === "done" ? (
               published && (
                 <PublishDone
+                  localPages={localPages}
                   address={addressOf(site, published.url)}
                   url={published.url}
                   collect={collect}
@@ -2186,7 +2213,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
             <EditBar
               site={site}
               on={extras.active ? extras.editor : editing}
-              tools={(page === 0 || !!extras.active) && !locked && !busy}
+              sharedPreview={shared ? visibleExtra : undefined}
+              tools={(page === 0 || (!!extras.active && !extras.readOnly)) && !locked && !busy}
               device={device}
               onDevice={setDevice}
             />
