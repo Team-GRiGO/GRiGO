@@ -830,12 +830,18 @@ def test_orders_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
         with login_store():
             pass
         item, body, placed = sell_and_order()
+        with orders.order_store("runtime") as conn:
+            again = orders.place(conn, SITE, "member2", "order", body.model_copy(
+                update={"items": [body.items[0].model_copy(update={"quantity": 1})]}))
+        with orders.order_store() as conn:
+            gone = orders.cancel(conn, SITE, None, again["orderId"])
     with sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True) as source:
         migrate(source, web)
         migrate(source, web, apply=True)
         migrate(source, web)
     with db("runtime", read_only=True) as conn:
         assert orders.offered(conn, SITE) == {"open": True, "items": [{"itemId": item, "left": 1}]}
+        assert orders.mine(conn, SITE, "member2", gone["orderId"]) == gone and gone["cancelledBy"] == "founder"
 
     modules.RECENT.clear()
 
@@ -861,8 +867,18 @@ def test_orders_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
         assert orders.listing(conn, SITE, "member1") == {"items": [newer], "next": newer["orderId"]}
         older = orders.listing(conn, SITE, "member1", newer["orderId"])
         assert [o["orderId"] for o in older["items"]] == [placed["orderId"]] and older["next"] is None
-        orders.cancel(conn, SITE, "member1", newer["orderId"])
+
+    def race(scope, member):
+        with orders.order_store(scope) as conn:
+            return orders.cancel(conn, SITE, member, newer["orderId"])["cancelledBy"]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        who = list(pool.map(lambda n: race("control", None) if n % 2 else race("runtime", "member1"), range(6)))
+    assert len(set(who)) == 1 and who[0] in ("member", "founder")
     with orders.order_store() as conn:
+        founder = conn.execute("SELECT 1 FROM order_founder_cancels WHERE id=?", (newer["orderId"],)).fetchall()
+        assert len(founder) == (who[0] == "founder")
+        assert newer["orderId"] in [o["orderId"] for o in orders.listing(conn, SITE, None, status="cancelled")["items"]]
         assert orders.stock(conn, SITE) == [{"itemId": item, "left": 2}]
         assert orders.set_stock(conn, SITE, item, orders.StockInput(left=9, was=2))["left"] == 9
     for scope, query in (
@@ -871,7 +887,8 @@ def test_orders_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
         ("runtime", "DELETE FROM orders"),
         ("runtime", "UPDATE orders SET total=0"),
         ("runtime", "UPDATE order_items SET price=0"),
-        ("control", "UPDATE orders SET status='cancelled'"),
+        ("runtime", "INSERT INTO order_founder_cancels VALUES ('s','o')"),
+        ("control", "UPDATE orders SET total=0"),
         ("control", "DELETE FROM orders"),
     ):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):

@@ -184,6 +184,8 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | POST catalog/items/{itemId}/remove | 상품을 완전히 지운다 → 204. 다시 보내도 204다. 잠시 숨기려면 visible을 false로 고친다 |
 | GET ordering, POST ordering | 주문을 받을지. 처음에는 false다. 방문자 로그인이 꺼져 있으면 켤 때 409(LOGIN_CLOSED)이고, 주문을 받거나 대기 중인 주문이 있는 동안에는 로그인을 끌 수 없다(409 ORDERS_NEED_LOGIN). 실제 로그인을 쓰는 서버는 GRIGO_ORDERS=1과 GRIGO_FORWARDED_HOPS가 모두 없으면 켤 때 503이다 |
 | GET ordering/stock, POST ordering/stock/{itemId} | 상품마다 지금 더 팔 수 있는 수량. 살아 있는 주문이 잡은 수량은 이미 빠져 있다. null이면 아직 팔지 않는 상품이다. 본문은 {left, was}이고 was에는 화면에서 본 값을 보낸다. 그사이 주문이 들어왔거나 같은 요청이 이미 저장돼 값이 달라졌으면 409(STOCK_CHANGED)이고, 다시 읽어 확인한다. 0은 지금 남은 수량이 없다는 뜻이다. 대기 주문이 취소되거나 만료되면 그만큼 다시 팔린다. 판매를 완전히 멈추려면 상품을 숨긴다 |
+| GET orders, GET orders/{orderId} | 사이트의 주문 목록(최신순 50건, 더 있으면 next를 before로 보낸다)과 한 건. ?status=waiting·cancelled·expired로 거른다. 이름과 가격은 주문할 때 그대로다. canCancel이 true일 때만 취소할 수 있다. 주문을 끈 뒤에도 볼 수 있다 |
+| POST orders/{orderId}/cancel | 대기 중인 주문을 취소하고 재고를 한 번만 돌려준다. 본문과 키는 없다. 이미 취소되거나 만료된 주문은 그대로 200으로 주므로 응답을 못 받으면 다시 보낸다. 방문자와 동시에 취소하면 먼저 처리된 쪽이 cancelledBy(member, founder)에 남는다. 방문자에게 알림은 보내지 않는다 |
 | POST submissions/{submissionId} | 신청의 상태를 {status}로 바꾼다. received(접수됨)와 done(처리함)을 오갈 수 있다 |
 | GET submissions | 받은 신청을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 항목 이름은 신청할 때의 폼 그대로다. 폼을 바꾸거나 페이지를 되돌려도 남는다 |
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 이력이 없는 구버전 B도 기존 공개본이 fixtures/legacy-b.json의 v2와 일치하면 해당 예시의 신청 코드 안내 시안을 사용한다. V1 내용을 V3로 복원하면 시안을 다시 조회해 새 baseRelease(v3)와 새 Idempotency-Key로 V4를 적용한다. 이전 V1 기준 요청은 새 키로 보내면 409다. 202 pending 후 live 또는 failed까지 조회 |
@@ -197,7 +199,7 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET /sites/{siteId}/catalog/{itemId} | 8001에서 상품 하나. 숨겼거나 지웠거나 다른 사이트의 상품이면 404다. 보이는 상품이 있을 때만 GET /sites/{siteId}에 catalog: true가 온다 |
 | GET /sites/{siteId}/ordering | 8001에서 지금 주문할 수 있는 상품과 남은 수량. 목록에 없는 상품은 팔지 않는다. 주문을 받지 않으면 open이 false다 |
 | POST /sites/{siteId}/orders | 8001에서 로그인한 뒤 {items: [{itemId, quantity, price}], answers: {name, phone}, consent: true}와 Idempotency-Key → 201. price는 방문자가 본 값이며 비교에만 쓰고, 금액은 서버가 계산한다. 재고를 30분 동안 잡아 두며 하나라도 모자라면 전부 거절한다. 상품은 20종, 각 99개까지다. 로그인 안 함 401, 끔 403, 409는 ITEM_UNAVAILABLE·PRICE_CHANGED·OUT_OF_STOCK, 10분에 5건 초과 429. 결제는 아직 없어(#187) 모든 주문은 취소되거나 만료된다 |
-| GET /sites/{siteId}/orders, POST /sites/{siteId}/orders/{orderId}/cancel | 8001에서 본인 주문 목록과 취소. 상품 이름과 가격은 주문할 때 그대로다. status는 waiting, cancelled, expired다. 여러 번 취소해도 재고는 한 번만 돌아오고, 이미 만료된 주문은 그대로 준다 |
+| GET /sites/{siteId}/orders, POST /sites/{siteId}/orders/{orderId}/cancel | 8001에서 본인 주문 목록과 취소. 상품 이름과 가격은 주문할 때 그대로다. status는 waiting, cancelled, expired이고 cancelledBy는 취소한 쪽(member, founder)이다. 여러 번 취소해도 재고는 한 번만 돌아오고, 이미 만료된 주문은 그대로 준다 |
 | GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료. 세 주소 모두 ?site={siteId}로 사이트를 고르고 없으면 founder-b다. 로그인은 사이트마다 따로다. 공개본이 없는 사이트는 404, 로그인을 끈 사이트는 403, 형식이 틀린 siteId는 422. 브라우저로 연 404와 403은 그 사이트의 ?loginError=1로 돌아간다 |
 
 상품·서비스는 방문자 화면의 `?site={siteId}&products=1`에서 검색하고 `products={itemId}`에서 상세를 본다. 검색 조건도 주소에 남아 링크로 나눌 수 있다. 보이는 상품이 있으면 공개 페이지 메뉴에 `상품·서비스`가 나온다. `*.grigo.site` 정적 공개본에는 아직 없고, 창업자 관리 화면도 아직 없어 위의 관리 API로 등록한다.
