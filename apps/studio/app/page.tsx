@@ -355,7 +355,10 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 접수 응답을 기다리는 만들기나 수정 요청
   const sending = useRef("");
-  async function requestAI(hash: string, turn: number, send: (version: number, key: string) => Promise<Job>, shownVersion?: number) {
+  // 이 탭에서 접수한 작업은 초안 버전을 한 번 올린다. 이후 저장은 내 결과로 인정하지 않는다.
+  const acceptedVersions = useRef(new Map<string, number>());
+  async function requestAI(hash: string, turn: number, of: string, send: (version: number, key: string) => Promise<Job>, shownVersion?: number) {
+    const resending = versions.current.has(hash);
     for (let attempt = 0; ; attempt++) {
       // 재전송은 처음 보낸 version을 유지한다. 대기 중인 저장만 취소한다.
       saving.cancelScheduled();
@@ -365,6 +368,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       sending.current = hash;
       try {
         const job = await send(version, key);
+        acceptedVersions.current.set(job.jobId, version + 1);
         dropKey(hash, key);
         return job;
       } catch (e) {
@@ -373,9 +377,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         if (shownVersion !== undefined || attempt > 0 || status !== 409 || detailOf(e) !== DRAFT_CHANGED) throw e;
         // 첫 저장 응답이 끊겼어도 같은 초안을 다시 저장하면 서버가 이미 반영한 버전을 돌려준다.
         if (turn !== run.current) return;
-        const elsewhere = await saving.flush();
+        if (resending) {
+          const elsewhere = await saving.flush();
+          if (turn !== run.current || elsewhere) return;
+          if (saving.currentVersion() !== version) continue;
+        }
+        const elsewhere = await saving.changed(of, (d) => acceptedVersions.current.get(d.jobId) === d.version);
         if (turn !== run.current || elsewhere) return;
-        if (saving.currentVersion() === version) throw e;
       }
     }
   }
@@ -1086,7 +1094,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         base.version = shownVersion;
       }
       editing.reset();
-      const j = await requestAI(hash, turn, (version, key) => start(target, { ...body, version }, key), base?.version);
+      const j = await requestAI(hash, turn, target, (version, key) => start(target, { ...body, version }, key), base?.version);
       if (!j) {
         if (turn === run.current) failed(text, SAVED_ELSEWHERE, files);
         return;
@@ -1170,7 +1178,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       const elsewhere = !versions.current.has(hash) && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return unfixed(next, SAVED_ELSEWHERE);
-      const j = await requestAI(hash, turn, (version, key) => edit(site, jobId, { ...body, version }, key));
+      const j = await requestAI(hash, turn, site, (version, key) => edit(site, jobId, { ...body, version }, key));
       if (!j) {
         if (turn === run.current) unfixed(next, SAVED_ELSEWHERE);
         return;
