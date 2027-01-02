@@ -363,6 +363,23 @@ function open(draft: Parameters<typeof useDraftSave>[0]["draft"]) {
   );
 }
 
+it("공개 충돌에서 서버 초안이 없으면 새 생성에만 버전 0을 쓰고 이 창의 저장 기준은 유지한다", async () => {
+  sessionStorage.setItem(TAB.version, "7");
+  const request = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 }));
+  vi.stubGlobal("fetch", request);
+  const { result } = open(chosen);
+  await expect(result.current.versionOfShown("a", [chosen])).resolves.toBe(0);
+  expect(result.current.currentVersion()).toBe(7);
+  expect(request).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledWith(expect.stringMatching(/\/founder-a\/draft$/), expect.objectContaining({ method: "GET" }));
+});
+
+it.each([401, 403, 429, 503])("공개 충돌에서 초안 조회가 %i로 실패하면 초안이 없다고 간주하지 않는다", async (status) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(null, { status })));
+  const { result } = open(chosen);
+  await expect(result.current.versionOfShown("a", [chosen])).rejects.toMatchObject({ status });
+});
+
 it("재시도 중인 창의 자동 저장은 기다리되 같은 내용을 서버에서 읽은 버전은 채택하지 않는다", async () => {
   vi.useFakeTimers();
   try {

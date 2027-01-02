@@ -419,7 +419,14 @@ export function useDraftSave({
       if (offline) return version.current;
       await syncing.current;
       await sending.current;
-      const d = await loadDraft(of);
+      let d: SavedDraft;
+      try {
+        d = await loadDraft(of);
+      } catch (e) {
+        // Older releases can predate drafts. Version 0 still rejects a concurrent first save.
+        if (statusOf(e) === 404) return 0;
+        throw e;
+      }
       if (shown.some((v) => v.revision === d.revision && v.jobId === d.jobId && contentOf(v.spec) === contentOf(d.spec)))
         return d.version;
     },
