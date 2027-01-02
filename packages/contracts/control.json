@@ -4421,6 +4421,8 @@
             "enum": [
               "GENERATION_FAILED",
               "INVALID_OUTPUT",
+              "STOCK_PHOTO_UNAVAILABLE",
+              "STOCK_PHOTO_CHECK_FAILED",
               "GENERATION_TIMEOUT",
               "CANCELLED",
               "NOT_PAGE_REQUEST"
@@ -6534,6 +6536,9 @@
           },
           "409": {
             "description": "Idempotency conflict, SITE_IMAGE_LIMIT or SITE_IMAGE_STORAGE_LIMIT"
+          },
+          "410": {
+            "description": "Previously uploaded file expired; re-upload with a new Idempotency-Key"
           },
           "422": {
             "content": {

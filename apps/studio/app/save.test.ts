@@ -2,12 +2,14 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import * as api from "./api";
-import { useDraftSave } from "./save";
+import type { Draft } from "./editor";
+import { SAVE_REJECTED, useDraftSave } from "./save";
 import { TAB } from "./tab";
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   for (const key of [TAB.version, TAB.unsaved, TAB.saving])
     sessionStorage.removeItem(key);
 });
@@ -46,6 +48,115 @@ it("이전 API가 기준 공개본을 응답에서 생략해도 같은 초안은
   });
   expect(sessionStorage.getItem(TAB.version)).toBe("1");
   expect(result.current.isSaved()).toBe(true);
+});
+
+const photoDraft = (image: string) => ({
+  jobId: "job",
+  revision: 1,
+  spec: {
+    schemaVersion: 2,
+    blocks: [{ id: "hero", type: "HeroFull", text: "", props: { backgroundImage: image } }],
+  },
+});
+
+it("보류 사진은 공개 충돌로 처리하지 않고 교체한 뒤 자동 저장을 이어간다", async () => {
+  const replacement = photoDraft("asset_stock_ready");
+  const fetch = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ detail: "STOCK_PHOTO_UNAVAILABLE" }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...replacement, version: 1 }));
+  const canChoose = vi.fn(async () => false);
+  const { result, rerender } = renderHook(
+    (draft) => useDraftSave({ site: "a", draft, checking: false, paused: false, onExpired: vi.fn(), canChoose }),
+    { initialProps: photoDraft("asset_stock_held") },
+  );
+  await act(async () => { await result.current.flush(); });
+  expect(result.current.trouble).toMatch(/공용 사진.*색과 사진 바꾸기.*적용/);
+  expect(result.current.conflict).toBeUndefined();
+  expect(canChoose).not.toHaveBeenCalled();
+  await act(async () => { await result.current.flush(); });
+  expect(fetch).toHaveBeenCalledOnce();
+  rerender(replacement);
+  await act(async () => { await result.current.flush(); });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(result.current.isSaved()).toBe(true);
+  expect(result.current.trouble).toBe("");
+});
+
+it("지원이 끝난 섹션은 AI 수정 재시도 대신 변환 방법과 한도 보존을 안내한다", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ detail: "RETIRED_SECTION_MIGRATION_REQUIRED" }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ detail: "invalid job or revision" }, { status: 409 }));
+  const send = () => api.edit("a", "job", {
+    spec: photoDraft("asset_stock_ready").spec, revision: 1, request: "제목을 바꿔줘",
+  }, "edit").catch((error) => error);
+  const issue = api.editIssue(await send());
+  expect(issue).toContain("관리자");
+  expect(issue).toContain("섹션 변환");
+  expect(issue).toContain("차감되지 않았어요");
+  expect(issue).not.toMatch(/다시|새로고침|RETIRED/);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(api.editIssue(await send())).toBeUndefined();
+});
+
+it("공용 사진 수정이 필요한 섹션 번호를 보여 준다", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({ detail: "STOCK_PHOTO_REPLACE_FIRST:2,4" }, { status: 409 }),
+  );
+  const failure = await api.reopen("a", "test", "request").catch((e) => e);
+  expect(api.stockPhotoIssue(failure)).toContain("2, 4번째 섹션");
+  expect(api.editIssue(failure)).toContain("2, 4번째 섹션");
+});
+
+it("직접 고른 사진이 보류되면 같은 AI 요청을 반복하지 않고 직접 교체하는 방법을 안내한다", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({ detail: "STOCK_PHOTO_UNAVAILABLE" }, { status: 409 }),
+  );
+  const failure = await api.edit("a", "job", {
+    spec: photoDraft("asset_stock_held").spec, revision: 1, request: "공용 사진을 모두 바꿔줘",
+  }, "edit").catch((e) => e);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(api.editIssue(failure)).toMatch(/공용 사진.*색과 사진 바꾸기.*적용/);
+  expect(api.editIssue(failure)).not.toMatch(/되돌리기|새로고침|모두 바꿔줘/);
+});
+
+it("추가 페이지 저장·공개·다시 열기에서 보류 위치를 보여 주고 삭제보다 사진 교체를 먼저 안내한다", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json({ detail: "STOCK_PHOTO_UNAVAILABLE:about-us:1,3" }, { status: 409 }));
+  const publish = await api.publish("a", { slug: "test" }, "send").catch((error) => error);
+  const reopen = await api.reopen("a", "test", "again").catch((error) => error);
+  const save = await api.sitePages("a", [{
+    path: "about-us", title: "안내", spec: photoDraft("asset_stock_held").spec,
+  }], 1).catch((error) => error);
+  for (const error of [save, publish, reopen]) {
+    expect(api.heldPhotoPage(error)).toEqual({ path: "about-us", sections: "1, 3" });
+    expect(api.stockPhotoIssue(error)).toMatch(/\/about-us의 1, 3번째 섹션.*색과 사진 바꾸기.*적용[\s\S]+먼저 복사[\s\S]+섹션을 삭제[\s\S]+다시 만들어/);
+  }
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it("알 수 없는 사진 경로를 노출하거나 다시 열기 성공으로 오인하지 않는다", async () => {
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
+    detail: "STOCK_PHOTO_UNAVAILABLE:https://outside.invalid:1",
+  }, { status: 409 }));
+  const failure = await api.reopen("a", "test", "again").catch((error) => error);
+  expect(api.heldPhotoPage(failure)).toBeUndefined();
+  expect(api.stockPhotoIssue(failure)).toContain("공용 사진");
+  expect(api.stockPhotoIssue(failure)).not.toContain("outside");
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [409, "STOCK_PHOTO_UNAVAILABLE", "다른 사진"],
+  [503, "STOCK_PHOTO_CHECK_FAILED", "잠시 후"],
+] as const)("공용 사진 %s 거절은 재공개 성공이나 진행 중으로 표시하지 않는다", async (status, detail, action) => {
+  const fetch = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ detail }, { status }));
+  const failure = await api.reopen("a", "test", "request").catch((e) => e);
+  const { MAKE_REASONS, FIX_REASONS } = await import("./talk");
+  expect(api.stockPhotoIssue(failure)).toContain(action);
+  expect(MAKE_REASONS[detail]).toBe(api.stockPhotoIssue(failure));
+  expect(FIX_REASONS[detail]).toBe(api.stockPhotoIssue(failure));
+  expect(fetch).toHaveBeenCalledOnce();
 });
 
 // 기준 공개본을 고른 저장이 답 없이 끊긴 뒤, 더 고친 내용의 저장이 거절된 상황
@@ -279,4 +390,170 @@ it.each([
   expect(result.current.conflict).toEqual({ server });
   expect(save).toHaveBeenCalledTimes(2);
   expect(asks()).toBe(true);
+});
+
+const titled = (text: string, baseRelease?: string): Draft => ({
+  jobId: "job",
+  revision: 1,
+  baseRelease,
+  spec: { schemaVersion: 1, blocks: [{ id: "title", type: "title", text }] },
+});
+
+// 서버의 답을 차례로 정한다. 다 쓰면 연결이 끊긴 것으로 답해, 회귀가 생겨도 시험이 무한히 반복되지 않는다.
+// 성공한 답은 이전 API처럼 기준 공개본을 생략한다.
+function opened(draft: Draft, replies: (200 | 403 | 422 | 503 | "lost")[]) {
+  const sent: [text: string | undefined, baseRelease: string | undefined][] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const { baseRelease, ...body } = JSON.parse(String(init.body));
+    sent.push([body.spec.blocks[0].text, baseRelease]);
+    const reply = replies.shift() ?? "lost";
+    if (reply === "lost") throw new TypeError("Failed to fetch");
+    return reply === 200
+      ? Response.json({ ...body, version: sent.length })
+      : Response.json({ detail: "unexpected edit" }, { status: reply });
+  });
+  const { result, rerender } = renderHook(
+    (draft: Draft) =>
+      useDraftSave({
+        site: "founder-a",
+        checking: false,
+        draft,
+        paused: false,
+        onExpired: vi.fn(),
+        canChoose: async () => false,
+      }),
+    { initialProps: draft },
+  );
+  return {
+    result,
+    sent,
+    show: rerender,
+    flush: () => act(() => result.current.flush()),
+    leave: () => act(() => result.current.canLeave()),
+  };
+}
+
+it("거절된 초안은 기준 공개본까지 같으면 다시 보내지 않고, 기준만 바뀌면 한 번만 더 보낸다", async () => {
+  const { result, sent, show, flush } = opened(titled("거절될 제목", "v1"), [422, 422]);
+  await flush();
+  expect(result.current.trouble).toBe(SAVE_REJECTED);
+  expect(result.current.isSaved()).toBe(false);
+
+  show(titled("거절될 제목", "v1"));
+  await flush();
+  expect(sent).toEqual([["거절될 제목", "v1"]]);
+  expect(result.current.trouble).toBe(SAVE_REJECTED);
+
+  // 공개하거나 다른 창의 공개를 확인하면 본문은 그대로 두고 기준만 바뀐다.
+  show(titled("거절될 제목"));
+  await flush();
+  await flush();
+  expect(sent).toEqual([
+    ["거절될 제목", "v1"],
+    ["거절될 제목", undefined],
+  ]);
+  expect(result.current.trouble).toBe(SAVE_REJECTED);
+  expect(result.current.isSaved()).toBe(false);
+});
+
+it("거절된 초안을 고치면 저장하고, 되돌리기와 다시 하기는 보내지 않고 안내만 맞춘다", async () => {
+  const { result, sent, show, flush } = opened(titled("거절될 제목", "v1"), [422, 200]);
+  await flush();
+  show(titled("다시 고친 제목", "v1"));
+  await flush();
+  expect(result.current.trouble).toBe("");
+  expect(result.current.isSaved()).toBe(true);
+
+  show(titled("거절될 제목", "v1"));
+  await flush();
+  expect(result.current.trouble).toBe(SAVE_REJECTED);
+  expect(result.current.isSaved()).toBe(false);
+
+  show(titled("다시 고친 제목", "v1"));
+  await flush();
+  expect(result.current.trouble).toBe("");
+  expect(result.current.isSaved()).toBe(true);
+  expect(sent).toEqual([
+    ["거절될 제목", "v1"],
+    ["다시 고친 제목", "v1"],
+  ]);
+});
+
+it("기준 공개본이 있는 초안도 저장 결과를 모르면 되돌린 내용을 다시 보낸다", async () => {
+  const { result, sent, show, flush } = opened(titled("저장한 제목", "v1"), [200, "lost", 200]);
+  await flush();
+  show(titled("응답이 끊긴 제목", "v1"));
+  await flush();
+  show(titled("저장한 제목", "v1"));
+  expect(result.current.isSaved()).toBe(false);
+  await flush();
+  expect(sent).toEqual([
+    ["저장한 제목", "v1"],
+    ["응답이 끊긴 제목", "v1"],
+    ["저장한 제목", "v1"],
+  ]);
+  expect(result.current.isSaved()).toBe(true);
+});
+
+it("거절된 그대로면 사이트를 옮기지 않고, 다시 고쳤으면 안내가 남아 있어도 저장하고 옮긴다", async () => {
+  const { result, sent, show, flush, leave } = opened(titled("거절될 제목"), [422, 200]);
+  await flush();
+  expect(await leave()).toBe(false);
+  expect(sent).toHaveLength(1);
+
+  show(titled("다시 고친 제목"));
+  // 다시 고친 내용을 저장하기 전에는 앞선 안내가 남아 있다.
+  expect(result.current.trouble).toBe(SAVE_REJECTED);
+  expect(await leave()).toBe(true);
+  expect(sent.map(([text]) => text)).toEqual(["거절될 제목", "다시 고친 제목"]);
+  expect(result.current.isSaved()).toBe(true);
+});
+
+it.each([503, "lost", 422] as const)(
+  "거절된 뒤 다시 고친 내용도 저장하지 못하면(%s) 사이트를 옮기지 않는다",
+  async (reply) => {
+    const { result, sent, show, flush, leave } = opened(titled("거절될 제목"), [422, reply]);
+    await flush();
+    show(titled("다시 고친 제목"));
+    expect(await leave()).toBe(false);
+    expect(sent.map(([text]) => text)).toEqual(["거절될 제목", "다시 고친 제목"]);
+    expect(result.current.isSaved()).toBe(false);
+  },
+);
+
+it("계정이 바뀌어 저장을 멈췄으면 저장된 내용으로 되돌려도 사이트를 옮기지 않는다", async () => {
+  const { result, show, flush, leave } = opened(titled("저장한 제목"), [200, 403]);
+  await flush();
+  show(titled("고친 제목"));
+  await flush();
+  show(titled("저장한 제목"));
+  expect(result.current.isSaved()).toBe(true);
+  expect(await leave()).toBe(false);
+});
+
+it("사이트 이동은 응답을 잃은 자기 저장을 식별하고 최신 편집까지 저장한 뒤 허용한다", async () => {
+  const first = titled("처음"), lost = titled("응답을 잃은 편집"), latest = titled("이동 직전 편집");
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ detail: api.DRAFT_CHANGED }, { status: 409 }));
+  const refused = await api.saveDraft("founder-a", { ...latest, version: 1 }).catch((e) => e);
+  const save = vi.spyOn(api, "saveDraft")
+    .mockResolvedValueOnce({ ...first, version: 1 })
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockRejectedValueOnce(refused)
+    .mockResolvedValueOnce({ ...latest, version: 3 });
+  vi.spyOn(api, "loadDraft").mockResolvedValue({ ...lost, version: 2 });
+  const { result, rerender } = renderHook((draft: Draft) => useDraftSave({
+    site: "founder-a", checking: false, draft, paused: false,
+    onExpired: vi.fn(), canChoose: async () => false,
+  }), { initialProps: first });
+  await act(async () => { await result.current.flush(); });
+  rerender(lost);
+  await act(async () => { await result.current.flush(); });
+  rerender(latest);
+  let canLeave = false;
+  await act(async () => { canLeave = await result.current.canLeave(); });
+  expect(canLeave).toBe(true);
+  expect(save.mock.calls.map((call) => call[1].version)).toEqual([0, 1, 1, 2]);
+  expect(result.current.version).toBe(3);
+  expect(result.current.conflict).toBeUndefined();
+  expect(result.current.isSaved()).toBe(true);
 });

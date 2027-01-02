@@ -7,8 +7,10 @@ from fastapi.testclient import TestClient
 from packages import trial_payments as pay
 from packages.local import db, get, put
 from packages.trial_checkout import checkout, management
+from packages.trial_integration_api import management as notices
 
 OPS = "/v1/sites/founder-a/trial-payments"
+NOTICES = "/v1/sites/founder-a/trial-connections"
 BUY = "/sites/founder-a/trial-payments"
 OWNER = {"Authorization": "Bearer dev-a"}
 LINK = {"merchant": "test-1", "mode": "test", "enabled": True}
@@ -67,6 +69,127 @@ def count(kind):
         return conn.execute(
             "SELECT count(*) FROM records WHERE kind=?", (kind,)
         ).fetchone()[0]
+
+
+def test_older_missing_receipt_remains_recoverable_and_refundable(shop):
+    lost = buy(shop, simulate="timeout").json()
+    oid = lost["orderId"]
+    another = browser(shop.app)
+    assert another.get(BUY).status_code == 200
+    for i in range(50):
+        assert buy(another, f"decline-{i}", simulate="decline").json()["state"] == "FAILED"
+    first = shop.get(OPS, headers=OWNER).json()
+    assert len(first["orders"]) == 50
+    assert all(row["state"] == "FAILED" for row in first["orders"])
+    cursor = first["nextCursor"]
+    assert cursor == first["orders"][-1]["orderId"]
+    pending = shop.get(OPS, params={"unknownOnly": True}, headers=OWNER).json()
+    assert [row["orderId"] for row in pending["orders"]] == [oid]
+    assert "noticeGeneration" not in pending["orders"][0]["pending"]
+    assert pending["nextCursor"] is None
+
+    # A newer transaction must not shift the requested page. The operator
+    # must still be able to resolve an old purchase after losing its cookie.
+    assert buy(another, "new", simulate="decline").json()["state"] == "FAILED"
+    shop.cookies.clear()
+    shop.post(OPS + "/connection", json=LINK | {"merchant": "test-2"}, headers=OWNER)
+    params = {"before": cursor}
+    old = shop.get(OPS, params=params, headers=OWNER).json()
+    assert old["orders"] == pending["orders"] and old["nextCursor"] is None
+    for _ in range(2):
+        assert shop.post(f"{OPS}/{oid}/reconcile", headers=OWNER).json()["state"] == "PAID"
+    assert not shop.get(OPS, params={"unknownOnly": True}, headers=OWNER).json()["orders"]
+    for _ in range(2):
+        assert do_refund(shop, oid, "old-shop", 24000).json()["state"] == "CANCELLED"
+    assert another.get(BUY).json()["items"][0]["stock"] == 25
+    detail = shop.get(OPS, params={"orderId": oid}, headers=OWNER).json()
+    assert detail["connection"]["merchant"] == "test-2"
+    row, = detail["orders"]
+    assert row["state"] == "CANCELLED" and row["merchant"] == "test-1"
+    assert row["refunded"] == 24000
+    assert shop.get(OPS, params=params, headers=OWNER).json()["orders"] == [row]
+    assert count("trial-order") == 52
+    assert count("trial-ledger") == count("trial-outbox") == 53
+
+
+def test_order_cursors_handle_ties_and_never_cross_sites(shop):
+    ids = [buy(shop, str(i)).json()["orderId"] for i in range(3)]
+    with db() as c:
+        for oid in sorted(ids, reverse=True):
+            item = get(c, "founder-a", "trial-order", oid)
+            put(c, "founder-a", "trial-order", oid, item | {"created": "2027-01-01T00:00:00+00:00"})
+    first = shop.get(OPS, params={"limit": 2}, headers=OWNER).json()
+    second = shop.get(OPS, params={"before": first["nextCursor"], "limit": 2}, headers=OWNER).json()
+    assert [row["orderId"] for row in first["orders"] + second["orders"]] == sorted(ids, reverse=True)
+    assert second["nextCursor"] is None
+    other = {"Authorization": "Bearer dev-b"}
+    other_ops = OPS.replace("founder-a", "founder-b")
+    for params in ({"orderId": ids[0]}, {"before": ids[0]}):
+        assert shop.get(OPS, params=params, headers=other).status_code == 403
+        assert shop.get(other_ops, params=params, headers=other).status_code == 404
+    assert shop.post(f"{other_ops}/{ids[0]}/reconcile", headers=other).status_code == 404
+    assert shop.post(
+        f"{other_ops}/{ids[0]}/refund", headers=other | {"Idempotency-Key": "foreign"},
+        json={"amount": 24000, "expectedRefunded": 0},
+    ).status_code == 404
+    for params in ({"orderId": ids[0], "unknownOnly": True}, {"before": "bad"}, {"limit": 0}, {"limit": 51}):
+        assert shop.get(OPS, params=params, headers=OWNER).status_code == 422
+
+
+@pytest.mark.parametrize("refund", [False, True])
+@pytest.mark.parametrize("initial, replacement, expected", [
+    ("email", None, 1), ("email", "sms", 0), ("email", "email", 0), (None, "sms", 0),
+    ("legacy", None, 0),
+])
+def test_delayed_payment_and_refund_only_notify_original_consent(
+    shop, monkeypatch, refund, initial, replacement, expected,
+):
+    monkeypatch.setenv("GRIGO_TRIAL_CONNECTIONS", "1")
+    shop.app.include_router(notices)
+
+    def verify(kind):
+        proof = shop.post(NOTICES + "/challenge", headers=OWNER, json={"channel": kind, "consent": True})
+        code = proof.json()["connection"]["code"]
+        assert shop.post(NOTICES + "/verify", headers=OWNER, json={"code": code}).status_code == 200
+
+    def send(key):
+        response = shop.post(
+            NOTICES + "/deliver", headers=OWNER | {"Idempotency-Key": key},
+            json={"scenario": "ok", "sample": False},
+        )
+        return response.json()["outbox"]["sent"]
+
+    # A refund has its own consent boundary, independent of the purchase.
+    if refund:
+        oid = buy(shop).json()["orderId"]
+    if initial:
+        verify("email" if initial == "legacy" else initial)
+    if refund:
+        order = do_refund(shop, oid, "refund", 1000, lost=True).json()
+        assert "noticeGeneration" not in order["pending"]
+    else:
+        order = buy(shop, simulate="timeout").json()
+        oid = order["orderId"]
+    assert order["state"] == "UNKNOWN"
+    if initial == "legacy":
+        # Restore a request created before consent generations were recorded.
+        with db() as c:
+            stored = get(c, "founder-a", "trial-order", oid)
+            assert stored["pending"].pop("noticeGeneration")
+            put(c, "founder-a", "trial-order", oid, stored)
+    if replacement:
+        if initial:
+            assert shop.post(NOTICES + "/disconnect", headers=OWNER).status_code == 200
+        verify(replacement)
+    for i in range(2):
+        result = shop.post(f"{OPS}/{oid}/reconcile", headers=OWNER).json()
+        assert result["state"] == ("PARTIAL" if refund else "PAID")
+        assert send(str(i)) == expected
+    assert count("trial-notice-provider") == expected
+    # No retroactive opt-in. New operations on this order use today's consent.
+    assert do_refund(shop, oid, "next", 500, expected=result["refunded"]).json()["state"] == "PARTIAL"
+    assert send("new") == send("retry") == expected + 1
+    assert count("trial-notice-provider") == expected + 1
 
 
 def test_lost_approval_replay_and_republish(shop):

@@ -9,6 +9,7 @@ import {
   SavedDraft,
   siteImageIssue,
   statusOf,
+  stockPhotoIssue,
 } from "./api";
 import type { Draft } from "./editor";
 import { keptDraft, TAB } from "./tab";
@@ -23,6 +24,9 @@ export const SAVE_FAILED =
 // 서버에 없는 작업이라 더 저장할 수 없을 때(404)
 export const SAVE_STOPPED =
   "이 초안은 더 저장할 수 없어요.\n고친 내용은 이 창에 남아 있어요.";
+// 서버가 형식 오류로 거절했을 때(422)
+export const SAVE_REJECTED =
+  "방금 고친 내용은 저장하지 못했어요.\n되돌리거나 다시 고치면 저장할 수 있어요.";
 // 이 사이트를 쓸 수 없을 때(403). 채팅 수정과 공개의 403 안내와 맞춘다.
 export const SAVE_ACCOUNT =
   "로그인한 계정이 바뀌어서 저장하지 못했어요.\n새로고침한 뒤 계정을 확인해주세요.";
@@ -118,6 +122,7 @@ export function useDraftSave({
     saved = useRef<Mark>(undefined),
     // 서버가 형식 또는 사진 문제로 거절한 내용. 다시 고치기 전에는 보내지 않는다.
     rejected = useRef(""),
+    rejectedMessage = useRef(""),
     sending = useRef<Promise<void>>(undefined),
     syncing = useRef<Promise<void>>(undefined),
     timer = useRef<ReturnType<typeof setTimeout>>(undefined),
@@ -134,7 +139,7 @@ export function useDraftSave({
     if (on) version.current = keptVersion();
   }, [on]);
   function keep(server: SavedDraft, accepted: Draft = server) {
-    rejected.current = "";
+    if (rejectedMessage.current !== SAVE_REJECTED) rejected.current = "";
     version.current = server.version;
     sessionStorage.setItem(TAB.version, String(server.version));
     saved.current = markOf(accepted);
@@ -155,6 +160,12 @@ export function useDraftSave({
     fails.current = 0;
     setTrouble("");
     setConflict(undefined);
+  }
+  // 지금 화면이 서버가 거절한 내용일 때만 알린다. 되돌리거나 다시 고쳐 저장하면 지운다.
+  function tellRejected() {
+    const d = latest.current;
+    const now = !!d && keyOf(d) === rejected.current;
+    setTrouble(now ? rejectedMessage.current : "");
   }
   async function send(d: Draft) {
     // 저장을 시도한 내용은 서버에 없는 것이다. 실패하면 닫을 때 묻는다.
@@ -190,7 +201,7 @@ export function useDraftSave({
       // 확실하지 않으면 덮어쓰지 않고 묻는다.
       keepSaves([]);
       fails.current = 0;
-      setTrouble("");
+      tellRejected();
     } catch (e) {
       const status = statusOf(e),
         changed = status === 409 && detailOf(e) === DRAFT_CHANGED;
@@ -209,6 +220,15 @@ export function useDraftSave({
       if (status === 401) {
         halt("stopped");
         return onExpired();
+      }
+      const photo = stockPhotoIssue(e);
+      if (status === 409 && photo) {
+        // 같은 사진으로 반복 저장하지 않고, 다음 편집부터 자동 저장을 이어 간다.
+        if (latest.current && same(saved.current, latest.current)) return;
+        rejected.current = keyOf(d);
+        rejectedMessage.current = "초안을 저장하지 못했어요.\n" + photo;
+        tellRejected();
+        return;
       }
       // 다른 탭이 먼저 저장했으면 묻는다. 고르면 덮어쓰거나 불러온다.
       if (changed) {
@@ -235,7 +255,8 @@ export function useDraftSave({
       if (image) {
         if (latest.current && same(saved.current, latest.current)) return;
         rejected.current = keyOf(d);
-        setTrouble("초안을 저장하지 못했어요. " + image);
+        rejectedMessage.current = "초안을 저장하지 못했어요. " + image;
+        tellRejected();
         return;
       }
       // 다른 공개나 복원으로 막힌 것은 덮어써도 다시 막힌다. 저장을 멈추고 새로고침을 안내한다.
@@ -252,11 +273,13 @@ export function useDraftSave({
       }
       // 원본에 없는 블록이나 형식 오류. 편집 내용은 그대로 두고, 다시 고치면 그 내용으로 저장한다.
       if (status === 422) {
+        rejectedMessage.current = SAVE_REJECTED;
         rejected.current = keyOf(d);
-        return;
+        return tellRejected();
       }
       // 일시적인 문제. 같은 내용을 다시 보내도 안전하다. 한 번 더 실패하면 알린다.
-      if (++fails.current >= 2) setTrouble(SAVE_FAILED);
+      if (++fails.current >= 2 || photo)
+        setTrouble(photo ? "공용 사진을 확인하지 못했어요. 잠시 뒤 다시 저장해요." : SAVE_FAILED);
       clearTimeout(timer.current);
       timer.current = setTimeout(() => void flush(), SAVE_RETRY_MS);
     }
@@ -295,12 +318,13 @@ export function useDraftSave({
     // 저장한 내용으로 되돌리면 이전 사진 오류와 닫기 경고를 함께 지운다.
     if (same(saved.current, draft)) {
       if (rejected.current && !halted.current) {
-        rejected.current = "";
+        if (rejectedMessage.current !== SAVE_REJECTED) rejected.current = "";
         setTrouble("");
       }
       return sessionStorage.removeItem(TAB.unsaved);
     }
-    if (halted.current || key === rejected.current) return;
+    if (halted.current) return;
+    if (key === rejected.current) return tellRejected();
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
   }, [on, draft, paused]);
@@ -348,14 +372,18 @@ export function useDraftSave({
       document.removeEventListener("visibilitychange", hide);
     };
   });
+  function isSaved() {
+    const draft = latest.current;
+    return !draft || !on || same(saved.current, draft);
+  }
   return {
     trouble,
     conflict,
     flush,
     get version() { return version.current; },
-    isSaved() {
-      const draft = latest.current;
-      return !draft || !on || same(saved.current, draft);
+    isSaved,
+    async canLeave() {
+      return (!trouble || trouble === SAVE_REJECTED) && !(await flush()) && isSaved();
     },
     // 생성이나 AI 수정이 끝나 새 초안을 열었다. 서버의 초안이 같은 내용이면 version을 맞춘다.
     // 작업 번호가 다르면 그 결과는 초안으로 저장되지 않은 것이라 다음 저장에서 알게 된다.
@@ -420,6 +448,7 @@ export function useDraftSave({
       sessionStorage.setItem(TAB.version, String(server.version));
       saved.current = markOf(server);
       resume();
+      tellRejected();
       void flush();
     },
     // 409 팝업에서 새로 불러오기를 고른 것. 서버의 초안을 돌려주면 화면이 연다.

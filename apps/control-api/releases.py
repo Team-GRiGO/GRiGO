@@ -23,6 +23,7 @@ from sites import router as sites
 from packages import domains, section_images
 from packages.incidents import queue_check, settle
 from packages.local import blocked, db, get, once, owner, put
+from packages.stock_photos import require_available, require_publishable
 from packages.sitespec import (
     ROOT,
     A,
@@ -483,6 +484,7 @@ def change_visibility(site, key, action, slug=None):
             section_images.require_uploads(conn, site, active["spec"], domains.published_pages(conn, site))
         if pending_request(conn, site):
             raise HTTPException(409, "release in progress")
+        require_publishable(get(conn, site, "active", "current"), domains.published_pages(conn, site))
         return domains.requested(conn, site, slug)
 
     def change(_):
@@ -582,6 +584,10 @@ def activate(conn, site, request_id, snapshot, staged=None, *, delivered=False):
     spec = snapshot["spec"]
     version = snapshot["releaseId"]
     pages = snapshot.get("pages", [])
+    # A split-DB receipt only records the worker's completed public switch.
+    # A newer photo policy must not prevent that history from catching up.
+    if not delivered:
+        require_publishable(spec, pages)
     if release_hash(spec, pages) != snapshot["specHash"]:
         fail(conn, site, request_id, "HASH_MISMATCH")
         return
@@ -707,6 +713,7 @@ def finish_publish(site, request_id):
             if not slugs:
                 activate(conn, site, request_id, snapshot)
                 return
+            require_available(snapshot["spec"], snapshot.get("pages", []))
             fv = _static_form_version(conn, site, snapshot["spec"])
 
         # Upload and validate the immutable generation outside SQLite's writer
@@ -829,6 +836,8 @@ def restore_page(conn, site, body: Restore, generation, request_id):
 
 def accept(conn, site, request_id, background, *, spec, pages, source, **fields):
     """Store an approved release and publish it after this transaction."""
+    # This includes owner and incident restores. Never rewrite archived specs or hashes.
+    require_publishable(spec, pages)
     if os.getenv("GRIGO_SPLIT_DB_TEST") == "1" and (
         pages or source.get("slug") or domains.addresses(conn, site)
     ):
