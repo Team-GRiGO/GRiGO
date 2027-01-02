@@ -1,4 +1,4 @@
-import { isSections, type LinkTarget, type PageKind, type Spec } from "@grigo/renderer";
+import { isSections, validPagePath, type LinkTarget, type PageKind, type Spec } from "@grigo/renderer";
 import styles from "./page-links.module.css";
 
 type Item = { id: string; name: string; price: number; image?: string };
@@ -16,8 +16,6 @@ export type PublicRoutes = {
   current?: string;
 };
 
-const validPath = (path: string) => typeof path === "string" &&
-  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(path) && !path.startsWith("xn--");
 const validId = (id: string) => typeof id === "string" && /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(id);
 
 // 공개 당시에 함께 저장한 경로, 본문, 항목만 읽는다.
@@ -25,7 +23,7 @@ export function readPage<T extends PublicRoutes>(site: T, path: string, itemId: 
   // 200 응답에 본문이 없으면 주소 오류가 아니다. 호출자가 다시 시도할 수 있게 한다.
   if (!site?.spec || !Array.isArray(site.spec.blocks)) throw Error("Invalid home response");
   if (!path) return site;
-  if (!validPath(path)) return;
+  if (!validPagePath(path)) return;
   const page = site.pages?.find((p) => p.path === path);
   if (!page) return;
   if (!page.spec || !Array.isArray(page.spec.blocks)) throw Error("Invalid page response");
@@ -59,7 +57,7 @@ export function buttonHref(site: PublicRoutes, target: LinkTarget, published: bo
   if (target.kind === "page" && target.pageId === "home") return address(site.siteId, "", published);
   if (!validId(target.pageId)) return;
   const page = site.pages?.find((p) => p.pageId === target.pageId);
-  if (!page || !validPath(page.path)) return;
+  if (!page || !validPagePath(page.path)) return;
   if (target.kind === "item") {
     if (page.kind !== "detail" || !validId(target.itemId) ||
         !site.items?.some((item) => item.id === target.itemId)) return;
@@ -117,7 +115,7 @@ export function PageMenu({ site, published, drawn, feature }: {
     <div className={styles.routes}>
       {!!site.pages?.length && <nav className="public-pages" aria-label="페이지 이동">
         <a href={address(site.siteId, "", published)} aria-current={!site.current ? "page" : undefined}>홈</a>
-        {site.pages.map(({ pageId, path, title, kind }) => kind !== "detail" && validPath(path) && (
+        {site.pages.map(({ pageId, path, title, kind }) => kind !== "detail" && validPagePath(path) && (
           <a key={pageId ?? path} href={address(site.siteId, path, published)}
             aria-current={site.current === path ? "page" : undefined}>{title}</a>
         ))}

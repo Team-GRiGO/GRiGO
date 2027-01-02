@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { textOf, type LinkTarget, type PageKind, type SiteLink, type Spec } from "@grigo/renderer";
-import { validSlug, type ExtraPage } from "./api";
+import { textOf, validPagePath, type LinkTarget, type PageKind, type SiteLink, type Spec } from "@grigo/renderer";
+import type { ExtraPage } from "./api";
 import { sharedFrame } from "./shared-frame";
 import styles from "./page-links.module.css";
 
@@ -11,8 +11,7 @@ const kinds: Record<PageKind, string> = {
 const idPattern = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 const random = () => crypto.randomUUID().replaceAll("-", "");
 export const newPageId = () => "p_" + random();
-export const validPagePath = (path: string) => validSlug(path) &&
-  !["assets", "sections", "api", "static", "sites", "v1", "auth"].includes(path);
+export { validPagePath };
 
 export function PageKindField({ value, onChange }: {
   value: PageKind;

@@ -34,6 +34,10 @@ export type LinkTarget =
   | { kind: "item"; pageId: string; itemId: string }
   | { kind: "feature"; feature: "apply" | "booking" };
 export type SiteLink = { id: string; label: string; target: LinkTarget };
+// 서버의 추가 페이지 경로 규칙과 맞춘다. xn-- 접두사 제한은 호스트명에만 적용한다.
+export const validPagePath = (path: string) => typeof path === "string" &&
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(path) &&
+  !["assets", "sections", "api", "static", "sites", "v1", "auth"].includes(path);
 // 방문자가 채우는 신청 폼. 형식은 packages/sitespec의 FormConfig다.
 export type FormConfig = {
   title: string;

@@ -191,6 +191,27 @@ def test_legacy_pages_remain_editable_without_page_links(clients, monkeypatch):
         assert domains.published_pages(conn, SITE) == [legacy]
 
 
+def test_xn_prefix_is_a_legacy_page_path_but_never_a_host(clients):
+    owner, visitor = clients
+    path = "xn--news"
+    legacy = {"path": path, "title": "News", "spec": A["spec"]}
+    assert publish(owner, "legacy", [legacy], None).status_code == 202
+    with db() as conn:
+        assert domains.unavailable(conn, SITE, path) == "invalid"
+        domains.bind(conn, SITE, ["demo-one"])
+    assert visitor.get("/hosts/demo-one/" + path).status_code == 200
+    version = owner.get(ROOT + "pages").json()["version"]
+    for bad in ("api", "sections", path + "/extra", path + "-"):
+        invalid = owner.post(ROOT + "pages", json=dict(pages=[article(bad)], version=version))
+        assert invalid.status_code == 422
+    links = [button("read", kind="page", pageId="p_more")]
+    assert publish(owner, "upgrade", [article(path)], links, version).status_code == 202
+    live = visitor.get("/sites/" + SITE).json()
+    assert live["spec"]["links"] == links
+    assert live["pages"][0]["path"] == path
+    assert visitor.get("/hosts/demo-one/" + path).status_code == 200
+
+
 def test_legacy_upgrade_duplicate_id_and_disabled_forms(clients):
     owner, visitor = clients
     url = ROOT + "pages"

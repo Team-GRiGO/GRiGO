@@ -3,8 +3,9 @@ import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { contentOf, type Spec } from "@grigo/renderer";
-import type { ExtraPage } from "./api";
-import { linkWarning, PageSettings } from "./page-links";
+import { validSlug, type ExtraPage } from "./api";
+import { heldLocation } from "./held-photos";
+import { linkWarning, PageSettings, validPagePath } from "./page-links";
 import { AddPage } from "./workspaces";
 import { buttonHref, homeApplyHref, PageMenu, type PublicRoutes, readPage } from "../../runtime-web/app/page-links";
 
@@ -94,6 +95,28 @@ it("추가 페이지의 이름과 경로를 바꿔도 기존 ID로 새 주소를
   expect(buttonHref({ ...all, pages }, target, true)).toBe("/books");
   expect(buttonHref({ ...all, pages }, target, false)).toBe("/?site=founder-a&page=books");
   expect(buttonHref({ ...all, pages: [{ ...pages[0], path: "//bad.invalid" }] }, target, true)).toBeUndefined();
+});
+
+it("기존 xn-- 경로는 메뉴와 ID 버튼에서 열되 같은 이름의 하위 도메인은 허용하지 않는다", () => {
+  const path = "xn--news";
+  const legacy = { ...old, path };
+  const site = { ...all, pages: [legacy] };
+  expect(validSlug(path)).toBe(false);
+  expect(validPagePath(path)).toBe(true);
+  expect(readPage(site, path, null)?.current).toBe(path);
+  const { rerender } = render(<PageMenu site={site} published feature={vi.fn()} />);
+  expect(screen.getByRole("link", { name: legacy.title }).getAttribute("href")).toBe("/xn--news");
+  const page = { ...legacy, pageId: "p_news", kind: "article" as const };
+  const target = { kind: "page", pageId: page.pageId } as const;
+  const upgraded = { ...site, pages: [page], spec: { ...home, links: [{ id: "news", label: "소식", target }] } };
+  rerender(<PageMenu site={upgraded} published={false} feature={vi.fn()} />);
+  expect(screen.getByRole("link", { name: "소식" }).getAttribute("href")).toBe("/?site=founder-a&page=xn--news");
+  expect(buttonHref(upgraded, target, true)).toBe("/xn--news");
+  expect(heldLocation("STOCK_PHOTO_UNAVAILABLE:xn--news:2")).toEqual({ path, sections: "2" });
+  for (const bad of ["//bad.invalid", "xn--news/extra", "xn--news-", "xn--", "api", "sections"]) {
+    expect(validPagePath(bad)).toBe(false);
+    expect(readPage({ ...site, pages: [{ ...legacy, path: bad }] }, bad, null)).toBeUndefined();
+  }
 });
 
 it("없는 주소와 API가 본문을 빠뜨린 경우를 구분한다", () => {
