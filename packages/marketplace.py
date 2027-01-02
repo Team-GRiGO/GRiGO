@@ -34,8 +34,8 @@ def module_states(ids, spec, conn=None, site=None):
     for name in dict.fromkeys(
         name for key in ids for name in (*MODULES.get(key, (None, ()))[1], key)
     ):
-        module = MODULES.get(name, (None,))[0]
-        if module is None or not module.enabled():
+        module, before = MODULES.get(name, (None, ()))
+        if module is None or not all(m.enabled() for m in (module, *(MODULES[b][0] for b in before))):
             states.append({"id": name, "state": "unsupported", "missing": []})
             continue
         missing = ["form"] if name == "forms" and not (spec or {}).get("form") else []

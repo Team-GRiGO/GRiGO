@@ -296,12 +296,13 @@ def module_site(monkeypatch, *needed):
     return client, f"/v1/sites/{site}", site
 
 
-def publish(client, site, key, **change):
+def publish(client, site, key, base=None, **change):
     draft = client.get(site + "/draft").json()
     spec = draft["spec"] | change
     return client.post(
         site + "/releases",
-        json={"jobId": draft["jobId"], "revision": draft["revision"], "spec": spec},
+        json={"jobId": draft["jobId"], "revision": draft["revision"], "spec": spec}
+        | ({"baseRelease": base} if base else {}),
         headers={"Idempotency-Key": key},
     )
 
@@ -357,6 +358,13 @@ def test_required_booking_is_shown_first_and_checked_when_publishing(monkeypatch
     )
     assert back.status_code == 202
     assert client.get(site + "/booking").json() == {"open": False}
+    assert client.post(site + "/unpublish", headers={"Idempotency-Key": "down"}).status_code == 200
+    assert client.post(site + "/reopen", headers={"Idempotency-Key": "up"}).status_code == 200
+    assert client.get(site + "/booking").json() == {"open": False}
+
+    # Without visitor login on this server the founder could never open booking.
+    monkeypatch.delenv("GRIGO_CUSTOMERS")
+    assert [m["state"] for m in client.get(site + "/modules").json()] == ["unsupported"] * 2
 
 
 def test_required_form_survives_ai_edits_but_not_a_new_page(monkeypatch):
@@ -390,6 +398,8 @@ def test_required_form_survives_ai_edits_but_not_a_new_page(monkeypatch):
     )
     assert made.status_code == 202
     assert client.get(site + "/modules").json() == []
+    base = client.get(site + "/releases").json()[0]["releaseId"]
+    assert publish(client, site, "new-page", base=base).status_code == 202
 
 
 def test_unregistered_or_switched_off_modules_are_unsupported(monkeypatch):
