@@ -78,6 +78,15 @@ def _read(site, asset, digest):
 
 def image_digest(c, site, asset, *, preview=False):
     """Authorize within the same snapshot as the page, before touching any files."""
+    if not preview and os.getenv("GRIGO_STORAGE") == "rds":
+        # Do not grant the public role access to editor metadata or draft uploads.
+        row = c.execute(
+            "SELECT digest FROM grigo.published_image_digests WHERE site=? AND asset=?",
+            (site, asset),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404)
+        return row[0]
     saved = pinned(c, site).get(asset)
     if saved:
         return saved["digest"]

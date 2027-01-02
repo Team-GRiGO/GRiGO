@@ -84,6 +84,8 @@ replaced that operation.
 
 Stop all publishers and drain queued writes. Use the original control database,
 stack, AWS account and region. Preserve the DB and journal until verified.
+After RDS cutover, load both environment files through the service manager for
+the checker and recovery commands as described in [the cutover guide](../postgres/web.md).
 Run `python -m packages.edge_recovery SITE_ID --check` to inspect the reservation
 without changing application records or edge pointers.
 
