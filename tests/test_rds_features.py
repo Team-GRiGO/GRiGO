@@ -4,6 +4,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from threading import Event
 from time import monotonic
 
@@ -400,6 +401,75 @@ def take_requests():
         assert booking.reserve(conn, SITE, "member1", "book", request) == item
         assert booking.offered(conn, SITE)["sessions"][0]["left"] == 0
     return item["bookingId"]
+
+
+def store_image_fixture():
+    first, extra, private = ("asset_upload_" + char * 32 for char in "abc")
+    data = b"RIFF0000WEBPsynthetic"
+    digest = sha256(data).hexdigest()
+    pins = {a: {"label": "not-public.webp", "digest": digest, "size": len(data)} for a in (first, extra, private)}
+
+    def page(props):
+        return {"spec": {"schemaVersion": 2, "blocks": [{"props": props}]}}
+
+    with db() as conn:
+        put(conn, SITE, "files", "editor", pins)
+        put(conn, SITE, "files", "current", [{"name": "unpublished upload"}])
+        put(conn, SITE, "active", "current", page({"image": first, "title": private}))
+        put(conn, SITE, "published-pages", "current", [page({"items": [{"avatars": [extra]}]})])
+        put(conn, "other-site", "files", "editor", pins)
+    return first, extra, private, data
+
+
+def test_public_role_reads_only_released_image_digests(web, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from runtime import app
+
+    from packages import publish_assets, section_images
+
+    monkeypatch.setenv("GRIGO_DATA", str(tmp_path))
+    monkeypatch.delenv("GRIGO_PUBLISH_STACK", raising=False)
+    first, extra, private, data = store_image_fixture()
+    directory = section_images.folder(SITE)
+    directory.mkdir(parents=True)
+    for asset in (first, extra, private):
+        (directory / asset.removeprefix("asset_upload_")).write_bytes(data)
+    with db("runtime", read_only=True) as conn:
+        assert get(conn, SITE, "files", "editor") is None
+        assert get(conn, SITE, "files", "current") is None
+        assert section_images.image_digest(conn, SITE, first) == sha256(data).hexdigest()
+        assert set(conn.execute("SELECT site,asset FROM grigo.published_image_digests")) == {(SITE, first), (SITE, extra)}
+    client = TestClient(app)
+    url = f"/sites/{SITE}/images/"
+    for asset in (first, extra):
+        response = client.get(url + asset)
+        assert (response.status_code, response.content) == (200, data)
+        assert client.get(url + asset, headers={"If-None-Match": response.headers["etag"]}).status_code == 304
+    assert client.get(url + private).status_code == 404
+    assert client.get("/sites/other-site/images/" + first).status_code == 404
+    # The photo manifest is a snapshot read, not a competing writer.
+    monkeypatch.setattr(publish_assets, "_files", lambda *_: {})
+    with db() as writer:
+        spec = get(writer, SITE, "active", "current")["spec"]
+        _, photos = publish_assets._stage(tmp_path, [spec], SITE)
+        assert photos
+        put(writer, SITE, "publication", "reopenUntil", 4102444800)
+    assert client.get(url + first).status_code == 404
+    with db("runtime", read_only=True) as conn:
+        assert conn.execute("SELECT * FROM grigo.published_image_digests").fetchall() == []
+
+
+def test_photo_migration_matches_the_public_projection(web, tmp_path, monkeypatch):
+    with monkeypatch.context() as source_env:
+        source_env.setenv("GRIGO_STORAGE", "sqlite")
+        source_env.setenv("GRIGO_DATA", str(tmp_path))
+        first, extra, _, _ = store_image_fixture()
+    with sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True) as source:
+        migrate(source, web)
+        migrate(source, web, apply=True)
+        migrate(source, web)
+    with db("runtime", read_only=True) as conn:
+        assert set(conn.execute("SELECT asset FROM grigo.published_image_digests")) == {(first,), (extra,)}
 
 
 def test_visitor_events_host_and_module_permissions(web):

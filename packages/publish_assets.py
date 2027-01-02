@@ -373,7 +373,7 @@ def _stage(directory, specs, site):
     if selected:
         from packages.local import db
 
-        with db() as conn:
+        with db(read_only=True) as conn:
             saved = section_images.pinned(conn, site)
         for asset in selected:
             if asset not in saved:

@@ -65,6 +65,32 @@ def transfer_features(source, conn, scope):
         print(scope, table, len(rows), "source rows")
 
 
+def verify_published_images(records, conn, apply):
+    """Compare the runtime projection separately. The raw editor row stays private."""
+    from packages.section_images import selected
+
+    wanted = {"active": "current", "published-pages": "current", "publication": "reopenUntil", "files": "editor"}
+    photos = {}
+    for site, kind, key, data in records:
+        if wanted.get(kind) == key:
+            photos.setdefault(site, {})[kind] = json.loads(data)
+    expected = set()
+    for site, values in photos.items():
+        if not values.get("active") or values.get("publication") is not None:
+            continue
+        pages = [values["active"], *(values.get("published-pages") or [])]
+        assets = selected(*(page.get("spec", {}) for page in pages))
+        for asset in assets:
+            digest = (values.get("files") or {}).get(asset, {}).get("digest")
+            if not digest:
+                raise ValueError("Missing published image digest")
+            expected.add((site, asset, digest))
+    actual = set(conn.execute("SELECT site,asset,digest FROM grigo.published_image_digests").fetchall())
+    if not actual <= expected or (apply and actual != expected):
+        raise ValueError("Target differs: published image digests")
+    print("runtime published image digests", len(actual), "matched")
+
+
 def migrate(source, connect, apply=False):
     # The public API reads active releases written by the control API.
     records = source_rows(source, "records", "site,kind,id,data")
@@ -117,6 +143,8 @@ def migrate(source, connect, apply=False):
                 if actual != target:
                     raise ValueError("Target differs: " + scope + "/" + table)
                 print(scope, table, len(subset), "matched")
+            if scope == "runtime":
+                verify_published_images(records, conn, apply)
             transfer_features(source, conn, scope)
             if not apply:
                 conn.rollback()

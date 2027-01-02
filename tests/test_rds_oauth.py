@@ -57,6 +57,7 @@ def install(open_db):
         owner.autocommit = True
         owner.execute((ROOT / "oauth.sql").read_text(encoding="utf8"))
         owner.execute((ROOT / "web_features.sql").read_text(encoding="utf8"))
+        owner.execute((ROOT / "web_images.sql").read_text(encoding="utf8"))
 
 
 @pytest.mark.parametrize("existing", ["session", "member"])

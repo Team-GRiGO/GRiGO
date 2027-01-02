@@ -1,5 +1,5 @@
 -- Run as migration owner only in a new, dedicated application database.
--- Follow with oauth.sql and web_features.sql before starting either API.
+-- Follow with oauth.sql, web_features.sql and web_images.sql before starting either API.
 -- Existing #135 schemas use only the missing migrations, never this initializer.
 CREATE SCHEMA grigo;
 REVOKE ALL ON SCHEMA grigo FROM PUBLIC;
