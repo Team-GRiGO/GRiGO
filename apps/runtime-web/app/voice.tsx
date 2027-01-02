@@ -18,6 +18,7 @@ type Config = {
 };
 type Offer = { voiceVersion: string; config: Config };
 type Answer = string | number | string[];
+const KINDS = ["review", "survey"] as const;
 
 // packages/voice.py의 MAX_TEXT, MAX_COMMENT와 같다.
 const LENGTHS = { text: 100, long: 1000 };
@@ -59,7 +60,9 @@ function valueOf(f: Field, saved: Answer | undefined): Answer | undefined {
   if (f.type === "rating") return typeof saved === "number" ? saved : undefined;
   if (f.type === "tags") return Array.isArray(saved) ? saved.filter((t) => f.options!.includes(t)) : [];
   if (typeof saved !== "string") return undefined;
-  return f.type === "choice" && !f.options!.includes(saved) ? undefined : saved;
+  if (f.type === "choice") return f.options!.includes(saved) ? saved : undefined;
+  // 긴 글에서 짧은 글로 바뀌면 입력칸에 보이지 않는 줄바꿈이 남는다.
+  return f.type === "text" ? saved.replace(/\s*\n\s*/g, " ") : saved;
 }
 
 // 페이지 끝의 리뷰·설문 버튼과 창. 받지 않거나 확인하지 못하면 아무것도 보여주지 않는다.
@@ -84,7 +87,11 @@ export function Voice({
   spec: object;
 }) {
   const id = useId();
-  const [offer, set] = useState<Offer>();
+  // open은 지금 받는 종류다. 쓰던 글이 사라지지 않게 더는 받지 않는 종류의 창도 남긴다.
+  const [{ open, offers }, set] = useState<{ open: Kind[]; offers: Partial<Record<Kind, Offer>> }>({
+    open: [],
+    offers: {},
+  });
   const review = useRef<HTMLDialogElement>(null),
     survey = useRef<HTMLDialogElement>(null),
     opener = useRef<HTMLElement>(null);
@@ -98,18 +105,21 @@ export function Voice({
     const found = await res.json();
     return found.open && found.config ? found : undefined;
   }
+  const take = (found: Offer) =>
+    set(({ offers }) => {
+      const open = KINDS.filter((kind) => found.config[kind].enabled);
+      return { open, offers: { ...offers, ...Object.fromEntries(open.map((kind) => [kind, found])) } };
+    });
   useEffect(() => {
     let active = true;
-    load().then((found) => active && set(found), () => {});
+    load().then((found) => active && found && take(found), () => {});
     return () => {
       active = false;
     };
   }, [at]);
 
-  if (!offer || frame === null || frame === undefined) return null;
+  if (!open.length || frame === null || frame === undefined) return null;
   const pops = { review, survey };
-  const kinds = (["review", "survey"] as const).filter((kind) => offer.config[kind].enabled);
-  if (!kinds.length) return null;
   const band = (
     <section className="voice" aria-labelledby={id} style={actionColors(color)}>
       <style>{BAND}</style>
@@ -119,7 +129,7 @@ export function Voice({
           <p>짧은 의견도 큰 도움이 돼요.</p>
         </div>
         <div className="voice-go">
-          {kinds.map((kind) => (
+          {open.map((kind) => (
             <button
               key={kind}
               type="button"
@@ -139,12 +149,12 @@ export function Voice({
   return (
     <>
       {frame ? <Inside page={frame} spec={spec}>{band}</Inside> : band}
-      {kinds.map((kind) => (
+      {KINDS.map((kind) => offers[kind] && (
         <Ask
           key={kind}
           pop={pops[kind]}
           kind={kind}
-          offer={offer}
+          offer={offers[kind]}
           name={name}
           color={color}
           login={login}
@@ -161,7 +171,7 @@ export function Voice({
             const found = await load();
             // 이 종류를 더는 받지 않으면 쓰던 창이 사라지지 않게 보던 질문을 그대로 둔다.
             if (!found?.config[kind].enabled) return false;
-            set(found);
+            take(found);
             return true;
           }}
           // 섹션 페이지의 버튼은 iframe 안에 있어 브라우저가 포커스를 돌려주지 못한다.
@@ -212,8 +222,8 @@ function Ask({
     [wrong, setWrong] = useState<Record<string, string>>({}),
     [message, say] = useState(""),
     [state, set] = useState<"open" | "sending" | "done" | "closed">("open");
-  // 같은 내용을 다시 보내면 같은 번호를 써서 한 건만 저장한다.
-  const last = useRef({ key: "", body: "" });
+  // 내용마다 번호를 기억한다. 고쳤다가 되돌려 다시 보내도 한 건만 저장한다.
+  const keys = useRef(new Map<string, string>());
   const fields = fieldsOf(kind, config);
   const word = kind === "review" ? "리뷰" : "설문";
 
@@ -239,14 +249,15 @@ function Ask({
       ...(kind === "review" ? values : { answers: values }),
       consent,
     });
-    if (last.current.body !== body) last.current = { key: crypto.randomUUID(), body };
+    const key = keys.current.get(body) ?? crypto.randomUUID();
+    keys.current.set(body, key);
     set("sending");
     say("");
     setWrong({});
     try {
-      const res = await post(body, last.current.key);
+      const res = await post(body, key);
       if (res.ok) {
-        last.current = { key: "", body: "" };
+        keys.current.clear();
         setAnswers({});
         agree(false);
         return set("done");
@@ -259,7 +270,7 @@ function Ask({
         say("질문이 바뀌었어요. 쓴 내용은 남겨 뒀어요. 확인하고 다시 동의해 주세요.");
       } else if (res.status === 409) {
         // 이 번호는 다른 내용에 쓰였다. 다음에는 새 번호로 보낸다.
-        last.current = { key: "", body: "" };
+        keys.current.delete(body);
         say("보내지 못했어요. 쓴 내용은 그대로예요. 다시 보내 주세요.");
       } else if (detail?.fields) {
         setWrong(detail.fields);
@@ -273,16 +284,20 @@ function Ask({
 
   const why = (key: string) =>
     wrong[key] && (
-      <p className="apply-wrong" id={id + key + "-wrong"}>
+      <p className="apply-wrong" id={id + "-" + key + "-wrong"}>
         {wrong[key]}
       </p>
     );
   const marks = (key: string) => ({
     "aria-invalid": !!wrong[key],
-    "aria-describedby": wrong[key] ? id + key + "-wrong" : undefined,
+    "aria-describedby": wrong[key] ? id + "-" + key + "-wrong" : undefined,
   });
   function field(f: Field) {
     const value = valueOf(f, answers[f.id]);
+    // 꼭 답하지 않아도 되는 항목은 고른 것을 다시 누르면 취소된다.
+    const undo = (same: boolean) => () => {
+      if (same && !f.required) setAnswers(({ [f.id]: _, ...rest }) => rest);
+    };
     const save = (next: Answer) => setAnswers((now) => ({ ...now, [f.id]: next }));
     const label = (
       <>
@@ -293,7 +308,7 @@ function Ask({
     if (f.type === "text" || f.type === "long") {
       const common = {
         ...marks(f.id),
-        id: id + f.id,
+        id: id + "-" + f.id,
         "aria-required": f.required,
         value: (value as string) ?? "",
         placeholder: f.placeholder,
@@ -302,7 +317,7 @@ function Ask({
       };
       return (
         <div className="apply-field" key={f.id}>
-          <label htmlFor={id + f.id}>{label}</label>
+          <label htmlFor={id + "-" + f.id}>{label}</label>
           {f.type === "text" ? <input {...common} /> : <textarea {...common} rows={kind === "review" ? 4 : 3} />}
           {kind === "review" && (
             <span className="voice-count">{common.value.length.toLocaleString()} / 1,000</span>
@@ -332,6 +347,7 @@ function Ask({
                       aria-label={n + "점"}
                       checked={value === n}
                       onChange={() => save(n)}
+                      onClick={undo(value === n)}
                     />
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z" />
@@ -347,6 +363,7 @@ function Ask({
                     type={f.type === "tags" ? "checkbox" : "radio"}
                     name={id + f.id}
                     checked={f.type === "tags" ? picked.includes(o) : value === o}
+                    onClick={f.type === "tags" ? undefined : undo(value === o)}
                     onChange={() =>
                       save(f.type !== "tags" ? o : picked.includes(o) ? picked.filter((t) => t !== o) : [...picked, o])
                     }
@@ -415,7 +432,7 @@ function Ask({
                 type="checkbox"
                 aria-required
                 aria-invalid={!!wrong.consent}
-                aria-describedby={id + "why" + (wrong.consent ? " " + id + "consent-wrong" : "")}
+                aria-describedby={id + "why" + (wrong.consent ? " " + id + "-consent-wrong" : "")}
                 checked={consent}
                 onChange={(e) => agree(e.target.checked)}
               />
@@ -425,9 +442,12 @@ function Ask({
                   목적: {config.consentPurpose}
                   <br />
                   항목:{" "}
-                  {kind === "survey"
-                    ? "설문에 답한 내용"
-                    : ["별점", ...(config.review.tags.length ? ["좋았던 점"] : []), "후기"].join(", ")}
+                  {[
+                    ...(kind === "survey"
+                      ? ["설문에 답한 내용"]
+                      : ["별점", ...(config.review.tags.length ? ["좋았던 점"] : []), "후기"]),
+                    ...(login ? ["로그인한 경우 회원 번호"] : []),
+                  ].join(", ")}
                 </small>
               </div>
             </div>

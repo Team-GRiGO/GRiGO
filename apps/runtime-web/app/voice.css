@@ -19,6 +19,9 @@
   font-size: 15px;
   font-weight: 600;
 }
+.voice-ask h2,
+.voice-ask .apply-consent > div,
+.voice-ask .voice-who,
 .voice-ask .apply-field,
 .voice-ask legend,
 .voice-tags label {

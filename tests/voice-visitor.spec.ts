@@ -45,11 +45,12 @@ const sections = (html: string) => ({
 const CHANGED = { status: 409, json: { detail: "VOICE_CHANGED" } };
 
 // 의견 API만 흉내 낸다. offer를 바꾸면 다음 조회부터 새 설정이 오고, replies를 다 쓰면 201로 답한다.
-async function setup(page: Page, shop: Shop = pottery, { login = false, spec = {} as object } = {}) {
+async function setup(page: Page, shop: Shop = pottery, { login = false, collect = false, spec = {} as object } = {}) {
   const site = {
     siteId: "founder-a",
     releaseId: "v1",
     login,
+    collect,
     spec: {
       schemaVersion: 1,
       siteName: shop.name,
@@ -96,7 +97,8 @@ async function write(page: Page, text = "그릇 두 개를 완성했어요.") {
 const submit = (page: Page) => page.locator("dialog[open] .apply-send");
 
 test("의견 · 리뷰를 보내고 다시 열면 비어 있으며 쓴 글을 어디에도 남기지 않는다", async ({ page }) => {
-  const server = await setup(page);
+  const server = await setup(page, pottery, { collect: true });
+  await page.route("**/sites/founder-a/events", (route) => route.fulfill({ headers, status: 204 }));
   const logs: string[] = [];
   const urls: string[] = [];
   page.on("console", (m) => logs.push(m.text()));
@@ -124,6 +126,7 @@ test("의견 · 리뷰를 보내고 다시 열면 비어 있으며 쓴 글을 �
   await open.click();
   await expect(box.getByLabel("후기")).toHaveValue("");
   await expect(box.getByRole("checkbox", { name: /동의해요/ })).not.toBeChecked();
+  expect(urls.join()).toContain("/events");
   const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + location.href);
   expect(kept + logs.join() + decodeURIComponent(urls.join())).not.toContain("비밀스러운");
 });
@@ -139,6 +142,7 @@ test("의견 · 다른 업종은 켠 설문만 보이고 없는 답은 보내지
   // 로그인한 방문자의 회원 번호는 함께 저장되므로 이름 없이 전달된다고 하지 않는다.
   await expect(box.getByText("바퀴상점에 전달돼요.")).toBeVisible();
   await expect(box.getByText("이름 없이")).toHaveCount(0);
+  await expect(box.getByText("설문에 답한 내용, 로그인한 경우 회원 번호")).toBeVisible();
   await box.getByText("펑크").click();
   await box.getByRole("checkbox").check();
   await submit(page).click();
@@ -220,6 +224,86 @@ test("의견 · 질문이 바뀌면 글은 남기고 없어진 답을 뺀 뒤 �
   await expect(box.getByRole("status")).toBeVisible();
   expect(server.sent[1].body).toMatchObject({ voiceVersion: "v2", tags: [], rating: 4 });
   expect(server.sent[1].key).not.toBe(server.sent[0].key);
+});
+
+test("의견 · 응답을 잃은 뒤 고쳤다가 되돌려도 처음 번호로 보낸다", async ({ page }) => {
+  const server = await setup(page);
+  server.replies = ["lost", { status: 422, json: { detail: { fields: { comment: "쓸 수 없는 글자가 있어요." } } } }];
+  await page.goto(home);
+  const box = await write(page, "처음 글");
+  await submit(page).click();
+  await expect(box.getByRole("alert")).toContainText("보내지 못했어요.");
+  await box.getByLabel("후기").fill("고친 글");
+  await submit(page).click();
+  await expect(box.getByRole("alert")).toHaveText("표시한 항목을 확인해 주세요.");
+  await box.getByLabel("후기").fill("처음 글");
+  await submit(page).click();
+  await expect(box.getByRole("status")).toContainText("리뷰를 보냈어요");
+  expect(server.sent[1].key).not.toBe(server.sent[0].key);
+  expect(server.sent[2]).toEqual(server.sent[0]);
+});
+
+test("의견 · 리뷰의 새 질문을 받는 사이에 설문이 꺼져도 쓰던 설문은 남는다", async ({ page }) => {
+  const server = await setup(page);
+  server.replies = [CHANGED];
+  let free!: () => void;
+  server.hold = new Promise((done) => { free = done; });
+  await page.goto(home);
+  await write(page);
+  await submit(page).click();
+  await expect.poll(() => server.sent.length).toBe(1);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "설문 참여하기" }).click();
+  const box = page.getByRole("dialog", { name: "수업 설문" });
+  await box.getByLabel("다음에 만들고 싶은 것").fill("머그컵");
+  server.offer.json = {
+    open: true, voiceVersion: "v2", config: { ...pottery.config, survey: { enabled: false, title: "", questions: [] } },
+  };
+  free();
+  await expect.poll(() => server.asked).toBe(2);
+  await expect(page.locator(".voice-go button")).toHaveCount(1);
+  await expect(box.getByLabel("다음에 만들고 싶은 것")).toHaveValue("머그컵");
+});
+
+test("의견 · 고른 답을 취소하고 긴 글이 짧은 글로 바뀌면 줄바꿈을 뺀다", async ({ page }) => {
+  const ask = (type: string) => ({
+    ...bike.config,
+    survey: { enabled: true, title: "이용 설문", questions: [
+      { id: "star", type: "rating", label: "편했나요?", required: false },
+      { id: "why", type: type, label: "바라는 점", required: false },
+    ] },
+  });
+  const server = await setup(page, { ...bike, config: ask("long") });
+  server.replies = [CHANGED];
+  await page.goto(home);
+  await page.getByRole("button", { name: "설문 참여하기" }).click();
+  const box = page.getByRole("dialog", { name: "이용 설문" });
+  await box.locator(".voice-stars label").nth(2).click();
+  await expect(box.getByRole("radio", { name: "3점" })).toBeChecked();
+  await box.locator(".voice-stars label").nth(2).click();
+  await expect(box.getByRole("radio", { checked: true })).toHaveCount(0);
+  await box.getByLabel("바라는 점").fill("첫 줄\n둘째 줄");
+  // 질문 번호가 why여도 동의 안내와 섞이지 않는다.
+  await expect(box.getByRole("checkbox")).toHaveAccessibleDescription(/수리와 안내를 개선하는 데 사용/);
+  server.offer.json = { open: true, voiceVersion: "v2", config: ask("text") };
+  await submit(page).click();
+  await expect(box.getByRole("alert")).toContainText("질문이 바뀌었어요.");
+  await submit(page).click();
+  await expect(box.getByRole("status")).toBeVisible();
+  expect(server.sent[1].body.answers).toEqual({ why: "첫 줄 둘째 줄" });
+});
+
+test("의견 · 띄어쓰기 없는 긴 제목과 목적도 폭 375 창 안에 들어온다", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 720 });
+  const long = "가".repeat(40) + "a".repeat(40);
+  await setup(page, { ...bike, config: {
+    ...bike.config, survey: { ...bike.config.survey, title: long }, consentPurpose: "b".repeat(200),
+  } });
+  await page.goto(home);
+  await page.getByRole("button", { name: "설문 참여하기" }).click();
+  const box = page.getByRole("dialog");
+  await expect(box.getByRole("button", { name: "닫기" })).toBeInViewport({ ratio: 1 });
+  expect(await box.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
 });
 
 for (const [name, reply, offer] of [
