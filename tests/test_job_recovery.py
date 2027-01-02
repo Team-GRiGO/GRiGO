@@ -19,7 +19,6 @@ from packages.job_runs import model_call, running
 from packages.local import db, get, put
 from packages.sitespec import A
 from workers.ai import provider
-from workers.ai.sections import template
 
 SITE = "founder-a"
 PATH = f"/v1/sites/{SITE}/generations"
@@ -470,8 +469,8 @@ def test_sections_recovery_reuses_reply(monkeypatch):
         return json.dumps(A["spec"]).encode()
 
     def sections(prompt, stopped, files=()):
-        # 구성은 요청만 보고 정해지므로 다시 해도 AI에 보내는 글이 같다.
-        plan = str(template.plan(prompt, None))
+        # 구성은 요청만 보고 정해지므로 다시 해도 AI에 보내는 글이 같다(test_section_template.py가 확인).
+        plan = "plan:" + prompt
         plans.append(plan)
         result = provider.ask("rules:" + plan, prompt + plan, json.loads, stopped,
                               "sections", files=files)
