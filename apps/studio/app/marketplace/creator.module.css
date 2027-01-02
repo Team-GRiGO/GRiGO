@@ -1,0 +1,251 @@
+.center {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+}
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.top h2,
+.panel h2 {
+  font-size: 22px;
+  font-weight: 700;
+}
+.top p,
+.muted {
+  color: var(--g-mute);
+  font-size: 14px;
+}
+.panel {
+  border: 1px solid var(--g-line);
+  border-radius: var(--g-r-panel);
+  padding: 24px;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  background: var(--g-bg);
+}
+.list {
+  display: grid;
+  gap: 10px;
+}
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 17px 18px;
+  border: 1px solid var(--g-line);
+  border-radius: var(--g-r-item);
+  text-align: left;
+  background: var(--g-bg);
+}
+.item:hover,
+.item[aria-pressed="true"] {
+  background: var(--g-fill);
+}
+.item strong {
+  display: block;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.item small {
+  display: block;
+  font-size: 13px;
+  color: var(--g-mute);
+  margin-top: 4px;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  border-radius: var(--g-r-full);
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--g-fill);
+  color: var(--g-text-sub);
+}
+.badge[data-status="approved"],
+.badge[data-status="upheld"],
+.badge[data-status="resolved"] {
+  background: var(--g-lime-tint);
+  color: var(--g-ink);
+}
+.badge[data-status="pending"],
+.badge[data-status="open"] {
+  color: var(--g-link);
+}
+.badge[data-status="rejected"],
+.badge[data-status="suspended"],
+.badge[data-status="denied"] {
+  color: var(--g-error-text);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 20px;
+  align-items: start;
+}
+.formPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.titlePrice {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+}
+.form {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.form label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 0;
+}
+.form input,
+.form select,
+.form textarea,
+.filter {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--g-line-strong);
+  border-radius: var(--g-r-field);
+  padding: 10px 13px;
+  background: var(--g-bg);
+  color: var(--g-ink);
+  font: inherit;
+  font-weight: 400;
+}
+.form textarea {
+  min-height: 110px;
+  resize: vertical;
+}
+.form input[type="checkbox"] {
+  width: 18px;
+  min-height: 18px;
+}
+.form .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+}
+.form :is(input, select, textarea):focus-visible,
+.filter:focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+.submit {
+  justify-self: end;
+  min-width: 170px;
+}
+.tab[aria-pressed="true"] {
+  background: var(--g-ink);
+  color: white;
+}
+.facts {
+  display: grid;
+  grid-template-columns: minmax(90px, auto) minmax(0, 1fr);
+  gap: 8px 16px;
+  font-size: 14px;
+}
+.facts dt {
+  color: var(--g-mute);
+}
+.facts dd {
+  overflow-wrap: anywhere;
+}
+.center .bodyText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 16px;
+  background: var(--g-fill-panel);
+  border-radius: var(--g-r-panel);
+  font-size: 14px;
+}
+.preview {
+  border: 1px solid var(--g-line);
+  border-radius: var(--g-r-panel);
+  padding: 12px;
+  max-height: 380px;
+  overflow: auto;
+  background: var(--g-fill-panel);
+}
+.preview > div {
+  pointer-events: none;
+}
+.error {
+  color: var(--g-error-text);
+  font-size: 14px;
+}
+.success {
+  color: var(--g-ink);
+  background: var(--g-lime-tint);
+  padding: 10px 14px;
+  border-radius: var(--g-r-item);
+  font-size: 14px;
+}
+.history {
+  display: grid;
+  gap: 10px;
+}
+.history > div {
+  padding: 12px;
+  border: 1px solid var(--g-line);
+  border-radius: var(--g-r-item);
+  display: grid;
+  gap: 6px;
+}
+.filter {
+  width: auto;
+  min-height: 36px;
+}
+.sectionTitle {
+  font-size: 16px;
+  font-weight: 700;
+}
+@media (max-width: 720px) {
+  .columns,
+  .formPair,
+  .titlePrice {
+    grid-template-columns: 1fr;
+  }
+  .panel {
+    padding: 16px;
+  }
+  .form input,
+  .form select,
+  .form textarea {
+    font-size: 16px;
+  }
+  .item {
+    align-items: flex-start;
+  }
+  .submit {
+    width: 100%;
+  }
+}
