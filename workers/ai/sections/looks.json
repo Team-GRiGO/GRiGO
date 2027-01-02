@@ -1,0 +1,17 @@
+{
+  "default": "mono",
+  "looks": {
+    "mono": { "color": "#0E1116", "topics": [] },
+    "trust": {
+      "color": "#1A3DFF",
+      "topics": ["tax_accounting_patent", "law_firm_attorney", "bank_card_fintech", "securities_asset_mgmt", "insurance_financial_plan", "general_clinic", "dental_ophthalmology", "dermatology_plastic_surgery", "korean_medicine_clinic", "general_hospital", "vet_hospital"]
+    },
+    "food": {
+      "color": "#F04A00",
+      "topics": ["cafe_dessert", "bakery_patisserie", "korean_restaurant_bbq", "japanese_omakase", "western_brunch_dining", "pub_wine_cocktail", "franchise_mealkit_catering"]
+    }
+  },
+  "guideTopics": ["tax_accounting_patent", "interior_remodeling"],
+  "coinTopics": ["tax_accounting_patent"],
+  "menuTopics": ["cafe_dessert", "bakery_patisserie", "korean_restaurant_bbq", "japanese_omakase", "western_brunch_dining", "pub_wine_cocktail"]
+}

@@ -1,0 +1,129 @@
+{
+  "$comment": "안내형 템플릿의 섹션. 모양과 값의 구조는 고정한 컴포넌트 버전의 guideBlock(review/parts.js)과 같다. 그 버전의 카탈로그에는 안내형 섹션이 없어 여기서 더한다. 컴포넌트 카탈로그에 등록되면 이 파일을 지운다. 글자 수는 확정한 화면의 글에 맞췄다.",
+  "order": ["SiteHeader", "HeroPicks", "GuideRow", "GuideRow", "GuideRow", "GuideCompare", "GuideReviews", "GuideBand", "SiteFooter"],
+  "needs": { "GuideReviews": ["reviews"] },
+  "color": "#3182F6",
+  "sections": {
+    "HeroPicks": {
+      "variant": "cards",
+      "description": "첫 화면. 맨 위 안내 띠, 큰 제목, 고르는 글씨 카드 세 장을 보여준다. 카드는 바로 아래 설명 줄로 이어진다.",
+      "props": {
+        "notice": {
+          "type": "object",
+          "description": "맨 위 한 줄 안내 띠. 누르면 신청 화면이 열린다",
+          "properties": {
+            "title": { "type": "string", "minLength": 1, "maxLength": 20, "description": "지금 신청할 수 있는 것" },
+            "label": { "type": "string", "minLength": 1, "maxLength": 8, "description": "~하기처럼 동작으로 끝낸다. 맨 위 메뉴의 신청 버튼에도 나온다" },
+            "action": { "$ref": "#/$defs/ApplyAction" }
+          },
+          "required": ["title", "label", "action"],
+          "additionalProperties": false
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 36, "description": "두 줄로 쓰고 사이에 줄바꿈 문자를 넣는다. 첫 줄은 방문자의 고민이나 바람, 둘째 줄은 무엇을 도울지 묻는 말" },
+        "cards": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "대표 서비스 세 가지. GuideRow 세 개와 같은 순서로 쓴다",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": { "type": "string", "minLength": 1, "maxLength": 16, "description": "두 줄로 쓰고 사이에 줄바꿈 문자를 넣는다. 둘째 줄이 서비스 이름이다" },
+              "description": { "type": "string", "minLength": 1, "maxLength": 20, "description": "한 문장" },
+              "row": { "$ref": "#/$defs/ElementId", "x-owner": "server" }
+            },
+            "required": ["title", "description"],
+            "additionalProperties": false
+          }
+        },
+        "coins": { "type": "boolean", "description": "양옆에 띄우는 은색 동전 그림" }
+      },
+      "required": ["notice", "title", "cards"]
+    },
+    "GuideRow": {
+      "variant": "row",
+      "description": "설명 줄. 글과 그림을 좌우로 번갈아 놓는다. 줄마다 첫 화면 카드 하나를 자세히 설명한다.",
+      "props": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 36, "description": "그 서비스를 쓰면 무엇이 편해지는지 한 문장" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 60, "description": "어떻게 해 주는지 한두 문장" },
+        "link": {
+          "type": "object",
+          "properties": {
+            "label": { "type": "string", "minLength": 1, "maxLength": 14, "description": "누르면 신청 화면이 열린다. 서비스 이름을 넣고 ~문의하기, ~신청하기로 끝낸다" },
+            "action": { "$ref": "#/$defs/ApplyAction" }
+          },
+          "required": ["label", "action"],
+          "additionalProperties": false
+        },
+        "visual": {
+          "description": "글 옆 그림",
+          "anyOf": [
+            { "type": "object", "properties": { "kind": { "const": "photo" }, "image": { "$ref": "#/$defs/AssetId" } }, "required": ["kind", "image"], "additionalProperties": false },
+            { "type": "object", "properties": { "kind": { "const": "art" }, "art": { "type": "string", "enum": ["glass-coin-stack-silver", "glass-coin-drop-silver"], "description": "은색 동전 그림" } }, "required": ["kind", "art"], "additionalProperties": false },
+            { "type": "object", "properties": { "kind": { "const": "none" } }, "required": ["kind"], "additionalProperties": false }
+          ]
+        }
+      },
+      "required": ["title", "description", "link", "visual"]
+    },
+    "GuideCompare": {
+      "variant": "cards",
+      "description": "방문자의 상황별로 맞는 서비스를 비교하는 사진 카드 세 장.",
+      "props": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 14, "description": "제목 위 한 마디. 제목과 이어 읽힌다" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "action": { "$ref": "#/$defs/ApplyAction" },
+        "cards": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": { "type": "string", "minLength": 1, "maxLength": 12, "description": "서비스 이름. 첫 화면 카드와 다른 기준으로 나눈다" },
+              "description": { "type": "string", "minLength": 1, "maxLength": 24, "description": "누구에게 맞는지. ~할 때로 끝낸다" },
+              "image": { "$ref": "#/$defs/AssetId" }
+            },
+            "required": ["title", "description"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["label", "title", "action", "cards"]
+    },
+    "GuideReviews": {
+      "variant": "marquee",
+      "description": "말풍선 후기가 옆으로 흐르는 띠. 받은 후기가 네 개 이상일 때만 쓴다.",
+      "props": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "quotes": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": { "type": "string", "minLength": 1, "maxLength": 40, "description": "받은 후기를 그대로 쓴다. 지어내지 않는다" },
+              "who": { "type": "string", "minLength": 1, "maxLength": 16, "description": "받은 이름이나 소개를 그대로 쓴다" }
+            },
+            "required": ["text", "who"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["title", "quotes"]
+    },
+    "GuideBand": {
+      "variant": "band",
+      "description": "신청을 권하는 마무리 띠. 누르면 신청 화면이 열린다.",
+      "props": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 28, "description": "한 문장" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 50, "description": "두 줄로 쓰고 사이에 줄바꿈 문자를 넣는다" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 8, "description": "~하기처럼 동작으로 끝낸다" },
+        "action": { "$ref": "#/$defs/ApplyAction" }
+      },
+      "required": ["title", "description", "label", "action"]
+    }
+  },
+  "targets": ["GuideRow", "GuideCompare", "GuideReviews", "GuideBand"]
+}

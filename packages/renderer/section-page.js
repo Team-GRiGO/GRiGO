@@ -1,6 +1,7 @@
 // 섹션 페이지를 그리는 iframe 안에서 돈다. scripts/sync-components.mjs가 받은 화면 코드 옆(/sections/page.js)에 둔다.
 // sections.tsx가 show()를 부르고, 누르거나 고친 일은 on의 함수로 알려준다.
 import lengths from "./lengths.js";
+import { guideBlock, guidePoint } from "./review/parts.js";
 import { render } from "./review/render.js";
 import { fonts, start } from "./start.js";
 
@@ -18,6 +19,93 @@ const COLORS = {
   banner: "color-mix(in srgb, var(--brand) 14%, #fff)",
   placeholder: "color-mix(in srgb, var(--brand) 26%, #fff)",
 };
+// 사진형 템플릿의 시안 색. brandColor가 이 셋 중 하나면 시안 그대로, 다른 색이면 버튼 같은 포인트만 바꾼다.
+const PHOTO = {
+  "on-band": "#FFFFFF", "on-action": "#FFFFFF", bg: "#FFFFFF", text: "#0E1116", muted: "#4C535D",
+  line: "#E3E6EA", surface: "#F4F6F8", card: "#FFFFFF", placeholder: "#D5D9DF",
+  band: "#0E1116", action: "#0E1116", "head-1": "#0E1116", "head-2": "#D42906", "head-3": "#4C535D",
+  star: "#F04A00", banner: "#F4F6F8",
+};
+const PHOTO_LOOKS = {
+  "#0E1116": {},
+  "#1A3DFF": { band: "#1A3DFF", action: "#1A3DFF", "head-1": "#1A3DFF", "head-3": "#0E1116", banner: "#EEF1FF", "hero-action": "#1A3DFF", "on-hero-action": "#FFFFFF" },
+  "#F04A00": { action: "#F04A00", "head-3": "#F04A00", banner: "#FFE1D6", "hero-action": "#F04A00", "on-hero-action": "#FFFFFF" },
+};
+// 쨍한 색과 짙은 색 위에는 흰 글자, 흰 글자가 안 보이는 밝은 색 위에는 검은 글자를 쓴다.
+function inkOn(hex) {
+  const [r, g, b] = [1, 3, 5]
+    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) >= 3 ? "#FFFFFF" : PHOTO.text;
+}
+function colorsOf(spec) {
+  const own = /^#[a-f0-9]{6}$/i.test(spec.brandColor) && spec.brandColor.toUpperCase();
+  if (spec.set === "guide") return false;
+  if (spec.set === "photo")
+    return {
+      ...PHOTO,
+      ...(PHOTO_LOOKS[own || "#0E1116"] ?? {
+        action: own, "head-1": own, "head-3": own, "hero-action": own, "on-action": inkOn(own), "on-hero-action": inkOn(own),
+      }),
+    };
+  return own && COLORS;
+}
+// ---------------------------------------------------------------- 안내형
+const GUIDE_COLOR = "#3182F6"; // 확정한 화면의 색. 이 색이면 대표 색을 따로 입히지 않는다
+const GUIDE_AT = { GuideRow: "row-1", GuideCompare: "compare", GuideReviews: "reviews", GuideBand: "band" };
+const APPLY = { page: "apply" };
+// 카드가 가리키는 설명 줄. 지운 줄이면 없는 자리(row-0)가 되어 build()가 링크를 뺀다.
+const rowOf = (card) => ({
+  hash: `row-${spec.blocks.filter((b) => b.type === "GuideRow").findIndex((b) => b.id === card.row) + 1}`,
+});
+// 주소는 build()가 바꾼다. 여기서 요소를 만들면 바꾸기 전 주소로 사진을 부른다.
+const guidePhoto = (id) => `<img src="assets/${id.replace(/^asset_|[^\w-]/g, "")}.svg" alt="">`;
+const guideDraw = {
+  SiteHeader: (p) => {
+    const hero = spec.blocks.find((b) => b.type === "HeroPicks");
+    return guideBlock.header(
+      {
+        menu: p.menu.map((m) => ({ label: m.label, to: { hash: GUIDE_AT[m.target] } })),
+        button: { label: hero?.props.notice.label ?? "신청하기", to: APPLY },
+      },
+      { siteName: spec.siteName },
+    );
+  },
+  HeroPicks: (p, background) =>
+    guideBlock.notice({ ...p.notice, to: APPLY }) +
+    guideBlock.hero({ ...p, background, cards: p.cards.map((c) => ({ ...c, to: rowOf(c) })) }),
+  GuideRow: (p, background, at) =>
+    guideBlock.row({ ...p, background, link: { ...p.link, to: APPLY } }, { at, photo: guidePhoto }),
+  GuideCompare: (p, background) =>
+    guideBlock.compare({ ...p, background, cards: p.cards.map((c) => ({ y: 50, ...c, to: APPLY })) }, { photo: guidePhoto }),
+  GuideReviews: (p, background) => guideBlock.reviews({ ...p, background }, { photo: guidePhoto }),
+  GuideBand: (p, background) => guideBlock.band({ ...p, background, to: APPLY }),
+  SiteFooter: (p, background) => {
+    const hero = spec.blocks.find((b) => b.type === "HeroPicks");
+    const names = { terms: "이용약관", privacy: "개인정보처리방침", refund: "환불 규정" };
+    return guideBlock.footer({
+      background,
+      name: spec.siteName,
+      columns: [
+        { title: "서비스", links: (hero?.props.cards ?? []).map((c) => ({ label: c.title.replace(/\n/g, " "), to: rowOf(c) })) },
+        { title: "문의", links: [{ label: hero?.props.notice.label ?? "신청하기", to: APPLY }] },
+      ],
+      company: p.copyright ?? spec.siteName,
+      info: [p.notice, p.business].filter(Boolean).map((text) => ({ text })),
+      terms: p.links.map((x) => names[x]).filter(Boolean),
+    });
+  },
+};
+function guideSections(blocks) {
+  return blocks
+    .map((b) => {
+      const at = spec.blocks.filter((x) => x.type === "GuideRow").indexOf(b);
+      return guideDraw[b.type](b.props, b.background, Math.max(at, 0));
+    })
+    .join("")
+    .replaceAll("../assets/graphic-set/images/", "/sections/graphics/")
+    .replaceAll('href="#" data-action="open-home"', 'href="#top"');
+}
 const css = document.createElement("style");
 css.textContent = `
 body { margin: 0; }
@@ -33,6 +121,11 @@ body { margin: 0; }
 }
 [data-painted].site-band--brand-photo .site-brand-hero__panel { background: var(--site-color-band); }
 [data-brand] .site-button--hero { box-shadow: 0 0 0 1px currentColor; }
+/* 어두운 띠 위의 버튼. 고정한 컴포넌트 버전에는 없는 규칙이라 최신 photo-set.css와 같게 둔다. */
+[data-site-set="photo"] .site-ps-end:not(.site-ps-end--plain) .site-ps-button {
+  background: var(--site-color-hero-action, var(--site-color-on-band));
+  color: var(--site-color-on-hero-action, var(--site-color-band));
+}
 /* 회색 구역이 이어지면 둘째를 흰색으로 나눈다. */
 :where(.site-section--surface) + .site-section--surface { background: var(--site-color-bg); }
 .site-logo { text-decoration: none; }
@@ -42,6 +135,7 @@ body { margin: 0; }
 .edit[data-tool="text"] [data-block] { cursor: text; }
 .edit [data-block]:hover { outline: 1px solid rgba(17, 18, 22, 0.2); outline-offset: -1px; }
 .edit [data-block].picked, .edit [data-block]:focus-visible { outline: 3px solid #caf301; outline-offset: -3px; box-shadow: inset 0 0 0 4px rgba(17, 18, 22, 0.35); }
+.edit [data-block] [data-block] { outline: none; box-shadow: none; }
 .edit [data-block].over { outline: 3px dashed #1fa8f5; outline-offset: -3px; }
 .fixing { outline: 3px solid #1fa8f5; outline-offset: -3px; }
 [contenteditable] { outline: 2px solid #caf301; outline-offset: 3px; cursor: text; }
@@ -70,13 +164,20 @@ const motion = () =>
   matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 
 function build() {
-  brand.textContent = /^#[a-f0-9]{6}$/i.test(spec.brandColor)
-    ? `:root{--brand:${spec.brandColor};${Object.entries(COLORS)
+  const colors = colorsOf(spec);
+  brand.textContent = colors
+    ? `:root{--brand:${spec.brandColor ?? PHOTO.action};${Object.entries(colors)
         .map(([name, value]) => `--site-color-${name}:${value}`)
         .join(";")}}`
     : "";
   const page = document.createElement("main");
   page.className = "site-page";
+  if (spec.set) page.dataset.siteSet = spec.set;
+  if (spec.set === "guide" && spec.brandColor && spec.brandColor.toUpperCase() !== GUIDE_COLOR) {
+    const paint = document.createElement("template");
+    paint.innerHTML = `<i${guidePoint(spec.brandColor)}></i>`;
+    for (const { name, value } of paint.content.firstChild.attributes) page.setAttribute(name, value);
+  }
   if (spec.font) page.dataset.siteFont = spec.font;
   if (spec.fill === "solid") page.style.setProperty("--site-fill-depth", 0);
   if (SPACE[spec.space])
@@ -86,10 +187,16 @@ function build() {
     top.push(block);
     if (block.type.startsWith("SiteHeader")) continue;
     const part = document.createElement("template");
-    part.innerHTML = render({ sections: top }, spec.siteName);
+    part.innerHTML =
+      spec.set === "guide" ? guideSections(top) : render({ sections: top, set: spec.set }, spec.siteName);
     for (const e of part.content.children) e.dataset.block = block.id;
     const header = part.content.querySelector("header");
     if (header && top.length > 1) header.dataset.block = top[0].id;
+    // 맨 위와 맨 아래의 신청 버튼은 첫 화면의 버튼 글을 쓴다. 클릭도 첫 화면의 것으로 센다.
+    const hero = spec.set === "guide" && spec.blocks.find((b) => b.type === "HeroPicks");
+    if (hero)
+      for (const a of part.content.querySelectorAll(':is(header, footer) a[data-action="open-apply"]'))
+        a.dataset.block = hero.id;
     page.append(part.content);
     top = [];
   }
@@ -110,7 +217,7 @@ function build() {
   for (const a of page.querySelectorAll('a[href^="#"]')) {
     const id = a.getAttribute("href").slice(1);
     if (!id || id === "top" || page.querySelector("#" + CSS.escape(id))) continue;
-    if (a.closest("nav") || a.matches(".site-button, .site-more-link, .site-round-link"))
+    if (a.closest("nav, .guide-foot") || a.matches(".site-button, .site-more-link, .site-round-link"))
       (a.closest("li") ?? a).remove();
     else a.removeAttribute("href");
   }
@@ -191,11 +298,14 @@ function write(target) {
   const outer = blockOf(e);
   outer.draggable = false;
   writing = e;
+  const space = e.style.whiteSpace;
+  const broken = text.includes("\n"); // 두 줄로 쓴 글은 고쳐도 줄바꿈을 남긴다
+  if (broken) e.style.whiteSpace = "pre-line";
   e.textContent = text;
   e.contentEditable = "plaintext-only";
   e.focus();
   getSelection().selectAllChildren(e);
-  const clean = () => e.textContent.replace(/[<>]/g, "").replace(/\s+/g, " ");
+  const clean = () => e.textContent.replace(/[<>]/g, "").replace(broken ? /[^\S\n]+/g : /\s+/g, " ");
   e.oninput = () => {
     if (clean().trim().length <= max) return;
     e.textContent = clean().trim().slice(0, max);
@@ -209,8 +319,9 @@ function write(target) {
     e.oninput = e.onblur = e.onkeydown = null;
     e.removeAttribute("contenteditable");
     e.innerHTML = before;
+    e.style.whiteSpace = space;
     outer.draggable = !FIXED.test(block.type);
-    on.text(block.id, save ? now : "", path);
+    on.text(block.id, save && now !== text ? now : "", path);
   };
   e.onblur = () => done(true);
   e.onkeydown = (event) => {

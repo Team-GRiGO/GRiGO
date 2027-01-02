@@ -10,9 +10,10 @@ from pathlib import Path
 from packages.sitespec import SITE_NAME
 
 from . import legacy
-from .components.build import FOOTERS, HEADERS, load_json
+from .components.build import FOOTERS, HEADERS, NOT_SECTIONS, find_targets, load_json
 
 COMPONENTS = Path(__file__).resolve().parent / "components"
+GUIDE = load_json(Path(__file__).with_name("guide.json"))  # 안내형 템플릿
 PREFIX = "asset_stock_"  # 공용 사진 ID의 앞부분
 
 RULES = """
@@ -41,8 +42,11 @@ RULES = """
 - 예비 사진도 PhotoStrip, AboutSplit, ServiceGrid, PostCards, EventCards, ScheduleList의 사진 칸에 쓸 수 있어요. PhotoStrip의 alt에는 그 사진의 설명을 짧게 옮기세요. ContactBand의 side와 photo는 운영자가 올린 사진이 있거나 띠에 사진을 넣어 달라고 했을 때만 쓰세요.
 - "예비 사진"은 다른 곳에서 찍은 참고용이에요. 운영자가 올린 사진을 먼저 쓰고, 새로 올린 사진이 있으면 예비 사진부터 바꾸세요. 첫 화면에는 "첫 화면용"이라고 적힌 예비 사진을 쓰세요. 예비 사진은 로고, 사람, 기관 사례(CaseCards) 자리에 쓰지 말고, 우리 공간, 수강생, 완성 작품이라고 쓰지 마세요."""
 
+# 새 페이지에도 쓰는 자료 규칙.
+GIVEN_RULES = "\n".join(x for x in RULES.split("## 운영자가 준 자료\n")[1].split("\n\n")[0].split("\n") if not re.search("ClassCards|네 장이 한 묶음", x))
+
 # These remain editable on their original blocks until stored pages are migrated.
-# Keep them out of compose and the instructions for new generations.
+# Keep them out of the template and the instructions for new generations.
 LEGACY_SECTIONS = legacy.SECTIONS
 
 # 운영자가 준 글에 그대로 있어야 하는 칸. 지어낸 후기와 실적을 막는다.
@@ -62,6 +66,7 @@ VERBATIM = {
     "ScheduleList": ["items.title", "items.tags.label"],
     "NewsCards": ["cards.title"],
     "CaseCards": ["cards.text", "cards.name", "cards.field"],
+    "GuideReviews": ["quotes.text", "quotes.who"],
 }
 PEOPLE = {"logo", "avatar", "avatars", "instructor"}  # 예비 사진을 쓰면 남의 로고나 얼굴을 우리 것으로 보이게 하는 칸
 
@@ -78,6 +83,25 @@ def catalog():
         del node["x-owner"]
         node["description"] = about
     props("ClassCards")["cards"]["items"]["properties"]["courseId"]["x-owner"] = "server"
+    return add_guide(data)
+
+
+def add_guide(data):
+    """안내형 섹션을 카탈로그에 더한다. 고정한 컴포넌트 버전의 카탈로그에는 없다."""
+    defs, closed = data["$defs"], {"additionalProperties": False}
+    for name, x in GUIDE["sections"].items():
+        defs[name] = {
+            "type": "object", "description": x["description"],
+            "properties": {
+                "id": {"$ref": "#/$defs/ElementId", "x-owner": "server"}, "type": {"const": name},
+                "variant": {"type": "string", "enum": [x["variant"]]},
+                "props": {"type": "object", "properties": x["props"], "required": x["required"], **closed},
+            },
+            "required": ["id", "type", "variant", "props"], **closed,
+        }
+        defs["Section"]["anyOf"].append({"$ref": f"#/$defs/{name}"})
+    defs["SectionTarget"]["enum"] += GUIDE["targets"]
+    data["properties"]["set"]["enum"].append("guide")
     return data
 
 
@@ -179,7 +203,9 @@ def fill(page):
 MENU = {"AboutSection": "소개", "FeatureCards": "이런 고민", "CategoryCards": "배우는 내용", "ClassCards": "수업 목록", "ReviewCards": "수강 후기",
                   "NewsCards": "소식", "ServiceTabs": "수업 분야", "TopicCards": "주제", "LinkCards": "바로 가기", "WorkCards": "작업 보기", "CaseCards": "기관 사례", "ContactBand": "신청 안내",
         "AboutSplit": "소개", "ItemCards": "하는 일", "ServiceGrid": "수업 방식", "StepCards": "수업 단계", "PostCards": "읽을거리", "EventCards": "행사",
-        "NoticeList": "공지", "ScheduleList": "일정", "ServiceRows": "수업 안내", "PlusCards": "이어 듣기", "FocusTabs": "과정", "PhotoPanels": "주제", "QuickLinks": "바로 가기", "MenuCircles": "자주 찾기", "ServiceBand": "자료실"}
+        "NoticeList": "공지", "ScheduleList": "일정", "ServiceRows": "수업 안내", "PlusCards": "이어 듣기", "FocusTabs": "과정", "PhotoPanels": "주제", "QuickLinks": "바로 가기", "MenuCircles": "자주 찾기", "ServiceBand": "자료실",
+        "MenuBoard": "메뉴", "PriceCards": "가격", "PlaceInfo": "오시는 길", "FaqList": "질문",
+        "GuideRow": "서비스", "GuideCompare": "비교", "GuideReviews": "이용 후기", "GuideBand": "신청 안내"}
 
 
 def menu_label(target, default=None):
@@ -200,39 +226,24 @@ def short_menu(page, request):
     return page
 
 
-def spare_photo(page, photos):
-    """빈자리에 넣을 사진. 안 쓴 것을 운영자 사진, 주제에 맞는 예비 사진, 공통 사진 순서로 고르고, 모두 썼으면 페이지 맨 아래 것을 한 번 더 쓴다. 한 장도 없으면 None이다."""
-    ready = sorted((k for k, about in photos.items() if "로고" not in about), key=lambda k: k.startswith(PREFIX))
-    used = [x for x in re.findall(r"asset_[\w-]+", str(page["sections"])) if x in ready]
-    return next(iter([k for k in ready if k not in used] + used[::-1]), None)
-
-
-# 주제에 맞는 사진만 채우는 칸. 모자라면 색이나 빈 채로 둔다
-SPARE = {"WorkCards": "cards.visual", "AboutSplit": "photo", "ServiceGrid": "tiles.visual", "ScheduleList": "items.visual", "EventCards": "cards.visual", "PostCards": "cards.visual"}
-
-
-def fill_photos(page, photos):
-    """비어 있는 사진 자리를 채운다. 로고와 사람 사진은 남의 것을 우리 것으로 보이게 하므로 비워 둔다."""
-    for s in page["sections"]:
-        if s["type"] == "CtaBanner" and "image" not in s["props"] and (photo := spare_photo(page, photos)):
-            s["props"]["image"] = photo
-        if s["type"] in ("HeroStats", "HeroBrand") and s["props"]["visual"]["kind"] == "color" and (photo := spare_photo(page, photos)):
-            s["props"]["visual"] = {"kind": "photo", "image": photo} | ({"textSide": "left"} if s["type"] == "HeroStats" else {})
-        path = SPARE.get(s["type"]) or legacy.SPARE.get(s["type"])
-        for look in values(s["props"], path.split(".")) if path else []:
-            photo = spare_photo(page, {k: about for k, about in photos.items() if k not in str(page["sections"]) and "주제와 다름" not in about})
-            if photo and look["kind"] in (("color",) if s["type"] == "ScheduleList" else ("color", "none")):  # 그림을 뺀 일정은 모두 빼야 한다
-                look.clear()
-                look.update(kind="photo", image=photo)
-        stats = s["props"].get("stats") if s["type"] == "AboutSection" else None
-        if stats and not stats["photo"]["image"] and "photo" not in [c["card"] for c in stats.get("covers", [])]:
-            stats["photo"]["image"] = spare_photo(page, photos)
-
-
 # ---------------------------------------------------------------- 페이지 검사 (순서와 개수는 build.page_rules가 본다)
 def place(section):
     """헤더는 맨 위, 푸터는 맨 아래."""
     return -1 if section["type"] in HEADERS else section["type"] in FOOTERS
+
+
+def guide_rules(page):
+    """안내형 페이지의 순서와 이동할 곳. 컴포넌트의 page_rules는 안내형을 모른다."""
+    types = [s["type"] for s in page["sections"]]
+    out = []
+    if types[:2] != ["SiteHeader", "HeroPicks"] or types[-1] != "SiteFooter" or any(types.count(x) > 1 for x in types if x != "GuideRow"):
+        out.append("안내형은 SiteHeader, HeroPicks로 시작해 SiteFooter로 끝나고, GuideRow만 여러 번 쓴다")
+    if other := set(types) - set(GUIDE["order"]):
+        out.append("안내형에 쓸 수 없는 섹션: " + ", ".join(sorted(other)))
+    for target in find_targets([s["props"] for s in page["sections"]]):
+        if target not in NOT_SECTIONS and target not in types:
+            out.append(f"이동할 섹션이 페이지에 없다 ({target})")
+    return out
 
 
 def values(node, path):

@@ -1285,12 +1285,14 @@ const socialSpec = {
     },
   ],
 };
-async function fakeSections(page: Page) {
+async function fakeSections(page: Page, more: Record<string, string> = {}) {
   const files: Record<string, string> = {
     "review/render.js": 'export const render = ({ sections }) => sections.map((s) => s.props.html).join("");',
+    "review/parts.js": "export const guideBlock = {}, guidePoint = () => '';",
     "start.js": "export const start = []; export const fonts = [];",
     "lengths.js": "export default {};",
     "site.css": "",
+    ...more,
   };
   await page.route("**/sections/**", (route) => {
     const name = new URL(route.request().url()).pathname.split("/sections/")[1];
@@ -1379,6 +1381,77 @@ test("섹션 페이지 · 공개 화면의 소셜 링크는 새 탭에서 열고
   expect(await page.evaluate(() => (window as any).telPrevented)).toBe(false);
   await expect(tel).not.toHaveAttribute("target");
 });
+
+// 안내형의 그리기 함수는 비공개 컴포넌트에 있다. 받은 이동할 곳만 그대로 링크로 만드는 가짜를 쓴다.
+const GUIDE_PARTS = `
+const link = (x) => x.to?.page ? '<a href="#" data-action="open-' + x.to.page + '">' + x.label + "</a>" : '<a href="#' + x.to.hash + '">' + x.label + "</a>";
+export const guidePoint = () => "";
+export const guideBlock = {
+  header: (p) => "<header>" + link(p.button) + "</header>",
+  notice: () => "",
+  hero: (p) => "<section>" + p.cards.map((c) => link({ label: c.title, to: c.to })).join(" ") + "</section>",
+  row: (p, { at }) => '<section id="row-' + (at + 1) + '" style="height:1500px"><h2>' + p.title + "</h2></section>",
+  footer: (p) => '<footer class="guide-foot"><ul>' + p.columns.flatMap((c) => c.links).map((x) => "<li>" + link(x) + "</li>").join("") + "</ul></footer>",
+};`;
+const guideRow = (id: string, title: string) => ({ id, type: "GuideRow", props: { title, link: { label: "문의하기", action: "open-apply" } } });
+// 카드는 처음에 하나, 둘, 셋 순서로 설명 줄을 가리킨다.
+const guideSpec = (rows: ReturnType<typeof guideRow>[]) => ({
+  schemaVersion: 2,
+  siteName: "안내 공방",
+  set: "guide",
+  blocks: [
+    { id: "el_001", type: "SiteHeader", props: { menu: [] } },
+    {
+      id: "el_002",
+      type: "HeroPicks",
+      props: {
+        notice: { title: "상담 예약", label: "신청하기", action: "open-apply" },
+        cards: [["하나", "el_003"], ["둘", "el_004"], ["셋", "el_005"]].map(([title, row]) => ({ title: title + " 카드", row })),
+      },
+    },
+    ...rows,
+    { id: "el_006", type: "SiteFooter", props: { links: [] } },
+  ],
+});
+const GUIDE_ROWS = [guideRow("el_003", "하나 설명"), guideRow("el_004", "둘 설명"), guideRow("el_005", "셋 설명")];
+
+for (const [name, rows, gone] of [
+  ["처음 그대로", GUIDE_ROWS, []],
+  ["설명 줄을 옮긴 뒤", [GUIDE_ROWS[2], GUIDE_ROWS[0], GUIDE_ROWS[1]], []],
+  ["설명 줄을 지운 뒤", [GUIDE_ROWS[1], GUIDE_ROWS[2]], ["하나"]],
+] as const)
+  test(`안내형 페이지 · 카드와 푸터가 제 설명 줄로 간다 (${name})`, async ({ page }) => {
+    await fakeSections(page, { "review/parts.js": GUIDE_PARTS });
+    await page.route("**/sites/founder-b", (route) =>
+      route.fulfill({
+        json: { siteId: "founder-b", releaseId: "v1", spec: guideSpec([...rows]) },
+        headers: { "access-control-allow-origin": "*" },
+      }),
+    );
+    await page.goto("http://127.0.0.1:3001/?site=founder-b");
+    const frame = page.frameLocator("iframe.section-page");
+    const footer = frame.locator("footer");
+    for (const word of ["하나", "둘", "셋"]) {
+      const card = frame.locator("section a", { hasText: word + " 카드" });
+      const below = footer.locator("a", { hasText: word + " 카드" });
+      if ((gone as readonly string[]).includes(word)) {
+        // 갈 곳이 없어진 카드는 글만 남고, 푸터에서는 빠진다.
+        await expect(card).toBeVisible();
+        await expect(card).not.toHaveAttribute("href");
+        await expect(below).toHaveCount(0);
+        continue;
+      }
+      for (const link of [card, below]) {
+        await link.click();
+        await expect.poll(() =>
+          frame.getByRole("heading", { name: word + " 설명" }).evaluate((e) => Math.abs(e.closest("section")!.getBoundingClientRect().top)),
+        ).toBeLessThan(2);
+      }
+    }
+    // 맨 위와 맨 아래의 신청 버튼은 첫 화면의 클릭으로 센다.
+    for (const box of [frame.locator("header"), footer])
+      await expect(box.getByRole("link", { name: "신청하기" })).toHaveAttribute("data-block", "el_002");
+  });
 
 test("섹션 페이지 · 편집 화면과 미리보기에서는 외부 링크로 이동하지 않는다", async ({ page, context }) => {
   await fakeSections(page);

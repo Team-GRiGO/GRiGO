@@ -35,7 +35,7 @@ RECEIPT = ROOT / ".local-data/component-release.json"
 AI = ROOT / "workers/ai/sections/components"
 WEB_FILE = re.compile(
     r"(?:site\.css|(?:page|start|lengths)\.js|review/(?:render|parts)\.js|"
-    r"components/[\w-]+\.js|assets/[^/]+\.svg|photos/stock_[a-z0-9_]+\.webp)"
+    r"components/[\w-]+\.js|assets/[^/]+\.svg|graphics/glass-coin[a-z-]*\.png|photos/stock_[a-z0-9_]+\.webp)"
 )
 PRIVATE_MARKER = re.compile(
     rb"gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50,}|(?:AKIA|ASIA)[A-Z0-9]{16}|"

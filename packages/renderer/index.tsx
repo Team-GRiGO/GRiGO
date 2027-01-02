@@ -24,7 +24,7 @@ export type Spec = {
   fill?: string;
   space?: string;
   brandColor?: string;
-  set?: "photo";
+  set?: "photo" | "guide";
   form?: FormConfig;
 };
 export type PageKind = "article" | "list" | "detail" | "feature";

@@ -1272,7 +1272,10 @@
           "set": {
             "anyOf": [
               {
-                "const": "photo",
+                "enum": [
+                  "photo",
+                  "guide"
+                ],
                 "type": "string"
               },
               {
