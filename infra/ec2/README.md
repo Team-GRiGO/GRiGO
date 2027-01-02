@@ -139,3 +139,25 @@ recorded. Logins over a limit still work but are missing from the numbers. The l
 See [nginx offline pages](nginx/README.md) for the local retry demo, optional
 server setup, deployment hook and rollback. Existing hosts keep their current
 nginx behavior until the operator explicitly installs the include.
+
+## Optional Naver login on grigo.site (#201)
+
+Production releases default to Google and Kakao. Staging stays unchanged.
+Before enabling Naver for **both** Studio and visitors, confirm the rollout
+decision, Naver review status, consent fields and both registered callbacks
+(`https://grigo.site/v1/auth/naver/callback` and `https://grigo.site/auth/naver/callback`).
+
+1. Preserve existing fields in the Secrets Manager JSON referenced by
+   `GRIGO_OAUTH_SECRET_ARN`. Add `NAVER_CLIENT_ID` and `NAVER_CLIENT_SECRET`
+   there only. Never pass credentials to the frontend build.
+2. On the production host, run `sudo touch /etc/grigo/enable-naver` and
+   deploy normally. The build records the public switch in the release's
+   `.naver-enabled` file. Restarting an older release keeps its original setting.
+   Missing credentials or incorrect start redirects block the traffic switch.
+3. Check sign-in, cancellation and independent logout for both roles with
+   an eligible account. Test Google and Kakao too. Redirect checks alone
+   cannot verify a provider's token exchange.
+
+To disable, remove `/etc/grigo/enable-naver` and redeploy, or switch back to
+a known disabled release for immediate recovery. Keep the secret fields as
+long as any active or rollback release needs them. No schema change is required.

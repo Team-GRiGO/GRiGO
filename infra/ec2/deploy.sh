@@ -14,6 +14,8 @@ set -Eeuo pipefail
 rev=$1
 [[ $rev =~ ^[0-9a-f]{40}$ ]]
 origin=https://grigo.site
+naver=0
+if [[ -f /etc/grigo/enable-naver ]]; then naver=1; fi
 exec 9>/run/grigo-deploy.lock
 flock -n 9 || { echo "Another deploy is running"; exit 1; }
 
@@ -92,7 +94,7 @@ runuser -l ssm-user -s /bin/bash -c "
   .venv/bin/python -m pip install -q uv==0.14.0
   .venv/bin/uv sync -q --frozen --no-dev
   .venv/bin/python scripts/components.py --s3 >components.log 2>&1 || { echo 'Components failed, see $dir/components.log on the server'; exit 1; }
-  GRIGO_CONTROL_ORIGIN=$origin nice -n 19 bash infra/ec2/build.sh >build.log 2>&1 || { echo 'Build failed, see $dir/build.log on the server'; exit 1; }
+  GRIGO_ENABLE_NAVER=$naver GRIGO_CONTROL_ORIGIN=$origin nice -n 19 bash infra/ec2/build.sh >build.log 2>&1 || { echo 'Build failed, see $dir/build.log on the server'; exit 1; }
 "
 # Pages opened before the switch still request the old hashed files.
 # Some older files are readable by root only, so copy as root and then give them to the service user.
@@ -132,7 +134,9 @@ for path in / "/?site=founder-b" /admin; do
   curl -fsS --max-time 10 --retry 15 --retry-delay 2 --retry-connrefused -o /dev/null "http://127.0.0.1:$new$path"
 done
 # Login must return to this site. This also proves that the OAuth secret and the database work.
-for path in /v1/auth/google /v1/auth/kakao /auth/google /auth/kakao; do
+login_paths=(/v1/auth/google /v1/auth/kakao /auth/google /auth/kakao)
+if [[ $naver == 1 ]]; then login_paths+=(/v1/auth/naver /auth/naver); fi
+for path in "${login_paths[@]}"; do
   callback=$(sed 's|:|%3A|g; s|/|%2F|g' <<<"$origin$path/callback")
   first=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$new$path/start")
   [[ $first == "307 $origin$path/start?_root=1" ]]
