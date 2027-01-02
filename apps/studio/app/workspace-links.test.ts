@@ -51,6 +51,29 @@ it("쓰기가 중단되면 다른 탭의 변경으로 오인하지 않고 홈과
   expect(result.current.readOnly).toBe(true);
 });
 
+it("페이지 연결 중단 응답이 늦어도 다른 초안에 안내를 남기지 않는다", async () => {
+  let reply!: (response: Response) => void;
+  const fetcher = vi.fn(() => new Promise<Response>((resolve) => { reply = resolve; }));
+  vi.stubGlobal("fetch", fetcher);
+  const d = { jobId: "earlier", revision: 1, spec: old.spec };
+  const editor = renderHook((open: boolean) => useDraftSave({
+    site: "a", checking: false, paused: false, onExpired: vi.fn(), canChoose: vi.fn(),
+    draft: open ? d : undefined,
+  }), { initialProps: true });
+  let sent!: Promise<boolean>;
+  await act(async () => { sent = editor.result.current.flush(); });
+  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  editor.rerender(false);
+  await act(async () => {
+    reply(Response.json({ detail: "PAGE_LINKS_NOT_ENABLED" }, { status: 409 }));
+    await sent;
+  });
+  expect(editor.result.current.trouble).toBe("");
+  editor.rerender(true);
+  expect(editor.result.current.trouble).toBe(PAGE_LINKS_PAUSED);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
 it("공개 접수 후 연결 대상이 달라지면 확인할 곳과 이전 화면 유지 여부, 접수 번호를 알린다", async () => {
   const requestId = "trial-request";
   const fetcher = vi.fn()
