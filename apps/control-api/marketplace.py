@@ -62,6 +62,7 @@ class MarketCredit(Strict):
 
 class MarketCatalog(Strict):
     items: list[MarketProduct]
+    nextOffset: int | None = None
     balance: int
     creditHistory: list[MarketCredit]
     receipts: list[MarketReceipt]
@@ -69,15 +70,17 @@ class MarketCatalog(Strict):
 
 def product(c, user, item_id):
     data = market.item(item_id, c)
+    requirements = market.module_states(data["modules"], data.get("spec"))
     if data["price"]:
         data.pop("content", None)
+        data.pop("spec", None)
     likes = c.execute(
         "SELECT COUNT(*) FROM records WHERE site=? AND kind=? AND data=?",
         ("marketplace", "like:" + item_id, "true"),
     ).fetchone()[0]
     return dict(
         **data,
-        requirements=market.module_states(data["modules"], data.get("spec")),
+        requirements=requirements,
         likes=likes,
         liked=get(c, "marketplace", "like:" + item_id, user) is True,
     )
@@ -106,13 +109,15 @@ def products(c, user, items):
     result = []
     for data in items:
         row = dict(data)
+        requirements = market.module_states(row["modules"], row.get("spec"))
         if row["price"]:
             row.pop("content", None)
+            row.pop("spec", None)
         kind = "like:" + row["id"]
         result.append(
             dict(
                 **row,
-                requirements=market.module_states(row["modules"], row.get("spec")),
+                requirements=requirements,
                 likes=counts.get(kind, 0),
                 liked=kind in liked,
             )
@@ -141,6 +146,7 @@ def receipt_view(receipt, source=None):
         item["source"] = source
     if receipt["refunded"] or not used:
         item.pop("content", None)
+        item.pop("spec", None)
     return {**receipt, "item": item, "used": used}
 
 
@@ -169,10 +175,12 @@ def catalog(
             market.grant(c, user.userId)
     with db(read_only=True) as c:
         sources = receipt_sources(c, user.userId)
+        fetched = market.catalog_items(c, limit=limit + 1, offset=offset)
+        page = fetched[:limit]
+        next_offset = offset + limit if len(fetched) > limit else None
         return {
-            "items": products(
-                c, user.userId, market.catalog_items(c, limit=limit, offset=offset)
-            ),
+            "items": products(c, user.userId, page),
+            "nextOffset": next_offset,
             "balance": market.balance(c, user.userId),
             "creditHistory": market.records(c, user.userId, "market-credit"),
             "receipts": [

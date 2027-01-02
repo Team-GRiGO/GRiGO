@@ -792,18 +792,21 @@ def test_receipt_source_rollback_safe_and_catalog_pagination():
     assert buyer.post(f"/v1/marketplace/items/{ext_ids[0]}/like", json={"liked": True}).status_code == 200
     assert buyer.post("/v1/marketplace/items/portfolio/like", json={"liked": True}).status_code == 200
 
-    # Paginate across team + external (2) catalog items.
+    # Paginate across team + external (2) catalog items using nextOffset.
     expected_total = len(CATALOG) + 2
     collected = []
-    offset = 0
-    while True:
-        page = buyer.get(f"/v1/marketplace?limit=3&offset={offset}").json()["items"]
-        if not page:
-            break
+    offset: int | None = 0
+    pages = 0
+    while offset is not None:
+        body = buyer.get(f"/v1/marketplace?limit=3&offset={offset}").json()
+        page = body["items"]
         assert len(page) <= 3
         collected.extend(page)
-        offset += 3
+        offset = body.get("nextOffset")
+        pages += 1
+        assert pages <= 10
     all_items = {i["id"]: i for i in collected}
+    assert pages >= 2
     assert len(collected) == expected_total and len(all_items) == expected_total
     assert all_items["portfolio"]["liked"] is True and all_items["portfolio"]["likes"] == 1
     assert all_items[ext_ids[0]]["liked"] is True and all_items[ext_ids[0]]["likes"] == 1
@@ -955,3 +958,149 @@ def test_quoted_malicious_text_open_report_limit_and_pending_queue_transitions()
         json={"reason": "other", "detail": "이전 신고 종결 후 새 신고입니다."},
     )
     assert rep_a_again.status_code == 201
+
+
+def test_paid_template_spec_gate_links_rejection_form_modules_and_suspend_id():
+    from packages.local import db, get
+
+    creator = founder_client("creator-sec")
+    buyer = founder_client("buyer-sec")
+    reviewer = admin_client("ops-reviewer", role="admin")
+
+    # 1. Templates with spec.links (even empty list) are rejected on submit and submit_version.
+    for bad_links in (
+        [],
+        [{"id": "go-intro", "label": "소개 보기", "target": {"kind": "section", "blockId": "intro"}}],
+    ):
+        assert (
+            creator.post(
+                "/v1/marketplace/creator/submissions",
+                headers={"Idempotency-Key": f"bad-links-{len(bad_links)}"},
+                json={**CRAFT_SUBMISSION, "spec": {**CRAFT_SPEC, "links": bad_links}},
+            ).status_code
+            == 422
+        )
+
+    # 2. Paid external template with spec.form derives modules=['forms'] and hides spec until used.
+    form_spec = {
+        **CRAFT_SPEC,
+        "form": {
+            "title": "수업 문의",
+            "purpose": "원데이 클래스 일정 안내",
+            "submitLabel": "문의 보내기",
+            "doneMessage": "접수되었습니다.",
+            "fields": [{"id": "phone", "label": "연락처", "type": "phone", "required": True}],
+        },
+    }
+    paid_item_id = creator.post(
+        "/v1/marketplace/creator/submissions",
+        headers={"Idempotency-Key": "paid-form-tpl"},
+        json={**CRAFT_SUBMISSION, "title": "유료 공방 신청 템플릿", "price": 1, "spec": form_spec},
+    ).json()["id"]
+    assert (
+        creator.post(
+            f"/v1/marketplace/creator/submissions/{paid_item_id}/versions",
+            headers={"Idempotency-Key": "bad-links-v2"},
+            json={
+                "title": "링크 포함 업데이트",
+                "description": "링크 포함 테스트 버전입니다.",
+                "source": CRAFT_SUBMISSION["source"],
+                "license": "CC-BY-4.0",
+                "price": 1,
+                "spec": {**CRAFT_SPEC, "links": []},
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/submissions/{paid_item_id}/versions/1/review",
+            json={"decision": "approved"},
+        ).status_code
+        == 200
+    )
+
+    # Catalog & like responses omit spec for paid templates (both built-in 'business' and external),
+    # while still exposing derived modules & requirements.
+    cat_items = {i["id"]: i for i in buyer.get("/v1/marketplace").json()["items"]}
+    assert "spec" not in cat_items["business"]
+    assert "spec" not in cat_items[paid_item_id]
+    assert cat_items[paid_item_id]["modules"] == ["forms"]
+    assert any(req["id"] == "forms" for req in cat_items[paid_item_id]["requirements"])
+    assert "spec" in cat_items["portfolio"]
+
+    liked = buyer.post(f"/v1/marketplace/items/{paid_item_id}/like", json={"liked": True})
+    assert liked.status_code == 200 and "spec" not in liked.json()
+
+    # Unused receipt and refunded receipt must NOT expose spec.
+    rec1 = buyer.post(
+        f"/v1/marketplace/items/{paid_item_id}/receive",
+        headers={"Idempotency-Key": "buy-paid-1"},
+        json={"version": 1},
+    )
+    assert rec1.status_code == 200 and "spec" not in rec1.json()["item"]
+    refunded = buyer.post(f"/v1/marketplace/receipts/{rec1.json()['id']}/refund")
+    assert refunded.status_code == 200 and "spec" not in refunded.json()["item"]
+
+    # After purchasing and calling /use, spec IS exposed and market-template-job records modules=['forms'].
+    rec2 = buyer.post(
+        f"/v1/marketplace/items/{paid_item_id}/receive",
+        headers={"Idempotency-Key": "buy-paid-2"},
+        json={"version": 1},
+    )
+    assert rec2.status_code == 200 and "spec" not in rec2.json()["item"]
+    used = buyer.post(f"/v1/marketplace/receipts/{rec2.json()['id']}/use")
+    assert used.status_code == 200
+    assert used.json()["item"]["spec"]["siteName"] == CRAFT_SPEC["siteName"]
+    with db(read_only=True) as c:
+        meta = get(c, used.json()["siteId"], "market-template-job", rec2.json()["id"])
+    assert meta["modules"] == ["forms"]
+
+    # 3. Older suspension appeal upheld must NOT lift a newer suspension (suspendId scoping).
+    susp_a = reviewer.post(
+        f"/v1/admin/marketplace/submissions/{paid_item_id}/suspend",
+        json={"reason": "1차 사유: 출처 표기 확인 필요"},
+    )
+    assert susp_a.status_code == 200
+    apl_a = creator.post(
+        f"/v1/marketplace/creator/submissions/{paid_item_id}/appeals",
+        json={"reason": "1차 출처 표기 소명 자료를 제출합니다."},
+    )
+    assert apl_a.status_code == 201
+
+    susp_b = reviewer.post(
+        f"/v1/admin/marketplace/submissions/{paid_item_id}/suspend",
+        json={"reason": "2차 사유: 별도 정책 위반 신고 접수"},
+    )
+    assert susp_b.status_code == 200
+    assert susp_b.json()["suspendId"] != susp_a.json()["suspendId"]
+
+    # Upholding appeal A must leave suspension B active.
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/appeals/{paid_item_id}/{apl_a.json()['id']}",
+            json={"decision": "upheld", "note": "1차 사유 소명 인정"},
+        ).status_code
+        == 200
+    )
+    still_susp = {
+        i["id"]: i for i in reviewer.get("/v1/admin/marketplace/submissions?status=suspended").json()["items"]
+    }
+    assert paid_item_id in still_susp
+    assert still_susp[paid_item_id]["suspendId"] == susp_b.json()["suspendId"]
+    assert still_susp[paid_item_id]["suspendReason"] == "2차 사유: 별도 정책 위반 신고 접수"
+
+    # Creator can appeal suspension B separately, and upholding B restores the item.
+    apl_b = creator.post(
+        f"/v1/marketplace/creator/submissions/{paid_item_id}/appeals",
+        json={"reason": "2차 정책 위반 사유 소명 자료를 제출합니다."},
+    )
+    assert apl_b.status_code == 201
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/appeals/{paid_item_id}/{apl_b.json()['id']}",
+            json={"decision": "upheld", "note": "2차 사유 소명 확인, 배포 재개"},
+        ).status_code
+        == 200
+    )
+    assert paid_item_id in [i["id"] for i in buyer.get("/v1/marketplace").json()["items"]]

@@ -32,6 +32,7 @@ type Receipt = {
 };
 type Market = {
   items: Product[];
+  nextOffset?: number;
   balance: number;
   receipts: Receipt[];
   creditHistory: { id: string; amount: number; reason: string; at: string }[];
@@ -119,7 +120,15 @@ export default function Marketplace() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function load() {
-    setMarket(await api<Market>());
+    const first = await api<Market>();
+    const items = [...first.items];
+    let next = first.nextOffset;
+    for (let pages = 0; next !== undefined && pages < 20; pages++) {
+      const page = await api<Market>(`?limit=200&offset=${next}`);
+      items.push(...page.items);
+      next = page.nextOffset;
+    }
+    setMarket({ ...first, items, nextOffset: next });
   }
   async function init() {
     setError("");

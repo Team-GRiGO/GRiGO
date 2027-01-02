@@ -2861,6 +2861,17 @@
             "title": "Items",
             "type": "array"
           },
+          "nextOffset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextoffset"
+          },
           "receipts": {
             "items": {
               "$ref": "#/components/schemas/MarketReceipt"

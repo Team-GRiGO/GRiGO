@@ -151,6 +151,8 @@ class CreatorSubmissionInput(Strict):
         if self.kind == "template":
             if self.spec is None or self.content is not None:
                 raise ValueError("template requires spec and must not include content")
+            if self.spec.links is not None:
+                raise ValueError("page links are not supported in creator templates")
             assert_safe_tree(self.spec.model_dump(exclude_none=True))
         else:
             if not self.content or not self.content.strip() or self.spec is not None:
@@ -176,6 +178,8 @@ class CreatorVersionInput(Strict):
         if _is_reserved_official(self.source):
             raise ValueError("reserved official team source name")
         if self.spec is not None:
+            if self.spec.links is not None:
+                raise ValueError("page links are not supported in creator templates")
             assert_safe_tree(self.spec.model_dump(exclude_none=True))
         if self.content is not None:
             self.content = assert_safe_text(self.content)
@@ -362,6 +366,12 @@ def item_detail(
     return detail
 
 
+def _derived_modules(spec: dict | None) -> list[str]:
+    if isinstance(spec, dict) and spec.get("form"):
+        return ["forms"]
+    return []
+
+
 def _published_dict(item: dict, ver: dict) -> dict:
     result = {
         "id": item["id"],
@@ -373,7 +383,7 @@ def _published_dict(item: dict, ver: dict) -> dict:
         "source": ver["source"],
         "license": ver["license"],
         "price": ver["price"],
-        "modules": [],
+        "modules": _derived_modules(ver.get("spec")),
     }
     if ver.get("spec") is not None:
         result["spec"] = ver["spec"]
@@ -441,7 +451,11 @@ def submit_new(c, creator_id: str, body: CreatorSubmissionInput, idempotency_key
     payload = body.model_dump(exclude_none=True)
 
     def create(new_id: str) -> str:
-        owned = sum(1 for existing in _all(c, "creator-item") if existing["creatorId"] == creator_id)
+        creator_expr = _json_field_sql(c, "creatorId")
+        owned = c.execute(
+            f"SELECT COUNT(*) FROM records WHERE site=? AND kind='creator-item' AND {creator_expr}=?",
+            (SITE, creator_id),
+        ).fetchone()[0]
         if owned >= MAX_ITEMS_PER_CREATOR:
             raise HTTPException(409, "CREATOR_ITEM_LIMIT")
         item_id = f"creator_{new_id[:12]}"
@@ -548,30 +562,47 @@ def list_submissions(
     limit: int = 50,
     offset: int = 0,
 ) -> list[dict]:
-    items = _all(c, "creator-item")
-    if creator_id is not None:
-        items = [i for i in items if i["creatorId"] == creator_id]
-    if not items:
-        return []
-
-    selected: list[tuple[dict, list[dict] | None]] = []
     if status == "pending":
-        matched = 0
-        for item in items:
-            if item["status"] == "suspended":
-                continue
-            versions = _versions_of(c, item["id"])
-            if item["status"] != "pending" and not any(v["status"] == "pending" for v in versions):
-                continue
-            if matched >= offset:
-                selected.append((item, versions))
-                if len(selected) >= limit:
-                    break
-            matched += 1
+        status_expr = _json_field_sql(c, "status")
+        ver_rows = c.execute(
+            f"SELECT id FROM records WHERE site=? AND kind='creator-version' AND {status_expr}=?",
+            (SITE, "pending"),
+        ).fetchall()
+        pending_item_ids = sorted({row[0].partition(":v")[0] for row in ver_rows})
+        if not pending_item_ids:
+            return []
+        placeholders = ",".join("?" for _ in pending_item_ids)
+        where = [
+            "site=?",
+            "kind='creator-item'",
+            f"id IN ({placeholders})",
+            f"{status_expr}!='suspended'",
+        ]
+        params: list = [SITE, *pending_item_ids]
+        if creator_id is not None:
+            where.append(f"{_json_field_sql(c, 'creatorId')}=?")
+            params.append(creator_id)
+        params.extend([limit, offset])
+        rows = c.execute(
+            f"SELECT data FROM records WHERE {' AND '.join(where)} ORDER BY id LIMIT ? OFFSET ?",
+            tuple(params),
+        ).fetchall()
+        items = [json.loads(row[0]) for row in rows]
     else:
+        where = ["site=?", "kind='creator-item'"]
+        params = [SITE]
+        if creator_id is not None:
+            where.append(f"{_json_field_sql(c, 'creatorId')}=?")
+            params.append(creator_id)
         if status is not None:
-            items = [i for i in items if i["status"] == status]
-        selected = [(item, None) for item in items[offset : offset + limit]]
+            where.append(f"{_json_field_sql(c, 'status')}=?")
+            params.append(status)
+        params.extend([limit, offset])
+        rows = c.execute(
+            f"SELECT data FROM records WHERE {' AND '.join(where)} ORDER BY id LIMIT ? OFFSET ?",
+            tuple(params),
+        ).fetchall()
+        items = [json.loads(row[0]) for row in rows]
 
     return [
         item_detail(
@@ -579,9 +610,8 @@ def list_submissions(
             item,
             include_reports=include_reports,
             public_view=public_view,
-            versions=versions,
         )
-        for item, versions in selected
+        for item in items
     ]
 
 
@@ -644,6 +674,7 @@ def suspend_item(c, reviewer_id: str, item_id: str, reason: str) -> dict:
         raise HTTPException(404, "CREATOR_ITEM_NOT_FOUND")
     at = _now()
     item["status"] = "suspended"
+    item["suspendId"] = f"susp_{uuid4().hex[:12]}"
     item["suspendReason"] = reason
     item["suspendedBy"] = reviewer_id
     item["updatedAt"] = at
@@ -742,9 +773,11 @@ def submit_appeal(c, creator_id: str, item_id: str, body: AppealInput) -> dict:
             raise HTTPException(409, "VERSION_SUPERSEDED")
         target = "rejection"
         target_version = body.version
+        target_suspend_id = None
     elif item["status"] == "suspended":
         target = "suspension"
         target_version = None
+        target_suspend_id = item.get("suspendId")
     else:
         ver = get_version(c, item_id, item["currentVersion"])
         if ver is None or ver["status"] != "rejected":
@@ -753,6 +786,7 @@ def submit_appeal(c, creator_id: str, item_id: str, body: AppealInput) -> dict:
             raise HTTPException(409, "VERSION_SUPERSEDED")
         target = "rejection"
         target_version = ver["version"]
+        target_suspend_id = None
 
     existing = [
         a
@@ -760,6 +794,7 @@ def submit_appeal(c, creator_id: str, item_id: str, body: AppealInput) -> dict:
         if a["status"] == "open"
         and a.get("target") == target
         and a.get("version") == target_version
+        and a.get("suspendId") == target_suspend_id
     ]
     if existing:
         raise HTTPException(409, "APPEAL_ALREADY_OPEN")
@@ -771,6 +806,7 @@ def submit_appeal(c, creator_id: str, item_id: str, body: AppealInput) -> dict:
         "creatorId": creator_id,
         "target": target,
         "version": target_version,
+        "suspendId": target_suspend_id,
         "reason": body.reason,
         "status": "open",
         "decisionNote": None,
@@ -815,7 +851,8 @@ def decide_appeal(
     if body.decision == "upheld":
         target = record.get("target")
         if target == "suspension":
-            if item["status"] == "suspended":
+            if item["status"] == "suspended" and item.get("suspendId") == record.get("suspendId"):
+                item["suspendId"] = None
                 item["suspendReason"] = None
                 if item.get("publishedVersion"):
                     item["status"] = "approved"
