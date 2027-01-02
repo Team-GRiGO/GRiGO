@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Landing, type Spec } from "@grigo/renderer";
-import { control, me, type Founder } from "../api";
+import { control, me, ownedSites, type Founder } from "../api";
 import { HomeLink } from "../logo";
 import { forget, TAB } from "../tab";
 import styles from "./marketplace.module.css";
@@ -41,6 +41,18 @@ const actions = {
   article: "글 읽기",
   prompt: "프롬프트 받기",
 };
+
+function pendingLocalWork() {
+  if (
+    [TAB.unsaved, TAB.ask, TAB.fix].some((key) => sessionStorage.getItem(key))
+  )
+    return true;
+  try {
+    return JSON.parse(sessionStorage.getItem(TAB.saving) || "[]").length > 0;
+  } catch {
+    return true;
+  }
+}
 
 async function api<T>(path = "", body?: object, key?: string): Promise<T> {
   const res = await fetch(control() + "/v1/marketplace" + path, {
@@ -176,6 +188,19 @@ export default function Marketplace() {
   }
   function openSite(receipt: Receipt) {
     if (!founder || !receipt.siteId) return;
+    if (
+      sessionStorage.getItem("grigo-workspace") === receipt.siteId &&
+      sessionStorage.getItem(TAB.user) === founder.userId
+    ) {
+      location.href = "/#make";
+      return;
+    }
+    if (pendingLocalWork()) {
+      setError(
+        "저장하지 못한 편집이 있어요. 기존 제작 화면에서 저장한 뒤 새 초안을 열어 주세요.",
+      );
+      return;
+    }
     forget();
     sessionStorage.setItem(TAB.user, founder.userId);
     sessionStorage.setItem("grigo-selected-site", receipt.siteId);
@@ -192,15 +217,39 @@ export default function Marketplace() {
   ];
   function copyPrompt() {
     if (!founder || !received?.item.content) return;
-    const text = received.item.content.replace(
-      /\{([^}]+)\}/g,
-      (_, key) => fields[key] || "",
-    );
-    sessionStorage.setItem(
-      "grigo-market-prompt",
-      JSON.stringify({ user: founder.userId, text }),
-    );
-    location.href = "/";
+    const content = received.item.content;
+    void run(async () => {
+      if (pendingLocalWork())
+        throw new Error(
+          "저장하지 못한 편집이 있어요. 기존 제작 화면에서 완료한 뒤 복사해 주세요.",
+        );
+      const sourceSite = new URLSearchParams(location.search).get("site");
+      if (sourceSite) {
+        if (!(await ownedSites()).some((site) => site.siteId === sourceSite)) {
+          throw new Error(
+            "이 사이트를 열 수 없어요. 내 사이트에서 마켓을 다시 열어 주세요.",
+          );
+        }
+        const previous = sessionStorage.getItem("grigo-workspace");
+        if (
+          sessionStorage.getItem(TAB.user) !== founder.userId ||
+          (previous && previous !== sourceSite)
+        )
+          forget();
+        sessionStorage.setItem(TAB.user, founder.userId);
+        sessionStorage.setItem("grigo-selected-site", sourceSite);
+        sessionStorage.setItem("grigo-market-site", sourceSite);
+      }
+      const text = content.replace(
+        /\{([^}]+)\}/g,
+        (_, key) => fields[key] || "",
+      );
+      sessionStorage.setItem(
+        "grigo-market-prompt",
+        JSON.stringify({ user: founder.userId, text }),
+      );
+      location.href = "/";
+    });
   }
   const items = (market?.items || []).filter(
     (item) =>
@@ -379,7 +428,9 @@ export default function Marketplace() {
                       ))}
                       <button
                         className="g-btn g-btn--primary"
-                        disabled={variables.some((key) => !fields[key]?.trim())}
+                        disabled={
+                          busy || variables.some((key) => !fields[key]?.trim())
+                        }
                         onClick={copyPrompt}
                       >
                         AI 입력창에 복사

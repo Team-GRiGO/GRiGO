@@ -27,6 +27,7 @@ export async function selectedFounder(founder: Founder) {
     sessionStorage.getItem(TAB.user) !== founder.userId
   ) {
     sessionStorage.removeItem(selection);
+    sessionStorage.removeItem("grigo-market-site");
     return founder;
   }
   const previous = sessionStorage.getItem(selection);
@@ -35,6 +36,7 @@ export async function selectedFounder(founder: Founder) {
   if (sites.some((item) => item.siteId === previous))
     return { ...founder, siteId: previous };
   sessionStorage.removeItem(selection);
+  sessionStorage.removeItem("grigo-market-site");
   return founder;
 }
 

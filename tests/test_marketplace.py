@@ -1,9 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
 from time import time
 
+from admin import outcomes
 from fastapi.testclient import TestClient
 from main import app
 
+from packages.conversions import has_job
 from packages.local import db, get
 from packages.login import Founder, digest, login_store
 from packages.marketplace import CATALOG, balance, reserve_ai, settle_ai
@@ -129,7 +131,7 @@ def test_catalog_concurrent_purchase_refund_and_clone(monkeypatch):
         headers={"Idempotency-Key": "business"},
     ).json()
     with ThreadPoolExecutor(2) as pool:
-        outcomes = list(
+        race_results = list(
             pool.map(
                 lambda action: other.post(
                     ROOT + f"/receipts/{business['id']}/{action}"
@@ -137,7 +139,7 @@ def test_catalog_concurrent_purchase_refund_and_clone(monkeypatch):
                 ["use", "refund"],
             )
         )
-    assert sorted(response.status_code for response in outcomes) == [200, 409]
+    assert sorted(response.status_code for response in race_results) == [200, 409]
     final = next(
         r for r in other.get(ROOT).json()["receipts"] if r["id"] == business["id"]
     )
@@ -164,6 +166,18 @@ def test_catalog_concurrent_purchase_refund_and_clone(monkeypatch):
     with db() as c:
         assert get(c, clone["siteId"], "active", "current") is None
         assert get(c, clone["siteId"], "job-input", clone["id"]) is None
+        source = get(c, clone["siteId"], "market-template-job", clone["id"])
+        assert source["itemId"] == "portfolio" and source["version"] == 1
+        assert not list(outcomes(c, [clone["siteId"]]))
+        assert len(list(outcomes(c, [old]))) == 1
+        clone_only = Founder(
+            userId="clone-only",
+            provider="google",
+            name=None,
+            profileImageUrl=None,
+            siteId=clone["siteId"],
+        )
+        assert not has_job(c, clone_only, real=False)
     publish = client.post(
         f"/v1/sites/{clone['siteId']}/releases",
         json={key: draft[key] for key in ("jobId", "revision", "spec")},

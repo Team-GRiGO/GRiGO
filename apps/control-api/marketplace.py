@@ -1,3 +1,4 @@
+from time import time
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, HTTPException
@@ -207,6 +208,13 @@ def use(receipt_id: str, user: Caller):
                 },
             )
             save_draft(c, site, receipt_id, spec)
+            put(
+                c,
+                site,
+                "market-template-job",
+                receipt_id,
+                {"itemId": data["id"], "version": data["version"], "createdAt": time()},
+            )
             receipt["siteId"] = site
         receipt["used"] = True
         put(c, user.userId, "market-receipt", receipt_id, receipt)
