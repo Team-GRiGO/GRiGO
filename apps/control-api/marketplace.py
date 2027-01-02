@@ -146,7 +146,8 @@ def receipt_view(receipt, source=None):
         item["source"] = source
     if receipt["refunded"] or not used:
         item.pop("content", None)
-        item.pop("spec", None)
+        if item.get("price"):
+            item.pop("spec", None)
     return {**receipt, "item": item, "used": used}
 
 

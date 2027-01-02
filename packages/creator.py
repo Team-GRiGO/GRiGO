@@ -409,15 +409,17 @@ def published_item(c, item_id: str) -> dict:
 
 
 def published_items(c, *, limit: int = 50, offset: int = 0) -> list[dict]:
-    """Return a paginated slice of published creator items with batched version lookup."""
+    """Return a paginated slice of published creator items (newest approval first) with batched version lookup."""
     if limit <= 0:
         return []
     status_expr = _json_field_sql(c, "status")
     pub_expr = _json_field_sql(c, "publishedVersion")
+    pub_at_expr = _json_field_sql(c, "publishedAt")
+    updated_expr = _json_field_sql(c, "updatedAt")
     rows = c.execute(
         f"SELECT data FROM records WHERE site=? AND kind='creator-item' "
         f"AND {status_expr}!='suspended' AND {pub_expr} IS NOT NULL "
-        "ORDER BY id LIMIT ? OFFSET ?",
+        f"ORDER BY COALESCE({pub_at_expr}, {updated_expr}, '') DESC, id ASC LIMIT ? OFFSET ?",
         (SITE, limit, offset),
     ).fetchall()
     if not rows:
@@ -472,6 +474,7 @@ def submit_new(c, creator_id: str, body: CreatorSubmissionInput, idempotency_key
             "price": body.price,
             "currentVersion": 1,
             "publishedVersion": None,
+            "publishedAt": None,
             "status": "pending",
             "suspendReason": None,
             "createdAt": at,
@@ -564,13 +567,21 @@ def list_submissions(
 ) -> list[dict]:
     if status == "pending":
         status_expr = _json_field_sql(c, "status")
+        submitted_expr = _json_field_sql(c, "submittedAt")
         ver_rows = c.execute(
-            f"SELECT id FROM records WHERE site=? AND kind='creator-version' AND {status_expr}=?",
+            f"SELECT id, {submitted_expr} FROM records "
+            f"WHERE site=? AND kind='creator-version' AND {status_expr}=?",
             (SITE, "pending"),
         ).fetchall()
-        pending_item_ids = sorted({row[0].partition(":v")[0] for row in ver_rows})
-        if not pending_item_ids:
+        earliest_pending: dict[str, str] = {}
+        for ver_id, submitted_at in ver_rows:
+            item_id = ver_id.partition(":v")[0]
+            ts = submitted_at or ""
+            if item_id not in earliest_pending or ts < earliest_pending[item_id]:
+                earliest_pending[item_id] = ts
+        if not earliest_pending:
             return []
+        pending_item_ids = list(earliest_pending.keys())
         placeholders = ",".join("?" for _ in pending_item_ids)
         where = [
             "site=?",
@@ -582,12 +593,13 @@ def list_submissions(
         if creator_id is not None:
             where.append(f"{_json_field_sql(c, 'creatorId')}=?")
             params.append(creator_id)
-        params.extend([limit, offset])
         rows = c.execute(
-            f"SELECT data FROM records WHERE {' AND '.join(where)} ORDER BY id LIMIT ? OFFSET ?",
+            f"SELECT data FROM records WHERE {' AND '.join(where)}",
             tuple(params),
         ).fetchall()
-        items = [json.loads(row[0]) for row in rows]
+        matched = [json.loads(row[0]) for row in rows]
+        matched.sort(key=lambda item: (earliest_pending.get(item["id"], item["createdAt"]), item["id"]))
+        items = matched[offset : offset + limit]
     else:
         where = ["site=?", "kind='creator-item'"]
         params = [SITE]
@@ -597,9 +609,11 @@ def list_submissions(
         if status is not None:
             where.append(f"{_json_field_sql(c, 'status')}=?")
             params.append(status)
+        created_expr = _json_field_sql(c, "createdAt")
         params.extend([limit, offset])
         rows = c.execute(
-            f"SELECT data FROM records WHERE {' AND '.join(where)} ORDER BY id LIMIT ? OFFSET ?",
+            f"SELECT data FROM records WHERE {' AND '.join(where)} "
+            f"ORDER BY COALESCE({created_expr}, '') DESC, id ASC LIMIT ? OFFSET ?",
             tuple(params),
         ).fetchall()
         items = [json.loads(row[0]) for row in rows]
@@ -656,6 +670,7 @@ def review_version(
                 other["status"] = "superseded"
                 _save_version(c, item_id, other)
         item["publishedVersion"] = version
+        item["publishedAt"] = at
         item["title"] = ver["title"]
         item["description"] = ver["description"]
         item["source"] = ver["source"]
@@ -847,7 +862,7 @@ def decide_appeal(
     record["decisionNote"] = body.note
     record["decidedBy"] = reviewer_id
     record["decidedAt"] = at
-    put(c, SITE, "creator-appeal", key, record)
+    restored = False
     if body.decision == "upheld":
         target = record.get("target")
         if target == "suspension":
@@ -865,15 +880,23 @@ def decide_appeal(
                     )
                 item["updatedAt"] = at
                 put(c, SITE, "creator-item", item_id, item)
+                restored = True
         else:
             target_ver_num = record.get("version") or item["currentVersion"]
             ver = get_version(c, item_id, target_ver_num)
             if ver is not None and ver["status"] == "rejected":
                 pub_ver = item.get("publishedVersion") or 0
-                ver["status"] = "superseded" if target_ver_num <= pub_ver else "pending"
+                if target_ver_num <= pub_ver:
+                    ver["status"] = "superseded"
+                else:
+                    ver["status"] = "pending"
+                    restored = True
                 _save_version(c, item_id, ver)
             if item["status"] == "rejected" and not item.get("publishedVersion"):
                 item["status"] = "pending"
                 item["updatedAt"] = at
                 put(c, SITE, "creator-item", item_id, item)
+    record["restored"] = restored
+    record["itemStatus"] = item["status"]
+    put(c, SITE, "creator-appeal", key, record)
     return record

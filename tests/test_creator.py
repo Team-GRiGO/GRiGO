@@ -825,6 +825,10 @@ def test_receipt_source_rollback_safe_and_catalog_pagination():
         assert rec.status_code == 200
         rid = rec.json()["id"]
         assert rec.json()["item"]["source"] == expected_source
+        # Free template receipts preserve spec preview even before /use.
+        assert rec.json()["item"]["spec"]["siteName"] == (
+            "포트폴리오" if item_id == "portfolio" else CRAFT_SPEC["siteName"]
+        )
         with db(read_only=True) as c:
             raw_receipt = get(c, "buyer-cat", "market-receipt", rid)
             meta = get(c, "buyer-cat", "market-receipt-meta", rid)
@@ -1075,14 +1079,14 @@ def test_paid_template_spec_gate_links_rejection_form_modules_and_suspend_id():
     assert susp_b.status_code == 200
     assert susp_b.json()["suspendId"] != susp_a.json()["suspendId"]
 
-    # Upholding appeal A must leave suspension B active.
-    assert (
-        reviewer.post(
-            f"/v1/admin/marketplace/appeals/{paid_item_id}/{apl_a.json()['id']}",
-            json={"decision": "upheld", "note": "1차 사유 소명 인정"},
-        ).status_code
-        == 200
+    # Upholding appeal A must leave suspension B active and explicitly report restored=False.
+    upheld_a = reviewer.post(
+        f"/v1/admin/marketplace/appeals/{paid_item_id}/{apl_a.json()['id']}",
+        json={"decision": "upheld", "note": "1차 사유 소명 인정"},
     )
+    assert upheld_a.status_code == 200
+    assert upheld_a.json()["restored"] is False
+    assert upheld_a.json()["itemStatus"] == "suspended"
     still_susp = {
         i["id"]: i for i in reviewer.get("/v1/admin/marketplace/submissions?status=suspended").json()["items"]
     }
@@ -1090,17 +1094,87 @@ def test_paid_template_spec_gate_links_rejection_form_modules_and_suspend_id():
     assert still_susp[paid_item_id]["suspendId"] == susp_b.json()["suspendId"]
     assert still_susp[paid_item_id]["suspendReason"] == "2차 사유: 별도 정책 위반 신고 접수"
 
-    # Creator can appeal suspension B separately, and upholding B restores the item.
+    # Creator can appeal suspension B separately, and upholding B restores the item (restored=True).
     apl_b = creator.post(
         f"/v1/marketplace/creator/submissions/{paid_item_id}/appeals",
         json={"reason": "2차 정책 위반 사유 소명 자료를 제출합니다."},
     )
     assert apl_b.status_code == 201
+    upheld_b = reviewer.post(
+        f"/v1/admin/marketplace/appeals/{paid_item_id}/{apl_b.json()['id']}",
+        json={"decision": "upheld", "note": "2차 사유 소명 확인, 배포 재개"},
+    )
+    assert upheld_b.status_code == 200
+    assert upheld_b.json()["restored"] is True
+    assert upheld_b.json()["itemStatus"] == "approved"
+    assert paid_item_id in [i["id"] for i in buyer.get("/v1/marketplace").json()["items"]]
+
+
+def test_catalog_approval_order_and_pending_queue_fifo_order(monkeypatch):
+    from packages import creator as creator_mod
+    from packages.marketplace import CATALOG
+
+    # Deterministic increasing timestamps independent of random UUID item IDs.
+    ticks = iter(f"2027-01-02T00:00:{i:02d}.000000+00:00" for i in range(1, 30))
+    monkeypatch.setattr(creator_mod, "_now", lambda: next(ticks))
+
+    creator = founder_client("creator-order")
+    buyer = founder_client("buyer-order")
+    reviewer = admin_client("ops-reviewer", role="admin")
+
+    ids = []
+    for idx in range(3):
+        res = creator.post(
+            "/v1/marketplace/creator/submissions",
+            headers={"Idempotency-Key": f"ord-{idx}"},
+            json={**CRAFT_SUBMISSION, "title": f"순서 확인 템플릿 {idx}"},
+        )
+        assert res.status_code == 201
+        ids.append(res.json()["id"])
+
+    # Pending queue is FIFO by submission time (oldest first: ids[0], ids[1], ids[2]).
+    pending_ids = [
+        i["id"] for i in reviewer.get("/v1/admin/marketplace/submissions?status=pending").json()["items"]
+    ]
+    assert pending_ids == ids
+
+    # Approve ids[2] first, then ids[0] -> catalog lists newest approval first (ids[0] before ids[2]).
     assert (
         reviewer.post(
-            f"/v1/admin/marketplace/appeals/{paid_item_id}/{apl_b.json()['id']}",
-            json={"decision": "upheld", "note": "2차 사유 소명 확인, 배포 재개"},
+            f"/v1/admin/marketplace/submissions/{ids[2]}/versions/1/review",
+            json={"decision": "approved"},
         ).status_code
         == 200
     )
-    assert paid_item_id in [i["id"] for i in buyer.get("/v1/marketplace").json()["items"]]
+    assert (
+        reviewer.post(
+            f"/v1/admin/marketplace/submissions/{ids[0]}/versions/1/review",
+            json={"decision": "approved"},
+        ).status_code
+        == 200
+    )
+    ext_catalog_ids = [
+        i["id"] for i in buyer.get("/v1/marketplace").json()["items"] if i["id"] not in CATALOG
+    ]
+    assert ext_catalog_ids == [ids[0], ids[2]]
+
+    # Submitting v2 for already-approved ids[0] places it AFTER older waiting ids[1] in pending queue.
+    assert (
+        creator.post(
+            f"/v1/marketplace/creator/submissions/{ids[0]}/versions",
+            headers={"Idempotency-Key": "ord-0-v2"},
+            json={
+                "title": "순서 확인 템플릿 0 v2",
+                "description": "재심사 버전입니다.",
+                "source": CRAFT_SUBMISSION["source"],
+                "license": "CC-BY-4.0",
+                "price": 0,
+                "spec": CRAFT_SPEC,
+            },
+        ).status_code
+        == 201
+    )
+    pending_after_v2 = [
+        i["id"] for i in reviewer.get("/v1/admin/marketplace/submissions?status=pending").json()["items"]
+    ]
+    assert pending_after_v2 == [ids[1], ids[0]]
