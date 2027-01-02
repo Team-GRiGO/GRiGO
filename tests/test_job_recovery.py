@@ -1,6 +1,5 @@
 import json
 import os
-import random
 import sqlite3
 import subprocess
 import sys
@@ -457,7 +456,7 @@ def test_changed_settings_do_not_silently_change_recovered_job(monkeypatch):
         assert get(c, SITE, "job-meta", "recover")["recovery"] == "SETTINGS_CHANGED"
 
 
-def test_sections_recovery_keeps_random_plan_and_reuses_reply(monkeypatch):
+def test_sections_recovery_reuses_reply(monkeypatch):
     monkeypatch.setenv("GRIGO_SECTIONS", "1")
     monkeypatch.setenv("GRIGO_AI_MODE", "openai")
     job = stored("b" * 32)
@@ -469,9 +468,9 @@ def test_sections_recovery_keeps_random_plan_and_reuses_reply(monkeypatch):
         calls.append(args)
         return json.dumps(A["spec"]).encode()
 
-    def sections(prompt, stopped, rng=random, files=()):
-        # Like compose.draw(), the selected plan appears in both model inputs.
-        plan = str(rng.getrandbits(128))
+    def sections(prompt, stopped, files=()):
+        # 구성은 요청만 보고 정해지므로 다시 해도 AI에 보내는 글이 같다(test_section_template.py가 확인).
+        plan = "plan:" + prompt
         plans.append(plan)
         result = provider.ask("rules:" + plan, prompt + plan, json.loads, stopped,
                               "sections", files=files)

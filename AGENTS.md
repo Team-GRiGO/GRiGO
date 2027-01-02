@@ -11,7 +11,7 @@
 | 게시·복원 | apps/control-api/releases.py · packages/release_delivery.py · workers/release/worker.py | grigo-release | S07 · tests/test_releases.py |
 | 인증·데이터·운영 | 대상 API 및 infra 하위 모듈 | 해당 경계를 바꿀 때만 추가 | AUTH · DB · OPS · tests/test_founder_auth.py · tests/test_sqlite_inventory.py · tests/test_postgres_boundaries.py · tests/test_https_gateway.py |
 
-- 섹션 생성과 선택·조합을 바꿀 때는 tests/test_sections.py, tests/test_section_compose.py, tests/test_section_selection.py에서 관련 사례를 찾는다. 표는 시작점이다. 실제 변경한 모듈과 직접 연결된 시험도 확인한다.
+- 섹션 생성과 선택·조합을 바꿀 때는 tests/test_sections.py, tests/test_section_template.py, tests/test_section_selection.py에서 관련 사례를 찾는다. 표는 시작점이다. 실제 변경한 모듈과 직접 연결된 시험도 확인한다.
 - 접수·예약은 관리 계약 packages/contracts/control.json과 방문자 계약 packages/contracts/runtime.json을 함께 확인한다. 공통 처리 경로는 apps/runtime-api/runtime.py, 방문자 화면은 apps/runtime-web/app/page.tsx다.
 - 해당 스킬이 설치된 경우 .agents/skills/<이름>/SKILL.md 한 개에서 시작한다. 공통 계약이 실제로 바뀔 때만 영향을 받는 소비자의 지침과 시험을 추가한다.
 - 개발 코드의 packages/contracts와 실제 처리 경로를 대조한다. 신청과 예약에는 이미 계약과 구현이 있다. 결제처럼 계약이 없는 기능은 제품 범위에 포함하되 실제 연동 여부와 시험 대역을 구분해 기록한다.
