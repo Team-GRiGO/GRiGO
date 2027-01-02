@@ -1258,3 +1258,57 @@ def test_unpublished_status_stays_pending_while_any_version_is_pending():
     assert upheld.status_code == 200
     assert upheld.json()["restored"] is True
     assert upheld.json()["itemStatus"] == "pending"
+
+
+def test_submission_lists_return_version_summaries_and_detail_endpoints_return_payloads():
+    creator = founder_client("creator-sum")
+    other = founder_client("other-founder")
+    reviewer = admin_client("ops-reviewer", role="admin")
+
+    tpl_id = creator.post(
+        "/v1/marketplace/creator/submissions",
+        headers={"Idempotency-Key": "sum-tpl"},
+        json=CRAFT_SUBMISSION,
+    ).json()["id"]
+    prompt_id = creator.post(
+        "/v1/marketplace/creator/submissions",
+        headers={"Idempotency-Key": "sum-prompt"},
+        json=FITNESS_PROMPT,
+    ).json()["id"]
+
+    # Both creator and admin list endpoints omit heavy spec/content payloads in versions.
+    for items in (
+        creator.get("/v1/marketplace/creator/submissions").json()["items"],
+        reviewer.get("/v1/admin/marketplace/submissions").json()["items"],
+    ):
+        by_id = {i["id"]: i for i in items}
+        assert "spec" not in by_id[tpl_id]["versions"][0]
+        assert "content" not in by_id[tpl_id]["versions"][0]
+        assert by_id[tpl_id]["versions"][0]["status"] == "pending"
+        assert "content" not in by_id[prompt_id]["versions"][0]
+        assert by_id[prompt_id]["versions"][0]["title"] == FITNESS_PROMPT["title"]
+
+    # Detail and single-version endpoints return full spec/content with ownership & redaction enforced.
+    assert other.get(f"/v1/marketplace/creator/submissions/{tpl_id}").status_code == 403
+    assert other.get(f"/v1/marketplace/creator/submissions/{tpl_id}/versions/1").status_code == 403
+
+    my_detail = creator.get(f"/v1/marketplace/creator/submissions/{tpl_id}")
+    assert my_detail.status_code == 200
+    assert my_detail.json()["versions"][0]["spec"]["siteName"] == CRAFT_SPEC["siteName"]
+    assert "submittedBy" not in my_detail.json()["versions"][0]
+    assert "reports" not in my_detail.json()
+
+    my_ver = creator.get(f"/v1/marketplace/creator/submissions/{prompt_id}/versions/1")
+    assert my_ver.status_code == 200
+    assert my_ver.json()["content"] == FITNESS_PROMPT["content"]
+    assert "submittedBy" not in my_ver.json()
+
+    admin_detail = reviewer.get(f"/v1/admin/marketplace/submissions/{tpl_id}")
+    assert admin_detail.status_code == 200
+    assert admin_detail.json()["versions"][0]["spec"]["siteName"] == CRAFT_SPEC["siteName"]
+    assert admin_detail.json()["versions"][0]["submittedBy"] == "creator-sum"
+
+    admin_ver = reviewer.get(f"/v1/admin/marketplace/submissions/{prompt_id}/versions/1")
+    assert admin_ver.status_code == 200
+    assert admin_ver.json()["content"] == FITNESS_PROMPT["content"]
+    assert admin_ver.json()["submittedBy"] == "creator-sum"

@@ -6995,6 +6995,7 @@
     },
     "/v1/admin/marketplace/submissions": {
       "get": {
+        "description": "List creator submissions with version summaries (without full spec/content payloads).",
         "operationId": "list_submissions_v1_admin_marketplace_submissions_get",
         "parameters": [
           {
@@ -7066,6 +7067,44 @@
         "summary": "List Submissions"
       }
     },
+    "/v1/admin/marketplace/submissions/{item_id}": {
+      "get": {
+        "description": "Return full submission detail including version spec/content, reports, and appeals.",
+        "operationId": "get_submission_v1_admin_marketplace_submissions__item_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Submission"
+      }
+    },
     "/v1/admin/marketplace/submissions/{item_id}/suspend": {
       "post": {
         "description": "Suspend distribution of a creator item; blocks new downloads while keeping existing uses.",
@@ -7112,6 +7151,53 @@
           }
         },
         "summary": "Suspend Submission"
+      }
+    },
+    "/v1/admin/marketplace/submissions/{item_id}/versions/{version}": {
+      "get": {
+        "description": "Return a single creator version payload (including spec/content) for operator review.",
+        "operationId": "get_submission_version_v1_admin_marketplace_submissions__item_id__versions__version__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Submission Version"
       }
     },
     "/v1/admin/marketplace/submissions/{item_id}/versions/{version}/review": {
@@ -7878,7 +7964,7 @@
     },
     "/v1/marketplace/creator/submissions": {
       "get": {
-        "description": "List the caller's own creator submissions, versions, and appeals.",
+        "description": "List the caller's own creator submissions with version summaries and appeals.",
         "operationId": "my_submissions_v1_marketplace_creator_submissions_get",
         "parameters": [
           {
@@ -7974,6 +8060,44 @@
           }
         },
         "summary": "Create Submission"
+      }
+    },
+    "/v1/marketplace/creator/submissions/{item_id}": {
+      "get": {
+        "description": "Return full submission detail including version spec/content for the owning creator.",
+        "operationId": "my_submission_detail_v1_marketplace_creator_submissions__item_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "My Submission Detail"
       }
     },
     "/v1/marketplace/creator/submissions/{item_id}/appeals": {
@@ -8081,6 +8205,53 @@
           }
         },
         "summary": "Create Submission Version"
+      }
+    },
+    "/v1/marketplace/creator/submissions/{item_id}/versions/{version}": {
+      "get": {
+        "description": "Return a single version payload (including spec/content) for the owning creator.",
+        "operationId": "my_submission_version_v1_marketplace_creator_submissions__item_id__versions__version__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "My Submission Version"
       }
     },
     "/v1/marketplace/items/{item_id}/like": {

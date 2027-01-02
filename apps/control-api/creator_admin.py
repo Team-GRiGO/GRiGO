@@ -24,8 +24,23 @@ def list_submissions(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ):
+    """List creator submissions with version summaries (without full spec/content payloads)."""
     with db(read_only=True) as c:
         return {"items": creator.list_submissions(c, status=status, limit=limit, offset=offset)}
+
+
+@router.get("/submissions/{item_id}")
+def get_submission(item_id: str):
+    """Return full submission detail including version spec/content, reports, and appeals."""
+    with db(read_only=True) as c:
+        return creator.get_submission_detail(c, item_id)
+
+
+@router.get("/submissions/{item_id}/versions/{version}")
+def get_submission_version(item_id: str, version: int):
+    """Return a single creator version payload (including spec/content) for operator review."""
+    with db(read_only=True) as c:
+        return creator.get_version_detail(c, item_id, version)
 
 
 @router.post("/submissions/{item_id}/versions/{version}/review")

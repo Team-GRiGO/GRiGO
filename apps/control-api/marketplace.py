@@ -365,7 +365,7 @@ def my_submissions(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ):
-    """List the caller's own creator submissions, versions, and appeals."""
+    """List the caller's own creator submissions with version summaries and appeals."""
     with db(read_only=True) as c:
         return {
             "items": creator.list_submissions(
@@ -377,6 +377,24 @@ def my_submissions(
                 offset=offset,
             )
         }
+
+
+@router.get("/creator/submissions/{item_id}")
+def my_submission_detail(item_id: str, user: Caller):
+    """Return full submission detail including version spec/content for the owning creator."""
+    with db(read_only=True) as c:
+        return creator.get_submission_detail(
+            c, item_id, creator_id=user.userId, include_reports=False, public_view=True
+        )
+
+
+@router.get("/creator/submissions/{item_id}/versions/{version}")
+def my_submission_version(item_id: str, version: int, user: Caller):
+    """Return a single version payload (including spec/content) for the owning creator."""
+    with db(read_only=True) as c:
+        return creator.get_version_detail(
+            c, item_id, version, creator_id=user.userId, public_view=True
+        )
 
 
 @router.post("/items/{item_id}/report", status_code=201)

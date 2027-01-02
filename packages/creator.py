@@ -282,9 +282,15 @@ def _list_records(
     return [json.loads(row[0]) for row in rows]
 
 
-def _versions_of(c, item_id: str) -> list[dict]:
+def _versions_of(c, item_id: str, *, include_content: bool = True) -> list[dict]:
+    if include_content:
+        col = "data"
+    elif isinstance(c, PostgresConnection):
+        col = "((data::jsonb) - 'spec' - 'content')::text"
+    else:
+        col = "json_remove(data, '$.spec', '$.content')"
     rows = c.execute(
-        "SELECT data FROM records WHERE site=? AND kind='creator-version' AND id>=? AND id<? ORDER BY id",
+        f"SELECT {col} FROM records WHERE site=? AND kind='creator-version' AND id>=? AND id<? ORDER BY id",
         (SITE, f"{item_id}:v", f"{item_id}:w"),
     ).fetchall()
     versions = [json.loads(row[0]) for row in rows]
@@ -321,8 +327,13 @@ def _save_version(c, item_id: str, record: dict) -> None:
     put(c, SITE, "creator-version", f"{item_id}:v{record['version']:06d}", record)
 
 
-def _creator_version_view(ver: dict) -> dict:
-    return {k: v for k, v in ver.items() if k not in {"reviewedBy", "submittedBy"}}
+def _version_view(ver: dict, *, public_view: bool = False, include_content: bool = True) -> dict:
+    omit: set[str] = set()
+    if public_view:
+        omit.update({"reviewedBy", "submittedBy"})
+    if not include_content:
+        omit.update({"spec", "content"})
+    return {k: v for k, v in ver.items() if k not in omit} if omit else dict(ver)
 
 
 def _creator_appeal_view(appeal: dict) -> dict:
@@ -346,24 +357,72 @@ def item_detail(
     *,
     include_reports: bool = True,
     public_view: bool = False,
+    include_content: bool = True,
     versions: list[dict] | None = None,
     appeals: list[dict] | None = None,
     reports: list[dict] | None = None,
 ) -> dict:
     item_id = item["id"]
-    ver_list = versions if versions is not None else _versions_of(c, item_id)
+    ver_list = (
+        versions if versions is not None else _versions_of(c, item_id, include_content=include_content)
+    )
     appeal_list = appeals if appeals is not None else _appeals_of(c, item_id)
+    formatted_versions = [
+        _version_view(v, public_view=public_view, include_content=include_content)
+        for v in ver_list
+    ]
     if public_view:
         base = {k: v for k, v in item.items() if k != "suspendedBy"}
         return {
             **base,
-            "versions": [_creator_version_view(v) for v in ver_list],
+            "versions": formatted_versions,
             "appeals": [_creator_appeal_view(a) for a in appeal_list],
         }
-    detail = {**item, "versions": ver_list, "appeals": appeal_list}
+    detail = {**item, "versions": formatted_versions, "appeals": appeal_list}
     if include_reports:
         detail["reports"] = reports if reports is not None else _reports_of(c, item_id)
     return detail
+
+
+def get_submission_detail(
+    c,
+    item_id: str,
+    *,
+    creator_id: str | None = None,
+    include_reports: bool = True,
+    public_view: bool = False,
+) -> dict:
+    item = get_item(c, item_id)
+    if item is None:
+        raise HTTPException(404, "CREATOR_ITEM_NOT_FOUND")
+    if creator_id is not None and item["creatorId"] != creator_id:
+        raise HTTPException(403, "CREATOR_OWNERSHIP_REQUIRED")
+    return item_detail(
+        c,
+        item,
+        include_reports=include_reports,
+        public_view=public_view,
+        include_content=True,
+    )
+
+
+def get_version_detail(
+    c,
+    item_id: str,
+    version: int,
+    *,
+    creator_id: str | None = None,
+    public_view: bool = False,
+) -> dict:
+    item = get_item(c, item_id)
+    if item is None:
+        raise HTTPException(404, "CREATOR_ITEM_NOT_FOUND")
+    if creator_id is not None and item["creatorId"] != creator_id:
+        raise HTTPException(403, "CREATOR_OWNERSHIP_REQUIRED")
+    ver = get_version(c, item_id, version)
+    if ver is None:
+        raise HTTPException(404, "CREATOR_VERSION_NOT_FOUND")
+    return _version_view(ver, public_view=public_view, include_content=True)
 
 
 def _derived_modules(spec: dict | None) -> list[str]:
@@ -624,6 +683,7 @@ def list_submissions(
             item,
             include_reports=include_reports,
             public_view=public_view,
+            include_content=False,
         )
         for item in items
     ]

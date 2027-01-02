@@ -16,6 +16,7 @@ type Item = {
   title: string;
   description: string;
   author: string;
+  source?: string;
   license: string;
   price: number;
   modules: string[];
@@ -366,7 +367,11 @@ export default function Marketplace() {
                 <p>{selected.description}</p>
                 <dl>
                   <dt>제작자·출처</dt>
-                  <dd>{selected.author}</dd>
+                  <dd>
+                    {selected.source && selected.source !== selected.author
+                      ? `${selected.author} · ${selected.source}`
+                      : selected.author}
+                  </dd>
                   <dt>사용 범위</dt>
                   <dd>{selected.license}</dd>
                   <dt>받은 버전</dt>
