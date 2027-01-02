@@ -70,8 +70,8 @@ def set_open(conn, site, on):
 
 
 @contextmanager
-def order_store(scope="control"):
-    with modules.store(scope) as conn:
+def order_store(scope="control", site=None):
+    with modules.store(scope, site) as conn:
         create_tables(conn)
         yield conn
 

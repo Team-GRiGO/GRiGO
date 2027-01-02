@@ -53,6 +53,7 @@ def cluster(monkeypatch):
 
 
 STEPS = ("oauth.sql", "web_features.sql", "web_images.sql", "web_voice.sql", "web_catalog.sql", "web_orders.sql")
+SITES = ("web_sites.sql",)  # after the import
 
 
 def install(open_db, steps=STEPS):

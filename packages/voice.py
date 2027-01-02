@@ -200,8 +200,8 @@ def set_open(conn, site, on: bool):
 
 
 @contextmanager
-def voice_store(scope="control"):
-    with modules.store(scope) as conn:
+def voice_store(scope="control", site=None):
+    with modules.store(scope, site) as conn:
         if os.getenv("GRIGO_STORAGE") == "rds":
             yield conn
             return

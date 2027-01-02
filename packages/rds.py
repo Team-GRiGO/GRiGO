@@ -109,7 +109,7 @@ def _borrow(lane, *, deadline=None, **settings):
 
 
 @contextmanager
-def transaction(scope, wait=None, *, read_only=False, publish_lane=None):
+def transaction(scope, wait=None, *, read_only=False, publish_lane=None, site=None):
     if publish_lane is not None and (
         scope != "control" or read_only or publish_lane not in {"publisher", "journal"}
     ):
@@ -134,6 +134,13 @@ def transaction(scope, wait=None, *, read_only=False, publish_lane=None):
                 # Never catch this across yield. A subsequent lock failure may
                 # follow a committed reservation or an acknowledged CDN switch.
                 raise InitialLockTimeout("Writer unavailable") from None
+        if site is not None:
+            # Read by infra/postgres/web_sites.sql. Ends with this transaction.
+            _, limited = conn.execute(
+                "SELECT set_config('grigo.tenant_id', %s, true), row_security_active('grigo.submissions')", (site,)
+            ).fetchone()
+            if scope == "runtime" and not limited:
+                raise RuntimeError("Apply infra/postgres/web_sites.sql before serving visitors")
         yield conn
 
 

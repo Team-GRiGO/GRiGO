@@ -49,11 +49,11 @@ def set_open(conn, module, site, on):
 
 
 @contextmanager
-def store(scope="control"):
+def store(scope="control", site=None):
     """The database with the notices table. A module adds its own tables to it."""
     # One notice to the founder per record. No answers here: only what to send and how it went.
     # infra/postgres/prototype/runtime.sql has the same table with its permissions.
-    with db(scope) as conn:
+    with db(scope, site=site) as conn:
         if getenv("GRIGO_STORAGE") == "rds":
             yield conn
             return
