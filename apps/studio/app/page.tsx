@@ -241,9 +241,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     attachmentKey = useRef(attachmentIdentity()),
     uploadedFiles = useRef(new Map<string, string>()),
     uploadKeys = useRef(new Map<string, string>()),
-    askedFiles = useRef<File[]>([]),
-    draftRef = useRef("");
-  draftRef.current = draft;
+    askedFiles = useRef<File[]>([]);
   // 다른 창에서 공개한 내용과 이 창에서 고친 내용. 고를 때까지 탭에 남은 초안을 바꾸지 않는다.
   const [choice, choose] = useState<{ mine: Draft; mineJob: Built; job: Built }>();
   const takeDown = useRef<HTMLDialogElement>(null),
@@ -410,10 +408,17 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     sessionStorage.removeItem(TAB.fix);
     setPhase("done");
     // 모아 보낸 답은 확인하는 자리에 그대로 있다. 새로고침해 질문이 없으면 문장으로 돌려놓는다.
-    const keepNew = !!draftRef.current;
-    if (!from.answers || !questions.state) setDraft((now) => now || from.text);
+    if (!from.answers || !questions.state) {
+      // 첨부가 있는 실패 요청은 새로 쓰던 문장과 함께 되돌려 첨부의 사용 의도를 잃지 않는다.
+      setDraft((now) =>
+        from.files?.length
+          ? !now.trim() ? from.text : now.includes(from.text) ? now : from.text + "\n" + now
+          : now || from.text,
+      );
+    }
     if (from.id) editing.select(from.id);
-    if (!keepNew) restoreAttachments(from.files);
+    // 질문 답변 요청에는 첨부가 허용되지 않는다(ask/onAnswers).
+    restoreAttachments(from.files);
     add({ who: "ai", text });
   }
   function openForm(request = "") {
