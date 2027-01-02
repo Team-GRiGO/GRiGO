@@ -163,17 +163,20 @@ jobs:
         run: |
           set -euo pipefail
           latest() {
-            git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/develop | cut -f1
+            timeout 12s git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/develop | cut -f1
           }
           head=$(latest)
           test -n "$head"
           if [[ "$head" != "$GITHUB_SHA" ]]; then echo "Superseded"; exit 0; fi
           aws ssm send-command --instance-ids "$INSTANCE" --document-name GRiGO-Staging269-Deploy \
             --timeout-seconds 120 --parameters "revision=$GITHUB_SHA" --query Command.CommandId --output text
-          for attempt in {1..120}; do
+          # SSM output may include private logs. This role can only send the dedicated
+          # document. The host serializes builds with flock and rechecks develop before switching.
+          deadline=$((SECONDS + 1800))
+          while (( SECONDS < deadline )); do
             sleep 15
-            head=$(latest)
-            test -n "$head"
+            head=$(latest) || continue
+            [[ -n "$head" ]] || continue
             if [[ "$head" != "$GITHUB_SHA" ]]; then echo "Superseded"; exit 0; fi
             base=https://staging.grigo.site
             if [[ "$(curl --max-time 5 -fsS "$base/release.txt" || true)" == "$GITHUB_SHA staging" ]] &&
