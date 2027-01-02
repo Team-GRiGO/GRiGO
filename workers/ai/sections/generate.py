@@ -214,11 +214,17 @@ def follows(sections, plan):
     return not any(slot["required"] for slot in rest)
 
 
-def rules_for(plan):
+def guide_text(limit):
+    """카탈로그의 작성 규칙. 고정한 글에 적힌 섹션 한도를 이 페이지의 한도로 바꾼다."""
+    text = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8")
+    return re.sub(r"(?<=헤더와 푸터를 포함해 최대 )\d+(?=개)", str(limit), text)
+
+
+def rules_for(plan, limit):
     """카탈로그의 작성 규칙에서 이 구성에 없는 섹션을 말하는 줄을 뺀다."""
     every = {x["$ref"].rsplit("/", 1)[1] for x in parts.catalog()["$defs"]["Section"]["anyOf"]}
     used = {x["type"] for x in plan}
-    lines = (parts.COMPONENTS / "instructions.md").read_text(encoding="utf8").splitlines()
+    lines = guide_text(limit).splitlines()
     return "\n".join(x for x in lines if every & set(re.findall(r"[A-Z][A-Za-z]+", x)) <= used)
 
 
@@ -284,7 +290,7 @@ def generate(prompt, stopped=lambda: False, files=()):
         return {"page": page, "reason": data.get("reason"),
                 "notes": [note.model_dump() for note in notices]}
 
-    rules = rules_for(plan) + RULES + NOTE_RULES + selection_guide(plan) + FORM + json.dumps(form, ensure_ascii=False)
+    rules = rules_for(plan, section_limit(template.SET)) + RULES + NOTE_RULES + selection_guide(plan) + FORM + json.dumps(form, ensure_ascii=False)
     done = provider.ask(rules, message, check, stopped, "sections", TOKENS, files)
     page = done["page"]
     page["brandColor"] = template.color(topic)

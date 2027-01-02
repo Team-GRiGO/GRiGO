@@ -54,7 +54,7 @@ HEROES = {
 
 def pattern(words):
     """이 말을 하면서 빼 달라고 하지 않았는지."""
-    return re.compile(rf"({words})(?![^.\n]{{0,10}}(빼|없이|제외|넣지|필요 ?없))")
+    return re.compile(rf"({words})(?![^.\n]{{0,10}}(빼(?! ?지)|(?<!부담 )(?<!부담)(?<!걱정 )(?<!걱정)(?<!어려움 )(?<!어려움)없이|제외|넣지|필요 ?없))")
 
 
 def refused(words, request):
