@@ -7,6 +7,7 @@ type Session = {
   title: string;
   startsAt: string;
   endsAt: string;
+  cancelUntil: string;
   left: number;
 };
 type Mine = {
@@ -88,7 +89,20 @@ export function Booking({
       ]);
       if (!offer.ok || (!own.ok && own.status !== 401)) throw Error();
       const found: { open: boolean; sessions: Session[] } = await offer.json();
-      setMine(own.ok ? (await own.json()).items : undefined);
+      let bookings: Mine[] | undefined;
+      if (own.ok) {
+        let page: { items: Mine[]; next: string | null } = await own.json();
+        bookings = [...page.items];
+        while (page.next) {
+          const more = await fetch(at("bookings?before=" + encodeURIComponent(page.next)), {
+            credentials: "include", cache: "no-store",
+          });
+          if (!more.ok) throw Error();
+          page = await more.json();
+          bookings.push(...page.items);
+        }
+      }
+      setMine(bookings);
       setSessions(found.sessions);
       set(found.open ? "ready" : "closed");
     } catch {
@@ -188,7 +202,9 @@ export function Booking({
           }}
           version={chosen.sessionVersion}
           color={color}
-          note={when(chosen.startsAt, chosen.endsAt)}
+          note={`${when(chosen.startsAt, chosen.endsAt)} · ${Date.parse(chosen.cancelUntil) <= Date.now()
+            ? "지금 예약하면 취소할 수 없어요."
+            : `${moment(chosen.cancelUntil)}까지 취소할 수 있어요.`}`}
           // 지난 예약에 적은 값을 채워 둔다. 목록은 최신순이다.
           start={mine?.[0] && { name: mine[0].name, phone: mine[0].phone }}
           send={async ({ answers, consent }, key) => {
