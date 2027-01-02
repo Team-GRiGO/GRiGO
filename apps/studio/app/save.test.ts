@@ -14,6 +14,52 @@ afterEach(() => {
     sessionStorage.removeItem(key);
 });
 
+it("AI 요청이 거절돼도 이 탭과 같은 작업·내용이면 버전만 맞춘다", async () => {
+  const draft = photoDraft("asset_stock_ready");
+  vi.spyOn(api, "loadDraft").mockResolvedValue({ ...draft, version: 2 });
+  const { result } = renderHook(() => useDraftSave({
+    site: "a", checking: false, draft, paused: true, onExpired: vi.fn(), canChoose: vi.fn(),
+  }));
+  let conflict: boolean | undefined;
+  await act(async () => { conflict = await result.current.changed("a", () => false); });
+  expect(conflict).toBe(false);
+  expect(result.current.version).toBe(2);
+  expect(result.current.conflict).toBeUndefined();
+  expect(result.current.isSaved()).toBe(true);
+});
+
+it("이 탭의 완료 작업과 예상 버전이 같을 때 동기화한다", async () => {
+  const mine = photoDraft("asset_stock_ready");
+  const shown = { ...mine, jobId: "published", version: 4 };
+  vi.spyOn(api, "loadDraft").mockResolvedValue(shown);
+  const { result } = renderHook(() => useDraftSave({
+    site: "a", checking: false, draft: mine, paused: true, onExpired: vi.fn(), canChoose: vi.fn(),
+  }));
+  let conflict: boolean | undefined;
+  await act(async () => {
+    conflict = await result.current.changed("a", (server) => server.jobId === shown.jobId && server.version === 4);
+  });
+  expect(conflict).toBe(false);
+  expect(result.current.version).toBe(4);
+  expect(result.current.conflict).toBeUndefined();
+});
+
+it("알고 있는 작업 뒤에도 다른 저장이 이어졌으면 버전을 채우지 않고 묻는다", async () => {
+  const mine = photoDraft("asset_stock_ready");
+  const server = { ...mine, jobId: "completed", version: 4 };
+  vi.spyOn(api, "loadDraft").mockResolvedValue(server);
+  const { result } = renderHook(() => useDraftSave({
+    site: "a", checking: false, draft: mine, paused: true, onExpired: vi.fn(), canChoose: vi.fn(),
+  }));
+  let conflict: boolean | undefined;
+  await act(async () => {
+    conflict = await result.current.changed("a", (saved) => saved.jobId === "completed" && saved.version === 2);
+  });
+  expect(conflict).toBe(true);
+  expect(result.current.version).toBe(0);
+  expect(result.current.conflict?.server).toEqual(server);
+});
+
 it("이전 API가 기준 공개본을 응답에서 생략해도 같은 초안은 한 번만 저장한다", async () => {
   const draft = {
     jobId: "job",
@@ -673,4 +719,15 @@ it("사이트 이동은 응답을 잃은 자기 저장을 식별하고 최신 �
   expect(result.current.version).toBe(3);
   expect(result.current.conflict).toBeUndefined();
   expect(result.current.isSaved()).toBe(true);
+});
+
+it("기존 충돌 호출은 같은 내용이어도 선택 팝업을 유지한다", async () => {
+  const draft = photoDraft("asset_stock_ready");
+  vi.spyOn(api, "loadDraft").mockResolvedValue({ ...draft, version: 2 });
+  const { result } = renderHook(() => useDraftSave({
+    site: "a", checking: false, draft, paused: true, onExpired: vi.fn(), canChoose: vi.fn(),
+  }));
+  await act(async () => { await result.current.changed("a"); });
+  expect(result.current.version).toBe(0);
+  expect(result.current.conflict?.server?.version).toBe(2);
 });
