@@ -42,8 +42,10 @@ _FORBIDDEN_LABEL = re.compile(
 # Rule-based de-identification patterns for phase-1 automatic refinement.
 _EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 _URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
-_PHONE_RE = re.compile(r"(?:\+?82[-\s]?)?0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}")
-_LONG_DIGITS_RE = re.compile(r"(?<!\d)(?:\d[-\s]?){10,16}(?!\d)")
+_PHONE_RE = re.compile(
+    r"(?<!\d)(?:\+?82[\s.\-–()]{0,3})?0\d{1,2}[\s.\-–()]{0,3}\d{3,4}[\s.\-–()]{0,3}\d{4}(?!\d)"
+)
+_LONG_DIGITS_RE = re.compile(r"(?<!\d)\d(?:[\s.\-–()]{0,3}\d){9,15}(?!\d)")
 
 log = logging.getLogger(__name__)
 
@@ -486,7 +488,7 @@ def listing(
         where += " AND (e.created, e.id) < (?, ?)"
         values += list(last)
     rows = conn.execute(
-        "SELECT e.id, e.created, e.release_id, e.kind, e.member_id, e.payload, e.moderation, "
+        "SELECT e.id, e.created, e.release_id, e.kind, e.member_id, e.config, e.payload, e.moderation, "
         "r.status, r.redacted_summary, r.rating, r.normalized_choices, r.pii_masked "
         "FROM voice_entries e "
         "LEFT JOIN voice_refinements r ON r.site=e.site AND r.entry_id=e.id "
@@ -500,6 +502,7 @@ def listing(
         rel_id,
         entry_kind,
         member_id,
+        config_json,
         payload_json,
         mod,
         ref_status,
@@ -508,15 +511,32 @@ def listing(
         norm_json,
         pii_masked,
     ) in rows[:PAGE_SIZE]:
+        entry_cfg = json.loads(config_json)
+        entry_payload = json.loads(payload_json)
+        survey_answers = None
+        if entry_kind == "survey":
+            raw_answers = entry_payload.get("answers") or {}
+            survey_answers = [
+                {
+                    "id": q["id"],
+                    "label": q["label"],
+                    "type": q["type"],
+                    "value": raw_answers[q["id"]],
+                }
+                for q in (entry_cfg.get("survey") or {}).get("questions") or []
+                if q["id"] in raw_answers
+            ]
         items.append(
             {
                 "entryId": entry_id,
                 "receivedAt": created,
                 "releaseId": rel_id,
+                "voiceVersion": voice_version(entry_cfg),
                 "kind": entry_kind,
                 "memberId": member_id,
                 "moderation": mod,
-                "payload": json.loads(payload_json),
+                "payload": entry_payload,
+                "surveyAnswers": survey_answers,
                 "refinement": {
                     "status": ref_status or "needs_review",
                     "redactedSummary": redacted or "",
@@ -538,8 +558,20 @@ def moderate(conn, site: str, entry_id: str, moderation: str) -> dict:
     return listing(conn, site, only=entry_id)["items"][0]
 
 
-def summary(conn, site: str, *, release_id: str | None = None) -> dict:
-    """B12: Return only founder-approved, de-identified aggregates for proposals."""
+def summary(
+    conn,
+    site: str,
+    *,
+    release_id: str | None = None,
+    voice_version_filter: str | None = None,
+) -> dict:
+    """B12: Return only founder-approved, de-identified aggregates for proposals.
+
+    Survey questionCounts only aggregate entries matching the requested or current voiceVersion,
+    preventing renamed/repurposed question IDs from merging across config revisions.
+    """
+    current_cfg = get_config(conn, site)
+    target_version = voice_version_filter or (voice_version(current_cfg) if current_cfg else None)
     where, values = "site=?", [site]
     if release_id is not None:
         where += " AND release_id=?"
@@ -551,7 +583,7 @@ def summary(conn, site: str, *, release_id: str | None = None) -> dict:
         ).fetchall()
     )
     rows = conn.execute(
-        "SELECT e.kind, e.release_id, r.status, r.redacted_summary, r.rating, r.normalized_choices "
+        "SELECT e.kind, e.release_id, e.config, r.status, r.redacted_summary, r.rating, r.normalized_choices "
         "FROM voice_entries e "
         "JOIN voice_refinements r ON r.site=e.site AND r.entry_id=e.id "
         "WHERE e.site=? AND e.moderation='approved' AND r.status='ready'"
@@ -570,9 +602,12 @@ def summary(conn, site: str, *, release_id: str | None = None) -> dict:
     question_counts: dict[str, dict[str, int]] = {}
     survey_highlights: list[str] = []
 
-    for entry_kind, _rel, _status, redacted, rating, norm_json in rows:
+    for entry_kind, _rel, config_json, _status, redacted, rating, norm_json in rows:
+        entry_version = voice_version(json.loads(config_json))
         norm = json.loads(norm_json) if norm_json else {}
         if entry_kind == "review":
+            if voice_version_filter and entry_version != voice_version_filter:
+                continue
             review_count += 1
             if isinstance(rating, int) and 1 <= rating <= 5:
                 rating_dist[str(rating)] += 1
@@ -582,6 +617,8 @@ def summary(conn, site: str, *, release_id: str | None = None) -> dict:
             if redacted and len(review_highlights) < 10:
                 review_highlights.append(redacted)
         else:
+            if target_version is not None and entry_version != target_version:
+                continue
             survey_count += 1
             for qid, val in norm.items():
                 bucket = question_counts.setdefault(qid, {})
@@ -592,6 +629,7 @@ def summary(conn, site: str, *, release_id: str | None = None) -> dict:
 
     return {
         "releaseId": release_id,
+        "voiceVersion": target_version,
         "approvedCount": counts.get("approved", 0),
         "pendingCount": counts.get("pending", 0),
         "hiddenCount": counts.get("hidden", 0),

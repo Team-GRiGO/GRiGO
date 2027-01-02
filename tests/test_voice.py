@@ -351,3 +351,94 @@ def test_split_mode_returns_501(clients, monkeypatch):
     monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "1")
     assert control.get(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A).status_code == 501
     assert runtime.get(f"/sites/{SITE_A}/voice").status_code == 501
+
+
+def test_pii_redaction_edge_formats_and_survey_version_isolation(clients):
+    control, runtime = clients
+    saved = control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=CONFIG_CRAFT).json()
+    v1 = saved["voiceVersion"]
+    control.post(f"/v1/sites/{SITE_A}/voice/open", headers=AUTH_A, json={"open": True})
+
+    # Edge phone/card formats must be fully masked with no leftover digits.
+    samples = [
+        ("010.1234.5678", "1234"),
+        ("010)1234-5678", "5678"),
+        ("010 - 1234 - 5678", "1234"),
+        ("4000-1234-5678-9010", "4000"),
+    ]
+    for idx, (raw_val, forbidden_fragment) in enumerate(samples):
+        res = runtime.post(
+            f"/sites/{SITE_A}/voice/entries",
+            headers={"Idempotency-Key": f"req-pii-{idx}"},
+            json={
+                "kind": "review",
+                "voiceVersion": v1,
+                "rating": 5,
+                "comment": f"문의 번호 {raw_val} 입니다",
+                "consent": True,
+            },
+        )
+        assert res.status_code == 201
+        eid = res.json()["entryId"]
+        entry = control.post(
+            f"/v1/sites/{SITE_A}/voice/entries/{eid}",
+            headers=AUTH_A,
+            json={"moderation": "approved"},
+        ).json()
+        assert entry["refinement"]["piiMasked"] is True
+        assert forbidden_fragment not in entry["refinement"]["redactedSummary"]
+        assert "9010" not in entry["refinement"]["redactedSummary"]
+
+    # Survey v1 entry (overall = "전반적인 만족도").
+    modules.RECENT.clear()
+    s1 = runtime.post(
+        f"/sites/{SITE_A}/voice/entries",
+        headers={"Idempotency-Key": "req-s-v1"},
+        json={
+            "kind": "survey",
+            "voiceVersion": v1,
+            "answers": {"overall": 2, "channel": "검색"},
+            "consent": True,
+        },
+    ).json()["entryId"]
+    control.post(f"/v1/sites/{SITE_A}/voice/entries/{s1}", headers=AUTH_A, json={"moderation": "approved"})
+
+    # Repurpose same question id 'overall' in v2 -> must NOT merge v1 scores into v2 summary.
+    config_v2 = {
+        **CONFIG_CRAFT,
+        "survey": {
+            "enabled": True,
+            "title": "재방문 의향 설문",
+            "questions": [
+                {"id": "overall", "type": "rating", "label": "재방문 의향", "required": True},
+            ],
+        },
+    }
+    v2 = control.post(f"/v1/sites/{SITE_A}/voice", headers=AUTH_A, json=config_v2).json()["voiceVersion"]
+    assert v2 != v1
+
+    s2 = runtime.post(
+        f"/sites/{SITE_A}/voice/entries",
+        headers={"Idempotency-Key": "req-s-v2"},
+        json={"kind": "survey", "voiceVersion": v2, "answers": {"overall": 5}, "consent": True},
+    ).json()["entryId"]
+    control.post(f"/v1/sites/{SITE_A}/voice/entries/{s2}", headers=AUTH_A, json={"moderation": "approved"})
+
+    # Listing preserves each entry's historical question label and voiceVersion.
+    entries = control.get(f"/v1/sites/{SITE_A}/voice/entries?kind=survey", headers=AUTH_A).json()["items"]
+    by_id = {e["entryId"]: e for e in entries}
+    assert by_id[s1]["voiceVersion"] == v1
+    assert by_id[s1]["surveyAnswers"][0]["label"] == "전반적인 만족도"
+    assert by_id[s2]["voiceVersion"] == v2
+    assert by_id[s2]["surveyAnswers"][0]["label"] == "재방문 의향"
+
+    # Default summary isolates current version (v2) survey counts; explicit voiceVersion=v1 queries v1.
+    cur_sum = control.get(f"/v1/sites/{SITE_A}/voice/summary", headers=AUTH_A).json()
+    assert cur_sum["voiceVersion"] == v2
+    assert cur_sum["surveys"]["count"] == 1
+    assert cur_sum["surveys"]["questionCounts"] == {"overall": {"5": 1}}
+
+    old_sum = control.get(f"/v1/sites/{SITE_A}/voice/summary?voiceVersion={v1}", headers=AUTH_A).json()
+    assert old_sum["voiceVersion"] == v1
+    assert old_sum["surveys"]["count"] == 1
+    assert old_sum["surveys"]["questionCounts"] == {"overall": {"2": 1}, "channel": {"검색": 1}}

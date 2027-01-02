@@ -38,6 +38,7 @@ runuser -u ssm-user -- test -s /etc/pki/grigo/seoul.pem
    psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/oauth.sql &&
    psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/web_features.sql &&
    psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/web_images.sql &&
+   psql -X -v ON_ERROR_STOP=1 -d grigo_web -f infra/postgres/web_voice.sql &&
    python -m infra.postgres.migrate_web &&
    python -m infra.postgres.migrate_web --apply &&
    python -m infra.postgres.migrate_web

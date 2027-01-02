@@ -30,14 +30,23 @@ class VoiceRefinement(Strict):
     piiMasked: bool
 
 
+class SurveyAnswerDetail(Strict):
+    id: str
+    label: str
+    type: Literal["rating", "choice", "text", "long"]
+    value: str | int
+
+
 class VoiceEntry(Strict):
     entryId: str
     receivedAt: datetime
     releaseId: str
+    voiceVersion: str
     kind: Literal["review", "survey"]
     memberId: str | None
     moderation: Literal["pending", "approved", "hidden"]
     payload: dict[str, Any]
+    surveyAnswers: list[SurveyAnswerDetail] | None = None
     refinement: VoiceRefinement
 
 
@@ -66,6 +75,7 @@ class SurveyAggregate(Strict):
 
 class VoiceSummary(Strict):
     releaseId: str | None
+    voiceVersion: str | None
     approvedCount: int
     pendingCount: int
     hiddenCount: int
@@ -148,8 +158,13 @@ def moderate_voice_entry(siteId: str, entryId: str, body: VoiceModerationUpdate)
 
 
 @router.get("/voice/summary", response_model=VoiceSummary, responses=SPLIT)
-def voice_summary(siteId: str, releaseId: str | None = None):
+def voice_summary(siteId: str, releaseId: str | None = None, voiceVersion: str | None = None):
     """Approved, de-identified aggregates for proposals (B12)."""
     _require_not_split()
     with voice.voice_store() as conn:
-        return voice.summary(conn, siteId, release_id=releaseId)
+        return voice.summary(
+            conn,
+            siteId,
+            release_id=releaseId,
+            voice_version_filter=voiceVersion,
+        )

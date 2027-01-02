@@ -4576,6 +4576,48 @@
         "title": "SurveyAggregate",
         "type": "object"
       },
+      "SurveyAnswerDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "rating",
+              "choice",
+              "text",
+              "long"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "type",
+          "value"
+        ],
+        "title": "SurveyAnswerDetail",
+        "type": "object"
+      },
       "SurveyConfig": {
         "additionalProperties": false,
         "properties": {
@@ -5022,12 +5064,31 @@
           "releaseId": {
             "title": "Releaseid",
             "type": "string"
+          },
+          "surveyAnswers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SurveyAnswerDetail"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surveyanswers"
+          },
+          "voiceVersion": {
+            "title": "Voiceversion",
+            "type": "string"
           }
         },
         "required": [
           "entryId",
           "receivedAt",
           "releaseId",
+          "voiceVersion",
           "kind",
           "memberId",
           "moderation",
@@ -5252,10 +5313,22 @@
           },
           "surveys": {
             "$ref": "#/components/schemas/SurveyAggregate"
+          },
+          "voiceVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voiceversion"
           }
         },
         "required": [
           "releaseId",
+          "voiceVersion",
           "approvedCount",
           "pendingCount",
           "hiddenCount",
@@ -9291,6 +9364,22 @@
                 }
               ],
               "title": "Releaseid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "voiceVersion",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Voiceversion"
             }
           }
         ],
