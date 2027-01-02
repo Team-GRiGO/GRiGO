@@ -179,10 +179,20 @@ export function useDraftSave({
     setTrouble("");
     setConflict(undefined);
   }
-  async function changed(of: string) {
+  async function changed(of: string, known?: (server: SavedDraft) => boolean) {
     halt("conflict");
+    const current = latest.current;
     const server = await loadDraft(of).catch(() => undefined);
+    if (server && known && (
+      (current && latest.current === current && current.revision === server.revision && same(markOf(current), server)) ||
+      known?.(server)
+    )) {
+      keep(server);
+      resume();
+      return false;
+    }
     setConflict({ server });
+    return true;
   }
   // 지금 화면이 서버가 거절한 내용일 때만 알린다. 되돌리거나 다시 고쳐 저장하면 지운다.
   function tellRejected() {
