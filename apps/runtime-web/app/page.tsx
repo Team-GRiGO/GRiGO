@@ -13,6 +13,7 @@ import { homeApplyHref, needsApplyLink, PageMenu, type PublicRoutes, readPage } 
 import styles from "./page-links.module.css";
 import { Broken, Loading, Missing } from "./status";
 import { TrialAddress } from "./trial-address";
+import { Voice } from "./voice";
 const api = (
   process.env.NEXT_PUBLIC_RUNTIME_API || "http://127.0.0.1:8001"
 ).replace(/\/$/, "");
@@ -318,6 +319,19 @@ export default function Runtime() {
     !realLogin && !staticPublish && !offline && site && (
       <TrialAddress key={site.siteId} site={site.siteId} api={api} color={site.spec.brandColor} />
     );
+  // 정적 공개본은 신청을 받을 때만 API 주소를 받으므로 아직 의견을 받지 않는다.
+  const voice = !staticPublish && !offline && site && (
+    <Voice
+      key={site.siteId}
+      api={api}
+      site={site.siteId}
+      name={site.spec.siteName}
+      color={site.spec.brandColor}
+      login={!!site.login}
+      frame={sections && drawn}
+      spec={site.spec}
+    />
+  );
   const openLogin = () => loginPop.current?.showModal();
   const member = site?.login ? site.siteId : waiting;
   const login = member && (
@@ -408,6 +422,8 @@ export default function Runtime() {
           onReady={ready}
           photoSource={publicPhoto}
         />
+        {/* 섹션을 그린 뒤에 붙어야 하므로 Sections 다음에 둔다. */}
+        {voice}
         {dialog}
         {feedback}
         {!feedback && message && (
@@ -441,6 +457,7 @@ export default function Runtime() {
             />
           )}
           {directions}
+          {voice}
           {dialog}
           {feedback}
           {!feedback && message && (
