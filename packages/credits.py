@@ -4,6 +4,7 @@ import json
 import time
 from contextvars import ContextVar
 from fastapi import HTTPException
+from packages.costs import token_cost
 from packages.local import get, put
 from contextlib import contextmanager
 
@@ -148,17 +149,12 @@ def call_cost(call, rates):
     rate = rates.get(call["model"])
     if not rate or call["input"] is None or call["output"] is None:
         return None
-    cached, written = call["cached"] or 0, call["cache_write"] or 0
-    fresh = call["input"] - cached - written
-    if min(fresh, cached, written, call["output"]) < 0:
-        return None
-    tokens = (
-        fresh * rate["fresh"]
-        + cached * rate["cached"]
-        + written * rate["cache_write"]
-        + call["output"] * rate["output"]
+    tokens = token_cost(
+        call["input"], call["cached"] or 0, call["cache_write"] or 0, call["output"],
+        fresh_rate=rate["fresh"], read_rate=rate["cached"],
+        write_rate=rate["cache_write"], output_rate=rate["output"],
     )
-    return tokens / 1_000_000 + call["images"] * rate["image"]
+    return None if tokens is None else tokens + call["images"] * rate["image"]
 
 
 def estimate(history, rates):

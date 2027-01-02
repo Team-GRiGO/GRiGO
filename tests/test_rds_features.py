@@ -10,7 +10,7 @@ from time import monotonic
 
 import psycopg
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from jobs import discard_input, release_lease
 from releases import edge_switch
 from test_rds_oauth import cluster as cluster
@@ -482,7 +482,10 @@ def test_visitor_events_host_and_module_permissions(web):
         assert isinstance(records, PostgresConnection)
         assert domains.resolve(records, "sample") == SITE
         assert get(records, SITE, "draft", "current") is None
-    visit = visits.Event(eventId="v", visitorId="reader", releaseId="r1", type="visit")
+    visit = visits.Event(
+        eventId="v", visitorId="reader", releaseId="r1", type="visit",
+        consent=True, visitId="session", audience="new",
+    )
     with visits.visit_store("runtime") as conn:
         assert get(conn, SITE, "draft", "current") is None
         assert get(conn, SITE, "forms", "private") is None
@@ -497,11 +500,14 @@ def test_visitor_events_host_and_module_permissions(web):
         for _ in range(2):
             visits.record(conn, SITE, visit)
             visits.record(conn, SITE, visits.Event(
+                consent=True, visitId="session", sequence=1,
                 eventId="c", visitorId="reader", releaseId="r1", type="click", blockId="details"
             ))
     with visits.visit_store() as conn:
         assert visits.visit_report(conn, SITE)["cta"] == {"seen": 1, "clicked": 1}
         assert visits.visit_detail(conn, SITE)["hourlyVisitorDays"] == 1
+        assert conn.execute("SELECT seq FROM visit_paths ORDER BY seq").fetchall() == [(0,), (1,)]
+        assert conn.execute("SELECT audience FROM visit_audience").fetchall() == [("new",)]
         assert conn.execute("SELECT COUNT(*) FROM visits").fetchone() == (2,)
     assert forms.static_origin_allowed(SITE, "https://sample.grigo.site")
     assert not forms.static_origin_allowed("founder-b", "https://sample.grigo.site")
@@ -548,8 +554,9 @@ def test_founder_booking_cancel_and_conversions_on_rds(web, monkeypatch):
 
     founder = Founder(userId="u-conv", provider="google", name="Conv", profileImageUrl=None, siteId=SITE)
     now_ts = int(datetime.now(UTC).timestamp())
+    request = Request({"type": "http", "client": ("203.0.113.7", 1), "headers": []})
     with login_store() as conn:
-        conversions.login_started(conn, "attempt-rds-1", now_ts + 600)
+        conversions.login_started(conn, "attempt-rds-1", now_ts + 600, request)
         conversions.login_succeeded(conn, "attempt-rds-1", founder, new=True, real=False)
         conversions.generation_accepted(conn, founder)
     with db("runtime") as conn:
@@ -629,12 +636,14 @@ def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, mon
         with visits.visit_store("runtime") as conn:
             conn.execute("INSERT INTO visits VALUES ('s','v','2026-12-30','r','sample','visit',NULL)")
             conn.execute("INSERT INTO visit_hours VALUES ('s','v',14)")
+            conn.execute("INSERT INTO visit_paths VALUES ('s','v','session',1,'mobile','direct')")
+            conn.execute("INSERT INTO visit_audience VALUES ('s','v','returning')")
     source = sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True)
     try:
         migrate(source, web)
         with web("control") as conn:
             for table in (
-                "booking_sessions", "booking_founder_cancels", "visits", "visit_hours",
+                "booking_sessions", "booking_founder_cancels", "visits", "visit_hours", "visit_paths", "visit_audience",
                 "submissions", "bookings", "module_notices",
             ):
                 assert conn.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
@@ -654,6 +663,10 @@ def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, mon
             assert forms.accepting(conn, SITE)
             assert booking.accepting(conn, SITE)
         with db() as conn:
+            assert conn.execute("SELECT visit_id, seq, device, source FROM visit_paths").fetchall() == [
+                ("session", 1, "mobile", "direct")
+            ]
+            assert conn.execute("SELECT audience FROM visit_audience").fetchall() == [("returning",)]
             assert conn.execute("SELECT hour FROM visit_hours").fetchall() == [(14,)]
             assert conn.execute("SELECT COUNT(*) FROM module_notices").fetchone() == (2,)
             assert len(forms.listing(conn, SITE)["items"]) == 1
@@ -663,3 +676,88 @@ def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, mon
             migrate(source, web)
     finally:
         source.close()
+
+
+def test_voice_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
+    from packages import voice
+
+    setup_site()
+    cfg = voice.VoiceConfig(
+        review=voice.ReviewConfig(enabled=True, prompt="후기를 남겨주세요", tags=["친절"], requireComment=False),
+        survey=voice.SurveyConfig(enabled=False),
+        consentPurpose="서비스 개선 목적",
+    )
+    with db() as conn:
+        saved = voice.save_config(conn, SITE, cfg)
+        voice.set_open(conn, SITE, True)
+    with db("runtime", read_only=True) as conn:
+        assert voice.offered(conn, SITE)["open"] is True
+    sub = voice.VoiceSubmission(
+        kind="review",
+        voiceVersion=saved["voiceVersion"],
+        rating=5,
+        comment="좋아요 010-1111-2222",
+        tags=["친절"],
+        consent=True,
+    )
+    with voice.voice_store("runtime") as conn:
+        first = voice.receive(conn, SITE, "k-rds-1", sub, "127.0.0.1")
+        again = voice.receive(conn, SITE, "k-rds-1", sub, "127.0.0.1")
+        assert again["entryId"] == first["entryId"]
+    with voice.voice_store() as conn:
+        listed = voice.listing(conn, SITE)["items"]
+        assert len(listed) == 1 and listed[0]["refinement"]["piiMasked"] is True
+        assert voice.moderate(conn, SITE, first["entryId"], "approved")["moderation"] == "approved"
+        assert voice.summary(conn, SITE)["reviews"]["count"] == 1
+    for scope, query in (
+        ("runtime", "SELECT payload FROM voice_entries"),
+        ("runtime", "SELECT redacted_summary FROM voice_refinements"),
+        ("runtime", "UPDATE voice_entries SET moderation='approved'"),
+        ("control", "UPDATE voice_entries SET payload='{}'"),
+    ):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with web(scope) as conn:
+                conn.execute(query)
+
+
+def test_voice_migration_on_rds(web, tmp_path, monkeypatch):
+    from packages import voice
+
+    cfg = voice.VoiceConfig(
+        review=voice.ReviewConfig(enabled=True, prompt="후기를 남겨주세요", tags=["친절"], requireComment=False),
+        survey=voice.SurveyConfig(enabled=False),
+        consentPurpose="서비스 개선 목적",
+    )
+    with monkeypatch.context() as src_env:
+        src_env.setenv("GRIGO_STORAGE", "sqlite")
+        src_env.setenv("GRIGO_DATA", str(tmp_path))
+        setup_site()
+        with login_store():
+            pass
+        with db() as conn:
+            src_saved = voice.save_config(conn, SITE, cfg)
+            voice.set_open(conn, SITE, True)
+        with voice.voice_store("runtime") as conn:
+            voice.receive(
+                conn,
+                SITE,
+                "k-mig-1",
+                voice.VoiceSubmission(
+                    kind="review",
+                    voiceVersion=src_saved["voiceVersion"],
+                    rating=4,
+                    comment="migrated 010-2222-3333",
+                    tags=["친절"],
+                    consent=True,
+                ),
+                "127.0.0.1",
+            )
+    with sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True) as source:
+        migrate(source, web)
+        migrate(source, web, apply=True)
+        migrate(source, web)
+    with db("runtime", read_only=True) as conn:
+        assert voice.offered(conn, SITE)["open"] is True
+    with voice.voice_store() as conn:
+        items = voice.listing(conn, SITE)["items"]
+        assert len(items) == 1 and items[0]["refinement"]["piiMasked"] is True

@@ -181,6 +181,7 @@ def test_founder_marks_a_submission_done_and_back():
     assert manage(path, json={"status": "cancelled"}).status_code == 422
     for status in ("done", "done", "received"):
         marked = manage(path, json={"status": status})
+        assert manage("report").json()["journey"]["receivedCount"] == 1
         assert marked.json() == before | {"status": status} == manage().json()["items"][0]
 
 

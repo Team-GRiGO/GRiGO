@@ -32,8 +32,12 @@ def start():
 
 def since(conn, at=None):
     key = ("*", "ai-call-since", "current")
-    conn.execute(INSERT, (*key, json.dumps(stamp(started or at or now()))))
-    return datetime.fromisoformat(get(conn, *key))
+    mine = stamp(min((time for time in (started, at) if time), default=now()))
+    stored = get(conn, *key)
+    if stored is None or mine < stored:  # a server that began later may have saved first
+        put(conn, *key, mine)
+        stored = mine
+    return datetime.fromisoformat(stored)
 
 
 def save(record):

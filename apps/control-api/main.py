@@ -28,6 +28,9 @@ if role in ("all", "be1"):
     from booking import router as booking
 
     app.include_router(booking)
+    from voice import router as voice
+
+    app.include_router(voice)
 
     if trial_available("GRIGO_TRIAL_PAYMENTS", "packages.trial_checkout"):
         from packages.trial_checkout import management

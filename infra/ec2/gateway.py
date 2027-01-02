@@ -26,7 +26,9 @@ def configure():
         os.environ[f"GRIGO_{role}_ORIGIN"] = ORIGIN
     os.environ.setdefault("GRIGO_FORMS_API_ORIGIN", ORIGIN)
     os.environ["GRIGO_ROLE"] = "all"
-    os.environ["GRIGO_ENABLE_NAVER"] = "0"
+    marker = ROOT / ".naver-enabled"
+    naver = ORIGIN == "https://grigo.site" and marker.is_file() and marker.read_text().strip() == "1"
+    os.environ["GRIGO_ENABLE_NAVER"] = "1" if naver else "0"
     os.environ["GRIGO_AI_MODE"] = "openai"
     # GRIGO_SECTIONS=0 in alpha.env goes back to pages of plain text blocks.
     os.environ.setdefault("GRIGO_SECTIONS", "1")
@@ -42,12 +44,15 @@ def create_app():
     configure()
     import boto3
 
+    providers = ["google", "kakao"]
+    if os.environ["GRIGO_ENABLE_NAVER"] == "1":
+        providers.append("naver")
     secret = boto3.client("secretsmanager", region_name="ap-northeast-2")
     try:
         data = json.loads(secret.get_secret_value(SecretId=os.environ["GRIGO_OAUTH_SECRET_ARN"])["SecretString"])
-        for provider in ("GOOGLE", "KAKAO"):
+        for provider in providers:
             for suffix in ("CLIENT_ID", "CLIENT_SECRET"):
-                name = f"{provider}_{suffix}"
+                name = f"{provider.upper()}_{suffix}"
                 if not isinstance(data[name], str) or not data[name].strip():
                     raise ValueError()
                 os.environ[name] = data[name].strip()
@@ -64,6 +69,7 @@ def create_app():
     from releases import router as releases
     from submissions import router as submissions
     from support_chat import router as support_chat
+    from voice import router as voice
 
     from packages.login import login_router
 
@@ -75,11 +81,13 @@ def create_app():
     app.include_router(submissions)
     app.include_router(customers)
     app.include_router(booking)
+    app.include_router(voice)
     app.include_router(admin)
     app.include_router(support_chat)
     app.include_router(login_router(founder=False))
     app.include_router(runtime.host_router)
     app.include_router(runtime.booking_router)
+    app.include_router(runtime.voice_router)
     app.get("/sites/{siteId}", response_model=runtime.Public, response_model_exclude_none=True)(runtime.public)
     app.get("/sites/{siteId}/images/{assetId}", response_class=runtime.Response)(runtime.published_image)
     app.post("/sites/{siteId}/events", status_code=204)(runtime.events)
@@ -88,7 +96,7 @@ def create_app():
     starts = {
         f"{prefix}/{provider}/start"
         for prefix in ("/v1/auth", "/auth")
-        for provider in ("google", "kakao")
+        for provider in providers
     }
 
     @app.middleware("http")

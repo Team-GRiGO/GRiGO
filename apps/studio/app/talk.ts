@@ -51,6 +51,8 @@ export const fixOpening = ({
     },
   ];
 };
+export const MAKE_STOPPED =
+  "만들기를 멈췄어요. 내용을 고쳐서 다시 보내주세요.";
 // 한 사이트나 서비스 전체에서 동시에 만들 수 있는 수를 넘었을 때(429). 새로 만들 때와 고칠 때 같이 쓴다.
 export const BUSY =
   "지금 만들고 있는 작업이 많아요. 잠시 뒤 다시 보내주세요.";

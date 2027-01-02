@@ -49,7 +49,7 @@ def form_version(form):
     return hashlib.sha256(json.dumps(form, sort_keys=True).encode()).hexdigest()[:16]
 
 
-_SUBMISSION_PATH = re.compile(r"^/sites/([a-zA-Z0-9-]+)/submissions$")
+_SUBMISSION_PATH = re.compile(r"^/sites/([a-zA-Z0-9-]+)/(?:submissions|voice(?:/entries)?)$")
 _STATIC_HOST_ORIGIN = re.compile(
     r"^https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.grigo\.site$"
 )
@@ -149,7 +149,7 @@ def static_origin_allowed(site_id: str, origin: str | None) -> bool:
 def static_cors_headers(origin: str, *, preflight: bool = False) -> dict[str, str]:
     headers = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"}
     if preflight:
-        headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
         headers["Access-Control-Allow-Headers"] = "Content-Type, Idempotency-Key"
         headers["Access-Control-Max-Age"] = "600"
     return headers
@@ -248,7 +248,7 @@ def received_count(site, release, start, end):
     with form_store() as conn:
         return conn.execute(
             "SELECT COUNT(*) FROM submissions WHERE site=? AND release_id=? "
-            "AND status='received' AND created>=? AND created<?",
+            "AND created>=? AND created<?",
             (site, release, stamp(first), stamp(after)),
         ).fetchone()[0]
 

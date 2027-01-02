@@ -36,7 +36,8 @@ it("응답 유실은 같은 키로 확인하고 취소된 예약이면 성공 �
     }
     return Response.json(_url.endsWith("/bookings") ? { items: [] } : {
       open: true,
-      sessions: [{ sessionId: "session", sessionVersion: "v1", title: "체험", left: 1 }],
+      sessions: [{ sessionId: "session", sessionVersion: "v1", title: "체험", left: 1,
+        startsAt: "2099-01-02T01:00:00Z", endsAt: "2099-01-02T03:00:00Z", cancelUntil: "2099-01-01T01:00:00Z" }],
     });
   });
   vi.stubGlobal("fetch", fetchMock);
