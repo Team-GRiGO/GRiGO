@@ -17,7 +17,20 @@ type Order = {
 type Dashboard = {
   connection: { enabled: boolean; merchant: Merchant };
   orders: Order[];
+  nextCursor: string | null;
 };
+type View = { unknownOnly: boolean; cursors: string[]; orderId?: string };
+const firstPage: View = { unknownOnly: false, cursors: [] };
+
+function query({ unknownOnly, cursors, orderId }: View) {
+  if (orderId) return "?orderId=" + encodeURIComponent(orderId);
+  const params = new URLSearchParams({ limit: "10" });
+  const before = cursors.at(-1);
+  if (before) params.set("before", before);
+  if (unknownOnly) params.set("unknownOnly", "true");
+  return "?" + params.toString();
+}
+
 const state = {
   PAID: "승인 완료",
   UNKNOWN: "확인 필요",
@@ -50,6 +63,7 @@ export function TrialPayments({ site }: { site: string }) {
   const [message, tell] = useState("");
   const [busy, wait] = useState(false);
   const [open, expand] = useState(false);
+  const [view, show] = useState<View>(firstPage);
   const [mark, refresh] = useState(0);
   const base = "/v1/sites/" + encodeURIComponent(site) + "/trial-payments";
   const running = useRef(false);
@@ -57,14 +71,16 @@ export function TrialPayments({ site }: { site: string }) {
     if (!open) return;
     let current = true;
     wait(true);
-    call(base)
+    call(base + query(view))
       .then((result) => {
         if (current) update(result);
       })
       .catch(() => {
         if (current) {
           update(undefined);
-          tell("거래를 확인할 수 없어요. 계정과 연결을 확인해 주세요.");
+          tell(
+            "거래를 불러오지 못했어요. 계정과 연결을 확인하고 다시 불러오세요.",
+          );
         }
       })
       .finally(() => {
@@ -73,9 +89,23 @@ export function TrialPayments({ site }: { site: string }) {
     return () => {
       current = false;
     };
-  }, [base, open, mark]);
+  }, [base, open, mark, view]);
 
-  async function change(path: string, body: object, key?: string) {
+  function navigate(next: View) {
+    if (busy || running.current) return;
+    wait(true);
+    tell("");
+    update(undefined);
+    show(next);
+    refresh((n) => n + 1);
+  }
+
+  async function change(
+    path: string,
+    body: object,
+    key?: string,
+    orderId?: string,
+  ) {
     if (running.current || busy) return;
     wait(true);
     running.current = true;
@@ -95,6 +125,12 @@ export function TrialPayments({ site }: { site: string }) {
       );
     } finally {
       running.current = false;
+      // A confirmed order leaves the pending list. Keep its original merchant
+      // and refund actions in view even if the write response was lost.
+      if (orderId) {
+        show({ ...view, orderId });
+        update(undefined);
+      }
       refresh((n) => n + 1);
     }
   }
@@ -113,6 +149,7 @@ export function TrialPayments({ site }: { site: string }) {
           expand(!open);
           tell("");
           update(undefined);
+          show(firstPage);
         }}
       >
         <span>시험 결제</span>
@@ -158,26 +195,93 @@ export function TrialPayments({ site }: { site: string }) {
             </>
           )}
           <div className="g-test-line">
-            <strong>최근 시험 거래</strong>
+            <strong>
+              {view.orderId ? "시험 거래 상세" : "시험 거래 내역"}
+            </strong>
             <button
               className="g-btn"
               type="button"
               disabled={busy}
-              onClick={() => {
-                tell("");
-                refresh((n) => n + 1);
-              }}
+              onClick={() => navigate(view)}
             >
-              목록 새로고침
+              {!data
+                ? "다시 불러오기"
+                : view.orderId
+                  ? "상세 새로고침"
+                  : "목록 새로고침"}
             </button>
           </div>
-          {data?.orders.length === 0 && <p>아직 시험 주문이 없어요.</p>}
+          {view.orderId ? (
+            <button
+              className="g-btn"
+              type="button"
+              disabled={busy}
+              onClick={() => navigate({ ...view, orderId: undefined })}
+            >
+              거래 목록으로
+            </button>
+          ) : (
+            <div className="g-test-line g-test-nav">
+              <button
+                className="g-btn"
+                type="button"
+                aria-pressed={view.unknownOnly}
+                disabled={busy}
+                onClick={() =>
+                  navigate({ unknownOnly: !view.unknownOnly, cursors: [] })
+                }
+              >
+                확인 필요만 보기
+              </button>
+              {(view.cursors.length > 0 || data?.nextCursor) && (
+                <nav aria-label="시험 거래 내역">
+                  <button
+                    type="button"
+                    className="g-btn"
+                    disabled={busy || !view.cursors.length}
+                    onClick={() =>
+                      navigate({ ...view, cursors: view.cursors.slice(0, -1) })
+                    }
+                  >
+                    이전 목록
+                  </button>
+                  <span>{view.cursors.length + 1}쪽</span>
+                  <button
+                    type="button"
+                    className="g-btn"
+                    disabled={busy || !data?.nextCursor}
+                    onClick={() => {
+                      if (data?.nextCursor)
+                        navigate({
+                          ...view,
+                          cursors: [...view.cursors, data.nextCursor],
+                        });
+                    }}
+                  >
+                    다음 목록
+                  </button>
+                </nav>
+              )}
+            </div>
+          )}
+          {busy && !data && <p role="status">거래를 불러오고 있어요.</p>}
+          {data?.orders.length === 0 && (
+            <p>
+              {view.cursors.length
+                ? "이 목록에 남은 거래가 없어요. 이전 목록을 확인해 주세요."
+                : view.unknownOnly
+                  ? "확인이 필요한 거래가 없어요."
+                  : "아직 시험 주문이 없어요."}
+            </p>
+          )}
           {data?.orders.map((item) => (
             <Transaction
               key={item.orderId + "/" + item.state + "/" + item.refunded}
               item={item}
               busy={busy}
-              change={change}
+              change={(path, body, key) =>
+                change(path, body, key, item.orderId)
+              }
             />
           ))}
         </div>
@@ -209,6 +313,9 @@ function Transaction({
       <small>
         주문번호 {item.orderId} · 가맹점 {item.merchant.slice(-1)}
       </small>
+      {item.state === "UNKNOWN" && (
+        <p>승인이나 환불을 다시 요청하지 말고 원거래를 조회하세요.</p>
+      )}
       <p>
         주문 {won(item.amount)} · 환불 {won(item.refunded)} · 잔액{" "}
         {won(item.state === "FAILED" ? 0 : balance)}
@@ -219,6 +326,7 @@ function Transaction({
             환불액{" "}
             <input
               value={value}
+              disabled={busy}
               inputMode="numeric"
               onChange={(e) => set(e.target.value)}
             />{" "}
@@ -228,6 +336,7 @@ function Transaction({
             <input
               type="checkbox"
               checked={lost}
+              disabled={busy}
               onChange={(e) => drop(e.target.checked)}
             />{" "}
             환불 응답 유실 시험
