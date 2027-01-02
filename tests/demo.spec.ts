@@ -6455,3 +6455,60 @@ test("내 예약 · 취소할 수 없는 예약과 거절, 끊긴 응답, 끝난
   await page.getByRole("button", { name: "내 예약", exact: true }).click();
   await expect(mine.getByRole("button", { name: "로그인하고 내 예약 보기" })).toBeVisible();
 });
+
+test("예약 AI · 말한 시간을 제안받아 빈 값을 채우고, 고치고 뺀 뒤 한꺼번에 넣는다", async ({ page }) => {
+  const name = "물레 체험 " + Date.now().toString(36);
+  await signIn(page);
+  await make(page);
+  const sheet = page.getByRole("region", { name: "미리보기" });
+  await expect(page.getByText("첫 화면이 완성됐어요")).toBeVisible();
+  await sheet.getByRole("button", { name: "예약 받기", exact: true }).click();
+  const words = sheet.getByLabel("AI에게 시간을 말해 주세요"),
+    ask = sheet.getByRole("button", { name: "AI로 만들기" }),
+    offers = sheet.getByRole("form", { name: "AI가 만든 시간" });
+  // 만들지 못하면 적은 말이 남는다.
+  await words.fill("mock:fail");
+  await ask.click();
+  await expect(sheet.getByText("시간을 만들지 못했어요.")).toBeVisible();
+  await expect(words).toHaveValue("mock:fail");
+  await words.fill("매주 토요일 오전 10시부터 2시간");
+  await ask.click();
+  await expect(sheet.getByText("끝나는 날을 말하지 않아 4주 동안만 만들었어요.")).toBeVisible();
+  const count = await offers.getByRole("listitem").count();
+  expect(count).toBeGreaterThan(2);
+  await expect(offers.getByRole("listitem").first()).toContainText("정원 비어 있음");
+  // 제안을 고치다가 다시 만들면 고치던 칸을 닫고 새 목록을 쓴다.
+  await offers.getByRole("button", { name: /제안 고치기/ }).first().click();
+  await words.fill("매주 토요일 오전 10시부터 2시간");
+  await ask.click();
+  await expect(sheet.getByRole("button", { name: "고치기 마치기" })).toHaveCount(0);
+  await expect(offers.getByRole("button", { name: /제안 고치기/ }).first()).toBeEnabled();
+  // 비어 있는 값을 채워야 넣을 수 있다.
+  await offers.getByRole("button", { name: `${count}개 넣기` }).click();
+  await expect(offers.getByLabel("비어 있는 제목")).toBeFocused();
+  await offers.getByLabel("비어 있는 제목").fill(name);
+  await offers.getByLabel("비어 있는 정원").fill("8");
+  await offers.getByRole("button", { name: /제안 빼기/ }).last().click();
+  await offers.getByRole("button", { name: /제안 고치기/ }).first().click();
+  await sheet.getByLabel("정원", { exact: true }).fill("3");
+  await sheet.getByRole("button", { name: "고치기 마치기" }).click();
+  await expect(offers.getByRole("listitem").first()).toContainText("정원 3명");
+  await expect(sheet.getByRole("listitem").filter({ hasText: name }).filter({ hasText: "예약 0명" })).toHaveCount(0);
+  // 두 번째를 저장한 뒤 응답이 끊겨도 다시 누르면 남은 것만 한 번씩 들어간다.
+  let sent = 0;
+  await page.route("**/booking/sessions", async (route) => {
+    if (route.request().method() !== "POST" || ++sent !== 2) return route.fallback();
+    await route.fetch();
+    return route.abort();
+  });
+  await offers.getByRole("button", { name: `${count - 1}개 넣기` }).click();
+  await expect(sheet.getByText(`1개를 넣고 ${count - 2}개가 남았어요.`)).toBeVisible();
+  await offers.getByRole("button", { name: `${count - 2}개 넣기` }).click();
+  await expect(sheet.getByText(`시간 ${count - 2}개를 넣었어요.`)).toBeVisible();
+  await expect(offers).toHaveCount(0);
+  const saved = sheet.getByRole("listitem").filter({ hasText: name });
+  await expect(saved).toHaveCount(count - 1);
+  await expect(saved.first()).toContainText("10:00~12:00");
+  await expect(saved.first()).toContainText("예약 0명 / 정원 3명");
+  await expect(saved.last()).toContainText("예약 0명 / 정원 8명");
+});

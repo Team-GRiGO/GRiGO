@@ -51,6 +51,7 @@ FILES = (
     "workers/ai/provider.py",
     "workers/ai/edit.py",
     "workers/ai/form.py",
+    "workers/ai/sessions.py",
     "workers/ai/questions.py",
     "workers/ai/sections/__init__.py",
     "workers/ai/sections/legacy.py",

@@ -339,3 +339,87 @@ def test_split_databases_take_no_bookings(monkeypatch):
     monkeypatch.setenv("GRIGO_SPLIT_DB_TEST", "1")
     assert manage("bookings").status_code == manage("booking", {"open": True}).status_code == 501
     assert public.get(f"/sites/{SITE}/booking").status_code == 501
+
+
+def asked(monkeypatch, rules, request="토요일 10시 수업 8명 24시간 전", reason=None):
+    from workers.ai import sessions as reader
+
+    sent = []
+
+    def ask(system, message, check, stopped, kind, seconds):
+        sent.append(json.loads(message))
+        text = json.dumps({"rules": rules, "reason": reason}, ensure_ascii=False)
+        return check(json.dumps({"stopReason": "end_turn", "output": {"message": {"content": [{"text": text}]}}}).encode())
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 2, 11, 0, tzinfo=tz)  # a Saturday
+
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    monkeypatch.setattr(reader.provider, "ask", ask)
+    monkeypatch.setattr(reader, "datetime", Clock)
+    return manage("booking/proposal", {"request": request}), sent
+
+
+RULE = {"title": "수업", "from": "2027-01-02", "until": "2027-01-31", "weekdays": ["토"], "except": [],
+        "start": "10:00", "end": "12:00", "capacity": 8, "closeHours": None, "cancelHours": 24}
+
+
+def test_proposal_works_out_the_dates_and_stores_nothing(monkeypatch):
+    reply, sent = asked(monkeypatch, [RULE | {"except": ["2027-01-16"]}])
+    made = reply.json()["sessions"]
+    # Today at 10 has passed.
+    assert [s["startsAt"] for s in made] == [f"2027-01-{d}T10:00:00+09:00" for d in ("09", "23", "30")]
+    assert made[0] == {"title": "수업", "startsAt": "2027-01-09T10:00:00+09:00", "endsAt": "2027-01-09T12:00:00+09:00",
+                       "capacity": 8, "closesAt": None, "cancelUntil": "2027-01-08T10:00:00+09:00"}
+    assert reply.json()["reason"] is None
+    assert sent[0]["today"] == "2027-01-02 토요일" and sent[0]["calendar"][3] == "2027-01-05 화요일"
+    assert manage("booking/sessions").json() == []
+
+
+def test_proposal_leaves_unsaid_values_empty(monkeypatch):
+    unsaid = RULE | {"title": "", "end": None, "capacity": 20, "until": None, "cancelHours": None}
+    reply, _ = asked(monkeypatch, [unsaid])
+    made = reply.json()["sessions"]
+    assert len(made) == 3 and "4주" in reply.json()["reason"]
+    assert {(s["title"], s["endsAt"], s["capacity"], s["cancelUntil"]) for s in made} == {("", None, None, None)}
+
+
+@pytest.mark.parametrize("change, count, note", [
+    ({"from": "2027-01-05", "until": "2027-01-05", "weekdays": [], "start": "22:00", "end": "01:00"}, 1, None),
+    ({"weekdays": [], "until": "2027-03-31"}, 0, "60개"),
+    ({"until": "2028-12-31"}, 0, "60개"),
+    ({"from": "2026-01-01", "until": "2026-02-01"}, 0, "남은 시간이 없어요"),
+])
+def test_proposal_handles_nights_long_and_past_ranges(monkeypatch, change, count, note):
+    reply, _ = asked(monkeypatch, [RULE | change])
+    made, reason = reply.json()["sessions"], reply.json()["reason"]
+    assert len(made) == count and (note in reason if note else reason is None)
+    if made:
+        assert made[0]["endsAt"] == "2027-01-06T01:00:00+09:00"
+
+
+@pytest.mark.parametrize("change", [
+    {"title": "3기 수업"}, {"start": None}, {"weekdays": ["Sat"]}, {"until": "2027-01-01"}, {"extra": 1}, {"capacity": 0},
+])
+def test_unusable_proposals_are_refused(monkeypatch, change):
+    with pytest.raises(ValueError):
+        from workers.ai import sessions as reader
+
+        monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+
+        def ask(system, message, check, stopped, kind, seconds):
+            text = json.dumps({"rules": [RULE | change], "reason": None})
+            return check(json.dumps({"stopReason": "end_turn", "output": {"message": {"content": [{"text": text}]}}}).encode())
+
+        monkeypatch.setattr(reader.provider, "ask", ask)
+        reader.write_sessions("토요일 10시 수업 8명")
+
+
+def test_proposal_failures_and_limits(monkeypatch):
+    assert manage("booking/proposal", {"request": "mock:fail"}).status_code == 502
+    assert manage("booking/proposal", {"request": "x"}, owner="b").status_code == 403
+    assert manage("booking/proposal", {"request": "x"}, site="b").status_code == 403
+    monkeypatch.setenv("GRIGO_DAILY_JOB_LIMIT", "1")
+    assert [manage("booking/proposal", {"request": "x"}).status_code for _ in range(2)] == [200, 429]
