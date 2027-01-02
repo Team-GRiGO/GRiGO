@@ -127,28 +127,45 @@ def test_recovery_does_not_restart_cancelled_or_live_jobs(monkeypatch):
 
 
 def test_missed_heartbeat_waits_for_local_worker_exit_before_recovering(monkeypatch):
-    job = stored()
+    monkeypatch.setenv("GRIGO_AI_MODE", "openai")
+    job = stored("e" * 32)
     started, release = Event(), Event()
+    calls = []
 
-    def stalled(*args):
+    def stalled(rules, parts, seconds, used):
+        calls.append(parts)
+        provider.sending(used, "test-model")
         started.set()
         assert release.wait(15)
+        used.update(input=20, cached=0, output=10)
+        page = {"schemaVersion": 1, "pageType": "landing",
+                "blocks": [{"id": "title", "type": "heading", "text": "복구 시험"}]}
+        return json.dumps({"stopReason": "end_turn", "output": {
+            "message": {"content": [{"text": json.dumps(page)}]}}}).encode()
 
-    with monkeypatch.context() as patch:
-        patch.setattr(jobs, "finish", stalled)
+    # Exercise the real provider adapter, intent journal and validation. Only
+    # the boundary that would send an actual paid request is replaced.
+    monkeypatch.setattr(provider, "openai", lambda tokens: stalled)
+    jobs.recover_jobs()
+    try:
+        assert started.wait(5)
+        worker, = jobs.WORKING
+        with db() as c:
+            put(c, SITE, "job-lease", job, time.time() - 1)
+            assert jobs.current(c, SITE, job)["status"] == "running"
+            assert get(c, SITE, "job-lease", job) is None
         jobs.recover_jobs()
-        try:
-            assert started.wait(5)
-            worker, = jobs.WORKING
-            with db() as c:
-                put(c, SITE, "job-lease", job, time.time() - 1)
-            jobs.recover_jobs()
-            assert jobs.WORKING == {worker}
-            with db() as c:
-                assert get(c, SITE, "job-input", job)["recoveries"] == 1
-        finally:
-            release.set()
-        worker.result(timeout=5)
+        assert jobs.WORKING == {worker}
+        with db() as c:
+            assert get(c, SITE, "job-input", job)["recoveries"] == 1
+    finally:
+        release.set()
+    worker.result(timeout=5)
+    with db() as c:
+        assert get(c, SITE, "job-call", job + ":1").get("reply")
+        assert get(c, SITE, "job-lease", job) is None
+        assert get(c, SITE, "job", job)["status"] == "running"
+        assert get(c, SITE, "draft", "current") is None
 
     # An exited worker no longer blocks a saved input. The next sweep can
     # take it over once under the original job ID.
@@ -157,10 +174,14 @@ def test_missed_heartbeat_waits_for_local_worker_exit_before_recovering(monkeypa
     jobs.recover_jobs()
     assert len(queue) == 1
     execute(queue[0])
+    assert len(calls) == 1
     with db() as c:
         assert get(c, SITE, "job", job)["status"] == "succeeded"
-        assert get(c, SITE, "draft", "current")["version"] == 1
+        draft = get(c, SITE, "draft", "current")
+        assert draft["version"] == 1 and draft["spec"]["blocks"][0]["text"] == "복구 시험"
+        assert c.execute("SELECT COUNT(*) FROM records WHERE kind='ai-call'").fetchone() == (1,)
         assert get(c, SITE, "job-input", job) is None
+        assert get(c, SITE, "job-call", job + ":1") is None
 
 
 def test_two_recovery_workers_claim_once_and_respect_service_limit(monkeypatch):
@@ -357,6 +378,72 @@ def test_resumed_provider_job_never_sends_model_call_twice(monkeypatch, reply_sa
             assert get(c, SITE, "job-meta", job)["recovery"] == "MODEL_RESULT_UNKNOWN"
         assert get(c, SITE, "job-input", job) is None
         assert c.execute("SELECT COUNT(*) FROM records WHERE kind='job-call'").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("change", [
+    "takeover", "revoked", "cancel", "blocked", "legacy", "missing", "changed", "completed",
+])
+def test_late_reply_never_recreates_or_replaces_an_unowned_checkpoint(change):
+    job = stored()
+    key = job + ":1"
+    with db() as c:
+        put(c, SITE, "job-lease", job, time.time() + 60)
+    calls = []
+
+    def send(*args):
+        calls.append(1)
+        if change == "cancel":
+            jobs.cancel(SITE, job)
+            return b"late"
+        with db() as c:
+            put(c, SITE, "job-lease", job, time.time() - 1)
+            if change == "takeover":
+                put(c, SITE, "job-run", job, "successor")
+                put(c, SITE, "job-lease", job, time.time() + 60)
+            elif change == "blocked":
+                put(c, "*", "control", "ai", True)
+            elif change in ("revoked", "legacy", "missing"):
+                kind = {"revoked": "job-run", "legacy": "job-input", "missing": "job-call"}[change]
+                c.execute("DELETE FROM records WHERE site=? AND kind=? AND id=?",
+                          (SITE, kind, key if kind == "job-call" else job))
+            elif change == "changed":
+                put(c, SITE, "job-call", key, {"digest": "different"})
+            elif change == "completed":
+                original = get(c, SITE, "job-call", key)
+                put(c, SITE, "job-call", key, {**original, "reply": "b2xk"})
+        return b"late"
+
+    def ask():
+        return model_call(send, "rules", ["message"], 30, {}, tokens=10, kind="generate")
+
+    with running(SITE, job, "old"), pytest.raises(RuntimeError, match="execution stopped"):
+        ask()
+    with db() as c:
+        checkpoint = get(c, SITE, "job-call", key)
+        assert (checkpoint or {}).get("reply") == ("b2xk" if change == "completed" else None)
+        if change == "cancel":
+            assert get(c, SITE, "job", job)["errorCode"] == "CANCELLED"
+            assert checkpoint is None and get(c, SITE, "job-input", job) is None
+        if change == "takeover":
+            assert get(c, SITE, "job-run", job) == "successor"
+            assert get(c, SITE, "job-lease", job) > time.time()
+        if change == "legacy":
+            assert jobs.current(c, SITE, job)["errorCode"] == "GENERATION_TIMEOUT"
+        if change in ("missing", "changed", "completed"):
+            put(c, SITE, "job-run", job, "new")
+            put(c, SITE, "job-lease", job, time.time() + 60)
+            if change == "completed":
+                # Pre-upgrade records have the reply but no intent ordinal.
+                put(c, SITE, "job-meta", job, {"type": "generate"})
+    if change in ("missing", "changed"):
+        with running(SITE, job, "new"), pytest.raises(RuntimeError, match="model result unknown"):
+            ask()
+        with db() as c:
+            assert get(c, SITE, "job-meta", job)["recovery"] == "MODEL_RESULT_UNKNOWN"
+    if change == "completed":
+        with running(SITE, job, "new"):
+            assert ask() == b"old"
+    assert len(calls) == 1
 
 
 def test_changed_settings_do_not_silently_change_recovered_job(monkeypatch):
