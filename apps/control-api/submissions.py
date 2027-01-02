@@ -8,7 +8,7 @@ from jobs import Caller, asking
 from pydantic import Field
 
 from packages import domains, publish_assets
-from packages.forms import accepting, checked, enabled, form_store, form_version, listing, set_open
+from packages.forms import accepting, checked, enabled, form_store, form_version, listing, mark, set_open
 from packages.local import db, get, owner, publication_db, put
 from packages.sitespec import B, FormConfig, Page, Strict
 from packages.visits import live_page, split
@@ -53,11 +53,16 @@ class Answer(Strict):
     value: str
 
 
+# done: the founder dealt with it. It can go back to received.
+class Progress(Strict):
+    status: Literal["received", "done"]
+
+
 class Received(Strict):
     submissionId: str
     receivedAt: datetime
     releaseId: str
-    status: Literal["received"]
+    status: Literal["received", "done"]
     answers: list[Answer]
 
 
@@ -236,3 +241,16 @@ def submissions(siteId: str, before: str | None = None):
         raise HTTPException(501, "Forms are unavailable in split DB test mode")
     with form_store() as conn:
         return listing(conn, siteId, before)
+
+
+@router.post(
+    "/submissions/{submissionId}",
+    response_model=Received,
+    responses={404: {"description": "Unknown submission"}, **SPLIT},
+)
+def mark_submission(siteId: str, submissionId: str, body: Progress):
+    """Mark it done, or received again. Repeating it changes nothing."""
+    if split():
+        raise HTTPException(501, "Forms are unavailable in split DB test mode")
+    with form_store() as conn:
+        return mark(conn, siteId, submissionId, body.status)

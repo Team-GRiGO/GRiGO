@@ -164,7 +164,7 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | 요청 | 입력과 확인 |
 |---|---|
 | POST questions | 페이지를 만들기 전에 물을 것. 본문은 generate 예제와 같다 → 200 questions(최대 5개, 예상 대답은 options). 물을 것이 없거나 모의 모드면 빈 목록, 페이지 요청이 아니면 errorCode가 NOT_PAGE_REQUEST. 모델을 부르며(최대 30초) 실패하면 502, 사이트별 동시 2건, 서비스 전체 동시 10건이나 하루 한도를 넘으면 429. 하루 한도는 GRIGO_DAILY_JOB_LIMIT과 같은 수로 따로 센다. 실패하면 묻지 않고 generations를 보내면 된다 |
-| POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실제 AI 모드에서 요청에 빠진 정보가 있으면 succeeded에 questions(최대 3개) 포함. 만들기 전에 물어봐서 asked: true를 보냈으면 넣지 않는다. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(기본 모델 호출 상한 300초 초과 또는 실행 임대 만료. 임대는 15초마다 갱신하며 마지막 갱신 후 45초가 지나면 조회 시 실패 처리한다. 임대가 없는 이전 작업은 접수 후 기본 130초 기준을 유지한다). 취소해도 모델 응답을 기다리는 작업은 실행 종료까지 계정별 동시 한도에 포함한다. |
+| POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실제 AI 모드에서 요청에 빠진 정보가 있으면 succeeded에 questions(최대 3개) 포함. 만들기 전에 물어봐서 asked: true를 보냈으면 넣지 않는다. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류 또는 미확인 전송), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(기본 모델 호출 상한 300초 초과 또는 복구 입력이 없는 작업의 임대 만료). 임대는 15초마다 갱신한다. 마지막 갱신 후 45초가 지나면 입력을 보존한 작업은 복구를 기다린다. 임대와 입력이 없는 이전 작업은 접수 후 기본 130초 기준을 유지한다. |
 | POST generations/{jobId}/edits → GET generations/{새 jobId} | A의 완성된 jobId와 edit 예제 → 202 running과 새 jobId → succeeded의 spec과 revision 1. 처리하지 못한 내용이 있으면 reason 포함. spec은 화면의 현재 페이지 전체, selected는 고른 블록 id(선택). 오래된 revision이나 완성되지 않은 작업은 409, 원본에 없는 블록은 422. 실패해도 원본 작업은 그대로이며 errorCode와 mock:fail은 생성과 같다 |
 | POST generations/{jobId}/cancel | 실행 중인 생성이나 수정을 멈춘다. 본문과 Idempotency-Key는 없다. 200으로 작업의 최종 상태를 반환하며 취소되면 failed와 CANCELLED, 이미 끝난 작업은 그 결과 그대로다. 다시 보내도 같다. 없는 작업은 404. 취소한 뒤 도착한 결과는 버린다. 이미 시작한 모델 호출은 끊지 않고, 취소와 거의 동시에 시작되는 호출은 막지 못할 수 있어 그 비용은 든다. 다시 만들 때는 새 Idempotency-Key를 쓴다 |
 | GET draft | 편집할 수 있는 사이트의 현재 초안 하나. jobId·spec·version·savedAt과 현재 revision을 반환한다. 다른 탭의 공개본을 확인하고 내 초안을 선택해 저장했다면 baseRelease도 반환한다. 자동 저장·채팅 수정·재공개에 같은 값을 쓴다. 생성·수정 실패, 취소, 처리 중 다른 탭의 공개 시 기존 초안을 유지한다. 초안이 없으면 404 |
@@ -176,7 +176,9 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET customers, POST customers | 방문자 로그인을 받을지. 본문은 {"open": true}이고 바로 적용된다. 처음에는 false다. B는 배포 점검에 쓰여 항상 true이고 바꾸면 403이다. 끄면 새 로그인은 403이고 이미 로그인한 방문자도 로그아웃 상태로 본다. 회원 번호는 남는다. 실제 로그인을 쓰는 서버는 GRIGO_CUSTOMERS=1과 GRIGO_FORWARDED_HOPS가 모두 없을 때 켜기가 503이다. Idempotency-Key가 없다 |
 | GET booking, POST booking | 예약을 받을지. 처음에는 false다. 방문자 로그인이 꺼져 있으면 켤 때 409(LOGIN_CLOSED)다. 예약이 켜져 있거나 앞으로의 회차에 예약이 있으면 거꾸로 POST customers로 로그인을 끌 수 없다(409 BOOKING_NEEDS_LOGIN). 실제 로그인을 쓰는 서버는 GRIGO_BOOKING=1과 GRIGO_FORWARDED_HOPS가 모두 없으면 켤 때 503이다 |
 | GET booking/sessions, POST booking/sessions, POST booking/sessions/{sessionId} | 시작 전인 회차 목록, 만들기, 고치기. 본문은 {title, startsAt, endsAt, capacity}이고 closesAt(예약 마감), cancelUntil(취소 기한), open은 선택이다. 시각에는 시간대가 있어야 한다. 만들 때만 Idempotency-Key를 보낸다. 고칠 때는 모든 값을 보낸다. 예약자가 있으면 정원을 예약 수보다 줄이거나 제목·시각·취소 기한을 바꿀 수 없다(409) |
-| GET bookings | 받은 예약을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 회차 내용은 예약할 때 그대로다 |
+| GET bookings | 받은 예약을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 회차 내용은 예약할 때 그대로다. cancelledBy는 취소한 쪽(member, founder)이고 취소하지 않았으면 null이다 |
+| POST bookings/{bookingId}/cancel | 창업자의 예약 취소. 방문자의 취소 기한과 상관없이 시작 전까지 되고, 시작했으면 409(SESSION_STARTED)다. 되돌릴 수 없다. 이미 취소한 예약이면 먼저 취소한 결과를 200으로 준다. 예약자에게 알림은 가지 않는다 |
+| POST submissions/{submissionId} | 신청의 상태를 {status}로 바꾼다. received(접수됨)와 done(처리함)을 오갈 수 있다 |
 | GET submissions | 받은 신청을 최신순으로 50건씩. 더 있으면 next를 before로 보낸다. 항목 이름은 신청할 때의 폼 그대로다. 폼을 바꾸거나 페이지를 되돌려도 남는다 |
 | POST releases → GET releases/{requestId} | BE2 단독은 publishA 또는 publishB 그대로 사용. 통합 A는 실제 jobId·revision·편집 spec 사용. 공개에 성공하면 revision이 1 오르고 GET generations는 공개한 편집본을 반환한다. 다시 공개할 때는 새 revision을 보내며 이전 revision은 409다. B는 선택 후 적용할 때만 게시. 이력이 없는 구버전 B도 기존 공개본이 fixtures/legacy-b.json의 v2와 일치하면 해당 예시의 신청 코드 안내 시안을 사용한다. V1 내용을 V3로 복원하면 시안을 다시 조회해 새 baseRelease(v3)와 새 Idempotency-Key로 V4를 적용한다. 이전 V1 기준 요청은 새 키로 보내면 409다. 202 pending 후 live 또는 failed까지 조회 |
 | GET /sites/{siteId} | 8001 공개 API에서 B의 최신 releaseId와 내용을 확인한다. 복원도 새 번호를 발급한다. A는 첫 게시 전 404. collect가 true일 때만 공개 페이지가 방문 기록을 보낸다. login은 방문자 로그인을 받을 때만 true로 오고, 그때만 공개 페이지 위에 로그인 버튼이 나온다 |
@@ -187,9 +189,9 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | GET /sites/{siteId}/bookings, POST /sites/{siteId}/bookings/{bookingId}/cancel | 8001에서 본인 예약 목록과 취소. 예약이나 공개를 끈 뒤에도 취소할 수 있다. 여러 번 취소해도 결과가 같다. 취소 기한이 지나면 409(CANCEL_CLOSED) |
 | GET /auth/{provider}/start | 8001에서 kakao 또는 google 선택. 네이버는 후속 기능으로 기본 비활성화. ?deny=true로 거절 시험. 모의 callback 이후 3001로 이동하므로 BE2 단독은 리다이렉트와 쿠키를 확인하고 같은 브라우저에서 /auth/me 조회. POST /auth/logout으로 종료. 세 주소 모두 ?site={siteId}로 사이트를 고르고 없으면 founder-b다. 로그인은 사이트마다 따로다. 공개본이 없는 사이트는 404, 로그인을 끈 사이트는 403, 형식이 틀린 siteId는 422. 브라우저로 연 404와 403은 그 사이트의 ?loginError=1로 돌아간다 |
 
-화면에서는 Studio 편집 화면의 `예약 받기`(좁은 화면은 채팅의 같은 이름 칩)에서 방문자 로그인과 예약 접수를 켜고, 회차와 예약한 사람을 관리한다. 예약을 켠 사이트의 공개 페이지에는 맨 위 줄에 `예약하기`가 나온다. 신청 폼이 없으면 페이지의 신청 버튼도 예약 창을 연다. 날짜와 시간은 보는 기기와 상관없이 한국 시간이다. 방문자가 본인 예약을 보고 취소하는 화면은 #205에서 만든다.
+화면에서는 Studio 편집 화면의 `예약 받기`(좁은 화면은 채팅의 같은 이름 칩)에서 방문자 로그인과 예약 접수를 켜고, 회차와 예약한 사람을 관리한다. 예약을 켠 사이트의 공개 페이지에는 맨 위 줄에 `예약하기`가 나온다. 신청 폼이 없으면 페이지의 신청 버튼도 예약 창을 연다. 날짜와 시간은 보는 기기와 상관없이 한국 시간이다. 로그인한 방문자는 맨 위 줄의 `내 예약`에서 본인 예약을 보고 취소한다. 예약 접수를 멈춘 사이트에서는 예약한 적이 있는 방문자에게만 나온다. 공개를 내린 사이트에 시작하지 않은 예약이 남아 있으면 GET /sites/{siteId}의 503에 bookings: true가 오고, 점검 중 화면의 `내 예약 확인`으로 로그인해 취소할 수 있다. 창업자는 `예약 받기`의 예약한 사람 목록에서 취소한다.
 
-생성과 수정은 소유자 한 명의 모든 사이트를 합쳐 동시에 2건, 서비스 전체에서 20건까지 받는다. 한도를 넘어 429로 거절된 요청은 하루 횟수를 쓰지 않는다. 취소된 작업도 처리 중인 AI 호출이 끝나거나 작업 임대가 만료될 때까지 자리를 차지한다. 이 때문에 소유자 한도에 걸리면 `CANCELLED_JOBS_DRAINING`이 온다. 잠시 후 같은 요청을 다시 보낼 수 있다.
+생성과 수정은 소유자 한 명의 모든 사이트를 합쳐 동시에 2건, 서비스 전체에서 20건까지 받는다. 한도를 넘어 429로 거절된 요청은 하루 횟수를 쓰지 않는다. 같은 관리 API 프로세스에서 취소된 작업은 임대가 만료돼도 AI 호출이 끝날 때까지 자리를 차지한다. 다른 프로세스의 실행 여부는 DB 임대로만 판단한다. 이 때문에 소유자 한도에 걸리면 `CANCELLED_JOBS_DRAINING`이 온다. 잠시 후 같은 요청을 다시 보낼 수 있다.
 
 일일 한도는 한국 시간 자정에 초기화한다. 승인한 팀원 전용 EC2에는 임의의 기본값을 넣지 않는다.
 실제 AI와 창업자 OAuth를 모든 계정에 열려면 아래 두 값을 모두 0 이상의 정수로 정해야 한다.
@@ -212,7 +214,13 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 python -m pytest -q -s tests/test_job_limit.py::test_cancel_during_model_call_holds_one_of_two_slots_until_return tests/test_workspaces.py::test_generation_capacity_and_replays_across_owners
 ```
 
-첫 시험에서는 취소한 첫 호출이 끝나기 전까지 세 번째 요청을 거절하고, 끝나면 접수한다. 나머지 두 시험에서는 5명과 10명이 한 번씩 요청한다. 다른 탭에서 같은 키로 다시 보내면 같은 작업 번호가 나오고, 시험용 하루 한도를 1회로 설정해 다른 키는 429로 거절된다. `accounts`, `calls`, `replays`, `daily_429`가 각각 5 또는 10이면 정상이다. 시간은 로컬에서 요청을 보낸 후 모의 AI에 도달할 때까지의 최댓값과 공개 페이지가 200을 반환할 때까지의 밀리초다. 실제 모델 비용과 배포 환경 응답 시간은 따로 측정한다.
+첫 시험은 정상 갱신, 갱신 누락으로 45초 임대가 만료된 경우, 만료 후 다른 프로세스가 실행 목록까지 정리한 경우를 비교한다. 모두 첫 작업은 즉시 `CANCELLED`로 표시된다. 같은 계정의 두 호출이 실행 중이면 세 번째 요청은 `429 CANCELLED_JOBS_DRAINING`이고 첫 호출이 끝나면 같은 요청을 202로 접수한다. 다른 계정은 전체 한도 안에서 계속 요청할 수 있다.
+
+`python -m pytest -q tests/test_job_recovery.py -k "missed_heartbeat or late_reply or resumed_provider"`로 모의 응답을 늦추고 실행 임대를 만료시킨다. 같은 프로세스에서 호출이 끝나기 전에는 중복 실행하지 않는다. 입력과 원래 요청 기록이 남고 실행 소유권이 그대로인 미취소·미차단 작업만 늦은 응답을 임시 보관한다. 이전 작업자는 임대를 연장하거나 초안을 저장할 수 없다. 다음 복구 작업자가 같은 작업 번호로 응답을 검증하면 모델 호출 1회, 사용량 기록 1건, 초안 1건이 된다.
+
+다른 작업자가 먼저 인수했거나 취소·차단한 경우 늦은 응답은 버린다. 전송 여부가 불명확하거나 이미 시도한 요청의 기록이 사라졌다면 자동 재전송을 막고 `GENERATION_FAILED`와 내부 사유 `MODEL_RESULT_UNKNOWN`을 남긴다. 새 요청은 `job-meta.lastModelIntent`에 마지막 전송 시도의 순번만 기록한다. 숫자가 없는 이전 작업도 기존 요청과 응답이 일치하면 재사용한다. 전송 기록과 순번을 모두 잃은 백업은 자동 복구를 보장할 수 없다. 배포를 되돌리기 전에 진행 중인 작업을 종료하고 DB를 보존한다.
+
+계정별 부하 시험에서는 5명과 10명이 한 번씩 요청한다. 다른 탭에서 같은 키로 다시 보내면 같은 작업 번호가 나오고, 시험용 하루 한도를 1회로 설정해 다른 키는 429로 거절된다. `accounts`, `calls`, `replays`, `daily_429`가 각각 5 또는 10이면 정상이다. 시간은 로컬에서 요청을 보낸 후 모의 AI에 도달할 때까지의 최댓값과 공개 페이지가 200을 반환할 때까지의 밀리초다. 실제 모델 비용과 배포 환경 응답 시간은 따로 측정한다.
 
 BE2 단독 실행 후 다른 PowerShell에서 아래 예제로 B를 전환할 수 있다.
 
@@ -296,6 +304,7 @@ npm.cmd run dev -w @grigo/studio -- --hostname 127.0.0.1 --port 18211
 | `GET /v1/admin/controls` | 둘 다 | 차단·재개 이력, 최신순 |
 | `GET /v1/admin/usage` | 둘 다 | 기간별 AI 토큰 사용량과 작업·호출 건수. `period`(`today`, `month`, `custom`, 기본 `today`), `custom`일 때만 `start`와 `end`(`YYYY-MM-DD`) |
 | `GET /v1/admin/usage/calls` | 둘 다 | 작업 하나의 AI 호출 내역, 호출 순서대로. `taskId`(작업 번호) 필수 |
+| `GET /v1/admin/conversions` | 둘 다 | 기간별 로그인 완료율(`login`)과 첫 생성 접수 전환율(`firstGenerationAccepted`). `period`, `start`, `end`는 `GET /v1/admin/usage`와 같음 |
 | `GET /v1/admin/incidents` | 둘 다 | `{asOf, mfaUntil, checkedAt, uncheckedSites, incidents}`. 공개 화면 장애의 상태·사유·복원 대상·처리 이력, 미해결 우선, 그다음 최신 발생순 최대 100건 |
 | `POST /v1/admin/incidents/{id}/restore` | 관리자 | `{version}`으로 마지막 정상본 복원을 승인. `Idempotency-Key`와 5분 이내 MFA 필요. MFA가 없거나 지났으면 428, 상태나 공개본이 달라졌으면 409 |
 | `POST /v1/support/requests` | 로그인한 창업자 | `{message, requestId}`로 직접 접수하고 요청 1건을 반환 |
@@ -307,6 +316,8 @@ npm.cmd run dev -w @grigo/studio -- --hostname 127.0.0.1 --port 18211
 로그인하지 않으면 401, 권한이 없으면 403이다. 전체와 사이트 중 하나라도 차단이면 창업자의 새 생성·AI 수정 또는 새 공개(복원 포함)를 503으로 거절한다. 이미 접수된 작업은 모델 호출 전이나 공개 전환 전에 `CANCELLED`, `PUBLISH_CANCELLED`로 끝나며 재개해도 다시 실행하지 않는다. 직접 편집, 공개 중인 페이지, 공개 내리기·다시 열기는 그대로 동작한다.
 
 AI 사용량은 한국 시간 기준으로 오늘, 이번 달, 직접 지정한 기간을 조회한다. 직접 지정할 때는 시작일을 포함하고 종료일을 제외하며 최대 31일이다. `input`에는 캐시 토큰(`cacheRead`, `cacheWrite`)이 이미 들어 있고 `total`은 `input`과 `output`의 합이다. 입력 토큰 수를 확인하지 못한 호출은 확인된 캐시 토큰을 합계의 `input`에 더한다. 호출별 조회의 `input`은 `null`로 남는다. `unconfirmed`는 토큰 수를 일부만 확인했거나 확인하지 못한 호출 수이며, 10분이 지나도 결과가 없는 호출도 포함한다. 확인된 토큰 수는 합계에 더한다. `running`은 아직 결과가 없고 10분이 지나지 않은 호출 수다. `since`는 집계를 시작한 시각이다. DB가 잠겨 저장하지 못한 기록은 서버 메모리에 두었다가 다음 저장이나 조회, 서버 정상 종료 때 저장한다. 그 전에 서버가 강제로 종료되거나 정상 종료할 때도 DB가 잠겨 있으면 사라진다. 이렇게 사라진 기록이 없다면 `since` 이후인데 `days`에 없는 날은 집계할 호출이 없던 날이다. 작업 번호가 없는 호출은 토큰 로그의 `task_id`로 조회한다. 모의 모드와 취소되어 보내지 않은 호출은 집계하지 않는다. 취소된 호출의 기록은 지우지 않고 조회에서만 제외하며, 저장한 기록은 자동으로 삭제하지 않는다.
+
+전환율도 한국 시간 기준 같은 기간 규칙으로 조회한다. 기록은 기본으로 꺼져 있고 서버에 `GRIGO_CONVERSIONS=1`을 설정해야 남는다(응답의 `recording`). `entry=landing`이 붙은 로그인 시작 요청마다 지워지지 않는 기록이 생기므로 운영에서는 로그인 시작 주소에 요청 제한을 먼저 둔 뒤 켠다. 꺼져 있던 동안은 집계되지 않으며, 중간에 끄면 그때 진행 중이던 로그인과 계정의 수치가 틀리게 남는다. 로그인 완료율은 랜딩의 로그인 버튼이 보내는 `entry=landing`이 붙은 시작만 시도로 세고, 성공이 기간 뒤에 나도 시작한 날에 넣는다. 배포 점검처럼 `entry`가 없는 요청과 방문자 로그인은 세지 않는다. 첫 생성 접수 전환율은 랜딩에서 시작한 로그인에 처음 성공한 계정 중 168시간 안에 첫 생성이 접수된 계정의 비율이다. 생성 권한이 있고 그 전에 접수된 생성이 없는 계정만 세며, 접수된 요청은 그 뒤 생성이 실패하거나 취소되어도 전환이다. 질문, 수정, 거절된 요청은 전환이 아니다. 집계 전에 가입해 이전 생성 여부를 알 수 없는 계정은 `accounts`에서 빼고 `unknown`으로 따로 센다. `rate`는 0과 1 사이 값이고 분모가 0이면 `null`, `status`는 `none`이다. 조회 기간이 아직 끝나지 않았거나, 결과를 기다리는 로그인(`pending`)이나 168시간이 지나지 않은 계정(`observing`)이 있으면 `status`가 `observing`이며 이때의 비율은 잠정값이다. 모두 정해지면 `final`이다. `since`는 집계를 시작한 시각이고, 기록한 적이 없으면 `null`이다.
 
 현황의 `siteBlocked`는 해당 사이트에 직접 설정한 차단 값이고 `blocked`는 전체 차단까지 적용한 실효 값이다. 제어 요청이 같은 키와 내용으로 다시 오면 최초 결과를 반환하며 같은 키로 내용을 바꾸면 409다. 차단 값이 그대로인 요청은 성공해도 변경 이력을 추가하지 않으며 응답의 `before`와 `blocked`가 같다.
 

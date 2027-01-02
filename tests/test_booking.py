@@ -232,6 +232,74 @@ def test_closed_page_takes_no_booking_but_lets_members_cancel():
     assert cancel(booked).status_code == 200
 
 
+def unpublish():
+    with db() as c:
+        put(c, SITE, "publication", "reopenUntil", at(24))
+
+
+def start_login():
+    return public.get("/auth/google/start", params={"site": SITE}, follow_redirects=False)
+
+
+def test_closed_page_lets_members_sign_in_only_while_someone_booked_ahead():
+    session = add()
+    booked = book(session).json()
+    unpublish()
+    closed = public.get(f"/sites/{SITE}")
+    assert (closed.status_code, closed.json()) == (503, {"errorCode": "SITE_UNPUBLISHED", "bookings": True})
+    started = start_login()
+    assert started.status_code == 307
+    with TestClient(public_app, follow_redirects=False) as browser:
+        back = browser.get(browser.get("/auth/google/start", params={"site": SITE}).headers["location"])
+        assert back.status_code == 307 and browser.get(f"/sites/{SITE}/bookings").json()["items"] == []
+    assert cancel(booked).status_code == 200
+    assert public.get(f"/sites/{SITE}").json() == {"errorCode": "SITE_UNPUBLISHED"}
+    assert start_login().status_code == 404
+    # One that started, or login the founder closed, does not open it either.
+    book(session, member="m2")
+    with booking.booking_store() as c:
+        c.execute("UPDATE bookings SET status='confirmed'")
+        c.execute("UPDATE booking_sessions SET starts=?", (at(-1),))
+    assert start_login().status_code == 404
+    with booking.booking_store() as c:
+        c.execute("UPDATE booking_sessions SET starts=?", (at(1),))
+        put(c, SITE, "customers", "open", False)
+    assert start_login().status_code == 403
+    assert public.get(f"/sites/{SITE}").json() == {"errorCode": "SITE_UNPUBLISHED"}
+
+
+def test_founder_cancels_until_it_starts_and_the_first_cancel_stays(monkeypatch):
+    session = add(capacity=3, cancelUntil=at(1))
+    late, early, started = (book(session, member=m).json() for m in ("m1", "m2", "m3"))
+    assert late["cancelledBy"] is None
+    path = "bookings/{}/cancel".format
+    assert manage(path(late["bookingId"]), {}, owner="b").status_code == 403
+    assert manage(path(late["bookingId"]), {}, site="b").status_code == 404
+    mine = cancel(early, "m2").json()
+    assert mine["cancelledBy"] == "member" and manage(path(early["bookingId"]), {}).json() == mine
+    monkeypatch.setattr(booking, "now", lambda: booking.stamp(datetime.now(UTC) + timedelta(hours=2)))
+    assert cancel(late).json()["detail"] == "CANCEL_CLOSED"
+    with ThreadPoolExecutor(8) as pool:
+        replies = list(pool.map(lambda _: manage(path(late["bookingId"]), {}), range(8)))
+    assert {r.status_code for r in replies} == {200} and len({r.text for r in replies}) == 1
+    assert replies[0].json()["cancelledBy"] == "founder"
+    assert cancel(late).json() == replies[0].json() == own()[0]
+    assert left(session) == 2
+    monkeypatch.setattr(booking, "now", lambda: booking.stamp(datetime.now(UTC) + timedelta(hours=49)))
+    assert manage(path(started["bookingId"]), {}).json()["detail"] == "SESSION_STARTED"
+
+
+def test_founder_and_member_cancelling_together_get_one_result():
+    session = add(capacity=1)
+    for n in range(3):
+        booked = book(session, key=f"k{n}").json()
+        with ThreadPoolExecutor(8) as pool:
+            replies = list(pool.map(
+                lambda i, b=booked: cancel(b) if i % 2 else manage(f"bookings/{b['bookingId']}/cancel", {}), range(8)))
+        assert {r.status_code for r in replies} == {200} and len({r.text for r in replies}) == 1
+        assert left(session) == 1
+
+
 def test_only_the_owner_manages_and_reads_bookings(monkeypatch):
     monkeypatch.setattr(booking, "PAGE_SIZE", 2)
     session = add(capacity=5)
