@@ -202,6 +202,8 @@ class ApiError extends Error {
     readonly status: number,
     // 서버가 오류 본문에 적은 이유. 같은 상태 코드의 경우를 나눌 때 쓴다.
     readonly detail = "",
+    // 형식이 틀린 요청(422)에서 서버가 짚은 첫 번째 칸의 자리
+    readonly loc: (string | number)[] = [],
   ) {
     super(status + " · 요청을 확인하세요.");
   }
@@ -209,6 +211,7 @@ class ApiError extends Error {
 export const statusOf = (e: unknown) =>
   e instanceof ApiError ? e.status : undefined;
 export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
+export const locOf = (e: unknown) => (e instanceof ApiError ? e.loc : []);
 
 export function heldPhotoPage(error: unknown) {
   if (statusOf(error) === 409) return heldLocation(detailOf(error));
@@ -301,14 +304,14 @@ async function call(
   }
 }
 async function readJson(res: Response) {
-  if (!res.ok)
+  if (!res.ok) {
+    const detail = await res.json().then((b) => b?.detail, () => "");
     throw new ApiError(
       res.status,
-      await res.json().then(
-        (b) => (typeof b?.detail === "string" ? b.detail : ""),
-        () => "",
-      ),
+      typeof detail === "string" ? detail : "",
+      Array.isArray(detail) ? detail[0]?.loc : undefined,
     );
+  }
   return res.json();
 }
 // 서버에 저장한 이 사이트의 초안 하나. version은 저장할 때마다 오르며, 저장할 때 마지막으로 받은 값을 보낸다.
@@ -761,6 +764,78 @@ export const bookingRecords = async (
 // 되돌릴 수 없다. 다시 보내도 처음 취소한 결과가 온다.
 export const cancelBooking = (site: string, id: string): Promise<BookingRecord> =>
   live(site, "bookings/" + id + "/cancel", {});
+// 방문자의 의견(리뷰와 설문). 모의 실행에는 이 API가 없어 예약처럼 비어 있고, 저장하거나 켤 수 없다.
+export type VoiceQuestion = {
+  id: string;
+  type: "rating" | "choice" | "text" | "long";
+  label: string;
+  required: boolean;
+  options?: string[] | null;
+};
+export type VoiceConfig = {
+  review: { enabled: boolean; prompt: string; tags: string[]; requireComment: boolean };
+  survey: { enabled: boolean; title: string; questions: VoiceQuestion[] };
+  consentPurpose: string;
+};
+// config가 null이면 아직 저장한 적이 없다.
+export type VoiceSettings = { open: boolean; voiceVersion: string | null; config: VoiceConfig | null };
+export type VoiceKind = "review" | "survey";
+// approved는 집계에 넣었다는 뜻이다. 페이지에 공개하지 않는다.
+export type Moderation = "pending" | "approved" | "hidden";
+export type VoiceEntry = {
+  entryId: string;
+  receivedAt: string;
+  kind: VoiceKind;
+  moderation: Moderation;
+  payload: { rating?: number; comment?: string; tags?: string[] };
+  surveyAnswers: { id: string; label: string; type: VoiceQuestion["type"]; value: string | number }[] | null;
+  refinement: { status: "ready" | "needs_review" | "failed"; piiMasked: boolean };
+};
+export type VoiceFilter = { kind?: VoiceKind; moderation?: Moderation };
+export type VoiceSummary = {
+  approvedCount: number;
+  pendingCount: number;
+  hiddenCount: number;
+  reviews: {
+    count: number;
+    averageRating: number | null;
+    ratingDistribution: Record<string, number>;
+    tagCounts: Record<string, number>;
+  };
+  surveys: { count: number; questionCounts: Record<string, Record<string, number>> };
+};
+// 바꾸는 중에 다시 읽으면 바꾸기 전 값이 온다. 신청 접수처럼 끝날 때까지 기다린다.
+function change(site: string, path: string, body: unknown) {
+  const sent = live(site, path, body);
+  turning = Promise.allSettled([turning, sent]);
+  return sent;
+}
+export async function voiceSettings(site: string): Promise<VoiceSettings> {
+  if (offline) return { open: false, voiceVersion: null, config: null };
+  await turning;
+  return live(site, "voice");
+}
+export const saveVoice = (site: string, config: VoiceConfig): Promise<VoiceSettings> =>
+  change(site, "voice", config);
+export const setVoiceOpen = async (site: string, open: boolean): Promise<boolean> =>
+  (await change(site, "voice/open", { open })).open;
+export async function voiceEntries(
+  site: string,
+  query: VoiceFilter & { before?: string },
+  signal: AbortSignal,
+): Promise<{ items: VoiceEntry[]; next: string | null }> {
+  if (offline) return { items: [], next: null };
+  await turning;
+  const asked = new URLSearchParams(Object.entries(query).filter(([, value]) => value)).toString();
+  return call(site, "voice/entries" + (asked && "?" + asked), undefined, undefined, AbortSignal.any([signal, patience()]));
+}
+export const moderateVoice = (site: string, id: string, moderation: Moderation): Promise<VoiceEntry> =>
+  change(site, "voice/entries/" + id, { moderation });
+export async function voiceSummary(site: string): Promise<VoiceSummary | undefined> {
+  if (offline) return;
+  await turning;
+  return live(site, "voice/summary");
+}
 // AI가 쓴 폼. 저장하지 않으므로 창업자가 확인하고 페이지에 넣는다. 서버는 AI의 답을 25초까지 기다린다.
 export const proposeForm = (
   site: string,

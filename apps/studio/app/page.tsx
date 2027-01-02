@@ -62,6 +62,7 @@ import { Home } from "./home";
 import { Device, Draft, EditBar, useEditor } from "./editor";
 import { BookingSetup } from "./booking";
 import { FormSetup } from "./forms";
+import { Voice, type VoiceDraft } from "./voice";
 import { Login } from "./login";
 import { nameOfSite, pitchOf, renameSite } from "./proposal";
 import {
@@ -192,7 +193,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     );
   // 로그인한 계정의 사이트. 모든 요청은 이 사이트로만 보낸다.
   const site = founder?.siteId?.replace(/^founder-/, "") || "";
-  // a: 내 사이트, form: 신청 받기, booking: 예약 받기, me: 계정, b·review: 분석, check·done: 공개 확인·완료
+  // a: 내 사이트, form: 신청 받기, booking: 예약 받기, me: 계정, b·review: 분석, voice: 의견, check·done: 공개 확인·완료
   const [view, setView] = useState("a"),
     [device, setDevice] = useState<Device>("pc"),
     [page, setPage] = useState(0);
@@ -216,6 +217,8 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   // 아직 페이지에 넣지 않은 신청 폼과, 채팅에서 폼을 요청한 글
   const [form, setForm] = useState<FormConfig>(),
     [formAsk, setFormAsk] = useState("");
+  // 아직 저장하지 않은 의견 받기 설정. 탭을 옮겨도 남는다.
+  const [voiceDraft, setVoiceDraft] = useState<VoiceDraft>();
   // null은 서버에 아직 이 사이트의 분석이 없는 것이다.
   const [found, stats] = useState<Report | null>(),
     [p, compare] = useState<Proposal>();
@@ -1770,13 +1773,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     ? undefined
     : view === "a" || view === "form" || view === "booking"
       ? "site"
-      : view === "me"
-        ? "me"
+      : view === "me" || view === "voice"
+        ? view
         : "data";
   function onTab(next: Tab) {
     openView();
     if (next === "site") return go("a");
-    if (next === "me") return go("me");
+    if (next === "me" || next === "voice") return go(next);
     go("b");
     // 아직 만든 적이 없는 계정은 분석도 없다. 공개 전으로 보여준다.
     if (!site) return stats(null);
@@ -1843,6 +1846,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
         tab={tab}
         onTab={onTab}
         locked={busy}
+        hasSite={!!site}
         release={release}
         siteUrl={!shipping && open ? published?.url : undefined}
         checking={view === "check"}
@@ -1931,6 +1935,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               tab={tab}
               onTab={onTab}
               locked={busy}
+              hasSite={!!site}
               siteName={spec ? nameOfSite(spec) : "내 사이트"}
               renameLocked={busy || locked || !extras.ready || (extras.enabled && extras.readOnly)}
               onRename={(siteName) => {
@@ -2059,6 +2064,17 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               )
             ) : view === "booking" ? (
               <BookingSetup site={site} onBack={() => go("a")} onExpired={expire} />
+            ) : view === "voice" ? (
+              <Voice
+                // 계정이나 사이트가 바뀌면 이전 의견과 늦게 온 답을 함께 버린다.
+                key={JSON.stringify([founder.userId, site])}
+                site={site}
+                // 이름.grigo.site 주소에서는 예약처럼 접수용 주소를 알려준다.
+                url={open && published ? addressOf(site, domainPublishing ? undefined : published.url) : undefined}
+                draft={voiceDraft?.site === site ? voiceDraft.config : undefined}
+                onDraft={(config) => setVoiceDraft(config && { site, config })}
+                onExpired={expire}
+              />
             ) : view === "history" ? (
               <ReleaseHistory
                 key={site}

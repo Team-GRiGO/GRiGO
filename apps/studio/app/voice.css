@@ -1,0 +1,293 @@
+/* 의견 탭. 오른쪽에 남아 있는 기존 태그 스타일을 여기서만 덮어쓴다. */
+.g-voice {
+  max-width: 720px;
+  margin: 0 auto;
+  font: 400 15px/1.55 var(--g-font);
+  color: var(--g-ink);
+}
+.g-voice .g-btn,
+.g-voice-tabs button {
+  border: 0;
+  font-family: inherit;
+}
+.g-voice > h1 {
+  margin: 0;
+  font-size: var(--g-title);
+  line-height: 1.35;
+  letter-spacing: -0.035em;
+}
+.g-voice .g-voice-sub,
+.g-voice .g-voice-wait {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--g-mute);
+}
+.g-voice .g-voice-wait {
+  margin-top: 20px;
+}
+.g-voice .g-voice-note {
+  margin-top: 12px;
+}
+.g-voice h2 {
+  margin: 28px 0 8px;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.g-voice .g-empty h2 {
+  margin: 0;
+  font-size: var(--g-title);
+  letter-spacing: -0.035em;
+}
+.g-voice h3 {
+  margin: 20px 0 8px;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+.g-voice-tabs {
+  display: flex;
+  gap: 22px;
+  margin: 20px 0 0;
+  border-bottom: 1px solid var(--g-line);
+}
+.g-voice-tabs button {
+  position: relative;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 0;
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--g-mute);
+  background: none;
+}
+.g-voice-tabs [aria-current] {
+  font-weight: 700;
+  color: var(--g-ink);
+}
+.g-voice-tabs [aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--g-ink);
+}
+.g-voice :is(.g-voice-tabs button, select, input, textarea, .g-form-fields button):focus-visible {
+  outline: 2px solid var(--g-focus);
+  outline-offset: 2px;
+}
+.g-voice-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+}
+.g-voice-filter select {
+  width: auto;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--g-r-full);
+  box-shadow: 0 0 0 1px var(--g-line);
+  font: 400 13px var(--g-font);
+  color: var(--g-text-sub);
+  background: #fff;
+}
+.g-voice .g-voice-said {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--g-text-sub);
+}
+.g-voice .g-voice-said:empty {
+  margin: 0;
+}
+.g-voice-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.g-voice-list > li {
+  min-width: 0;
+  padding: 18px;
+  border-radius: var(--g-r-panel);
+  box-shadow: 0 0 0 1px var(--g-line);
+}
+.g-voice-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 13px;
+  color: var(--g-mute);
+}
+.g-voice-top b {
+  font-size: 15px;
+  color: var(--g-ink);
+}
+.g-voice-state {
+  margin-left: auto;
+  padding: 3px 10px;
+  border-radius: var(--g-r-full);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--g-text-sub);
+  background: var(--g-fill);
+}
+.g-voice-state.in {
+  color: #fff;
+  background: var(--g-ink);
+}
+.g-voice-list p,
+.g-voice-list dd {
+  color: var(--g-ink);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.g-voice-list p {
+  margin: 10px 0 0;
+}
+.g-voice-tags {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--g-text-sub);
+}
+.g-voice-list dl {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 0;
+}
+.g-voice-list dt {
+  font-size: 13px;
+  color: var(--g-mute);
+  overflow-wrap: anywhere;
+}
+.g-voice-list dd {
+  margin: 0;
+}
+.g-voice-warn {
+  display: block;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--g-r-item);
+  font: 400 13px/1.5 var(--g-font);
+  letter-spacing: 0;
+  color: var(--g-text-sub);
+  background: var(--g-fill-panel);
+}
+.g-voice-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.g-voice .g-voice-err {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--g-error-text);
+}
+.g-voice .g-form-fields .g-voice-err {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.g-voice-more {
+  margin-top: 16px;
+}
+.g-voice-nums {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.g-voice-nums li {
+  padding: 16px;
+  border-radius: var(--g-r-panel);
+  font-size: 13px;
+  color: var(--g-text-sub);
+  background: var(--g-fill-panel);
+}
+.g-voice-nums b {
+  display: block;
+  font-size: 26px;
+  letter-spacing: -0.03em;
+  color: var(--g-ink);
+}
+.g-voice-bars {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.g-voice-bars li {
+  display: grid;
+  grid-template-columns: minmax(72px, 150px) 1fr 40px;
+  align-items: center;
+  gap: 12px;
+}
+.g-voice-bars span {
+  overflow-wrap: anywhere;
+}
+.g-voice-bars i {
+  display: block;
+  height: 12px;
+  border-radius: 6px;
+  background: var(--g-line-step);
+}
+.g-voice-bars .on {
+  font-weight: 700;
+}
+.g-voice-bars .on i {
+  background: var(--g-lime);
+}
+.g-voice-bars em {
+  font-style: normal;
+  text-align: right;
+}
+.g-voice-box {
+  margin-top: 16px;
+  padding: 18px;
+  border-radius: var(--g-r-panel);
+  box-shadow: 0 0 0 1px var(--g-line);
+}
+.g-voice .g-switch {
+  margin-top: 20px;
+}
+.g-voice .g-voice-box .g-switch {
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+.g-voice .g-switch input[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+.g-voice .g-form-line {
+  margin-top: 14px;
+}
+.g-voice .g-pub-acts {
+  margin-top: 12px;
+}
+@media (max-width: 860px) {
+  .g-voice .g-btn,
+  .g-voice-filter select {
+    min-height: 44px;
+  }
+  /* 16px보다 작으면 아이폰이 고를 때 화면을 확대한다. */
+  .g-voice-filter select {
+    font-size: 16px;
+  }
+  .g-voice-nums {
+    gap: 8px;
+  }
+  .g-voice-nums li {
+    padding: 12px;
+  }
+  .g-voice-bars li {
+    grid-template-columns: 90px 1fr 36px;
+  }
+}

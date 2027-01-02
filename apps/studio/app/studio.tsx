@@ -28,7 +28,7 @@ import {
   Questions,
 } from "./questions";
 
-export type Tab = "me" | "site" | "data";
+export type Tab = "me" | "site" | "data" | "voice";
 export type Message = {
   who: "me" | "ai";
   text: string;
@@ -67,15 +67,17 @@ const CHIPS = [REVIEW_CHIP, "배너 문구를 바꿔줘", FORM_CHIP, BOOK_CHIP];
 
 // 공개 확인·완료 화면에서는 선택된 탭이 없다.
 // locked는 공개나 접수 요청을 보내고 기다리는 중이다.
-type TabProps = { tab?: Tab; onTab: (tab: Tab) => void; locked: boolean };
+// 의견은 받을 사이트가 생긴 뒤에 보인다.
+type TabProps = { tab?: Tab; onTab: (tab: Tab) => void; locked: boolean; hasSite: boolean };
 
-function Tabs({ tab, onTab, locked }: TabProps) {
+function Tabs({ tab, onTab, locked, hasSite }: TabProps) {
   return (
     <>
       {(
         [
           ["site", "사이트"],
           ["data", "분석"],
+          ...(hasSite ? ([["voice", "의견"]] as const) : []),
         ] as const
       ).map(([key, label]) => (
         <button
@@ -105,6 +107,7 @@ export function StudioNav({
   tab,
   onTab,
   locked,
+  hasSite,
   release,
   siteUrl,
   checking,
@@ -151,7 +154,7 @@ export function StudioNav({
         채팅
       </button>
       <div className="g-tabs">
-        <Tabs tab={tab} onTab={onTab} locked={locked} />
+        <Tabs tab={tab} onTab={onTab} locked={locked} hasSite={hasSite} />
       </div>
       <div className="g-nav-right">
         <button
@@ -292,7 +295,7 @@ export function SessionCheck({
 // 모든 사이트에 있는 페이지. 추가한 페이지는 이 뒤에 붙는다.
 export const PAGES = ["메인 페이지"];
 
-// 미리보기 위의 바. 860px 이하에서는 상단 바에 자리가 없어 사이트·분석 탭도 여기에 둔다.
+// 미리보기 위의 바. 860px 이하에서는 상단 바에 자리가 없어 사이트·분석·의견 탭도 여기에 둔다.
 export function ViewBar({
   siteName,
   renameLocked,
