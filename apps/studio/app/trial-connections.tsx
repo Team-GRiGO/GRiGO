@@ -12,6 +12,7 @@ type PageInfo = {
   description: string;
   canonical: string;
   listed: boolean;
+  reviewRequired?: boolean;
   head: string;
 };
 const channels = {
@@ -438,6 +439,7 @@ function Search({
                 page.title,
                 page.description,
                 page.listed,
+                page.reviewRequired,
               ].join("|")}
               page={page}
               request={request}
@@ -529,8 +531,15 @@ function PageEditor({
     <details>
       <summary>
         {page.path || "홈"} · {page.listed ? "검색 포함" : "검색 제외"}
+        {page.reviewRequired && " · 확인 필요"}
       </summary>
       <p>{page.canonical}</p>
+      {page.reviewRequired && (
+        <p>
+          이전에 검색에서 제외한 페이지와 같은지 확인하기 어려워요.
+          제목과 설명을 확인하고 검색 포함 여부를 정한 뒤 저장해 주세요.
+        </p>
+      )}
       <label>
         검색 제목
         <input
