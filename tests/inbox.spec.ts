@@ -91,3 +91,39 @@ test("신청 목록 · 창을 벗어나거나 사이트를 바꾸면 기존 답�
     await expect(panel).not.toContainText("모의 답변");
   }
 });
+
+test("설문·리뷰 · 제출별 원문과 정제 결과를 확인하고 권한이 사라지면 숨긴다", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto("http://127.0.0.1:8000/v1/auth/google/start");
+  let denied = false;
+  await page.route("**/sites/founder-a/voice/entries*", route => {
+    if (denied) return route.fulfill({ status: 403 });
+    const older = new URL(route.request().url()).searchParams.get("before") === "review-1";
+    const shared = { receivedAt: entry.receivedAt, releaseId: "r1", moderation: "pending" };
+    return route.fulfill({ json: {
+      items: [older ? {
+        ...shared, entryId: "survey-1", kind: "survey", surveyAnswers: entry.answers,
+        refinement: { status: "needs_review", redactedSummary: "설문 요약" },
+      } : {
+        ...shared, entryId: "review-1", kind: "review", payload: { rating: 4, comment: "원문 연락처" },
+        refinement: { status: "ready", redactedSummary: "[연락처]" },
+      }],
+      next: older ? null : "review-1",
+    } });
+  });
+  await account(page);
+  const panel = page.getByRole("region", { name: "설문·리뷰 내역" });
+  await panel.getByRole("button", { name: "설문·리뷰 목록 보기" }).click();
+  await panel.locator("summary").filter({ hasText: "review-1" }).click();
+  await expect(panel).toContainText("원문 연락처");
+  await expect(panel).toContainText("[연락처]");
+  await panel.getByRole("button", { name: "이전 설문·리뷰 더 보기" }).click();
+  await panel.locator("summary").filter({ hasText: "survey-1" }).click();
+  await expect(panel).toContainText("제출 당시 질문");
+  await expect(panel).toContainText("모의 답변");
+  await expect(panel).toContainText("설문 요약");
+  denied = true;
+  await panel.getByRole("button", { name: "다시 확인" }).click();
+  await expect(panel.getByRole("alert")).toContainText("권한");
+  await expect(panel.locator("details")).toHaveCount(0);
+});

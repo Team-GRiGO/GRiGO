@@ -663,6 +663,23 @@ export type InboxPage = {
   next: string | null;
 };
 
+export type VoiceEntry = {
+  entryId: string;
+  receivedAt: string;
+  releaseId: string;
+  kind: "survey" | "review";
+  moderation: "pending" | "approved" | "hidden";
+  payload: { rating?: number; tags?: string[]; comment?: string };
+  surveyAnswers: { id: string; label: string; value: string | number }[] | null;
+  refinement: { status: "ready" | "needs_review" | "failed"; redactedSummary: string };
+};
+
+export function voiceEntries(site: string, before: string | undefined, signal: AbortSignal):
+  Promise<{ items: VoiceEntry[]; next: string | null }> {
+  const cursor = before ? "?before=" + encodeURIComponent(before) : "";
+  return call(site, "voice/entries" + cursor, undefined, undefined, AbortSignal.any([signal, patience()]));
+}
+
 export function submissions(site: string, before: string | undefined, signal: AbortSignal): Promise<InboxPage> {
   const cursor = before ? "?before=" + encodeURIComponent(before) : "";
   return call(site, "submissions" + cursor, undefined, undefined, AbortSignal.any([signal, patience()]));
