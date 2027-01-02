@@ -11,8 +11,8 @@ from workers.ai.edit import FORM_WORDS
 from packages.sitespec import section_limit
 
 from . import compose, legacy, parts, photos
-from .appearance import copy_only, retain_photos
-from .components.build import FOOTERS, HEADERS
+from .appearance import asks_about_photos, copy_only, lost_photos, owner_photos, retain_photos
+from .components.build import FOOTERS, HEADERS, HEROES
 from .generate import (
     COPY_RULES,
     FORM,
@@ -36,7 +36,7 @@ RULES = """
 - 강좌명을 되묻지 마세요. 이름이 없으면 현재 페이지와 요청의 핵심 낱말을 쓰세요. 제목만 바꿀 때는 고른 부분(없으면 첫 화면)의 제목만 고치세요.
 - 전체 분위기나 디자인을 바꿀 때는 setBrand로 대표 색, 글꼴, 모서리, 색 칸, 간격을 조합해 바꾸세요. 분위기 요청에는 말투 설정(tone)도 함께 바꿀 수 있어요. 문구와 구성은 따로 요청할 때만 바꾸세요.
 - changes는 위에서부터 차례로 적용돼요. id와 after에는 <현재페이지>의 섹션 id를 쓰세요.
-  - replace: 섹션 하나를 고친 내용 전체로 바꿔요. 바꾸지 않을 문구도 그대로 옮겨 쓰세요.
+  - replace: 섹션 하나를 고친 내용 전체로 바꿔요. 바꾸지 않을 문구와 사진도 그대로 옮겨 쓰세요.
   - add: after 섹션 바로 아래에 새 섹션을 넣어요.
   - move: 섹션을 after 섹션 바로 아래로 옮겨요.
   - remove: 섹션을 지워요.
@@ -326,10 +326,16 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
 
     known = page_errors(page, facts, images)  # 손으로 고친 글이 규칙과 달라도 다른 곳을 고치는 일은 막지 않는다
 
+    wording = copy_only(request)
+    keep_photos = wording or not asks_about_photos(request)
+    previous = {s["id"]: s for s in page["sections"]}
+    attempts, spare = [], []
+
     def check(raw):
+        attempts.append(raw)
         data = answer(raw)
         new = apply(page, data["changes"])
-        if copy_only(request):
+        if wording:
             if new.get("brandColor") != page.get("brandColor"):
                 notice = "문구 수정으로 이해해 대표 색은 유지했어요. 색을 바꾸려면 ‘대표 색을 오렌지로’처럼 요청해 주세요."
                 data["reason"] = " ".join(filter(None, (data.get("reason"), notice)))
@@ -337,11 +343,31 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
                 new["brandColor"] = page["brandColor"]
             else:
                 new.pop("brandColor", None)
-            previous = {s["id"]: s for s in page["sections"]}
-            for block in new["sections"]:
-                old = previous.get(block["id"])
-                if old and old["type"] == block["type"]:
-                    retain_photos(old["props"], block["props"], images)
+        lost, missing, restored = {}, 0, False
+        for block in new["sections"] if keep_photos else []:
+            old = previous.get(block["id"])
+            if not old:
+                continue
+            same = old["type"] == block["type"]
+            new_hero = old["type"] in HEROES and (old["type"], old["variant"]) != (block["type"], block["variant"])
+            if same and (wording or not new_hero):
+                written = copy.deepcopy(block["props"])
+                retain_photos(old["props"], block["props"], images)
+                if block["props"] != written:
+                    kept, errors = block["props"], page_errors(new, facts, images)
+                    block["props"] = written
+                    # A new layout may have no room for the old photo.
+                    if len(errors) <= len(page_errors(new, facts, images)):
+                        block["props"], restored = kept, True
+            if new_hero:
+                continue
+            pair = old["props"], block["props"]
+            # Another type has other fields, so only its set of photos can be compared.
+            gone = [(p, person) for p, person in lost_photos(*(pair if same else map(owner_photos, pair))) if p in images]
+            missing += len(gone)
+            # Another type may be what was asked, and an old portrait must not return on a new person.
+            if same and (ask := [p for p, person in gone if not person]):
+                lost[block["id"]] = ask
         check_scope(page, new, request.strip(), selected, hero_request, data["changes"])
         for section in new["sections"]:
             name = section["type"]
@@ -355,19 +381,37 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
             errors.append("쓸 수 없는 공용 사진이 남아 있습니다. 승인된 후보로 바꾸거나 제거하세요.")
         if len(types) < 3 or parts.place(new["sections"][0]) != parts.place(page["sections"][0]) or (before[-1] in FOOTERS and types[-1] not in FOOTERS):
             errors.append("맨 위 메뉴와 맨 아래 정보는 지울 수 없다")
+        if restored and not missing:
+            notice = "기존 사진은 그대로 유지했어요. 바꾸려면 ‘첫 번째 카드 사진을 바꿔줘’처럼 요청해 주세요."
+            data["reason"] = " ".join(filter(None, (data.get("reason"), notice)))
         if new == page and "강좌명" in (data.get("reason") or ""):
             errors.append("강좌명을 되묻지 말고 페이지와 요청에서 제목을 정해 수정하세요.")
         elif new == page and not data.get("reason") and data.get("form") is not True:
             errors.append("바뀐 내용이 없다. 요청대로 고치거나 못 하는 이유를 reason에 쓴다")
+        if missing:
+            notice = f"요청하지 않은 사진 {missing}장이 바뀌거나 빠졌어요. 확인해 주세요."
+            data["reason"] = " ".join(filter(None, (data.get("reason"), notice)))
+        retry = lost and len(attempts) == 1 and (
+            "요청하지 않은 사진이 바뀌거나 빠졌습니다. 원래 자리에 그대로 다시 넣으세요. "
+            + ", ".join(f"{ident}: {' '.join(gone)}" for ident, gone in lost.items())
+            + ". 지운 항목이나 바뀐 사람의 사진은 다른 항목으로 옮기지 마세요."
+        )
         if errors:
-            raise ValueError("\n".join(errors))
+            raise ValueError("\n".join([*errors, *([retry] if retry else [])]))
         made = {"spec": result_spec(new), "reason": data.get("reason")}
-        return {**made, "form": True} if data.get("form") is True else made
+        if data.get("form") is True:
+            made["form"] = True
+        if retry:
+            spare.append(made)
+            raise ValueError(retry)
+        return made
 
     rules = edit_rules(limit) + FORM + json.dumps(form, ensure_ascii=False)
     try:
         return provider.ask(rules, message, check, stopped, "sections-edit", TOKENS, files)
-    except provider.InvalidOutput:
-        if held:
+    except (provider.InvalidOutput, provider.GenerationTimeout) as error:
+        if spare:  # the first answer only had photos to confirm
+            return spare[0]
+        if held and isinstance(error, provider.InvalidOutput):
             require_available(spec)
         raise
