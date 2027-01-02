@@ -101,6 +101,14 @@ def create_app():
             submission_site_id,
         )
 
+        # During automatic rollback the old gateway must still be able to
+        # read every draft. The marker is private to this deployment slot.
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and (ROOT / ".cutover-pending").exists():
+            return Response(
+                "Deployment in progress. Retry shortly.",
+                status_code=503,
+                headers={"Retry-After": "10", "Cache-Control": "no-store"},
+            )
         path = request.url.path.rstrip("/")
         if revision and request.headers.get("host", "").lower() not in {"staging.grigo.site", "staging.grigo.site:443"}:
             return Response(status_code=421, headers={"Cache-Control": "no-store"})

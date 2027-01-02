@@ -139,3 +139,16 @@ recorded. Logins over a limit still work but are missing from the numbers. The l
 See [nginx offline pages](nginx/README.md) for the local retry demo, optional
 server setup, deployment hook and rollback. Existing hosts keep their current
 nginx behavior until the operator explicitly installs the include.
+
+### 자동 복귀 구간의 저장 제한 (#338)
+
+새 슬롯은 시작 전부터 마지막 저장본 검사와 자동 복귀 해제까지
+`.cutover-pending` 파일을 유지한다. 이때 새 슬롯에서 GET, HEAD, OPTIONS 외의
+요청은 503과 Retry-After를 받는다. 신청, 예약도 포함하므로 접수가 없는 시간에
+배포하고 실패한 요청은 성공 여부를 확인한 뒤 다시 시도한다.
+
+기존 슬롯과 백그라운드 작업은 이 파일의 영향을 받지 않는다. 변경 작업을 멈추고
+진행 중인 작업이 끝났는지 확인한 뒤 DB와 첨부를 함께 백업한다. 배포가 중단돼
+표시 파일이 남으면 활성 포트, 배포 버전과 저장본 재검사 결과를 대조하고 복구한다.
+쓰기 허용 이후에는 새 배경색이 포함된 데이터가 이전 버전과 호환되지 않을 수 있다.
+코드만 되돌리거나 신규 접수를 덮어쓰지 말고 변경분을 별도 보존하고 호환성을 먼저 확인한다.
