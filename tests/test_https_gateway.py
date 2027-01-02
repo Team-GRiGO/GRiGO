@@ -163,6 +163,8 @@ def test_https_launch(fake_origin, monkeypatch):
         assert c.get("/sites/founder-b/bookings").status_code == 401
         moved = c.get(origin + "/auth/google/start?site=founder-a")
         assert parse_qs(urlsplit(moved.headers["location"]).query)["site"] == ["founder-a"]
+        moved = c.get(origin + "/v1/auth/google/start?entry=landing")
+        assert parse_qs(urlsplit(moved.headers["location"]).query) == {"entry": ["landing"], "_root": ["1"]}
         apply = {"formVersion": "x", "answers": {}, "consent": True}
         sent = c.post("/sites/founder-b/submissions", json=apply, headers={"Origin": origin, "Idempotency-Key": "k"})
         assert (sent.status_code, sent.json()["detail"]) == (404, "no public form")

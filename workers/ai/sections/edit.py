@@ -5,10 +5,11 @@ import json
 import os
 import re
 
+from packages.hidden import bare, leaves
 from packages.stock_photos import HERO_SCOPE, edit_choices, references, require_available
 from workers.ai import provider
 from workers.ai.edit import FORM_WORDS
-from packages.sitespec import section_limit
+from packages.sitespec import PHOTO_WORDS, section_limit
 
 from . import compose, legacy, parts, photos
 from .appearance import copy_only, retain_photos
@@ -239,7 +240,12 @@ def check_scope(page, new, request, selected, hero_request, changes, picked=()):
         if {**new, "brandColor": None} != {**page, "brandColor": None}:
             raise ValueError("다른 내용은 유지하고 대표 색상만 변경하세요.")
         return
-    if re.fullmatch(r"(?:메인\s*|첫\s*화면\s*)?제목[을만]?" + command, request) and picked:
+    # 고른 것이 있으면 "이 제목을 짧게 바꿔줘"처럼 꾸미는 말이 있어도 제목만 바꾼다.
+    only_title = re.fullmatch(
+        r"(?:(?:이|고른|선택한|메인|첫\s*화면)\s*)?제목(?:들)?(?:만|을|만을)?\s*(?:[가-힣]+\s+){0,3}"
+        r"(?:바꿔|변경해|수정해|고쳐|줄여|다듬어)(?:\s*(?:줘|주세요))?[요.!]*", request,
+    ) and not re.search(r"설명|소개|사진|이미지|배경|색|글꼴|버튼|메뉴|카드|섹션|전체|모든|모두|전부|다른|그리고|하고|바꾸고|추가|위치|옮", request)
+    if only_title and picked:
         expected, made = copy.deepcopy(page), {s["id"]: s for s in new["sections"]}
         allowed = title_parts(page, picked)
         for section in expected["sections"]:
@@ -296,38 +302,64 @@ def shape(value):
     return [shape(v) for v in value] if isinstance(value, list) else None
 
 
+def marks(value, path=()):
+    """카드를 알아볼 수 있는 값들. {(자리, 값): 글이나 사진이면 True}"""
+    if isinstance(value, (dict, list)):
+        out = {}
+        for k, v in value.items() if isinstance(value, dict) else enumerate(value):
+            out |= marks(v, (*path, k))
+        return out
+    key = next((k for k in reversed(path) if isinstance(k, str)), "")
+    strong = isinstance(value, str) and (key in PHOTO_WORDS or key.endswith("Id") or value.startswith("asset_"))
+    return {} if value in ("", None) else {(path, value): strong}
+
+
+def origins(old, new):
+    """new의 각 칸이 old의 몇 번째였는지. 새 것이거나 알 수 없으면 None."""
+    found = [[n for n, item in enumerate(old) if item == made] for made in new]
+    # 똑같은 것이 여럿이면 원래 자리를 먼저 본다.
+    out = [same and (j if j in same else same[0] if len(same) == 1 else None) for j, same in enumerate(found)]
+    out = [None if n == [] else n for n in out]
+    exact, every = set(out), [marks(item) for item in old]
+    for j, made in enumerate(new):
+        if found[j]:
+            continue
+        mine = marks(made)
+        scores = []
+        for n, item in enumerate(every):
+            # 다른 카드에도 있는 값으로는 어느 카드였는지 알 수 없다.
+            own = {m: strong for m, strong in item.items() if not any(m in other for k, other in enumerate(every) if k != n)}
+            kept = [strong for m, strong in own.items() if m in mine]
+            # 이미 그대로 남은 카드와 조금만 같으면 그 카드의 사본이 아니라 새 카드다.
+            if kept and (n not in exact or 2 * sum(kept) >= sum(own.values()) > 0):
+                scores.append((sum(kept), len(kept), n))
+        scores.sort(reverse=True)
+        if scores and (len(scores) == 1 or scores[0][:2] > scores[1][:2]):
+            out[j] = scores[0][2]
+    # 하나만 고쳐 썼으면 남은 값이 없어도 같은 자리의 카드다.
+    gone = [n for n in range(len(old)) if n not in out]
+    made = [j for j, n in enumerate(out) if n is None and not found[j]]
+    if len(old) == len(new) and len(gone) == 1 and made == gone:
+        out[gone[0]] = gone[0]
+    return out
+
+
 def follow(old, new, path):
-    """path가 가리키던 것이 고친 뒤 어디 있는지. 지웠으면 None, 알 수 없으면 ValueError."""
-    out = []
-    for k in path:
-        if isinstance(old, list):
-            i = int(k)
-            if not isinstance(new, list):
-                raise ValueError
-            same = [j for j, item in enumerate(new) if item == old[i]]
-            if same:
-                # 똑같은 것이 여럿이면 원래 자리를 먼저 본다.
-                j = i if i in same else same[0]
-                if len(same) > 1 and i not in same:
-                    raise ValueError
-            else:
-                # 그대로 남은 것을 빼고 나면 같은 자리끼리 고쳐 쓴 것이다.
-                left = [n for n, item in enumerate(old) if item not in new]
-                made = [n for n, item in enumerate(new) if item not in old]
-                if not made and len(new) < len(old):
-                    return None
-                if left != made or len(new) != len(old):
-                    raise ValueError
-                j = i
-            old, new, k = old[i], new[j], str(j)
-        elif isinstance(old, dict) and isinstance(new, dict):
-            if k not in new:
-                return None
-            old, new = old[k], new[k]
-        else:
+    """path가 가리키던 것이 고친 뒤 있는 곳들. 지웠으면 비고, 복제했으면 여럿이고, 알 수 없으면 ValueError."""
+    if not path:
+        return [([], old, new)]
+    k, *rest = path
+    if isinstance(old, list) and isinstance(new, list):
+        i, was = int(k), origins(old, new)
+        at = [j for j, n in enumerate(was) if n == i]
+        if not at and None in was:
             raise ValueError
-        out.append(k)
-    return out, old, new
+        old = old[i]
+    elif isinstance(old, dict) and isinstance(new, dict):
+        at, old = [k] if k in new else [], old[k]
+    else:
+        raise ValueError
+    return [([str(j), *tail], a, b) for j in at for tail, a, b in follow(old, new[j], rest)]
 
 
 def keep_hidden(old, new):
@@ -346,18 +378,43 @@ def keep_hidden(old, new):
                 if not same:
                     raise ValueError
                 found = follow(before["props"], block["props"], key.split(".") if key else [])
-                if not found:
-                    continue
-                path, was_here, here = found
                 # 꾸밈은 그 카드 안의 순서로 부르므로 카드의 모양이 그대로여야 한다.
-                if mark and shape(was_here) != shape(here):
+                if mark and any(shape(was_here) != shape(here) for _, was_here, here in found):
                     raise ValueError
-                keys.append(".".join(path) + mark + deco)
-            except (ValueError, IndexError):
+                keys += [".".join(path) + mark + deco for path, _, _ in found]
+            except (ValueError, IndexError, KeyError):
                 shown += 1
         if keys:
-            block["hidden"] = list(dict.fromkeys(keys))
+            keys = list(dict.fromkeys(keys))
+            block["hidden"], over = keys[:200], keys[200:]  # 저장할 수 있는 개수
+            shown += len(over)
     return new, shown
+
+
+def joined(text):
+    return "".join(text.split())
+
+
+def check_hidden(old, new, request, shown):
+    """뺀 글을 보이는 칸에 옮겨 쓰거나, 뺀 것만 남은 섹션을 만들지 못하게 한다. 다시 보인다고 알리는 글은 막지 않는다."""
+    if not any(b.get("hidden") for b in old["blocks"]):
+        return
+
+    def words(spec, off):
+        return {joined(v) for b in spec["blocks"] for path, v, gone in leaves(b)
+                if gone == off and path[-1] != "label" and not v.startswith("asset_")}
+    before, after = words(old, False), words(new, False)
+
+    for text in () if shown else words(old, True):
+        # 짧은 말은 우연히 같을 수 있다.
+        if len(text) < 6 or text in joined(request) or any(text in v for v in before):
+            continue
+        if any(text in v for v in after):
+            raise ValueError("뺀부분의 글을 방문자에게 보이는 칸에 옮겨 쓰지 마세요.")
+    full = {b["id"] for b in old["blocks"] if not bare(b)}
+    for block in new["blocks"]:
+        if block.get("hidden") and block["id"] in full and bare(block):
+            raise ValueError(f"{block['id']}에 뺀부분만 남아 섹션이 비어요. 보이던 내용을 남기거나 섹션을 지우세요.")
 
 
 def seen(spec):
@@ -381,9 +438,10 @@ def seen(spec):
     return blocks
 
 
-def finish(old, new, reason=None):
+def finish(old, new, reason=None, request=""):
     """뺀 부분을 이어 붙인 결과. 창업자가 화면에서 알 수 없는 것은 reason에 적는다."""
     kept, shown = keep_hidden(old, new)
+    check_hidden(old, kept, request, shown)
     look = lambda spec: {k: v for k, v in spec.items() if k not in ("blocks", "form")}
     unseen = kept["blocks"] != old["blocks"] and look(kept) == look(old) and seen(kept) == seen(old)
     notes = [
@@ -476,7 +534,7 @@ def edit(spec, request, selected=None, prompt="", stopped=lambda: False, files=(
         for block in result["blocks"]:
             if block["id"] in backgrounds:
                 block["background"] = backgrounds[block["id"]]
-        made = finish(spec, result, reason)
+        made = finish(spec, result, reason, request)
         return {**made, "spec": {**made["spec"], **form_part}}
 
     if selected is not None and selected not in {s["id"] for s in page["sections"]}:

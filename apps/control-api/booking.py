@@ -43,6 +43,8 @@ class Booking(Strict):
     bookedAt: datetime
     status: Literal["confirmed", "cancelled"]
     cancelledAt: datetime | None
+    # Who cancelled it. Null while it is confirmed.
+    cancelledBy: Literal["member", "founder"] | None
     sessionId: str
     # As the visitor booked it.
     title: str
@@ -122,3 +124,17 @@ def update_session(siteId: str, sessionId: str, body: booking.SessionInput):
 def bookings(siteId: str, before: str | None = None):
     with booking.booking_store() as conn:
         return booking.listing(conn, siteId, before)
+
+
+@router.post(
+    "/bookings/{bookingId}/cancel",
+    response_model=Booking,
+    responses={404: {"description": "Unknown booking"}, 409: {"description": "SESSION_STARTED"}},
+)
+def cancel(siteId: str, bookingId: str):
+    """Cancel a visitor's booking, even after their own deadline. Nobody tells the visitor.
+
+    Repeating it, or cancelling what the visitor cancelled, returns the first result.
+    """
+    with booking.booking_store() as conn:
+        return booking.cancel(conn, siteId, None, bookingId)

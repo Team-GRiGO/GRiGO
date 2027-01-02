@@ -50,7 +50,7 @@ class _Mask:
                     digits, at = divmod(digits, 10)
                     c = str((at + 1) % 10)
                 out += c
-            if plain in self.made or "".join(out.split()) not in self.used:
+            if plain in self.made or "".join(out.split()) not in self.used | {plain}:
                 break
         self.made.setdefault(plain, n)
         self.used.add("".join(out.split()))
@@ -135,6 +135,29 @@ def _props(block):
     shown = {photo for photo, off in found if not off}
     off = list(dict.fromkeys(photo for photo, _ in found if photo not in shown))
     return _renamed(props, {photo: f"asset_upload_{i:032x}" for i, photo in enumerate(off)})
+
+
+def leaves(block):
+    """(path, text, whether visitors cannot read it) for each text in a section."""
+    hidden = set(block.get("hidden") or [])
+    public, hidden = (_props(block), _covered(block)) if hidden else (block["props"], hidden)
+
+    def walk(value, seen, path):
+        if isinstance(value, (dict, list)):
+            for key, item in value.items() if isinstance(value, dict) else enumerate(value):
+                yield from walk(item, seen[key], [*path, str(key)])
+        elif isinstance(value, str) and value.strip():
+            yield path, value, value != seen or gone(hidden, path)
+
+    return list(walk(block["props"], public, []))
+
+
+def bare(block):
+    """Whether no words or pictures are left to see. Parts that only the page draws are not counted."""
+    def key(path):
+        return next((k for k in reversed(path) if not k.isdigit()), "")
+
+    return not any(not off and (key(path) in PHOTO_WORDS | {"icon"} or text.startswith("asset_")) for path, text, off in leaves(block))
 
 
 def public_spec(spec):

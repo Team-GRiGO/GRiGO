@@ -17,7 +17,7 @@ GRANT SELECT (site, id, request_key, digest, created) ON grigo_forms.submissions
 REVOKE ALL ON SCHEMA grigo_booking FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA grigo_booking FROM PUBLIC;
 GRANT USAGE ON SCHEMA grigo_booking TO grigo_runtime_api;
-GRANT SELECT ON grigo_booking.booking_sessions TO grigo_runtime_api;
+GRANT SELECT ON grigo_booking.booking_sessions, grigo_booking.booking_founder_cancels TO grigo_runtime_api;
 GRANT SELECT, INSERT ON grigo_booking.bookings TO grigo_runtime_api;
 GRANT UPDATE (status, cancelled) ON grigo_booking.bookings TO grigo_runtime_api;
 -- It stores the notice with the record. The sender (#192) gets its own role.

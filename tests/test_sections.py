@@ -1136,6 +1136,108 @@ def test_hidden_cards_follow_ai_edits():
 
 
 @components
+def test_hidden_card_stays_hidden_when_moved_or_copied():
+    """뺀 카드를 고쳐서 옮기거나 복제해도 그 내용은 방문자에게 가지 않는다. 짝을 모르면 알린다."""
+    from packages.hidden import public_spec
+    from workers.ai.sections.edit import keep_hidden
+
+    def card(title, description):
+        return {"title": title, "description": description, "icon": "star"}
+
+    a, b, c = card("가", "비공개 가격 731원"), card("나", "둘째 설명"), card("다", "셋째 설명")
+    secret = a["description"]
+
+    def run(cards, *hidden, old=(a, b, c)):
+        block = {"id": "el_1", "type": "Cards", "variant": "basic"}
+        before = {"blocks": [{**block, "props": {"cards": deepcopy(list(old))}, "hidden": list(hidden)}]}
+        kept, shown = keep_hidden(before, {"blocks": [{**block, "props": {"cards": deepcopy(cards)}}]})
+        assert shown or secret not in json.dumps(public_spec(kept), ensure_ascii=False)
+        return kept["blocks"][0].get("hidden"), shown
+
+    a2, b2 = {**a, "title": "새 가"}, {**b, "title": "새 나"}
+    assert run([b2, a2, c], "cards.0") == (["cards.1"], 0)
+    assert run([b2, a2, c], "cards.0.description") == (["cards.1.description"], 0)
+    assert run([a, a, c], "cards.0") == (["cards.0", "cards.1"], 0)
+    assert run([a, a2, c], "cards.0") == (["cards.0", "cards.1"], 0)
+    assert run([a, b, c, a], "cards.0.description") == (["cards.0.description", "cards.3.description"], 0)
+    # 어느 카드였는지 알 값이 없으면 다시 보이고 알린다.
+    assert run([card("라", "새 글"), card("마", "다른 글"), c], "cards.0") == (None, 1)
+    # 뺀 카드와 아이콘만 같은 새 카드는 빼지 않는다.
+    assert run([a, b, c, card("라", "새 글")], "cards.0") == (["cards.0"], 0)
+
+
+@components
+def test_hidden_words_are_not_reused():
+    """뺀 글을 보이는 칸이나 새 섹션에 옮겨 쓰면 거절한다."""
+    from workers.ai.sections.edit import finish
+
+    secret = "비공개 가격 731원"
+    block = {"id": "el_1", "type": "Cards", "variant": "basic", "props": {"title": "수업", "description": secret}, "hidden": ["description"]}
+    old = {"blocks": [block, {"id": "el_2", "type": "Cards", "variant": "basic", "props": {"title": "안내"}}]}
+
+    def run(change, request="고쳐줘"):
+        new = deepcopy(old)
+        del new["blocks"][0]["hidden"]
+        change(new["blocks"])
+        return finish(old, new, request=request)
+
+    assert run(lambda b: b[1]["props"].update(title="새 안내"))["spec"]["blocks"][0]["hidden"] == ["description"]
+    copied = {"id": "el_3", "type": "Cards", "variant": "basic", "props": {"description": secret}}
+    for change in (
+        lambda b: b[0]["props"].update(title=f"{secret} 안내"),
+        lambda b: b[1]["props"].update(title="비공개  가격 731원"),
+        lambda b: b.append(copied),
+        lambda b: b.__setitem__(0, copied),
+    ):
+        with pytest.raises(ValueError, match="옮겨 쓰지"):
+            run(change)
+    # 요청에 직접 적은 글은 쓸 수 있다.
+    assert run(lambda b: b[1]["props"].update(title=secret), f"제목을 {secret}으로")["reason"] is None
+    # 모양을 바꿔 뺀 부분을 못 찾으면 막지 않고 알린다.
+    assert "다시 보여요" in run(lambda b: b[0].update(variant="other"))["reason"]
+
+
+@components
+def test_edit_does_not_leave_only_hidden_parts():
+    from workers.ai.sections.edit import finish
+
+    block = {"id": "el_1", "type": "Cards", "variant": "basic", "props": {"title": "수업", "description": "소개"}, "hidden": ["title"]}
+
+    def run(props, before=block):
+        new = {k: v for k, v in before.items() if k != "hidden"} | {"props": props}
+        return finish({"blocks": [before]}, {"blocks": [new]})["spec"]["blocks"][0]
+
+    for props in ({"title": "수업"}, {"title": "수업", "description": ""}):
+        with pytest.raises(ValueError, match="비어요"):
+            run(props)
+    assert run({"title": "수업", "image": "asset_photo"})["hidden"] == ["title"]
+    # 전부터 보이는 글이 없던 섹션은 막지 않는다.
+    only = {**block, "props": {"title": "수업"}}
+    assert run({"title": "수업 안내"}, only)["hidden"] == ["title"]
+
+
+@components
+def test_title_request_with_describing_words_stays_in_scope():
+    """제목만 고르고 "이 제목을 짧게 바꿔줘"라고 해도 다른 카드의 제목은 바꾸지 못한다."""
+    from workers.ai.sections.edit import check_scope
+
+    page = {"sections": [{"id": "el_1", "type": "Cards", "variant": "basic", "props": {"cards": [{"title": t, "description": "글"} for t in "가나"]}}]}
+
+    def run(request, **titles):
+        new = deepcopy(page)
+        for at, title in titles.items():
+            new["sections"][0]["props"]["cards"][int(at[1:])]["title"] = title
+        check_scope(page, new, request, None, None, [], ["el_1/cards.0.title"])
+
+    for request in ("제목 바꿔줘", "이 제목을 짧게 바꿔줘", "고른 제목을 조금 더 쉽게 고쳐 주세요.", "이 제목 줄여줘"):
+        run(request, _0="새 제목")
+        with pytest.raises(ValueError, match="고른 부분"):
+            run(request, _0="새 제목", _1="다른 제목")
+    for request in ("모든 제목을 짧게 바꿔줘", "이 제목과 다른 카드 제목을 짧게 바꿔줘"):
+        run(request, _0="새 제목", _1="다른 제목")
+
+
+@components
 def test_title_request_changes_picked_title(reply):
     """고른 카드 제목만 바꾸면 통과하고, 고르지 않은 제목을 바꾸면 거절한다."""
     from workers.ai.sections.edit import edit
@@ -1356,9 +1458,14 @@ def test_public_spec_keeps_what_code_reads():
     assert first["alt"] != "가온 회사" and second["alt"] == "나래 회사"
 
 
+def test_masked_words_never_stay_the_same():
+    for word in ("1", "11", "가", "가가"):
+        assert shown_to_visitors({"title": word}, "title")["title"] != word
+
+
 def test_masked_words_stay_apart():
     """화면은 글로 부분을 찾으므로 서로 다른 글이 같은 글로 바뀌면 뺀 부분을 찾지 못한다."""
-    words = ["국어", "영어", "수학", "1월", "2월", "3", "4", "가가"]
+    words = ["국어", "영어", "수학", "1월", "2월", "3", "4"]
     seen = shown_to_visitors({"cards": [{"title": w} for w in [*words, "국어"]]}, "cards")["cards"]
     got = [c["title"] for c in seen]
     assert len(set(got)) == len(words) and got[0] == got[-1]
