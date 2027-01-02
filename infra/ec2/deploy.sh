@@ -92,10 +92,11 @@ move_checker() {  # from one port to another
 
 # nginx already uses 8011, so an alpha still on 8010 is left over from a killed first deploy.
 if [ "$new" = 8010 ]; then systemctl disable --now grigo-web-alpha 2>/dev/null || true; fi
-systemctl stop "grigo-web@$new" 2>/dev/null || true  # No unit yet on the first run.
 # A deploy killed after the switch leaves the checker on the port that is free now. Give it to the live release.
+# First, because stopping the web also stops its checker.
 if systemctl is-active -q "grigo-check@$new"; then move_checker "$new" "$old" >/dev/null 2>&1 || true; fi
 systemctl disable --now "grigo-check@$new" >/dev/null 2>&1 || true
+systemctl stop "grigo-web@$new" 2>/dev/null || true  # No unit yet on the first run.
 if systemctl is-active -q "grigo-check@$new"; then echo "The page checker on port $new did not stop"; exit 1; fi
 if ss -Hltn "sport = :$new" | grep -q .; then echo "Port $new is used by another program"; exit 1; fi
 

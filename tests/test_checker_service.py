@@ -43,6 +43,8 @@ case $name in
   systemctl)
     case "$*" in *able*grigo-check@*) echo NOISE; echo NOISE >&2 ;; esac
     unit="$ROOT/etc/systemd/system/${last%@*}@.service"
+    # PartOf: stopping the web release stops its checker first.
+    case "$1 $last" in stop\ grigo-web@*|disable\ grigo-web@*) [ "$FAIL" = stuck ] || /usr/bin/rm -f "$ROOT/active/grigo-check@${last#*@}" ;; esac
     case $1 in
       show) echo "$ROOT/opt/grigo/${last#*@}" ;;
       is-active) test -e "$ROOT/active/$last" ;;
