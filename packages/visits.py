@@ -96,7 +96,9 @@ def _texts(value, path):
 
 
 def has_button(block):
-    """Whether pressing something in it counts as a click. collect.ts sends the same ones."""
+    """Whether pressing something in it counts as a click. collect.ts sends the same ones.
+
+    apps/studio/app/apply-button.ts follows the same rules. fixtures/apply-buttons.json tests both."""
 
     hidden = set(block.get("hidden") or [])
 

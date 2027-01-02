@@ -6334,6 +6334,9 @@
           "409": {
             "description": "Idempotency conflict, SITE_IMAGE_LIMIT or SITE_IMAGE_STORAGE_LIMIT"
           },
+          "410": {
+            "description": "Previously uploaded file expired; re-upload with a new Idempotency-Key"
+          },
           "422": {
             "content": {
               "application/json": {

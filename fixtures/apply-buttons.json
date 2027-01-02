@@ -1,0 +1,318 @@
+{
+  "words": [
+    "accent",
+    "alt",
+    "amount",
+    "answer",
+    "body",
+    "business",
+    "copyright",
+    "description",
+    "eyebrow",
+    "field",
+    "hours",
+    "items",
+    "kicker",
+    "label",
+    "line",
+    "line1",
+    "line2",
+    "meta",
+    "monthly",
+    "monthlyLabel",
+    "name",
+    "note",
+    "notice",
+    "original",
+    "period",
+    "phone",
+    "question",
+    "quote",
+    "role",
+    "round",
+    "source",
+    "tab",
+    "tag",
+    "text",
+    "title",
+    "until",
+    "value",
+    "who"
+  ],
+  "cases": [
+    {
+      "name": "버튼과 카드 버튼",
+      "props": {
+        "button": {
+          "label": "신청",
+          "action": "open-apply"
+        },
+        "cards": [
+          {
+            "title": "가",
+            "button": {
+              "label": "신청",
+              "target": "open-apply"
+            }
+          }
+        ]
+      },
+      "hidden": [],
+      "button": true
+    },
+    {
+      "name": "버튼만 뺌",
+      "props": {
+        "button": {
+          "label": "신청",
+          "action": "open-apply"
+        },
+        "cards": [
+          {
+            "title": "가",
+            "button": {
+              "label": "신청",
+              "target": "open-apply"
+            }
+          }
+        ]
+      },
+      "hidden": [
+        "button.label"
+      ],
+      "button": true
+    },
+    {
+      "name": "카드만 뺌",
+      "props": {
+        "button": {
+          "label": "신청",
+          "action": "open-apply"
+        },
+        "cards": [
+          {
+            "title": "가",
+            "button": {
+              "label": "신청",
+              "target": "open-apply"
+            }
+          }
+        ]
+      },
+      "hidden": [
+        "cards.0"
+      ],
+      "button": true
+    },
+    {
+      "name": "버튼과 카드를 뺌",
+      "props": {
+        "button": {
+          "label": "신청",
+          "action": "open-apply"
+        },
+        "cards": [
+          {
+            "title": "가",
+            "button": {
+              "label": "신청",
+              "target": "open-apply"
+            }
+          }
+        ]
+      },
+      "hidden": [
+        "button.label",
+        "cards.0"
+      ],
+      "button": false
+    },
+    {
+      "name": "버튼 글을 모두 뺌",
+      "props": {
+        "button": {
+          "label": "신청",
+          "action": "open-apply"
+        },
+        "cards": [
+          {
+            "title": "가",
+            "button": {
+              "label": "신청",
+              "target": "open-apply"
+            }
+          }
+        ]
+      },
+      "hidden": [
+        "button.label",
+        "cards.0.button.label"
+      ],
+      "button": false
+    },
+    {
+      "name": "글에만 있는 말",
+      "props": {
+        "title": "open-apply"
+      },
+      "hidden": [],
+      "button": false
+    },
+    {
+      "name": "다른 섹션으로 가는 버튼",
+      "props": {
+        "button": {
+          "label": "보기",
+          "target": "AboutSection"
+        }
+      },
+      "hidden": [],
+      "button": false
+    },
+    {
+      "name": "링크 카드의 글만 뺌",
+      "props": {
+        "cards": [
+          {
+            "title": "신청하세요",
+            "description": "",
+            "cover": {
+              "kind": "white"
+            },
+            "target": "open-apply"
+          },
+          {
+            "title": "둘러보세요",
+            "target": "AboutSection"
+          }
+        ]
+      },
+      "hidden": [
+        "cards.0.title"
+      ],
+      "button": true
+    },
+    {
+      "name": "링크 카드의 화살표만 뺌",
+      "props": {
+        "cards": [
+          {
+            "title": "신청하세요",
+            "description": "",
+            "cover": {
+              "kind": "white"
+            },
+            "target": "open-apply"
+          },
+          {
+            "title": "둘러보세요",
+            "target": "AboutSection"
+          }
+        ]
+      },
+      "hidden": [
+        "cards.0@site-link-card__arrow.0"
+      ],
+      "button": true
+    },
+    {
+      "name": "링크 카드의 것을 모두 뺌",
+      "props": {
+        "cards": [
+          {
+            "title": "신청하세요",
+            "description": "",
+            "cover": {
+              "kind": "white"
+            },
+            "target": "open-apply"
+          },
+          {
+            "title": "둘러보세요",
+            "target": "AboutSection"
+          }
+        ]
+      },
+      "hidden": [
+        "cards.0.title",
+        "cards.0@site-link-card__arrow.0"
+      ],
+      "button": false
+    },
+    {
+      "name": "사진 카드의 사진은 남김",
+      "props": {
+        "course": {
+          "title": "입문반",
+          "price": {
+            "kind": "price",
+            "amount": "9,000원"
+          },
+          "visual": {
+            "image": "asset_photo"
+          },
+          "target": "open-apply"
+        }
+      },
+      "hidden": [
+        "course.title",
+        "course.price.amount"
+      ],
+      "button": true
+    },
+    {
+      "name": "사진 카드의 것을 모두 뺌",
+      "props": {
+        "course": {
+          "title": "입문반",
+          "price": {
+            "kind": "price",
+            "amount": "9,000원"
+          },
+          "visual": {
+            "image": "asset_photo"
+          },
+          "target": "open-apply"
+        }
+      },
+      "hidden": [
+        "course.title",
+        "course.price.amount",
+        "course.visual.image"
+      ],
+      "button": false
+    },
+    {
+      "name": "페이지가 그린 버튼을 뺌",
+      "props": {
+        "slides": [
+          {
+            "tab": "기초",
+            "title": "기초 문법",
+            "target": "open-apply"
+          }
+        ]
+      },
+      "hidden": [
+        "slides.0@site-button.0"
+      ],
+      "button": false
+    },
+    {
+      "name": "비슷한 이름의 꾸밈을 뺌",
+      "props": {
+        "slides": [
+          {
+            "tab": "기초",
+            "title": "기초 문법",
+            "target": "open-apply"
+          }
+        ]
+      },
+      "hidden": [
+        "slides.0@site-button-row.0"
+      ],
+      "button": true
+    }
+  ]
+}

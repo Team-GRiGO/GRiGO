@@ -387,13 +387,13 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await (
     await chooser
   ).setFiles({
-    name: "menu.pdf",
-    mimeType: "application/pdf",
+    name: "menu.txt",
+    mimeType: "text/plain",
     buffer: Buffer.from("x"),
   });
   const data = await page.evaluateHandle(() => {
     const data = new DataTransfer();
-    data.items.add(new File(["x"], "logo.png"));
+    data.items.add(new File(["브랜드 로고 설명"], "logo.txt"));
     return data;
   });
   await box.dispatchEvent("dragenter", { dataTransfer: data });
@@ -404,6 +404,7 @@ test("제작 화면 · 생성 실패 뒤 다시 보내기", async ({ page }) => 
   await expect(files.getByRole("listitem")).toHaveCount(2);
   await ask.fill("로고를 넣어줘");
   await ask.press("Enter");
+  await expect(page.getByText("페이지를 바꿨어요.", { exact: true })).toBeVisible();
   await expect(files).toBeHidden();
 });
 
@@ -704,11 +705,11 @@ test("다시 만들기에 실패한 뒤 · 고른 부분이 없으면 새로 만
   await expect(ask).toHaveValue("mock:fail");
   await expect(file).toBeVisible();
   expect(posts).toEqual([]);
-  // 새로 만들기를 골라 또 실패해도 이전 초안은 남는다.
+  // 새로 만들기를 골라 또 실패해도 이전 초안은 남고, 다시 보낼 수 있게 첨부도 되돌려놓는다.
   await ask.press("Enter");
   await pop.getByRole("button", { name: "새로 만들기" }).click();
   await expect(failed).toHaveCount(2);
-  await expect(file).toHaveCount(0);
+  await expect(file).toBeVisible();
   await expect(title).toContainText("이전 초안");
   // 지금 사이트 고치기를 고르면 쓴 글로 이전 초안을 고친다.
   await send("제목을 짧게 줄여줘");
@@ -952,29 +953,66 @@ test("만들기 · 2000자를 넘으면 보내지 않고, 사이트가 없으면
   expect(opened).toBe(1);
 });
 
-test("파일 첨부 · 보내면 아직 전달되지 않는다고 알린다", async ({ page }) => {
+test("파일 첨부 · 업로드 후 생성과 수정 요청에 fileIds를 함께 보내고 실패 시 안내한다", async ({ page }) => {
   await signIn(page);
-  const notice = page.getByText("첨부한 파일은 아직 전달되지 않아요.");
-  const attach = () =>
+  const uploaded: string[] = [];
+  const sentFileIds: (string[] | undefined)[] = [];
+  page.on("response", async (res) => {
+    if (res.request().method() === "POST" && /\/files\?/.test(res.url()) && res.status() === 201) {
+      const data = await res.json();
+      uploaded.push(data.fileId);
+    }
+  });
+  page.on("request", (req) => {
+    if (req.method() === "POST" && /\/(generations|edits)$/.test(new URL(req.url()).pathname)) {
+      sentFileIds.push(req.postDataJSON()?.fileIds);
+    }
+  });
+  const attachText = (name: string, body: string) =>
     page.locator('.g-prompt input[type="file"]').setInputFiles({
-      name: "메뉴판.png",
-      mimeType: "image/png",
-      buffer: Buffer.from("x"),
+      name,
+      mimeType: "text/plain",
+      buffer: Buffer.from(body, "utf8"),
     });
-  await attach();
+  await attachText("메뉴판.txt", "아메리카노 4500원");
   const chat = await make(page);
   await expect(chat.getByText("첫 화면이 완성됐어요")).toBeVisible();
-  await expect(notice).toHaveCount(1);
+  expect(uploaded).toHaveLength(1);
+  expect(sentFileIds[0]).toEqual([uploaded[0]]);
+
   const ask = page.getByLabel("바꾸고 싶은 점");
   await ask.fill("첨부 없이 고치기");
   await ask.press("Enter");
   await expect(chat.getByText("페이지를 바꿨어요.")).toHaveCount(1);
-  await expect(notice).toHaveCount(1);
-  await attach();
+  expect(sentFileIds[1]).toBeUndefined();
+
+  await attachText("추가메뉴.txt", "라떼 5000원");
   await ask.fill("첨부하고 고치기");
   await ask.press("Enter");
   await expect(chat.getByText("페이지를 바꿨어요.")).toHaveCount(2);
-  await expect(notice).toHaveCount(2);
+  expect(uploaded).toHaveLength(2);
+  expect(sentFileIds[2]).toEqual([uploaded[1]]);
+
+  // 지원하지 않는 파일은 업로드를 막고 재시도 방법을 안내하며 첨부 목록을 되돌려놓는다.
+  await page.locator('.g-prompt input[type="file"]').setInputFiles({
+    name: "bad.exe",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from("MZ"),
+  });
+  await ask.fill("잘못된 파일 첨부");
+  await ask.press("Enter");
+  await expect(chat.getByText(/지원하지 않는 파일 형식이에요/)).toBeVisible();
+  await expect(page.getByRole("list", { name: "첨부한 파일" }).getByText("bad.exe")).toBeVisible();
+
+  // 실패한 첨부를 지우고 다시 성공한 뒤 첫 화면을 왕복해도 예전 첨부가 되살아나지 않는다.
+  await page.getByRole("button", { name: "bad.exe 삭제" }).click();
+  await ask.fill("첨부 없이 다시 고치기");
+  await ask.press("Enter");
+  await expect(chat.getByText("페이지를 바꿨어요.")).toHaveCount(3);
+  await page.evaluate(() => (location.hash = ""));
+  await page.getByRole("button", { name: /계정 메뉴$/ }).click();
+  await page.getByRole("button", { name: "내 사이트 가기" }).click();
+  await expect(page.getByRole("list", { name: "첨부한 파일" })).toHaveCount(0);
 });
 
 test("방문자 화면 · 없는 사이트, 서버 오류, 점검 중을 구분한다", async ({ page }) => {
@@ -4817,6 +4855,149 @@ test("초안 저장 · 두 탭에서 고쳐도 말없이 덮어쓰지 않는다"
   await expect(otherTitle).toContainText("다른 탭에서 또 고친 제목");
   const fresh = await open();
   await expect(fresh.locator('[data-block="title"]')).toContainText("다른 탭에서 또 고친 제목");
+});
+
+test("초안 저장 · 서버가 거절한 내용은 알리고 되돌리거나 다시 고쳐 저장하면 지운다", async ({ page }) => {
+  const { retitle, title, saved, saves, button } = await savedDraft(page);
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "POST" && route.request().postData()?.includes("거절될 제목")
+      ? route.fulfill(answer({ detail: "unexpected edit" }, 422))
+      : route.fallback(),
+  );
+  let done = saved("저장한 제목");
+  await retitle("저장한 제목");
+  await done;
+  const notice = page.locator(".notice");
+  const rejected = ["방금 고친 내용은 저장하지 못했어요.", "되돌리거나 다시 고치면 저장할 수 있어요."];
+  const shown = async () => (await notice.innerText()).split("\n");
+  await retitle("거절될 제목");
+  await expect(notice).toBeVisible();
+  expect(await shown()).toEqual(rejected);
+  await expect(title).toContainText("거절될 제목");
+  // 저장된 내용으로 되돌리면 지우고, 거절된 내용으로 다시 오면 보내지 않고 알린다.
+  await button("되돌리기").click();
+  await expect(notice).toHaveCount(0);
+  await button("다시 하기").click();
+  await expect(notice).toBeVisible();
+  expect(await shown()).toEqual(rejected);
+  await page.waitForTimeout(1500);
+  expect(saves.filter((s) => s.status === 422)).toHaveLength(1);
+  done = saved("다시 고친 제목");
+  await retitle("다시 고친 제목");
+  await done;
+  await expect(notice).toHaveCount(0);
+  // 같은 자리의 다른 안내도 문장마다 줄을 나눈다.
+  await page.locator('[data-block="course"]').click();
+  await button("지우기").click();
+  await expect(notice).toBeVisible();
+  expect(await shown()).toEqual(["이 부분으로 이동하는 버튼이 있어요.", "버튼을 먼저 지워주세요."]);
+  // 거절된 채로도 공개할 수 있다.
+  await retitle("또 거절될 제목");
+  await expect(notice).toBeVisible();
+  await expect.poll(shown).toEqual(rejected);
+  await publish(page);
+  await page.goto("http://127.0.0.1:3001/?site=founder-a");
+  await expect(page.getByText("또 거절될 제목")).toBeVisible();
+});
+
+test("초안 저장 · 충돌을 묻는 동안 거절된 내용으로 되돌아가 이 창 내용을 골라도 알린다", async ({ page }) => {
+  const { retitle, title, saved, saves, open } = await savedDraft(page);
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "POST" && route.request().postData()?.includes("거절될 제목")
+      ? route.fulfill(answer({ detail: "unexpected edit" }, 422))
+      : route.fallback(),
+  );
+  let done = saved("저장한 제목");
+  await retitle("저장한 제목");
+  await done;
+  const notice = page.locator(".notice");
+  await retitle("거절될 제목");
+  await expect(notice).toBeVisible();
+  const other = await open();
+  const otherTitle = other.locator('[data-block="title"]');
+  await otherTitle.dblclick();
+  await other.getByLabel("제목", { exact: true }).fill("다른 탭의 제목");
+  done = other.waitForResponse(
+    (r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok(),
+  );
+  await other.keyboard.press("Enter");
+  await done;
+
+  await page.bringToFront();
+  await retitle("이 창의 새 제목");
+  const pop = page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" });
+  await expect(pop).toBeVisible();
+  // 팝업이 뜬 채로도 단축키로 되돌릴 수 있다.
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(title).toContainText("거절될 제목");
+  await pop.getByRole("button", { name: "이 창 내용 쓰기" }).click();
+  // 팝업이 뜬 동안에도 앞선 안내가 남아 있어, 팝업이 닫힌 뒤에 확인한다.
+  await expect(pop).toBeHidden();
+  await expect(notice).toBeVisible();
+  expect((await notice.innerText()).split("\n")).toEqual([
+    "방금 고친 내용은 저장하지 못했어요.",
+    "되돌리거나 다시 고치면 저장할 수 있어요.",
+  ]);
+  await page.waitForTimeout(1500);
+  expect(saves.filter((s) => s.status === 422)).toHaveLength(1);
+});
+
+test("초안 저장 · 저장 응답만 끊긴 뒤 되돌리면 되돌린 내용을 다시 보낸다", async ({ page }) => {
+  const { retitle, title, saved, button } = await savedDraft(page);
+  let done = saved("저장한 제목");
+  await retitle("저장한 제목");
+  await done;
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let lost = 0;
+  await page.route(DRAFT, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    // 서버에는 저장하고 응답만 끊는다.
+    if (route.request().postData()?.includes("응답이 끊긴 제목")) {
+      await route.fetch();
+      lost++;
+      return route.abort();
+    }
+    await held;
+    await route.continue();
+  });
+  await retitle("응답이 끊긴 제목");
+  const notice = page.getByRole("status").filter({ hasText: "잠시 뒤 다시 저장해요." });
+  await expect(notice).toBeVisible({ timeout: 10_000 });
+  expect(lost).toBeGreaterThanOrEqual(2);
+  const again = page.waitForRequest(
+    (r) =>
+      DRAFT.test(r.url()) && r.method() === "POST" && (r.postData() ?? "").includes("저장한 제목"),
+  );
+  await button("되돌리기").click();
+  await expect(title).toContainText("저장한 제목");
+  const request = await again;
+  // 되돌린 내용의 저장이 끝나기 전에는 서버에 무엇이 있는지 몰라 안내를 남긴다.
+  await expect(notice).toBeVisible();
+  release();
+  // 붙잡았던 저장이 끝난 뒤에 시험을 마친다.
+  await request.response();
+});
+
+test("초안 저장 · 저장에 실패한 뒤 되돌리면 되돌린 내용을 저장하고 안내를 지운다", async ({ page }) => {
+  const { retitle, title, saved, saves, button } = await savedDraft(page);
+  let done = saved("저장한 제목");
+  await retitle("저장한 제목");
+  await done;
+  await page.route(DRAFT, (route) =>
+    route.request().method() === "POST" && route.request().postData()?.includes("실패할 제목")
+      ? route.fulfill(answer({ detail: "down" }, 503))
+      : route.fallback(),
+  );
+  await retitle("실패할 제목");
+  const notice = page.getByRole("status").filter({ hasText: "잠시 뒤 다시 저장해요." });
+  await expect(notice).toBeVisible({ timeout: 10_000 });
+  expect(saves.filter((s) => s.status === 503).length).toBeGreaterThanOrEqual(2);
+  done = saved("저장한 제목");
+  await button("되돌리기").click();
+  await expect(title).toContainText("저장한 제목");
+  await done;
+  await expect(notice).toHaveCount(0);
 });
 
 test("초안 저장 · 저장에 실패해도 편집 내용이 남고 공개할 수 있다", async ({ page }) => {

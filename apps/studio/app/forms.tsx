@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Apply, isSections, type FormConfig, type Spec } from "@grigo/renderer";
 import { detailOf, proposeForm, setTakesForms, statusOf, takesForms, tryForm } from "./api";
+import { APPLY, hasApply } from "./apply-button";
 import { useTitle } from "./publish";
 
 type Field = FormConfig["fields"][number];
@@ -11,8 +12,6 @@ const TYPES: [Field["type"], string][] = [
   ["email", "이메일"],
   ["choice", "고르기"],
 ];
-// 신청 창을 여는 버튼이 가리키는 곳. packages/sitespec의 APPLY와 같다.
-const APPLY = "open-apply";
 // 서버도 같은 말을 막는다(packages/sitespec의 SECRETS). 여기서는 저장하기 전에 알려주기만 한다.
 const SECRETS =
   /주민(등록)?번호|외국인등록번호|여권번호|면허(증)?번호|비밀번호|패스워드|password|카드번호|cvc|cvv/i;
@@ -66,9 +65,9 @@ function problemOf({ fields, ...words }: FormConfig) {
 // 블록은 20개까지라 신청 버튼을 더 넣을 수 없는 페이지.
 const full = (spec: Spec) =>
   !isSections(spec) && spec.blocks.length >= 20 && !opens(spec);
-// 글에 같은 말이 있어도 버튼으로 보지 않게 버튼이 가리키는 칸만 본다.
+// 창업자가 뺀 버튼은 공개 화면에 없으므로 세지 않는다.
 export const opens = (spec: Spec) =>
-  new RegExp(`"(action|target|targetId)":"${APPLY}"`).test(JSON.stringify(spec.blocks));
+  spec.blocks.some((b) => (b.props ? hasApply(b) : b.targetId === APPLY));
 
 // 폼을 넣거나 뺀 페이지. 글 블록 페이지에는 폼을 여는 버튼도 함께 넣고 뺀다.
 export function withForm(spec: Spec, form?: FormConfig): Spec {

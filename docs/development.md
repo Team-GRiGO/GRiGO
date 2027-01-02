@@ -164,7 +164,7 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 | 요청 | 입력과 확인 |
 |---|---|
 | POST questions | 페이지를 만들기 전에 물을 것. 본문은 generate 예제와 같다 → 200 questions(최대 5개, 예상 대답은 options). 물을 것이 없거나 모의 모드면 빈 목록, 페이지 요청이 아니면 errorCode가 NOT_PAGE_REQUEST. 모델을 부르며(최대 30초) 실패하면 502, 사이트별 동시 2건, 서비스 전체 동시 10건이나 하루 한도를 넘으면 429. 하루 한도는 GRIGO_DAILY_JOB_LIMIT과 같은 수로 따로 센다. 실패하면 묻지 않고 generations를 보내면 된다 |
-| POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실제 AI 모드에서 요청에 빠진 정보가 있으면 succeeded에 questions(최대 3개) 포함. 만들기 전에 물어봐서 asked: true를 보냈으면 넣지 않는다. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(기본 모델 호출 상한 300초 초과 또는 실행 임대 만료. 임대는 15초마다 갱신하며 마지막 갱신 후 45초가 지나면 조회 시 실패 처리한다. 임대가 없는 이전 작업은 접수 후 기본 130초 기준을 유지한다). 취소해도 모델 응답을 기다리는 작업은 실행 종료까지 계정별 동시 한도에 포함한다. |
+| POST generations → GET generations/{jobId} | A의 generate 예제 → 202 running → succeeded 또는 failed. 실제 AI 모드에서 요청에 빠진 정보가 있으면 succeeded에 questions(최대 3개) 포함. 만들기 전에 물어봐서 asked: true를 보냈으면 넣지 않는다. 실패 입력은 mock:fail. errorCode는 GENERATION_FAILED(모델 오류 또는 미확인 전송), INVALID_OUTPUT(형식 오류), GENERATION_TIMEOUT(기본 모델 호출 상한 300초 초과 또는 복구 입력이 없는 작업의 임대 만료). 임대는 15초마다 갱신한다. 마지막 갱신 후 45초가 지나면 입력을 보존한 작업은 복구를 기다린다. 임대와 입력이 없는 이전 작업은 접수 후 기본 130초 기준을 유지한다. |
 | POST generations/{jobId}/edits → GET generations/{새 jobId} | A의 완성된 jobId와 edit 예제 → 202 running과 새 jobId → succeeded의 spec과 revision 1. 처리하지 못한 내용이 있으면 reason 포함. spec은 화면의 현재 페이지 전체, selected는 고른 블록 id(선택). 섹션 페이지는 섹션 안에서 고른 부분을 parts(선택, `섹션 id/부분 이름`, 1~200개)로 함께 보낸다. 섹션의 hidden(선택)은 창업자가 뺀 부분의 이름이며 props에는 내용이 남지만 방문자가 읽는 응답에서는 글을 다른 글자로 바꾼다(금액과 사진 ID는 제외). 오래된 revision이나 완성되지 않은 작업은 409, 원본에 없는 블록이나 parts는 422. 실패해도 원본 작업은 그대로이며 errorCode와 mock:fail은 생성과 같다 |
 | POST generations/{jobId}/cancel | 실행 중인 생성이나 수정을 멈춘다. 본문과 Idempotency-Key는 없다. 200으로 작업의 최종 상태를 반환하며 취소되면 failed와 CANCELLED, 이미 끝난 작업은 그 결과 그대로다. 다시 보내도 같다. 없는 작업은 404. 취소한 뒤 도착한 결과는 버린다. 이미 시작한 모델 호출은 끊지 않고, 취소와 거의 동시에 시작되는 호출은 막지 못할 수 있어 그 비용은 든다. 다시 만들 때는 새 Idempotency-Key를 쓴다 |
 | GET draft | 편집할 수 있는 사이트의 현재 초안 하나. jobId·spec·version·savedAt과 현재 revision을 반환한다. 다른 탭의 공개본을 확인하고 내 초안을 선택해 저장했다면 baseRelease도 반환한다. 자동 저장·채팅 수정·재공개에 같은 값을 쓴다. 생성·수정 실패, 취소, 처리 중 다른 탭의 공개 시 기존 초안을 유지한다. 초안이 없으면 404 |
@@ -189,7 +189,7 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 
 화면에서는 Studio 편집 화면의 `예약 받기`(좁은 화면은 채팅의 같은 이름 칩)에서 방문자 로그인과 예약 접수를 켜고, 회차와 예약한 사람을 관리한다. 예약을 켠 사이트의 공개 페이지에는 맨 위 줄에 `예약하기`가 나온다. 신청 폼이 없으면 페이지의 신청 버튼도 예약 창을 연다. 날짜와 시간은 보는 기기와 상관없이 한국 시간이다. 방문자가 본인 예약을 보고 취소하는 화면은 #205에서 만든다.
 
-생성과 수정은 소유자 한 명의 모든 사이트를 합쳐 동시에 2건, 서비스 전체에서 20건까지 받는다. 한도를 넘어 429로 거절된 요청은 하루 횟수를 쓰지 않는다. 취소된 작업도 처리 중인 AI 호출이 끝나거나 작업 임대가 만료될 때까지 자리를 차지한다. 이 때문에 소유자 한도에 걸리면 `CANCELLED_JOBS_DRAINING`이 온다. 잠시 후 같은 요청을 다시 보낼 수 있다.
+생성과 수정은 소유자 한 명의 모든 사이트를 합쳐 동시에 2건, 서비스 전체에서 20건까지 받는다. 한도를 넘어 429로 거절된 요청은 하루 횟수를 쓰지 않는다. 같은 관리 API 프로세스에서 취소된 작업은 임대가 만료돼도 AI 호출이 끝날 때까지 자리를 차지한다. 다른 프로세스의 실행 여부는 DB 임대로만 판단한다. 이 때문에 소유자 한도에 걸리면 `CANCELLED_JOBS_DRAINING`이 온다. 잠시 후 같은 요청을 다시 보낼 수 있다.
 
 일일 한도는 한국 시간 자정에 초기화한다. 승인한 팀원 전용 EC2에는 임의의 기본값을 넣지 않는다.
 실제 AI와 창업자 OAuth를 모든 계정에 열려면 아래 두 값을 모두 0 이상의 정수로 정해야 한다.
@@ -212,7 +212,13 @@ $env:GRIGO_SECTIONS="1"; npm.cmd run dev
 python -m pytest -q -s tests/test_job_limit.py::test_cancel_during_model_call_holds_one_of_two_slots_until_return tests/test_workspaces.py::test_generation_capacity_and_replays_across_owners
 ```
 
-첫 시험에서는 취소한 첫 호출이 끝나기 전까지 세 번째 요청을 거절하고, 끝나면 접수한다. 나머지 두 시험에서는 5명과 10명이 한 번씩 요청한다. 다른 탭에서 같은 키로 다시 보내면 같은 작업 번호가 나오고, 시험용 하루 한도를 1회로 설정해 다른 키는 429로 거절된다. `accounts`, `calls`, `replays`, `daily_429`가 각각 5 또는 10이면 정상이다. 시간은 로컬에서 요청을 보낸 후 모의 AI에 도달할 때까지의 최댓값과 공개 페이지가 200을 반환할 때까지의 밀리초다. 실제 모델 비용과 배포 환경 응답 시간은 따로 측정한다.
+첫 시험은 정상 갱신, 갱신 누락으로 45초 임대가 만료된 경우, 만료 후 다른 프로세스가 실행 목록까지 정리한 경우를 비교한다. 모두 첫 작업은 즉시 `CANCELLED`로 표시된다. 같은 계정의 두 호출이 실행 중이면 세 번째 요청은 `429 CANCELLED_JOBS_DRAINING`이고 첫 호출이 끝나면 같은 요청을 202로 접수한다. 다른 계정은 전체 한도 안에서 계속 요청할 수 있다.
+
+`python -m pytest -q tests/test_job_recovery.py -k "missed_heartbeat or late_reply or resumed_provider"`로 모의 응답을 늦추고 실행 임대를 만료시킨다. 같은 프로세스에서 호출이 끝나기 전에는 중복 실행하지 않는다. 입력과 원래 요청 기록이 남고 실행 소유권이 그대로인 미취소·미차단 작업만 늦은 응답을 임시 보관한다. 이전 작업자는 임대를 연장하거나 초안을 저장할 수 없다. 다음 복구 작업자가 같은 작업 번호로 응답을 검증하면 모델 호출 1회, 사용량 기록 1건, 초안 1건이 된다.
+
+다른 작업자가 먼저 인수했거나 취소·차단한 경우 늦은 응답은 버린다. 전송 여부가 불명확하거나 이미 시도한 요청의 기록이 사라졌다면 자동 재전송을 막고 `GENERATION_FAILED`와 내부 사유 `MODEL_RESULT_UNKNOWN`을 남긴다. 새 요청은 `job-meta.lastModelIntent`에 마지막 전송 시도의 순번만 기록한다. 숫자가 없는 이전 작업도 기존 요청과 응답이 일치하면 재사용한다. 전송 기록과 순번을 모두 잃은 백업은 자동 복구를 보장할 수 없다. 배포를 되돌리기 전에 진행 중인 작업을 종료하고 DB를 보존한다.
+
+계정별 부하 시험에서는 5명과 10명이 한 번씩 요청한다. 다른 탭에서 같은 키로 다시 보내면 같은 작업 번호가 나오고, 시험용 하루 한도를 1회로 설정해 다른 키는 429로 거절된다. `accounts`, `calls`, `replays`, `daily_429`가 각각 5 또는 10이면 정상이다. 시간은 로컬에서 요청을 보낸 후 모의 AI에 도달할 때까지의 최댓값과 공개 페이지가 200을 반환할 때까지의 밀리초다. 실제 모델 비용과 배포 환경 응답 시간은 따로 측정한다.
 
 BE2 단독 실행 후 다른 PowerShell에서 아래 예제로 B를 전환할 수 있다.
 

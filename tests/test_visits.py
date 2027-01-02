@@ -1,4 +1,6 @@
+import json
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,9 +9,10 @@ from runtime import app as public_app
 
 from packages import visits
 from packages.local import db, put
-from packages.sitespec import A, B
+from packages.sitespec import PHOTO_WORDS, A, B
 
 control, public = TestClient(app), TestClient(public_app)
+ROOT = Path(__file__).resolve().parents[1]
 PAGE = A["spec"]  # title, details (button), course
 
 
@@ -278,6 +281,15 @@ def test_hidden_buttons_are_not_expected():
     assert visits.has_button({**block, "hidden": ["cards.0"]})
     assert not visits.has_button({**block, "hidden": ["button.label", "cards.0"]})
     assert not visits.has_button({**block, "hidden": ["button.label", "cards.0.button.label"]})
+
+
+def test_button_rules_match_studio():
+    """제작 화면의 apply-button.ts도 같은 예시로 시험해 두 판정이 갈라지지 않게 한다."""
+    shared = json.loads((ROOT / "fixtures/apply-buttons.json").read_text("utf8"))
+    assert shared["words"] == sorted(PHOTO_WORDS)
+    for case in shared["cases"]:
+        block = {"id": "a", "type": "Cards", "props": case["props"], "hidden": case["hidden"]}
+        assert visits.has_button(block) is case["button"], case["name"]
 
 
 def test_card_taken_off_piece_by_piece_has_no_button():
