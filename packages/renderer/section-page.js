@@ -18,6 +18,29 @@ const COLORS = {
   banner: "color-mix(in srgb, var(--brand) 14%, #fff)",
   placeholder: "color-mix(in srgb, var(--brand) 26%, #fff)",
 };
+// 사진형 템플릿의 시안 색. brandColor가 이 셋 중 하나면 시안 그대로, 다른 색이면 버튼 같은 포인트만 바꾼다.
+const PHOTO = {
+  "on-band": "#FFFFFF", "on-action": "#FFFFFF", bg: "#FFFFFF", text: "#0E1116", muted: "#4C535D",
+  line: "#E3E6EA", surface: "#F4F6F8", card: "#FFFFFF", placeholder: "#D5D9DF",
+  band: "#0E1116", action: "#0E1116", "head-1": "#0E1116", "head-2": "#D42906", "head-3": "#4C535D",
+  star: "#F04A00", banner: "#F4F6F8",
+};
+const PHOTO_LOOKS = {
+  "#0E1116": {},
+  "#1A3DFF": { band: "#1A3DFF", action: "#1A3DFF", "head-1": "#1A3DFF", "head-3": "#0E1116", banner: "#EEF1FF", "hero-action": "#1A3DFF", "on-hero-action": "#FFFFFF" },
+  "#F04A00": { action: "#F04A00", "head-3": "#F04A00", banner: "#FFE1D6", "hero-action": "#F04A00", "on-hero-action": "#FFFFFF" },
+};
+function colorsOf(spec) {
+  const own = /^#[a-f0-9]{6}$/i.test(spec.brandColor) && spec.brandColor.toUpperCase();
+  if (spec.set === "photo")
+    return {
+      ...PHOTO,
+      ...(PHOTO_LOOKS[own || "#0E1116"] ?? {
+        action: own, "head-1": own, "head-3": own, "hero-action": own, "on-hero-action": "#FFFFFF",
+      }),
+    };
+  return own && COLORS;
+}
 const css = document.createElement("style");
 css.textContent = `
 body { margin: 0; }
@@ -33,6 +56,11 @@ body { margin: 0; }
 }
 [data-painted].site-band--brand-photo .site-brand-hero__panel { background: var(--site-color-band); }
 [data-brand] .site-button--hero { box-shadow: 0 0 0 1px currentColor; }
+/* 어두운 띠 위의 버튼. 고정한 컴포넌트 버전에는 없는 규칙이라 최신 photo-set.css와 같게 둔다. */
+[data-site-set="photo"] .site-ps-end:not(.site-ps-end--plain) .site-ps-button {
+  background: var(--site-color-hero-action, var(--site-color-on-band));
+  color: var(--site-color-on-hero-action, var(--site-color-band));
+}
 /* 회색 구역이 이어지면 둘째를 흰색으로 나눈다. */
 :where(.site-section--surface) + .site-section--surface { background: var(--site-color-bg); }
 .site-logo { text-decoration: none; }
@@ -70,13 +98,15 @@ const motion = () =>
   matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 
 function build() {
-  brand.textContent = /^#[a-f0-9]{6}$/i.test(spec.brandColor)
-    ? `:root{--brand:${spec.brandColor};${Object.entries(COLORS)
+  const colors = colorsOf(spec);
+  brand.textContent = colors
+    ? `:root{--brand:${spec.brandColor ?? PHOTO.action};${Object.entries(colors)
         .map(([name, value]) => `--site-color-${name}:${value}`)
         .join(";")}}`
     : "";
   const page = document.createElement("main");
   page.className = "site-page";
+  if (spec.set) page.dataset.siteSet = spec.set;
   if (spec.font) page.dataset.siteFont = spec.font;
   if (spec.fill === "solid") page.style.setProperty("--site-fill-depth", 0);
   if (SPACE[spec.space])
@@ -86,7 +116,7 @@ function build() {
     top.push(block);
     if (block.type.startsWith("SiteHeader")) continue;
     const part = document.createElement("template");
-    part.innerHTML = render({ sections: top }, spec.siteName);
+    part.innerHTML = render({ sections: top, set: spec.set }, spec.siteName);
     for (const e of part.content.children) e.dataset.block = block.id;
     const header = part.content.querySelector("header");
     if (header && top.length > 1) header.dataset.block = top[0].id;

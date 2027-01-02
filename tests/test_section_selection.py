@@ -1,5 +1,3 @@
-import random
-
 import pytest
 
 from workers.ai.sections import compose
@@ -21,11 +19,11 @@ def generate():
     return generate
 
 
-def test_hero_approval_controls_draw(approval):
+def test_hero_approval_controls_choices(approval):
     images = {UNAPPROVED: "메뉴판"}
-    assert compose.draw_hero("배경 사진으로", images, random.Random(5))[1] != "HeroFull"
+    assert "HeroFull" not in compose.heroes(images)
     images[APPROVED] = "카페 공간"
-    assert compose.draw_hero("배경 사진으로", images, random.Random(5))[1] == "HeroFull"
+    assert "HeroFull" in compose.heroes(images)
 
 
 def test_hero_approval_controls_schema(approval, generate):

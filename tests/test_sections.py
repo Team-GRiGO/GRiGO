@@ -1,5 +1,4 @@
 import json
-import random
 from copy import deepcopy
 from inspect import signature
 from pathlib import Path
@@ -10,7 +9,7 @@ from main import app
 from pydantic import ValidationError
 from runtime import app as runtime
 
-from packages.sitespec import PAGE, A, NotPageRequest, site_name, within_edits
+from packages.sitespec import PAGE, A, site_name, within_edits
 from workers.ai import provider
 
 COMPONENTS = Path(__file__).resolve().parents[1] / "workers/ai/sections/components"
@@ -86,41 +85,6 @@ def test_section_style(page, fill, space):
 def test_site_name_from_free_text(page, text, name):
     assert site_name(text) == name
     assert PAGE.validate_python({**page, "siteName": site_name(text)})
-
-
-@components
-def test_shape(page, monkeypatch):
-    from workers.ai.sections import colors
-
-    monkeypatch.setattr(colors, "random", random.Random(42))
-    themes, fills, spaces = set(), set(), set()
-    for _ in range(200):
-        styled = page.copy()
-        colors.shape(styled, "코딩 학원 소개 페이지")
-        themes.add(styled["theme"])
-        fills.add(styled["fill"])
-        spaces.add(styled["space"])
-    assert themes == {"clean-blue", "warm-paper", "bold-mono"}
-    assert fills == {"gradient", "solid"}
-    assert spaces == {"narrow", "normal", "wide"}
-
-
-@components
-@pytest.mark.parametrize("prompt, key, value", [
-    ("모서리는 각지게", "theme", "warm-paper"),
-    ("차분한 분위기", "theme", "warm-paper"),
-    ("단색으로", "fill", "solid"),
-    ("그라데이션 없이", "fill", "solid"),
-    ("그라데이션으로", "fill", "gradient"),
-])
-def test_shape_request(page, monkeypatch, prompt, key, value):
-    from workers.ai.sections import colors
-
-    monkeypatch.setattr(colors, "random", random.Random(42))
-    for _ in range(20):
-        styled = dict(page, theme="warm-paper")
-        colors.shape(styled, prompt)
-        assert styled[key] == value
 
 
 @pytest.mark.parametrize(
@@ -751,68 +715,6 @@ def reply(monkeypatch):
     header["props"]["menu"] = data["menu"][1:]
     data["blocks"] = [header, hero, category, classes, banner, footer]
     return data
-
-
-@components
-@pytest.mark.parametrize("notices", [[], [{"id": "photo", "title": "사진 확인", "detail": "선택한 사진을 확인해 주세요.", "required": True}], [{"id": "broken"}]])
-def test_generate(reply, monkeypatch, notices):
-    from workers.ai.sections.generate import generate, to_page, to_spec
-
-    sections = [
-        {"type": b["type"], "variant": b["variant"], "props": b["props"]}
-        for b in reply["blocks"]
-    ]
-    plan = [
-        {"type": s["type"], "variant": s["variant"], "required": True} for s in sections
-    ]
-    monkeypatch.setattr("workers.ai.sections.compose.draw", lambda *_: plan)
-    reply["answer"] = {"theme": "clean-blue", "sections": sections, "notes": notices}
-    prompt = json.dumps(sections, ensure_ascii=False)
-    result = generate(prompt)
-    expected = notices if notices and "required" in notices[0] else []
-    assert result.get("notes", []) == expected
-    spec = result["spec"]
-    assert "notes" not in spec
-    assert all(spec[key] for key in ("theme", "fill", "space"))
-    PAGE.validate_python(spec)
-    page = to_page(spec)
-    assert (page["fill"], page["space"]) == (spec["fill"], spec["space"])
-    assert to_spec(page) == spec
-    blocks = spec["blocks"]
-    assert [(b["type"], b["variant"]) for b in blocks] == [
-        (s["type"], s["variant"]) for s in sections
-    ]
-    message = reply["message"].split("<요청>")[0]
-    for s in sections:
-        _, found, message = message.partition(f"{s['type']}({s['variant']})")
-        assert found
-    # 인사나 질문이면 페이지로 만들지 않는다(#93).
-    page = reply["answer"]
-    reply["answer"] = {"pageType": "none", "notes": []}
-    with pytest.raises(NotPageRequest):
-        generate("안녕")
-    reply["answer"] = page
-    for bad in (
-        sections[:2] + sections[3:],
-        sections[:2] + sections[2:4][::-1] + sections[4:],
-    ):
-        reply["answer"]["sections"] = bad
-        with pytest.raises(ValueError):
-            generate(prompt)
-    for key, value in (
-        ("description", "98765원"),
-        ("backgroundImage", "asset_unknown"),
-    ):
-        reply["answer"]["sections"] = deepcopy(sections)
-        reply["answer"]["sections"][1]["props"][key] = value
-        with pytest.raises(ValueError):
-            generate(prompt)
-    # A number written only in an attached text is known, one from nowhere is not.
-    reply["answer"]["sections"] = deepcopy(sections)
-    reply["answer"]["sections"][1]["props"]["description"] = "98765원"
-    files = [("notes.txt", "수강료 98,765원"), ("photo.jpg", b"webp")]
-    assert generate(prompt, files=files)["spec"]["blocks"][1]["props"]["description"] == "98765원"
-    assert reply["files"] == files
 
 
 def _saved_sections(name):

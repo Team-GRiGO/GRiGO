@@ -124,7 +124,7 @@ def full_photo_page():
         plain = catalog_example("photo-set-plain")
         assert page["set"] == plain["set"] == "photo"
         assert (len(page["blocks"]), len(plain["blocks"])) == (11, 10)
-        order = catalog["x-sets"]["photo"]["order"]
+        order = [x for x in catalog["x-sets"]["photo"]["order"] if x != "MenuBoard"]  # 메뉴판은 ItemCards, PriceCards와 함께 쓰지 않는다
         by_type = {s["type"]: s for s in [*plain["blocks"], *page["blocks"]]}
         assert len(order) == len(by_type) == 12
         page["blocks"] = [by_type[name] for name in order]

@@ -37,7 +37,8 @@ export function paintSections(doc: Document, spec: Spec) {
   const brand = spec.brandColor;
   const page = doc.querySelector<HTMLElement>(".site-page");
   if (!page) return;
-  if (isHex(brand)) {
+  // 템플릿의 색은 section-page.js가 시안대로 넣는다.
+  if (isHex(brand) && !spec.set) {
     page.style.setProperty("--site-color-on-action", inkFor(brand));
     page.style.setProperty("--site-color-on-band", inkFor(shade(brand, 0.82, 0)));
     page.style.setProperty("--site-color-hero-action", brand);

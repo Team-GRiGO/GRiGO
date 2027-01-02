@@ -4,7 +4,6 @@ import base64
 import json
 import logging
 import os
-import random
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
@@ -695,7 +694,7 @@ def finish(site, job, prompt, base_release, draft_base, edit=None, files=(), ask
                 from workers.ai.sections.generate import generate as generate_sections
 
                 with usage_task(job, site):
-                    made = generate_sections(prompt, stopped=stopped, rng=random.Random(job), files=files)
+                    made = generate_sections(prompt, stopped=stopped, files=files)
                 raw, reason = made["spec"], made["reason"]
                 notices = checked_notes(made.get("notes", []))
             else:
