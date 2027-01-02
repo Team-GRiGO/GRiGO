@@ -301,9 +301,12 @@ export type PeriodProps = {
   onAccessError: () => void;
 };
 
+// 직접 지정하는 기간을 아직 정하지 않았으면 null
+export const periodQuery = (period: Period) => period.name !== "custom" ? "period=" + period.name
+  : period.start && period.end ? `period=custom&start=${period.start}&end=${period.end}` : null;
+
 function usePeriodQuery<T>(path: string, period: Period, onAccessError: () => void) {
-  const query = period.name !== "custom" ? "period=" + period.name
-    : period.start && period.end ? `period=custom&start=${period.start}&end=${period.end}` : null;
+  const query = periodQuery(period);
   // 어느 기간의 결과인지 함께 두어 기간을 바꾼 직후 이전 합계가 보이지 않게 한다.
   const [result, setResult] = useState<{ query: string; found: T | null } | null>(null);
   const [retry, setRetry] = useState(0);

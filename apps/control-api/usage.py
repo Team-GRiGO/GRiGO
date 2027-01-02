@@ -194,13 +194,16 @@ def dates(period, start, end, at):
     return first, last
 
 
+def period_range(period, start, end, at):
+    """The same period as Korean midnights."""
+    return tuple(datetime(day.year, day.month, day.day, tzinfo=KST) for day in dates(period, start, end, at))
+
+
 @router.get("", response_model=Usage)
 def summary(period: Literal["today", "month", "custom"] = "today",
             start: Day = None, end: Day = None):
     at = usage.now()
-    first, last = dates(period, start, end, at)
-    start_at = datetime(first.year, first.month, first.day, tzinfo=KST)
-    end_at = datetime(last.year, last.month, last.day, tzinfo=KST)
+    start_at, end_at = period_range(period, start, end, at)
     counting, rows = usage.period(start_at, end_at)
     price(rows, at)
     for row in rows:

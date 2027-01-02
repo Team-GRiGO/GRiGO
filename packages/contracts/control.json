@@ -329,7 +329,7 @@
           "covered": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Covered"
+                "$ref": "#/components/schemas/aws_costs__Covered"
               },
               {
                 "type": "null"
@@ -1130,32 +1130,6 @@
         "title": "CostTotals",
         "type": "object"
       },
-      "Covered": {
-        "additionalProperties": false,
-        "properties": {
-          "days": {
-            "title": "Days",
-            "type": "integer"
-          },
-          "first": {
-            "format": "date",
-            "title": "First",
-            "type": "string"
-          },
-          "last": {
-            "format": "date",
-            "title": "Last",
-            "type": "string"
-          }
-        },
-        "required": [
-          "first",
-          "last",
-          "days"
-        ],
-        "title": "Covered",
-        "type": "object"
-      },
       "CreatorSubmissionInput": {
         "additionalProperties": false,
         "properties": {
@@ -1396,6 +1370,38 @@
           "date"
         ],
         "title": "DayTotals",
+        "type": "object"
+      },
+      "DayViews": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "landing": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Landing"
+          },
+          "missingMinutes": {
+            "title": "Missingminutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "landing",
+          "missingMinutes"
+        ],
+        "title": "DayViews",
         "type": "object"
       },
       "DetailTarget": {
@@ -4726,6 +4732,38 @@
         "title": "ReportResolution",
         "type": "object"
       },
+      "Requests": {
+        "additionalProperties": false,
+        "properties": {
+          "requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests"
+          },
+          "service": {
+            "enum": [
+              "control",
+              "public",
+              "login",
+              "admin"
+            ],
+            "title": "Service",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "requests"
+        ],
+        "title": "Requests",
+        "type": "object"
+      },
       "Restore": {
         "additionalProperties": false,
         "properties": {
@@ -6071,6 +6109,130 @@
         "title": "Totals",
         "type": "object"
       },
+      "Traffic": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "title": "Asof",
+            "type": "string"
+          },
+          "collectedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collectedat"
+          },
+          "covered": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/traffic__Covered"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/DayViews"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "end": {
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "landing": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Landing"
+          },
+          "missingMinutes": {
+            "title": "Missingminutes",
+            "type": "integer"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/Requests"
+            },
+            "title": "Services",
+            "type": "array"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "off",
+              "waiting",
+              "ok",
+              "delayed",
+              "failed",
+              "stale",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updatedat"
+          }
+        },
+        "required": [
+          "asOf",
+          "start",
+          "end",
+          "status",
+          "since",
+          "updatedAt",
+          "collectedAt",
+          "covered",
+          "missingMinutes",
+          "landing",
+          "days",
+          "services"
+        ],
+        "title": "Traffic",
+        "type": "object"
+      },
       "Trial": {
         "additionalProperties": false,
         "properties": {
@@ -6622,6 +6784,32 @@
         "title": "VoiceSwitch",
         "type": "object"
       },
+      "aws_costs__Covered": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "first": {
+            "format": "date",
+            "title": "First",
+            "type": "string"
+          },
+          "last": {
+            "format": "date",
+            "title": "Last",
+            "type": "string"
+          }
+        },
+        "required": [
+          "first",
+          "last",
+          "days"
+        ],
+        "title": "Covered",
+        "type": "object"
+      },
       "jobs__Failed": {
         "additionalProperties": false,
         "properties": {
@@ -6679,6 +6867,27 @@
           "errorCode"
         ],
         "title": "Failed",
+        "type": "object"
+      },
+      "traffic__Covered": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "Covered",
         "type": "object"
       }
     },
@@ -7972,6 +8181,85 @@
           }
         },
         "summary": "Task List"
+      }
+    },
+    "/v1/admin/traffic": {
+      "get": {
+        "operationId": "summary_v1_admin_traffic_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "today",
+              "enum": [
+                "today",
+                "month",
+                "custom"
+              ],
+              "title": "Period",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Traffic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Summary"
       }
     },
     "/v1/admin/usage": {
