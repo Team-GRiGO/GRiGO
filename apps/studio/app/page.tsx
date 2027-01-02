@@ -5,6 +5,7 @@ import { contentOf, type FormConfig, Landing, offline, Spec, textOf } from "@gri
 import { StudioPhotos } from "./editor-images";
 import {
   askFirst,
+  DRAFT_CHANGED,
   detailOf,
   domainPublishing,
   namedAddress,
@@ -329,6 +330,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       ? questions.now
       : undefined;
   const writes = useRef(new Map<string, string>());
+  // 접수 응답을 못 받은 요청은 같은 키와 최초 version으로 다시 보낸다.
+  const versions = useRef(new Map<string, number>());
+  // 공개본을 고르지 않고 새로 만드는 동안에만 쓴다. 이전 초안의 자동 저장에는 넘기지 않는다.
+  // 실패·중단 후에도 이 창에서 같은 초안을 저장하기 전까지는 처음 확인한 버전을 쓴다.
+  const generationBase = useRef<{ site: string; draft: Draft; shown: Draft[]; localVersion: number; version?: number }>(undefined);
+  useEffect(() => {
+    const base = generationBase.current;
+    if (base && (base.site !== site || base.draft !== made || saving.conflict))
+      generationBase.current = undefined;
+  }, [site, made, saving.conflict]);
   // 같은 내용을 다시 보내면 같은 키를 쓴다. 끝난 요청은 writes에서 지운다.
   function keyFor(hash: string) {
     const key = writes.current.get(hash) || crypto.randomUUID();
@@ -337,10 +348,45 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
   }
   // 늦은 응답이 그사이 새로 만든 키를 지우지 않게 자기 키일 때만 지운다.
   function dropKey(hash: string, key: string) {
-    if (writes.current.get(hash) === key) writes.current.delete(hash);
+    if (writes.current.get(hash) === key) {
+      writes.current.delete(hash);
+      versions.current.delete(hash);
+    }
   }
   // 접수 응답을 기다리는 만들기나 수정 요청
   const sending = useRef("");
+  // 이 탭에서 접수한 작업은 초안 버전을 한 번 올린다. 이후 저장은 내 결과로 인정하지 않는다.
+  const acceptedVersions = useRef(new Map<string, number>());
+  async function requestAI(hash: string, turn: number, of: string, send: (version: number, key: string) => Promise<Job>, shownVersion?: number) {
+    const resending = versions.current.has(hash);
+    for (let attempt = 0; ; attempt++) {
+      // 재전송은 처음 보낸 version을 유지한다. 대기 중인 저장만 취소한다.
+      saving.cancelScheduled();
+      const key = keyFor(hash);
+      const version = versions.current.get(hash) ?? shownVersion ?? saving.currentVersion();
+      versions.current.set(hash, version);
+      sending.current = hash;
+      try {
+        const job = await send(version, key);
+        acceptedVersions.current.set(job.jobId, version + 1);
+        dropKey(hash, key);
+        return job;
+      } catch (e) {
+        const status = statusOf(e);
+        if (status && status < 500) dropKey(hash, key);
+        if (shownVersion !== undefined || attempt > 0 || status !== 409 || detailOf(e) !== DRAFT_CHANGED) throw e;
+        // 첫 저장 응답이 끊겼어도 같은 초안을 다시 저장하면 서버가 이미 반영한 버전을 돌려준다.
+        if (turn !== run.current) return;
+        if (resending || !saving.isSaved()) {
+          const elsewhere = await saving.flush();
+          if (turn !== run.current || elsewhere) return;
+          if (saving.currentVersion() !== version) continue;
+        }
+        const elsewhere = await saving.changed(of, (d) => acceptedVersions.current.get(d.jobId) === d.version);
+        if (turn !== run.current || elsewhere) return;
+      }
+    }
+  }
   function openView() {
     if (!narrow || pane === "view") return;
     opened.current = true;
@@ -458,13 +504,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       });
       return openForm(from.text);
     }
-    // 바뀐 내용이 없으면 되돌릴 것도 없으니 지금 초안을 그대로 쓴다.
-    if (!made || same(made.spec, next.spec))
+    // 내용은 같아도 새 작업과 version은 이어받는다. 되돌리기 항목은 늘리지 않는다.
+    if (!made || same(made.spec, next.spec)) {
+      setMade(next);
+      saving.sync(next);
       return add({
         who: "ai",
         text: "페이지는 그대로 두었어요.",
         reason,
       });
+    }
     editing.replace(next);
     saving.sync(next);
     setMessages(finish);
@@ -889,8 +938,13 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       choose(undefined);
       publication.shipped();
       // 고른 것은 아니므로 다른 창의 공개본을 확인했다는 표시는 뺀다.
-      setMade({ ...choice.mine, baseRelease: undefined });
+      const previous = { ...choice.mine, baseRelease: undefined };
+      generationBase.current = {
+        site: target, draft: previous, shown: [choice.mine, choice.job], localVersion: saving.currentVersion(),
+      };
+      setMade(previous);
     }
+    let base = generationBase.current;
     lock(true);
     settle();
     say("");
@@ -1015,19 +1069,36 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const body = bodyOf(answered);
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = hashOf(answered);
-    let key = "";
     try {
+      // 실패한 뒤 이 창에서 자동 저장한 경우에만 공개 선택 당시의 번호를 내려놓는다.
+      // 접수 여부가 불확실한 요청은 requestAI에서 여전히 같은 키와 최초 버전으로 보낸다.
+      if (base && await saving.savedHereSince(base.draft, base.localVersion)) {
+        if (turn !== run.current) return;
+        generationBase.current = base = undefined;
+      }
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
-      const elsewhere = !choice && (await saving.flush());
+      const elsewhere = !versions.current.has(hash) && !base && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE, files);
+      // Starting from the unanswered publication choice must not flush the old draft.
+      // Obtain a version only for the snapshot the user already saw. A later save
+      // still makes the server's atomic version check fail.
+      if (base && base.version === undefined && !versions.current.has(hash)) {
+        const shownVersion = await saving.versionOfShown(target, base.shown);
+        if (turn !== run.current) return;
+        if (shownVersion === undefined) {
+          await saving.changed(target);
+          if (turn === run.current) failed(text, SAVED_ELSEWHERE, files);
+          return;
+        }
+        base.version = shownVersion;
+      }
       editing.reset();
-      // 보내지 않은 요청이 접수됐을지 모르는 요청으로 남지 않게 보내기 직전에 만든다.
-      key = keyFor(hash);
-      sending.current = hash;
-      const j = await start(target, body, key);
-      // 접수된 뒤에 다시 보내는 것은 새 요청이다.
-      dropKey(hash, key);
+      const j = await requestAI(hash, turn, target, (version, key) => start(target, { ...body, version }, key), base?.version);
+      if (!j) {
+        if (turn === run.current) failed(text, SAVED_ELSEWHERE, files);
+        return;
+      }
       // 접수되기 전에 멈췄으면 작업 번호를 받은 지금 취소한다.
       if (turn !== run.current) {
         cancel(target, j.jobId);
@@ -1040,13 +1111,15 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       sessionStorage.setItem(TAB.fresh, "1");
     } catch (e) {
       const status = statusOf(e);
-      if (status && status < 500) dropKey(hash, key);
       if (status === 422 && detailOf(e) === "unknown file")
         dropUploadedCache(target, files);
       if (turn !== run.current) return;
       const photo = stockPhotoIssue(e);
       if (status === 401) expire();
-      else if (photo) failed(text, photo, files);
+      else if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
+        await saving.changed(target);
+        if (turn === run.current) failed(text, SAVED_ELSEWHERE, files);
+      } else if (photo) failed(text, photo, files);
       else
         failed(
           text,
@@ -1059,7 +1132,6 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
               : MAKE_REASONS[status ?? ""],
           files,
         );
-
     } finally {
       if (turn === run.current) lock(false);
     }
@@ -1101,16 +1173,16 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     };
     // 접수됐는지 모르는 채 끊긴 요청을 그대로 다시 보내면 같은 작업을 이어 받는다.
     const hash = JSON.stringify({ jobId, ...body });
-    const key = keyFor(hash);
-    sending.current = hash;
     try {
       // 화면을 먼저 잠가야 저장을 기다리는 동안 고친 내용이 빠지거나 두 번 보내지지 않는다.
-      const elsewhere = await saving.flush();
+      const elsewhere = !versions.current.has(hash) && (await saving.flush());
       if (turn !== run.current) return;
       if (elsewhere) return unfixed(next, SAVED_ELSEWHERE);
-      const j = await edit(site, jobId, body, key);
-      // 접수된 뒤에 다시 보내는 것은 새 요청이다.
-      dropKey(hash, key);
+      const j = await requestAI(hash, turn, site, (version, key) => edit(site, jobId, { ...body, version }, key));
+      if (!j) {
+        if (turn === run.current) unfixed(next, SAVED_ELSEWHERE);
+        return;
+      }
       if (turn !== run.current) {
         cancel(site, j.jobId);
         return;
@@ -1123,11 +1195,15 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       );
     } catch (e) {
       const status = statusOf(e);
-      if (status && status < 500) dropKey(hash, key);
       if (status === 422 && detailOf(e) === "unknown file")
         dropUploadedCache(site, attachedFiles);
       if (turn !== run.current) return;
       if (status === 401) return expire();
+      if (status === 409 && detailOf(e) === DRAFT_CHANGED) {
+        await saving.changed(site);
+        if (turn === run.current) unfixed(next, SAVED_ELSEWHERE);
+        return;
+      }
       const issue = editIssue(e) ?? siteImageIssue(e);
       if (issue) return unfixed(next, issue);
       const other = status === 409 && (await canChoose(from));
@@ -1155,6 +1231,7 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
       lock(false);
       // 멈춘 요청은 접수되는 대로 취소한다. 같은 문장을 다시 보내면 새 작업이 되도록 키를 버린다.
       writes.current.delete(sending.current);
+      versions.current.delete(sending.current);
     }
     settle();
     if (phase === "asking") questions.close();

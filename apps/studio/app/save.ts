@@ -119,13 +119,14 @@ export function useDraftSave({
   const latest = useRef(draft),
     version = useRef(0),
     // 서버에 있다고 아는 내용. 모르면 비운다.
-    saved = useRef<Mark>(undefined),
+    saved = useRef<Mark & { writtenHere?: boolean }>(undefined),
     // 서버가 형식 또는 사진 문제로 거절한 내용. 다시 고치기 전에는 보내지 않는다.
     rejected = useRef(""),
     rejectedMessage = useRef(""),
     sending = useRef<Promise<void>>(undefined),
     syncing = useRef<Promise<void>>(undefined),
     timer = useRef<ReturnType<typeof setTimeout>>(undefined),
+    canAutosave = useRef(false),
     fails = useRef(0),
     // 자동 저장을 멈춘 이유. 새 초안을 열면 다시 저장한다.
     halted = useRef<"" | "conflict" | "stopped">(""),
@@ -134,15 +135,32 @@ export function useDraftSave({
   const [trouble, setTrouble] = useState(""),
     [conflict, setConflict] = useState<Conflict>();
   latest.current = draft;
+  useEffect(() => {
+    canAutosave.current = on && !paused;
+    return () => {
+      canAutosave.current = false;
+      cancelScheduled();
+    };
+  }, [on, paused]);
+  function cancelScheduled() {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+  }
+  // 이전 저장의 응답이 AI 작업을 시작한 뒤에 와도 저장을 예약하지 않는다.
+  function schedule(delay: number) {
+    cancelScheduled();
+    if (canAutosave.current)
+      timer.current = setTimeout(() => void flush(true), delay);
+  }
   // 탭에 남은 값부터 쓴다. 새로고침해도 이 탭이 마지막으로 받은 version을 이어 보낸다.
   useEffect(() => {
     if (on) version.current = keptVersion();
   }, [on]);
-  function keep(server: SavedDraft, accepted: Draft = server) {
+  function keep(server: SavedDraft, accepted?: Draft) {
     if (rejectedMessage.current !== SAVE_REJECTED) rejected.current = "";
     version.current = server.version;
     sessionStorage.setItem(TAB.version, String(server.version));
-    saved.current = markOf(accepted);
+    saved.current = { ...markOf(accepted ?? server), writtenHere: !!accepted };
     opened.current = "";
     sessionStorage.removeItem(TAB.unsaved);
     // 이보다 낮은 번호로 보낸 것은 이제 서버가 받지 않는다. 같은 번호로 보낸 다른 내용은 아직 닿을 수 있다.
@@ -160,6 +178,21 @@ export function useDraftSave({
     fails.current = 0;
     setTrouble("");
     setConflict(undefined);
+  }
+  async function changed(of: string, known?: (server: SavedDraft) => boolean) {
+    halt("conflict");
+    const current = latest.current;
+    const server = await loadDraft(of).catch(() => undefined);
+    if (server && known && (
+      (current && latest.current === current && current.revision === server.revision && same(markOf(current), server)) ||
+      known?.(server)
+    )) {
+      keep(server);
+      resume();
+      return false;
+    }
+    setConflict({ server });
+    return true;
   }
   // 지금 화면이 서버가 거절한 내용일 때만 알린다. 되돌리거나 다시 고쳐 저장하면 지운다.
   function tellRejected() {
@@ -243,7 +276,7 @@ export function useDraftSave({
             (s) => s.version + 1 === server.version && same(s, server, at),
           )
         ) {
-          keep(server);
+          keep(server, server);
           halted.current = "";
           return;
         }
@@ -280,17 +313,18 @@ export function useDraftSave({
       // 일시적인 문제. 같은 내용을 다시 보내도 안전하다. 한 번 더 실패하면 알린다.
       if (++fails.current >= 2 || photo)
         setTrouble(photo ? "공용 사진을 확인하지 못했어요. 잠시 뒤 다시 저장해요." : SAVE_FAILED);
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => void flush(), SAVE_RETRY_MS);
+      schedule(SAVE_RETRY_MS);
     }
   }
   // 남은 저장을 끝낸다. 생성이나 AI 수정, 공개를 보내기 전에 부른다.
   // 다른 탭이 먼저 저장해 묻는 중이면 true다. 그 밖의 실패는 그대로 진행한다.
-  async function flush(): Promise<boolean> {
+  async function flush(automatic = false): Promise<boolean> {
     if (!on) return false;
-    clearTimeout(timer.current);
+    cancelScheduled();
     await syncing.current;
     for (;;) {
+      // 예약 이후 동기화나 전송을 기다리는 동안에도 작업이 시작될 수 있다.
+      if (automatic && !canAutosave.current) return false;
       if (sending.current) {
         await sending.current;
         continue;
@@ -313,6 +347,7 @@ export function useDraftSave({
   }
   // 편집을 마치고 1초 뒤에 저장한다. 그사이 또 고치면 다시 1초를 기다린다.
   useEffect(() => {
+    cancelScheduled();
     if (!on || !draft || paused) return;
     const key = keyOf(draft);
     // 저장한 내용으로 되돌리면 이전 사진 오류와 닫기 경고를 함께 지운다.
@@ -325,10 +360,8 @@ export function useDraftSave({
     }
     if (halted.current) return;
     if (key === rejected.current) return tellRejected();
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
+    schedule(SAVE_DELAY_MS);
   }, [on, draft, paused]);
-  useEffect(() => () => clearTimeout(timer.current), []);
   // 새로고침해 되살린 초안처럼 sync 없이 열린 첫 내용
   useEffect(() => {
     if (draft)
@@ -380,7 +413,33 @@ export function useDraftSave({
     trouble,
     conflict,
     flush,
+    cancelScheduled,
     get version() { return version.current; },
+    changed,
+    currentVersion: () => version.current,
+    // 재시도 전에 이미 보낸 자동 저장만 기다린다. 서버에서 읽은 같은 내용은 이 창의 저장이 아니다.
+    async savedHereSince(d: Draft, previous: number) {
+      await sending.current;
+      return latest.current === d && version.current > previous &&
+        !!saved.current?.writtenHere && same(saved.current, d);
+    },
+    // Read, but never save over a draft while the publication choice is unanswered.
+    // Only a draft already shown to the user may supply the new generation's CAS version.
+    async versionOfShown(of: string, shown: Draft[]): Promise<number | undefined> {
+      if (offline) return version.current;
+      await syncing.current;
+      await sending.current;
+      let d: SavedDraft;
+      try {
+        d = await loadDraft(of);
+      } catch (e) {
+        // Older releases can predate drafts. Version 0 still rejects a concurrent first save.
+        if (statusOf(e) === 404) return 0;
+        throw e;
+      }
+      if (shown.some((v) => v.revision === d.revision && v.jobId === d.jobId && contentOf(v.spec) === contentOf(d.spec)))
+        return d.version;
+    },
     isSaved,
     async canLeave() {
       return (!trouble || trouble === SAVE_REJECTED) && !(await flush()) && isSaved();
@@ -406,8 +465,7 @@ export function useDraftSave({
             if (left && sentSaves().length) {
               saved.current = undefined;
               markUnsaved(next.jobId);
-              clearTimeout(timer.current);
-              timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
+              schedule(SAVE_DELAY_MS);
             }
           }
         })

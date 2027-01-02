@@ -200,7 +200,7 @@ function VisitView({ canEdit, onRefresh }: ScreenProps) {
         <Kpi icon="home" label="랜딩 조회" value={null} sub={<NoData />} />
         <Kpi icon="login" label="로그인 시작" value={null} sub={<NoData />} />
         <Kpi icon="ok" label="로그인 완료율" value={null} sub={<NoData />} />
-        <Kpi icon="bolt" label="첫 생성 전환율" value={null} sub={<NoData />} />
+        <Kpi icon="bolt" label="첫 생성 접수 전환율" value={null} sub={<NoData />} />
       </Grid>
       <Grid columns="21">
         <Card title="랜딩 조회" note="최근 30일">

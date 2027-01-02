@@ -81,6 +81,7 @@ export type Job = {
   errorCode?: string;
 };
 type Edit = {
+  version?: number;
   baseRelease?: string;
   revision: number;
   spec: Spec;
@@ -146,7 +147,7 @@ export function login(provider: Provider) {
     location.replace("#");
     return;
   }
-  location.href = control() + "/v1/auth/" + provider + "/start";
+  location.href = control() + "/v1/auth/" + provider + "/start?entry=landing";
 }
 // 이 계정의 비공개 작업공간을 연다. 없으면 만들고, 다시 불러도 같은 것을 돌려준다.
 export async function openSite(): Promise<Founder> {
@@ -410,7 +411,7 @@ export async function uploadFile(
 export const start = (
   site: string,
   // asked는 만들기 전에 물어봤다는 표시다. 만든 뒤에 다시 묻지 않는다.
-  body: { prompt: string; asked?: true; fileIds?: string[] },
+  body: { prompt: string; asked?: true; fileIds?: string[]; version?: number },
   key: string,
 ): Promise<Job> =>
   offline
