@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from pydantic import StringConstraints, model_validator
 
 from packages.local import TestPostgresConnection, db, get, put
-from packages.sitespec import B, ID, Strict
+from packages.sitespec import ID, B, Strict
 
 KST = timezone(timedelta(hours=9))
 # shortcut: anyone can post events, so one site stores at most this many a day.
