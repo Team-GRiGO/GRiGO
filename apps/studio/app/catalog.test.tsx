@@ -38,6 +38,13 @@ it("주소의 조건을 함께 보내고 잘못된 값은 버린다", async () =
   expect(screen.getByRole("link", { name: /상품 1/ }).getAttribute("href")).toBe("/?site=founder-a&products=item_1");
 });
 
+it("값이 빈 상품 주소는 목록으로 연다", async () => {
+  load.mockResolvedValue(answer(200, page()));
+  show("products=");
+  await screen.findByText("상품 1");
+  expect(new URL(load.mock.calls[0][0]).pathname).toBe("/sites/founder-a/catalog");
+});
+
 it("결과가 없으면 조건을 지울 수 있고 상품이 없는 사이트와 구분한다", async () => {
   load.mockResolvedValue(answer(200, page({ items: [], total: 0 })));
   show("products=1&q=없음");

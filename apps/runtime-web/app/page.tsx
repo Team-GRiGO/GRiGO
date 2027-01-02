@@ -181,9 +181,9 @@ export default function Runtime() {
           });
         if (!r.ok) throw Error();
         return r.json().then((found: PublicSite) => {
-          const page = readPage(found, params.get("page") ?? "", params.get("item"));
-          if (!page) return show("missing");
           const shop = params.has("products");
+          const page = shop ? found : readPage(found, params.get("page") ?? "", params.get("item"));
+          if (!page) return show("missing");
           browse(shop);
           // 방문 기록은 홈의 섹션 기준이라 상품 화면에서는 보내지 않는다.
           set(shop ? { ...page, collect: false } : page);

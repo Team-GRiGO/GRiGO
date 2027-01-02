@@ -42,7 +42,7 @@ export function Catalog({ api, site, name, color, photo }: {
   color?: string;
   photo: (asset: string) => string;
 }) {
-  const [item] = useState(() => new URLSearchParams(location.search).get("products") ?? "1");
+  const [item] = useState(() => new URLSearchParams(location.search).get("products") || "1");
   const at = `${api}/sites/${encodeURIComponent(site)}/catalog`;
   return (
     <main className={styles.catalog} style={actionColors(color ?? "")}>
