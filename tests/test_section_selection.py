@@ -1,6 +1,6 @@
 import pytest
 
-from workers.ai.sections import compose
+from workers.ai.sections import compose, template
 
 APPROVED = "asset_stock_cafe_dessert__02_about"
 UNAPPROVED = "asset_stock_cafe_dessert__01_hero"
@@ -28,6 +28,34 @@ UNAPPROVED = "asset_stock_cafe_dessert__01_hero"
 ])
 def test_section_refusal_is_attached_to_the_section(words, request_text, excluded):
     assert compose.refused(words, request_text) is excluded
+
+
+@pytest.mark.parametrize("kind, request_text, keep", [
+    ("StepCards", "단계 안내 없이 소개만", False),
+    ("ContactBand", "상담 문의 없이 소개만", False),
+    ("ContactBand", "상담·문의 없이 소개만", False),
+    ("ContactBand", "상담이나 문의 없이 소개만", False),
+    ("FaqList", "자주 묻는 질문 없이", False),
+    ("PriceCards", "가격표 없이. 커트 2만 원", False),
+    ("MenuBoard", "가격표 없이. 커트 2만 원", False),
+    ("ContactBand", "상담은 예약 없이 가능", True),
+    ("ReviewCards", "후기는 로그인 없이 읽어요", True),
+    ("ContactBand", "상담과 예약 없이 진행", True),
+    ("ContactBand", "상담은 안내 없이 가능", True),
+    ("ContactBand", "상담·문의는 예약 없이 가능", True),
+    ("StepCards", "단계 안내는 빼줘", False),
+    ("PriceCards", "가격은 부담 없이 확인", True),
+])
+def test_photo_plan_respects_section_omission(monkeypatch, kind, request_text, keep):
+    # 실제 plan과 REFUSABLE을 쓰고 비공개 카탈로그의 구조만 대체한다.
+    names = ["StepCards", "ContactBand", "FaqList", "PriceCards", "ReviewCards", "MenuBoard"]
+    sections = {name: {"needs": [], "replaces": []} for name in names}
+    sections["MenuBoard"]["replaces"] = ["PriceCards"]
+    defs = {name: {"properties": {"variant": {"enum": ["plain"]}}} for name in names}
+    monkeypatch.setattr(template, "catalog", lambda: {
+        "x-sets": {"photo": {"order": names, "sections": sections}}, "$defs": defs,
+    })
+    assert (kind in {item["type"] for item in template.plan(request_text, None)}) is keep
 
 
 @pytest.fixture

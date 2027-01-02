@@ -4,26 +4,32 @@
 shortcut: 템플릿이 사진형 하나라 고르지 않는다. AI가 채울 수 있는 템플릿이 늘면 여기서 고른다.
 """
 
+import json
 import re
 from itertools import cycle, islice
 from pathlib import Path
 
-from . import compose, parts
-from .components.build import load_json
+from . import compose
 
 SET = "photo"
 THEME = "clean-blue"  # 모서리 모양. 시안과 같은 값이다
-DATA = load_json(Path(__file__).with_name("looks.json"))
+DATA = json.loads(Path(__file__).with_name("looks.json").read_text(encoding="utf8"))
 # 배치를 하나로 정한다. 적지 않은 섹션은 카탈로그의 첫 배치를 쓴다. 상담 띠는 사진을 넣을 때 photo로 바꾼다.
 VARIANTS = {"ContactBand": "plain"}
 FRAME = {"SiteHeader", "HeroStats", "SiteFooter"}
-REFUSABLE = {**compose.FREE, **compose.GIVEN, "PriceCards": "가격|요금|수강료|이용료", "PlaceInfo": "오시는 ?길|위치|지도|약도", "FaqList": "자주 ?묻는|질문|FAQ", "MenuBoard": "메뉴판|가격표|(?<!상단 )메뉴(?!바)"}
+REFUSABLE = {**compose.FREE, **compose.GIVEN, "PriceCards": "가격표?|요금표?|수강료|이용료", "PlaceInfo": "오시는 ?길|위치|지도|약도", "FaqList": "자주 ?묻는(?: ?질문)?|질문|FAQ", "MenuBoard": "메뉴판|가격표|(?<!상단 )메뉴(?!바)"}
 LESSON = re.compile("수업|강의|강좌|교육|클래스|학원|배우")
 NO_PHOTO = re.compile("사진 ?(은|을|이|도)? ?(없이|없는(?!데)|필요 ?없|빼(?! ?지)|안 ?넣|(넣|쓰)지 ?(마|말|않))")
 
 
+def catalog():
+    from . import parts
+
+    return parts.catalog()
+
+
 def rule():
-    return parts.catalog()["x-sets"][SET]
+    return catalog()["x-sets"][SET]
 
 
 def color(topic):
@@ -34,7 +40,7 @@ def color(topic):
 
 def plan(request, topic):
     """[{type, variant, required}]. 자료가 있어야 쓰는 섹션은 선택 자리라 자료가 없으면 AI가 뺀다. 메뉴판은 받은 메뉴가 없어도 예시로 채운다."""
-    template, defs = rule(), parts.catalog()["$defs"]
+    template, defs = rule(), catalog()["$defs"]
     board = "MenuBoard" in template["sections"] and not compose.refused(REFUSABLE["MenuBoard"], request) and (
         bool(re.search("메뉴판|가격표", request)) or topic in DATA["menuTopics"] and not LESSON.search(request))
     skip = set(template["sections"]["MenuBoard"]["replaces"]) if board else {"MenuBoard"}
@@ -76,7 +82,9 @@ def settle(page):
             for step in p["steps"]:
                 step["mark"] = {"kind": "none"}
         if kind == "ScheduleList":
-            p["heading"]["button"] = dict(parts.NO_BUTTON)
+            from .parts import NO_BUTTON
+
+            p["heading"]["button"] = dict(NO_BUTTON)
             for item in p["items"]:
                 item.update(target="none", visual={"kind": "none"})
         if kind == "ReviewCards":
