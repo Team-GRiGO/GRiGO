@@ -6,10 +6,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import Field, model_validator
 
-from packages import domains, workspaces, oauth
+from packages import domains, workspaces, oauth, section_images
 from packages.local import db, get, once, owner, put
 from packages.login import Founder, founder_session
-from packages.sitespec import Page, SiteName, Strict, within_edits
+from packages.sitespec import Page, SiteName, Strict
+from packages.stock_photos import check_page_changes, page_photo_errors
 
 router = APIRouter(prefix="/v1/sites")
 owned = APIRouter(prefix="/{siteId}", dependencies=[Depends(owner)])
@@ -24,6 +25,7 @@ class Site(NewSite):
 
 
 class Addresses(Strict):
+    primaryUrl: str | None = None
     primary: str | None
     slugs: list[str]
 
@@ -111,7 +113,8 @@ def create_site(
 def domains_for_site(siteId: str):
     with db() as conn:
         slugs = domains.addresses(conn, siteId)
-        return Addresses(slugs=slugs, primary=slugs[0] if slugs else None)
+        primary = slugs[0] if slugs else None
+        return Addresses(slugs=slugs, primary=primary, primaryUrl=domains.url(primary) if primary else None)
 
 
 @owned.get(
@@ -154,23 +157,40 @@ def store_pages(conn, site, pages):
     put(conn, site, "page-originals", "current", originals)
     put(conn, site, "page-drafts", "current", pages)
     put(conn, site, "page-version", "current", page_version(conn, site) + 1)
+    section_images.free_unused_pins(conn, site)
 
 
-def checked_pages(conn, site, pages):
+def checked_pages(conn, site, pages, *, keep=(), draft_version=None):
     # Section properties may include destinations and image sources. Only
-    # permit text edits of sections generated for this specific workspace.
+    # permit supported edits of sections generated for this specific workspace.
+    previous = current_pages(conn, site)
+    items = [page.model_dump(exclude_none=True) for page in pages]
+    private = draft_version is not None
+    replay = private and items == previous
+    # A lost response can be retried with the exact last write. No other
+    # stale version can carry a photo from a previous batch into this one.
+    if private and not (replay and draft_version + 1 == page_version(conn, site)):
+        check_version(conn, site, draft_version)
     draft = get(conn, site, "draft", "current") or {}
-    originals = {item["path"]: item["spec"] for item in current_pages(conn, site)}
+    current = {item["path"]: item["spec"] for item in previous}
+    originals = dict(current)
     originals.update(get(conn, site, "page-originals", "current") or {})
-    result = []
-    for page in pages:
-        item = page.model_dump(exclude_none=True)
+    protected = section_images.selected(*(item["spec"] for item in items)).union(keep)
+    for item in items:
         spec = item["spec"]
-        original = originals.get(page.path) or draft.get("spec")
-        if spec["schemaVersion"] == 2 and (not original or not within_edits(original, spec)):
-            raise HTTPException(422, "unexpected section edit")
-        result.append(item)
-    return result
+        original = originals.get(item["path"]) or draft.get("spec")
+        saved = current.get(item["path"]) if private else None
+        with page_photo_errors(item):
+            check_page_changes(saved, spec)
+            if replay:  # Verify approval even on a retry, without changing upload pins.
+                continue
+            if spec["schemaVersion"] == 2 and (
+                not original or not section_images.editable(
+                    conn, site, original, spec, keep=protected, saved_draft=saved,
+                )
+            ):
+                raise HTTPException(422, "unexpected section edit")
+    return items
 
 
 @owned.get("/pages", response_model=DraftPages, response_model_exclude_none=True)
@@ -187,10 +207,8 @@ def load_pages(siteId: str):
 @owned.post("/pages", response_model=DraftPages, response_model_exclude_none=True)
 def save_pages(siteId: str, body: PageSave):
     with db() as conn:
-        pages = [page.model_dump(exclude_none=True) for page in body.pages]
+        pages = checked_pages(conn, siteId, body.pages, draft_version=body.version)
         if pages != current_pages(conn, siteId):
-            check_version(conn, siteId, body.version)
-            pages = checked_pages(conn, siteId, body.pages)
             store_pages(conn, siteId, pages)
         return {
             "pages": pages,

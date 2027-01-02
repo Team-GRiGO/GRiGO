@@ -22,6 +22,27 @@
   outline: 2px solid #17181c;
   outline-offset: 2px;
 }
+.login-bar .login-book,
+.login-bar .login-mine:first-child {
+  margin-right: auto;
+}
+.login-bar .login-book:has(+ .login-mine) {
+  margin-right: 0;
+}
+.login-book + .login-mine {
+  margin-right: auto;
+}
+/* 휴대폰에서는 버튼 세 개가 한 줄에 들어가게 계정 안내를 화면 읽기 프로그램에만 남긴다. */
+@media (max-width: 480px) {
+  .login-mine ~ span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 /* 섹션 페이지는 창 전체에 고정돼 있어 이 줄만큼 내린다. */
 .login-bar ~ .section-page--full {
   top: 56px;

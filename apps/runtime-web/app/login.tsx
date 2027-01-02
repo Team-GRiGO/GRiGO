@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { offline } from "@grigo/renderer";
+import { RefObject, useEffect, useId, useState } from "react";
+import { actionColors, offline } from "@grigo/renderer";
 
 const NAMES: Record<string, string> = {
   kakao: "카카오",
@@ -17,6 +17,12 @@ export function Login({
   color = "#17181c",
   real,
   say,
+  pop,
+  onBook,
+  onMine,
+  onMember,
+  onStart,
+  bar = true,
 }: {
   api: string;
   site: string;
@@ -24,9 +30,20 @@ export function Login({
   // 진짜 계정으로 로그인하는 서버인지
   real: boolean;
   say: (message: string) => void;
+  // 로그인 창. 예약 창에서도 연다.
+  pop: RefObject<HTMLDialogElement | null>;
+  // 예약을 받는 동안만 있다.
+  onBook?: () => void;
+  // 로그인한 방문자에게만 보인다. 예약을 받은 적이 없는 사이트에는 없다.
+  onMine?: () => void;
+  // 로그인한 방문자임을 확인했을 때
+  onMember?: () => void;
+  // 로그인하러 떠나기 직전
+  onStart: () => void;
+  // false면 로그인한 동안에만 맨 위 줄을 보여준다.
+  bar?: boolean;
 }) {
   const id = useId();
-  const pop = useRef<HTMLDialogElement>(null);
   // 로그인한 제공자. 확인하기 전에는 undefined, 로그아웃 상태면 빈 글자
   const [member, set] = useState<string>();
   const at = (path: string) => `${api}/auth/${path}?site=${site}`;
@@ -38,7 +55,10 @@ export function Login({
         if (!r.ok) throw Error();
         return r.json();
       })
-      .then((m) => set(m.provider || ""))
+      .then((m) => {
+        set(m.provider || "");
+        if (m.provider) onMember?.();
+      })
       .catch(() => {
         set("");
         say("로그인 상태를 확인하지 못했어요.");
@@ -62,14 +82,27 @@ export function Login({
   }
 
   function login(provider: string) {
-    if (!offline) return location.assign(at(provider + "/start"));
+    if (!offline) {
+      onStart();
+      return location.assign(at(provider + "/start"));
+    }
     set(provider);
     pop.current?.close();
   }
 
   return (
     <>
-      <div className="login-bar">
+      {(bar || member) && <div className="login-bar">
+        {onBook && (
+          <button type="button" className="login-book" onClick={onBook}>
+            예약하기
+          </button>
+        )}
+        {member && onMine && (
+          <button type="button" className="login-mine" onClick={onMine}>
+            내 예약
+          </button>
+        )}
         {member ? (
           <>
             <span>{NAMES[member]} 계정으로 로그인했어요</span>
@@ -84,12 +117,12 @@ export function Login({
             </button>
           )
         )}
-      </div>
+      </div>}
       <dialog
         ref={pop}
         className="apply"
         aria-labelledby={id}
-        style={{ "--apply": color } as React.CSSProperties}
+        style={actionColors(color)}
       >
         <header>
           <h2 id={id}>로그인</h2>

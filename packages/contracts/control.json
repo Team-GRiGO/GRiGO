@@ -75,6 +75,17 @@
             ],
             "title": "Primary"
           },
+          "primaryUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primaryurl"
+          },
           "slugs": {
             "items": {
               "type": "string"
@@ -257,6 +268,25 @@
         "title": "Block",
         "type": "object"
       },
+      "BlockedCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "ai": {
+            "title": "Ai",
+            "type": "integer"
+          },
+          "publish": {
+            "title": "Publish",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ai",
+          "publish"
+        ],
+        "title": "BlockedCounts",
+        "type": "object"
+      },
       "Blocks": {
         "additionalProperties": false,
         "properties": {
@@ -274,6 +304,145 @@
           "publish"
         ],
         "title": "Blocks",
+        "type": "object"
+      },
+      "Booking": {
+        "additionalProperties": false,
+        "properties": {
+          "bookedAt": {
+            "format": "date-time",
+            "title": "Bookedat",
+            "type": "string"
+          },
+          "bookingId": {
+            "title": "Bookingid",
+            "type": "string"
+          },
+          "cancelUntil": {
+            "format": "date-time",
+            "title": "Canceluntil",
+            "type": "string"
+          },
+          "cancelledAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelledat"
+          },
+          "cancelledBy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "member",
+                  "founder"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelledby"
+          },
+          "endsAt": {
+            "format": "date-time",
+            "title": "Endsat",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "title": "Phone",
+            "type": "string"
+          },
+          "sessionId": {
+            "title": "Sessionid",
+            "type": "string"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "title": "Startsat",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "confirmed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bookingId",
+          "bookedAt",
+          "status",
+          "cancelledAt",
+          "cancelledBy",
+          "sessionId",
+          "title",
+          "startsAt",
+          "endsAt",
+          "cancelUntil",
+          "name",
+          "phone"
+        ],
+        "title": "Booking",
+        "type": "object"
+      },
+      "BookingList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Booking"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "title": "BookingList",
+        "type": "object"
+      },
+      "BookingSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open"
+        ],
+        "title": "BookingSwitch",
         "type": "object"
       },
       "ButtonStat": {
@@ -596,6 +765,59 @@
         "title": "ControlEntry",
         "type": "object"
       },
+      "Conversions": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "title": "Asof",
+            "type": "string"
+          },
+          "end": {
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "firstGenerationAccepted": {
+            "$ref": "#/components/schemas/FirstGenerationAccepted"
+          },
+          "login": {
+            "$ref": "#/components/schemas/Login"
+          },
+          "recording": {
+            "title": "Recording",
+            "type": "boolean"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asOf",
+          "recording",
+          "since",
+          "start",
+          "end",
+          "login",
+          "firstGenerationAccepted"
+        ],
+        "title": "Conversions",
+        "type": "object"
+      },
       "Credentials": {
         "additionalProperties": false,
         "properties": {
@@ -745,6 +967,28 @@
             ],
             "title": "Reason"
           },
+          "restoredBase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restoredbase"
+          },
+          "restoredRevision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restoredrevision"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -785,6 +1029,18 @@
       "Draft": {
         "additionalProperties": false,
         "properties": {
+          "baseRelease": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baserelease"
+          },
           "jobId": {
             "title": "Jobid",
             "type": "string"
@@ -860,6 +1116,33 @@
           "changed"
         ],
         "title": "DraftPages",
+        "type": "object"
+      },
+      "DraftReference": {
+        "additionalProperties": false,
+        "properties": {
+          "jobId": {
+            "minLength": 1,
+            "title": "Jobid",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "jobId",
+          "revision",
+          "version"
+        ],
+        "title": "DraftReference",
         "type": "object"
       },
       "DraftSave": {
@@ -990,6 +1273,18 @@
               }
             ],
             "title": "Spec"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -1088,6 +1383,56 @@
         "title": "Edited",
         "type": "object"
       },
+      "EditorImage": {
+        "additionalProperties": false,
+        "properties": {
+          "hero": {
+            "title": "Hero",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "stock",
+              "upload"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "hero",
+          "source"
+        ],
+        "title": "EditorImage",
+        "type": "object"
+      },
+      "EditorImages": {
+        "additionalProperties": false,
+        "properties": {
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/EditorImage"
+            },
+            "title": "Images",
+            "type": "array"
+          }
+        },
+        "required": [
+          "images"
+        ],
+        "title": "EditorImages",
+        "type": "object"
+      },
       "Estimate": {
         "additionalProperties": false,
         "properties": {
@@ -1167,6 +1512,62 @@
           "blocks"
         ],
         "title": "ExistingPage",
+        "type": "object"
+      },
+      "FirstGenerationAccepted": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "integer"
+          },
+          "accounts": {
+            "title": "Accounts",
+            "type": "integer"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "integer"
+          },
+          "observing": {
+            "title": "Observing",
+            "type": "integer"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
+          },
+          "status": {
+            "enum": [
+              "none",
+              "observing",
+              "final"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accounts",
+          "accepted",
+          "observing",
+          "expired",
+          "unknown",
+          "rate",
+          "status"
+        ],
+        "title": "FirstGenerationAccepted",
         "type": "object"
       },
       "FormConfig": {
@@ -1488,6 +1889,18 @@
             "minLength": 1,
             "title": "Prompt",
             "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -1997,6 +2410,52 @@
         "title": "Live",
         "type": "object"
       },
+      "Login": {
+        "additionalProperties": false,
+        "properties": {
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
+          },
+          "started": {
+            "title": "Started",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "none",
+              "observing",
+              "final"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "started",
+          "succeeded",
+          "pending",
+          "rate",
+          "status"
+        ],
+        "title": "Login",
+        "type": "object"
+      },
       "LoginSwitch": {
         "additionalProperties": false,
         "properties": {
@@ -2142,6 +2601,16 @@
           "blocked": {
             "$ref": "#/components/schemas/Blocks"
           },
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewPage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "role": {
             "enum": [
               "admin",
@@ -2165,6 +2634,46 @@
           "sites"
         ],
         "title": "Overview",
+        "type": "object"
+      },
+      "OverviewPage": {
+        "additionalProperties": false,
+        "properties": {
+          "blockedCounts": {
+            "$ref": "#/components/schemas/BlockedCounts"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "nextOffset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextoffset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "offset",
+          "limit",
+          "total",
+          "nextOffset",
+          "blockedCounts"
+        ],
+        "title": "OverviewPage",
         "type": "object"
       },
       "PageSave": {
@@ -2254,6 +2763,24 @@
           "reason"
         ],
         "title": "Preference",
+        "type": "object"
+      },
+      "Progress": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "received",
+              "done"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "Progress",
         "type": "object"
       },
       "Prompt": {
@@ -2434,6 +2961,49 @@
         "title": "Publication",
         "type": "object"
       },
+      "PublicationDetails": {
+        "additionalProperties": false,
+        "properties": {
+          "latestRequestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latestrequestid"
+          },
+          "reopenUntil": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reopenuntil"
+          },
+          "status": {
+            "enum": [
+              "never",
+              "live",
+              "unpublished"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reopenUntil"
+        ],
+        "title": "PublicationDetails",
+        "type": "object"
+      },
       "PublishedDraft": {
         "additionalProperties": false,
         "properties": {
@@ -2563,7 +3133,10 @@
             "type": "string"
           },
           "status": {
-            "const": "received",
+            "enum": [
+              "received",
+              "done"
+            ],
             "title": "Status",
             "type": "string"
           },
@@ -2609,6 +3182,50 @@
           "next"
         ],
         "title": "ReceivedList",
+        "type": "object"
+      },
+      "ReleasePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/AdditionalPage"
+            },
+            "maxItems": 12,
+            "title": "Pages",
+            "type": "array"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "1": "#/components/schemas/Landing",
+                    "2": "#/components/schemas/Sections"
+                  },
+                  "propertyName": "schemaVersion"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Landing"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Sections"
+                  }
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/ExistingPage"
+              }
+            ],
+            "title": "Spec"
+          }
+        },
+        "required": [
+          "pages",
+          "spec"
+        ],
+        "title": "ReleasePreview",
         "type": "object"
       },
       "ReleaseStat": {
@@ -2888,6 +3505,16 @@
       "Restore": {
         "additionalProperties": false,
         "properties": {
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expectedGeneration": {
             "minimum": 1.0,
             "title": "Expectedgeneration",
@@ -2936,6 +3563,18 @@
         "additionalProperties": false,
         "description": "One section of a component page. The component catalog defines its props.",
         "properties": {
+          "background": {
+            "anyOf": [
+              {
+                "pattern": "^(?:white|gray|tint|#[0-9A-F]{6})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background"
+          },
           "id": {
             "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
             "title": "Id",
@@ -2969,12 +3608,29 @@
       "Sections": {
         "additionalProperties": false,
         "description": "A page made of component sections. workers/ai/sections checks the props.",
+        "else": {
+          "properties": {
+            "blocks": {
+              "maxItems": 9
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "set": {
+              "const": "photo"
+            }
+          },
+          "required": [
+            "set"
+          ]
+        },
         "properties": {
           "blocks": {
             "items": {
               "$ref": "#/components/schemas/Section"
             },
-            "maxItems": 9,
+            "maxItems": 12,
             "minItems": 1,
             "title": "Blocks",
             "type": "array"
@@ -3044,6 +3700,18 @@
             "title": "Schemaversion",
             "type": "integer"
           },
+          "set": {
+            "anyOf": [
+              {
+                "const": "photo",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set"
+          },
           "siteName": {
             "maxLength": 20,
             "minLength": 1,
@@ -3100,6 +3768,134 @@
           "blocks"
         ],
         "title": "Sections",
+        "type": "object"
+      },
+      "Session": {
+        "additionalProperties": false,
+        "properties": {
+          "booked": {
+            "title": "Booked",
+            "type": "integer"
+          },
+          "cancelUntil": {
+            "format": "date-time",
+            "title": "Canceluntil",
+            "type": "string"
+          },
+          "capacity": {
+            "title": "Capacity",
+            "type": "integer"
+          },
+          "closesAt": {
+            "format": "date-time",
+            "title": "Closesat",
+            "type": "string"
+          },
+          "endsAt": {
+            "format": "date-time",
+            "title": "Endsat",
+            "type": "string"
+          },
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          },
+          "sessionId": {
+            "title": "Sessionid",
+            "type": "string"
+          },
+          "sessionVersion": {
+            "title": "Sessionversion",
+            "type": "string"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "title": "Startsat",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionId",
+          "sessionVersion",
+          "title",
+          "startsAt",
+          "endsAt",
+          "closesAt",
+          "cancelUntil",
+          "capacity",
+          "booked",
+          "open"
+        ],
+        "title": "Session",
+        "type": "object"
+      },
+      "SessionInput": {
+        "additionalProperties": false,
+        "properties": {
+          "cancelUntil": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canceluntil"
+          },
+          "capacity": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Capacity",
+            "type": "integer"
+          },
+          "closesAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closesat"
+          },
+          "endsAt": {
+            "format": "date-time",
+            "title": "Endsat",
+            "type": "string"
+          },
+          "open": {
+            "default": true,
+            "title": "Open",
+            "type": "boolean"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "title": "Startsat",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 60,
+            "minLength": 1,
+            "pattern": "^[^<>\\x00-\\x1f\\x7f]+$",
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "startsAt",
+          "endsAt",
+          "capacity"
+        ],
+        "title": "SessionInput",
         "type": "object"
       },
       "Site": {
@@ -3864,6 +4660,8 @@
             "enum": [
               "GENERATION_FAILED",
               "INVALID_OUTPUT",
+              "STOCK_PHOTO_UNAVAILABLE",
+              "STOCK_PHOTO_CHECK_FAILED",
               "GENERATION_TIMEOUT",
               "CANCELLED",
               "NOT_PAGE_REQUEST"
@@ -4072,6 +4870,85 @@
         "summary": "Control"
       }
     },
+    "/v1/admin/conversions": {
+      "get": {
+        "operationId": "summary_v1_admin_conversions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "today",
+              "enum": [
+                "today",
+                "month",
+                "custom"
+              ],
+              "title": "Period",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Summary"
+      }
+    },
     "/v1/admin/incidents": {
       "get": {
         "operationId": "incident_feed_v1_admin_incidents_get",
@@ -4244,7 +5121,56 @@
     },
     "/v1/admin/overview": {
       "get": {
+        "description": "Omit limit for the legacy list. siteId selects the page containing that site.",
         "operationId": "overview_v1_admin_overview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "siteId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^founder-([ab]|[0-9a-f]{32})$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Siteid"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4255,6 +5181,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Overview"
@@ -4828,6 +5764,24 @@
               "description": "Founder mock login only",
               "title": "Mock Site"
             }
+          },
+          {
+            "description": "landing counts the login attempt",
+            "in": "query",
+            "name": "entry",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "landing counts the login attempt",
+              "title": "Entry"
+            }
           }
         ],
         "responses": {
@@ -4923,6 +5877,438 @@
           }
         },
         "summary": "Create Site"
+      }
+    },
+    "/v1/sites/{siteId}/booking": {
+      "get": {
+        "operationId": "switch_v1_sites__siteId__booking_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingSwitch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Switch"
+      },
+      "post": {
+        "description": "Open or close booking at once. Closing keeps the bookings, and visitors can still cancel.",
+        "operationId": "update_switch_v1_sites__siteId__booking_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookingSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingSwitch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "LOGIN_CLOSED: open visitor login first"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          },
+          "503": {
+            "description": "This server may not take bookings yet"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Switch"
+      }
+    },
+    "/v1/sites/{siteId}/booking/sessions": {
+      "get": {
+        "description": "The sessions that have not started, the nearest first.",
+        "operationId": "sessions_v1_sites__siteId__booking_sessions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Session"
+                  },
+                  "title": "Response Sessions V1 Sites  Siteid  Booking Sessions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Sessions"
+      },
+      "post": {
+        "operationId": "create_session_v1_sites__siteId__booking_sessions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "SESSION_LIMIT, or the key was used for another session"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Session"
+      }
+    },
+    "/v1/sites/{siteId}/booking/sessions/{sessionId}": {
+      "post": {
+        "description": "Replace every value of the session.",
+        "operationId": "update_session_v1_sites__siteId__booking_sessions__sessionId__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "title": "Sessionid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown session"
+          },
+          "409": {
+            "description": "CAPACITY_BELOW_BOOKED, or SESSION_BOOKED: title, times and cancelUntil are fixed while someone holds a seat"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Session"
+      }
+    },
+    "/v1/sites/{siteId}/bookings": {
+      "get": {
+        "operationId": "bookings_v1_sites__siteId__bookings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown before"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Bookings"
+      }
+    },
+    "/v1/sites/{siteId}/bookings/{bookingId}/cancel": {
+      "post": {
+        "description": "Cancel a visitor's booking, even after their own deadline. Nobody tells the visitor.\n\nRepeating it, or cancelling what the visitor cancelled, returns the first result.",
+        "operationId": "cancel_v1_sites__siteId__bookings__bookingId__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bookingId",
+            "required": true,
+            "schema": {
+              "title": "Bookingid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booking"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown booking"
+          },
+          "409": {
+            "description": "SESSION_STARTED"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel"
       }
     },
     "/v1/sites/{siteId}/collect": {
@@ -5200,6 +6586,9 @@
           "403": {
             "description": "Not your site, or the demo site, which stays open"
           },
+          "409": {
+            "description": "BOOKING_NEEDS_LOGIN: booking is open or someone holds a seat in a later session"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -5420,6 +6809,104 @@
         "summary": "Update Draft"
       }
     },
+    "/v1/sites/{siteId}/editor-images": {
+      "get": {
+        "operationId": "editor_images_v1_sites__siteId__editor_images_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorImages"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Editor Images"
+      }
+    },
+    "/v1/sites/{siteId}/editor-images/{assetId}": {
+      "get": {
+        "operationId": "preview_v1_sites__siteId__editor_images__assetId__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "title": "Assetid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview"
+      }
+    },
     "/v1/sites/{siteId}/files": {
       "post": {
         "description": "Store one file. The body is the file itself; its name tells image from text.",
@@ -5442,6 +6929,20 @@
               "maxLength": 200,
               "minLength": 1,
               "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "default": "attachment",
+              "enum": [
+                "attachment",
+                "editor"
+              ],
+              "title": "Purpose",
               "type": "string"
             }
           },
@@ -5477,6 +6978,12 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "description": "Idempotency conflict, SITE_IMAGE_LIMIT or SITE_IMAGE_STORAGE_LIMIT"
+          },
+          "410": {
+            "description": "Previously uploaded file expired; re-upload with a new Idempotency-Key"
           },
           "422": {
             "content": {
@@ -5541,7 +7048,7 @@
         "summary": "Forms"
       },
       "post": {
-        "description": "Open or close the form at once. Closing keeps the submissions already stored.",
+        "description": "Open or close the form at once. Closing stops intake in DB first even if CDN fails.",
         "operationId": "update_forms_v1_sites__siteId__forms_post",
         "parameters": [
           {
@@ -5574,6 +7081,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "description": "Publication in progress or changed while updating forms"
           },
           "422": {
             "content": {
@@ -6156,6 +7666,16 @@
               "title": "Siteid",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "includeRequest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Includerequest",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -6163,7 +7683,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Publication"
+                  "$ref": "#/components/schemas/PublicationDetails"
                 }
               }
             },
@@ -6362,6 +7882,69 @@
           }
         ],
         "summary": "Publish"
+      }
+    },
+    "/v1/sites/{siteId}/releases/{generation}/preview": {
+      "get": {
+        "description": "Read the approved snapshot without starting a release or changing the draft.",
+        "operationId": "preview_v1_sites__siteId__releases__generation__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "generation",
+            "required": true,
+            "schema": {
+              "title": "Generation",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "targetHash",
+            "required": true,
+            "schema": {
+              "title": "Targethash",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleasePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview"
       }
     },
     "/v1/sites/{siteId}/releases/{requestId}": {
@@ -6736,6 +8319,76 @@
           }
         ],
         "summary": "Submissions"
+      }
+    },
+    "/v1/sites/{siteId}/submissions/{submissionId}": {
+      "post": {
+        "description": "Mark it done, or received again. Repeating it changes nothing.",
+        "operationId": "mark_submission_v1_sites__siteId__submissions__submissionId__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "submissionId",
+            "required": true,
+            "schema": {
+              "title": "Submissionid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Progress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Received"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown submission"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Forms unavailable in split DB test mode"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark Submission"
       }
     },
     "/v1/sites/{siteId}/unpublish": {

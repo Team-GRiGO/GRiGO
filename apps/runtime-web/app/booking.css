@@ -1,0 +1,77 @@
+/* 고객 사이트 위에 열리므로 GRiGO 색을 쓰지 않는다. 창의 모양은 신청 창(apply.css)을 같이 쓴다. */
+.booking-login {
+  margin-bottom: 20px;
+}
+.booking-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.booking-list button {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid #8b909b;
+  border-radius: 10px;
+  font-size: 15px;
+  line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: inherit;
+  background: #fff;
+}
+.booking-list button:disabled {
+  border-color: #e5e7eb;
+  color: #555a64;
+  cursor: default;
+}
+.booking-list b {
+  font-size: 16px;
+}
+.booking-list span {
+  font-weight: 400;
+}
+.booking-mine {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.booking-mine > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.booking-mine p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.booking-mine button,
+.booking-more {
+  width: auto;
+  align-content: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid #8b909b;
+  text-align: center;
+  color: inherit;
+  background: #fff;
+}
+.booking-more {
+  margin-top: 12px;
+}
+.booking-said {
+  margin: 12px 0 0;
+  font-size: 15px;
+}
+.booking-said:empty {
+  display: none;
+}

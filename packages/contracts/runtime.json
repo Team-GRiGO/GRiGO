@@ -66,6 +66,131 @@
         "title": "Block",
         "type": "object"
       },
+      "Booked": {
+        "additionalProperties": false,
+        "properties": {
+          "bookedAt": {
+            "format": "date-time",
+            "title": "Bookedat",
+            "type": "string"
+          },
+          "bookingId": {
+            "title": "Bookingid",
+            "type": "string"
+          },
+          "cancelUntil": {
+            "format": "date-time",
+            "title": "Canceluntil",
+            "type": "string"
+          },
+          "cancelledAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelledat"
+          },
+          "cancelledBy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "member",
+                  "founder"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelledby"
+          },
+          "endsAt": {
+            "format": "date-time",
+            "title": "Endsat",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "title": "Phone",
+            "type": "string"
+          },
+          "sessionId": {
+            "title": "Sessionid",
+            "type": "string"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "title": "Startsat",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "confirmed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bookingId",
+          "bookedAt",
+          "status",
+          "cancelledAt",
+          "cancelledBy",
+          "sessionId",
+          "title",
+          "startsAt",
+          "endsAt",
+          "cancelUntil",
+          "name",
+          "phone"
+        ],
+        "title": "Booked",
+        "type": "object"
+      },
+      "BookedList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Booked"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "title": "BookedList",
+        "type": "object"
+      },
       "Event": {
         "additionalProperties": false,
         "properties": {
@@ -390,6 +515,18 @@
       "Maintenance": {
         "additionalProperties": false,
         "properties": {
+          "bookings": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bookings"
+          },
           "errorCode": {
             "const": "SITE_UNPUBLISHED",
             "default": "SITE_UNPUBLISHED",
@@ -427,6 +564,81 @@
           "siteId"
         ],
         "title": "Member",
+        "type": "object"
+      },
+      "Offered": {
+        "additionalProperties": false,
+        "properties": {
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/OfferedSession"
+            },
+            "title": "Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "open",
+          "sessions"
+        ],
+        "title": "Offered",
+        "type": "object"
+      },
+      "OfferedSession": {
+        "additionalProperties": false,
+        "properties": {
+          "cancelUntil": {
+            "format": "date-time",
+            "title": "Canceluntil",
+            "type": "string"
+          },
+          "closesAt": {
+            "format": "date-time",
+            "title": "Closesat",
+            "type": "string"
+          },
+          "endsAt": {
+            "format": "date-time",
+            "title": "Endsat",
+            "type": "string"
+          },
+          "left": {
+            "title": "Left",
+            "type": "integer"
+          },
+          "sessionId": {
+            "title": "Sessionid",
+            "type": "string"
+          },
+          "sessionVersion": {
+            "title": "Sessionversion",
+            "type": "string"
+          },
+          "startsAt": {
+            "format": "date-time",
+            "title": "Startsat",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionId",
+          "sessionVersion",
+          "title",
+          "startsAt",
+          "endsAt",
+          "closesAt",
+          "cancelUntil",
+          "left"
+        ],
+        "title": "OfferedSession",
         "type": "object"
       },
       "PageLink": {
@@ -614,10 +826,54 @@
         "title": "PublishedPage",
         "type": "object"
       },
+      "Reservation": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Answers",
+            "type": "object"
+          },
+          "consent": {
+            "title": "Consent",
+            "type": "boolean"
+          },
+          "sessionId": {
+            "title": "Sessionid",
+            "type": "string"
+          },
+          "sessionVersion": {
+            "title": "Sessionversion",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionId",
+          "sessionVersion",
+          "answers",
+          "consent"
+        ],
+        "title": "Reservation",
+        "type": "object"
+      },
       "Section": {
         "additionalProperties": false,
         "description": "One section of a component page. The component catalog defines its props.",
         "properties": {
+          "background": {
+            "anyOf": [
+              {
+                "pattern": "^(?:white|gray|tint|#[0-9A-F]{6})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background"
+          },
           "id": {
             "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$",
             "title": "Id",
@@ -651,12 +907,29 @@
       "Sections": {
         "additionalProperties": false,
         "description": "A page made of component sections. workers/ai/sections checks the props.",
+        "else": {
+          "properties": {
+            "blocks": {
+              "maxItems": 9
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "set": {
+              "const": "photo"
+            }
+          },
+          "required": [
+            "set"
+          ]
+        },
         "properties": {
           "blocks": {
             "items": {
               "$ref": "#/components/schemas/Section"
             },
-            "maxItems": 9,
+            "maxItems": 12,
             "minItems": 1,
             "title": "Blocks",
             "type": "array"
@@ -725,6 +998,18 @@
             "const": 2,
             "title": "Schemaversion",
             "type": "integer"
+          },
+          "set": {
+            "anyOf": [
+              {
+                "const": "photo",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set"
           },
           "siteName": {
             "maxLength": 20,
@@ -1254,6 +1539,248 @@
         "summary": "Public"
       }
     },
+    "/sites/{siteId}/booking": {
+      "get": {
+        "description": "The sessions a visitor can choose from, with the seats left.",
+        "operationId": "offered_sites__siteId__booking_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Offered"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No public page"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "summary": "Offered"
+      }
+    },
+    "/sites/{siteId}/bookings": {
+      "get": {
+        "description": "The member's own bookings, the newest first. Its name and phone can fill in the next one.",
+        "operationId": "my_bookings_sites__siteId__bookings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookedList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in to this site"
+          },
+          "404": {
+            "description": "Unknown before"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "summary": "My Bookings"
+      },
+      "post": {
+        "description": "Take one seat. Sending the same key and answers again returns the first booking.",
+        "operationId": "reserve_sites__siteId__bookings_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Reservation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booked"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in to this site"
+          },
+          "403": {
+            "description": "The founder closed booking"
+          },
+          "404": {
+            "description": "No public page or no such session"
+          },
+          "409": {
+            "description": "SESSION_FULL, SESSION_CLOSED, SESSION_CHANGED, ALREADY_BOOKED, or the key was used for another booking"
+          },
+          "422": {
+            "description": "Invalid request, or detail.fields with a message for each wrong answer"
+          },
+          "429": {
+            "description": "Too many bookings from this member"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "summary": "Reserve"
+      }
+    },
+    "/sites/{siteId}/bookings/{bookingId}/cancel": {
+      "post": {
+        "description": "Give the seat back. Repeating it returns the same cancelled booking.",
+        "operationId": "cancel_sites__siteId__bookings__bookingId__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bookingId",
+            "required": true,
+            "schema": {
+              "title": "Bookingid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booked"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in to this site"
+          },
+          "404": {
+            "description": "Not a booking of this member"
+          },
+          "409": {
+            "description": "CANCEL_CLOSED: past the time it could be cancelled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "Booking unavailable in split DB test mode"
+          }
+        },
+        "summary": "Cancel"
+      }
+    },
     "/sites/{siteId}/events": {
       "post": {
         "description": "Store one visit, seen block or button click. The server sets the time.",
@@ -1310,6 +1837,88 @@
           }
         },
         "summary": "Events"
+      }
+    },
+    "/sites/{siteId}/images/{assetId}": {
+      "get": {
+        "description": "Only photos referenced by the current public generation are visible.",
+        "operationId": "published_image_sites__siteId__images__assetId__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "siteId",
+            "required": true,
+            "schema": {
+              "title": "Siteid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "assetId",
+            "required": true,
+            "schema": {
+              "title": "Assetid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-none-match",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "If-None-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Quoted WebP digest",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Public image unchanged",
+            "headers": {
+              "ETag": {
+                "description": "Quoted WebP digest",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Image not in the current public release or unavailable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Published Image"
       }
     },
     "/sites/{siteId}/submissions": {

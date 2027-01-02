@@ -45,6 +45,65 @@ def form_version(form):
     return hashlib.sha256(json.dumps(form, sort_keys=True).encode()).hexdigest()[:16]
 
 
+_SUBMISSION_PATH = re.compile(r"^/sites/([a-zA-Z0-9-]+)/submissions$")
+_STATIC_HOST_ORIGIN = re.compile(
+    r"^https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.grigo\.site$"
+)
+
+
+def submission_site_id(path: str) -> str | None:
+    match = _SUBMISSION_PATH.fullmatch(path.rstrip("/"))
+    return match.group(1) if match else None
+
+
+def static_origin_allowed(site_id: str, origin: str | None) -> bool:
+    """Allow credential-free cross-origin submissions only from registered *.grigo.site hosts of site_id."""
+    if not origin:
+        return False
+    match = _STATIC_HOST_ORIGIN.fullmatch(origin)
+    if not match:
+        return False
+    import os
+    import sqlite3
+
+    from packages import domains
+    from packages.local import db
+    from packages.sitespec import ROOT
+    from packages.visits import split
+
+    if split():
+        return False
+    slug = match.group(1)
+    try:
+        if os.getenv("GRIGO_STORAGE", "sqlite") == "sqlite":
+            path = ROOT / os.getenv("GRIGO_DATA", ".local-data") / "mock.sqlite"
+            if not path.exists():
+                return False
+            # Read-only lookup with a short timeout so untrusted Origin headers never
+            # acquire BEGIN IMMEDIATE or block the event loop / writers.
+            # Encode literal '#' and '%' in directory names before adding SQLite options.
+            conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=1)
+            try:
+                return slug in domains.addresses(conn, site_id)
+            except sqlite3.OperationalError:
+                return False
+            finally:
+                conn.close()
+        with db("runtime") as conn:
+            return slug in domains.addresses(conn, site_id)
+    except Exception:
+        return False
+
+
+def static_cors_headers(origin: str, *, preflight: bool = False) -> dict[str, str]:
+    headers = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"}
+    if preflight:
+        headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        headers["Access-Control-Allow-Headers"] = "Content-Type, Idempotency-Key"
+        headers["Access-Control-Max-Age"] = "600"
+    return headers
+
+
 @contextmanager
 def form_store(scope="control"):
     # infra/postgres/prototype/runtime.sql has the same table with its permissions.
@@ -140,9 +199,20 @@ def received_count(site, release, start, end):
         ).fetchone()[0]
 
 
-def listing(conn, site, before=None):
+def mark(conn, site, submission, status):
+    """Set received or done, and return it as listed."""
+    if not conn.execute(
+        "UPDATE submissions SET status=? WHERE site=? AND id=?", (status, site, submission)
+    ).rowcount:
+        raise HTTPException(404, "unknown submission")
+    return listing(conn, site, only=submission)["items"][0]
+
+
+def listing(conn, site, before=None, only=None):
     """The newest submissions, or the ones older than the submission named before."""
     where, values = "site=?", [site]
+    if only:
+        where, values = where + " AND id=?", [site, only]
     if before:
         last = conn.execute(
             "SELECT created, id FROM submissions WHERE site=? AND id=?", (site, before)

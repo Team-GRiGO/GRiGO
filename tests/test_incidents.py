@@ -150,6 +150,132 @@ def check(generation, site=A):
         return get(conn, site, incidents.CHECK, str(generation))
 
 
+@pytest.fixture
+def photo_history(site, tmp_path, monkeypatch):
+    """Two previously checked photos, followed by a broken third generation."""
+    from copy import deepcopy
+    from hashlib import sha256
+    from packages import stock_photos
+
+    site.broken.clear()
+    worker.run_once()
+    publish(site, "V3")
+    site.broken.add((A, live(site)["releaseId"]))
+    monkeypatch.setattr(stock_photos, "ROOT", tmp_path)
+    monkeypatch.delenv("GRIGO_DEV_STUDIO_PUBLIC", raising=False)
+    (tmp_path / ".local-data").mkdir(exist_ok=True)
+    images = tmp_path / "apps/studio/out/sections/photos"
+    images.mkdir(parents=True)
+    for name in ("earlier", "latest"):
+        (images / f"stock_{name}.webp").write_bytes(name.encode())
+
+    def receipt(*names):
+        lock = {"photos": {"count": len(names)}}
+        (tmp_path / "components.lock.json").write_text(json.dumps(lock))
+        files = {f"photos/stock_{name}.webp": sha256(name.encode()).hexdigest() for name in names}
+        result = {"lock": lock, "web": {"studio": files}}
+        (tmp_path / ".local-data/component-release.json").write_text(json.dumps(result))
+
+    def seed(*, additional=False):
+        with db() as conn:
+            for gen, name in (("1", "earlier"), ("2", "latest")):
+                old = get(conn, A, "release-history", gen)
+                page = deepcopy(SECTIONS)
+                page["blocks"][1]["props"]["backgroundImage"] = f"asset_stock_{name}"
+                if additional and gen == "2":
+                    old["pages"] = [{"path": "about", "title": "About", "spec": page}]
+                    old["mainSpecHash"] = releases.spec_hash(old["spec"])
+                else:
+                    old["spec"] = page
+                old["specHash"] = releases.release_hash(old["spec"], old.get("pages", []))
+                original = get(conn, A, incidents.CHECK, gen)
+                assert original["status"] == "passed"
+                put(conn, A, "release-history", gen, old)
+                put(conn, A, incidents.CHECK, gen, dict(original, specHash=old["specHash"]))
+
+    site.seed = seed
+    site.receipt = receipt
+    site.unreadable = lambda: (tmp_path / ".local-data/component-release.json").write_text("{}")
+    return site
+
+
+@pytest.mark.parametrize("additional", [False, True])
+def test_held_photo_skips_only_unavailable_restore_candidates(photo_history, additional):
+    site = photo_history
+    site.seed(additional=additional)
+    site.receipt("earlier")
+    incident = fail_twice(site)
+    assert incident["status"] == "awaiting_approval" and incident["target"]["generation"] == 1
+    assert "stock_" not in json.dumps(incident)
+    assert approve(site, incident).status_code == 200
+    assert live(site)["spec"]["blocks"][1]["props"]["backgroundImage"] == "asset_stock_earlier"
+
+
+@pytest.mark.parametrize("additional", [False, True])
+def test_candidate_held_after_selection_requires_new_operator_approval(photo_history, additional):
+    site = photo_history
+    site.seed(additional=additional)
+    site.receipt("earlier", "latest")
+    original = fail_twice(site)
+    assert original["target"]["generation"] == 2
+    before = live(site)
+    site.receipt("earlier")
+    rejected = approve(site, original)
+    detail = "STOCK_PHOTO_UNAVAILABLE" + (":about:2" if additional else "")
+    assert rejected.status_code == 409 and rejected.json()["detail"] == detail
+    [fresh] = feed(site)
+    assert fresh["target"]["generation"] == 1 and fresh["version"] > original["version"]
+    assert "restore_approved" not in kinds(fresh) and fresh["restoreRequestId"] is None
+    assert approve(site, original).status_code == 409 and live(site) == before
+    with db() as conn:
+        assert releases.current_generation(conn, A) == 3
+        assert get(conn, "*", "incident-restore-key", "approve") is None
+        assert get(conn, A, "release-history", "2")["specHash"] == original["target"]["specHash"]
+    assert approve(site, fresh, "new-approval").status_code == 200
+    assert live(site)["spec"]["blocks"][1]["props"]["backgroundImage"] == "asset_stock_earlier"
+
+
+def test_all_prior_photos_held_is_manual(photo_history):
+    site = photo_history
+    site.seed()
+    site.receipt("latest")
+    original = fail_twice(site)
+    site.receipt()
+    assert approve(site, original).status_code == 409
+    [incident] = feed(site)
+    assert (incident["status"], incident["reason"], incident["target"]) == ("manual", "NO_GOOD_VERSION", None)
+
+
+@pytest.mark.parametrize("after_selection", [False, True])
+def test_missing_photo_receipt_waits_for_checker_and_never_selects_older(photo_history, after_selection):
+    from fastapi import HTTPException
+
+    site = photo_history
+    site.seed()
+    site.receipt("earlier", "latest")
+    if after_selection:
+        original = fail_twice(site)
+        site.unreadable()
+        rejected = approve(site, original)
+        assert rejected.status_code == 503 and rejected.json()["detail"] == "STOCK_PHOTO_CHECK_FAILED"
+    else:
+        site.unreadable()
+        fail_twice(site)
+    with db() as conn, pytest.raises(HTTPException, match="STOCK_PHOTO_CHECK_FAILED"):
+        incidents.good_version(conn, A, 3)
+    [waiting] = feed(site)
+    assert (waiting["status"], waiting["reason"], waiting["target"]) == ("checking", None, None)
+    assert kinds(waiting)[-1] == "checker_error" and check(3)["checkerError"]
+    assert approve(site, waiting).status_code == 409
+    site.receipt("earlier", "latest")
+    site.clock[0] += 60
+    worker.run_once()
+    [recovered] = feed(site)
+    assert not check(3)["checkerError"]
+    assert recovered["status"] == "awaiting_approval" and recovered["target"]["generation"] == 2
+    assert recovered["version"] > waiting["version"] and recovered["restoreRequestId"] is None
+
+
 def test_broken_page_is_restored_only_after_approval_and_a_new_check(site):
     with db() as conn:
         before = conn.execute(

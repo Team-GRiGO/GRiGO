@@ -123,6 +123,18 @@ const detail = {
   assignee: null,
   history: [{ action: "created", actor: null, at: time, status: "open" }],
 };
+const totals = {
+  tokens: { input: 1600, cacheRead: 400, cacheWrite: 0, output: 400, total: 2000 }, tasks: 1, calls: 3, unconfirmed: 1, running: 1,
+};
+// 2026-12-31 하루(KST). 집계는 그 전에 시작했다.
+const usage = {
+  asOf: time, since: "2026-12-01T00:00:00Z", start: "2026-12-31T00:00:00+09:00", end: "2027-01-01T00:00:00+09:00",
+  total: totals, kinds: [{ kind: "generate", ...totals }], days: [{ date: "2026-12-31", ...totals }], sites: [{ siteId: null, ...totals }],
+};
+const noCalls = {
+  ...usage, total: { tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, total: 0 }, tasks: 0, calls: 0, unconfirmed: 0, running: 0 },
+  kinds: [], days: [], sites: [],
+};
 const json = (body: unknown) => ({ ok: true, json: async () => body });
 
 function mockOperations(
@@ -134,10 +146,11 @@ function mockOperations(
     const result = handler(path, init);
     if (result !== undefined) return result;
     if (path === "me") return json({ role, userId: "operator-a" });
-    if (path === "overview") return json(summary);
+    if (path === "overview?limit=50&offset=0" || path === "overview?limit=50&siteId=site-a") return json(summary);
     if (path === "support/requests") return json([row]);
     if (path === "controls?limit=20" || path === "controls?limit=3" || path === "tasks?limit=200") return json([]);
     if (path === "incidents") return json({ asOf: time, mfaUntil: null, checkedAt: time, uncheckedSites: 0, incidents: [] });
+    if (path === "usage?period=today") return json(usage);
     throw new Error("Unexpected request: " + path);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -195,7 +208,7 @@ it("작업 상세에서 사이트 설정을 검토하고 미확인 변경은 같
       applied = true;
       return { ok: false, status: 503 };
     }
-    if (path === "overview" && applied) return json({
+    if (path === "overview?limit=50&siteId=site-a" && applied) return json({
       ...summary,
       sites: [{ ...summary.sites[0], siteBlocked: { ai: false, publish: false } }],
     });
@@ -285,7 +298,7 @@ it("이미 같은 상태이면 적용됐다고 하지 않고 이력에 남지 �
         target: "publish", blocked: true, siteId: null, reason: "전환 점검", before: true, userId: "operator-a", at: time,
       });
     }
-    if (path === "overview" && posted) return json({ ...summary, blocked: { ai: true, publish: true } });
+    if (path === "overview?limit=50&offset=0" && posted) return json({ ...summary, blocked: { ai: true, publish: true } });
   });
   fireEvent.click(await screen.findByRole("button", { name: "작업 제어" }));
   fireEvent.click(await screen.findByRole("button", { name: "게시 중지" }));
@@ -303,7 +316,7 @@ it("전체 게시 변경이 409이면 새 설정을 조회하고 같은 요청�
       conflict = true;
       return { ok: false, status: 409 };
     }
-    if (path === "overview" && conflict) return json({
+    if (path === "overview?limit=50&offset=0" && conflict) return json({
       ...summary,
       blocked: { ai: true, publish: true },
     });
@@ -472,6 +485,24 @@ it("조회 전용에는 장애 기록만 보이고 복원 검토가 없다", asy
 });
 
 it.each([
+  [409, "STOCK_PHOTO_UNAVAILABLE:about:1,3", "/about 페이지 1, 3번째 섹션"],
+  [409, "STOCK_PHOTO_UNAVAILABLE", "사용할 수 없는 공용 사진"],
+  [503, "STOCK_PHOTO_CHECK_FAILED", "사진 승인 정보"],
+])("복원할 수 없는 사진 %s · %s은 버전 충돌 또는 게시 중지와 구분한다", async (status, detail, message) => {
+  mockOperations("admin", (path) => {
+    if (path === "incidents") return json(incidentFeed);
+    if (path === restorePath) return { ok: false, status, json: async () => ({ detail }) };
+  });
+  await openIncidents();
+  fireEvent.click(screen.getByRole("button", { name: "site-a 복원 검토" }));
+  fireEvent.click(screen.getByRole("button", { name: "site-a 복원 승인" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain(message);
+  expect(alert.textContent).toContain("복원하지 않았어요");
+  expect(screen.queryByRole("region", { name: "site-a 복원 확인" })).toBeNull();
+});
+
+it.each([
   [409, "사이트 상태가 바뀌어"],
   [428, "최근 5분 안에 인증 앱으로"],
 ])("복원 승인이 %s이면 확인을 닫고 최신 상태를 불러온다", async (status, message) => {
@@ -582,7 +613,7 @@ it("점검이 멈춰도 진행 중인 장애를 함께 표시한다", async () =
 
 it("전체 중지가 아닌 대상만 중지된 사이트를 현황에 표시한다", async () => {
   const blocked = { ai: true, publish: true };
-  mockOperations("admin", (path) => path === "overview" ? json({
+  mockOperations("admin", (path) => path === "overview?limit=50&offset=0" ? json({
     ...summary,
     sites: [
       { siteId: "site-a", blocked, siteBlocked: blocked },
@@ -593,6 +624,70 @@ it("전체 중지가 아닌 대상만 중지된 사이트를 현황에 표시한
   expect(pair("게시 · site-a")).toBe("게시 · site-a중지");
   expect(pair("AI 생성")).toBe("AI 생성중지");
   expect(screen.getAllByText("중지")).toHaveLength(2);
+});
+
+const lastSite = "founder-" + "5".repeat(32);
+const paged = (path: string) => {
+  if (path === "tasks") return json([{
+    kind: "job", id: "job-55", type: "edit", siteId: lastSite, createdAt: time, outcome: "failed",
+  }]);
+  const first = path === "overview?limit=50&offset=0";
+  if (!first && path !== "overview?limit=50&offset=50" && path !== "overview?limit=50&siteId=" + lastSite)
+    return undefined;
+  const siteBlocked = { ai: true, publish: true };
+  return json({
+    ...summary,
+    page: { offset: first ? 0 : 50, limit: 50, total: 51, nextOffset: first ? 50 : null,
+      blockedCounts: { ai: 1, publish: 1 } },
+    sites: first ? [{ ...summary.sites[0], siteBlocked: { ai: false, publish: false } }]
+      : [{ siteId: lastSite, blocked: siteBlocked, siteBlocked }],
+  });
+};
+
+it("현황은 다른 페이지의 중지 수도 보이고 개별 중지는 현재 페이지에서 필터링한다", async () => {
+  mockOperations("viewer", paged);
+  expect(await screen.findByText("전체 중지 · 개별 중지 1곳")).toBeTruthy();
+  expect(screen.getByText("전체 정상 · 개별 중지 1곳")).toBeTruthy();
+  expect(screen.queryByText("게시 · " + lastSite)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "다음" }));
+  expect(await screen.findByText("게시 · " + lastSite)).toBeTruthy();
+  expect(screen.getByText("AI 생성 · " + lastSite)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("이 페이지의 개별 중지"), { target: { value: "ai" } });
+  expect(screen.queryByText("게시 · " + lastSite)).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "다음" }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "이전" }));
+  expect(await screen.findByText("전체 51곳 중 1~50번째")).toBeTruthy();
+});
+
+it("작업 기록에서 마지막 페이지로 이동하고 페이지가 바뀌면 전체 작업을 조작하지 않는다", async () => {
+  const requests = mockOperations("admin", paged);
+  fireEvent.click(await screen.findByRole("button", { name: "작업 기록" }));
+  fireEvent.click(await screen.findByRole("button", { name: "작업 상세 job-55" }));
+  fireEvent.click(screen.getByRole("button", { name: "이 사이트 작업 제어" }));
+  const scope = await screen.findByLabelText<HTMLSelectElement>("적용 범위");
+  expect(scope.value).toBe(lastSite);
+  expect(screen.getByLabelText("변경 사유")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "이전" }));
+  expect(await screen.findByText("전체 51곳 중 1~50번째")).toBeTruthy();
+  expect(scope.value).not.toBe("");
+  expect(screen.queryByLabelText("변경 사유")).toBeNull();
+  expect(screen.queryByRole("button", { name: "AI 생성 재개" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("사이트 ID"), { target: { value: lastSite } });
+  fireEvent.click(screen.getByRole("button", { name: "찾기" }));
+  await waitFor(() => expect(scope.value).toBe(lastSite));
+  expect(requests.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0);
+});
+
+it("검색한 사이트가 없는 경우 제어 대상이 전체 범위로 바뀌지 않는다", async () => {
+  const requests = mockOperations("admin", (path) => path.endsWith("siteId=founder-b") ?
+    { ok: false, status: 404 } : paged(path));
+  fireEvent.click(await screen.findByRole("button", { name: "작업 제어" }));
+  fireEvent.change(await screen.findByLabelText("사이트 ID"), { target: { value: "founder-b" } });
+  fireEvent.click(screen.getByRole("button", { name: "찾기" }));
+  expect(await screen.findByText(/해당 사이트를 찾지 못했어요/)).toBeTruthy();
+  expect(screen.getByLabelText<HTMLSelectElement>("적용 범위").value).not.toBe("");
+  expect(screen.queryByRole("button", { name: "게시 중지" })).toBeNull();
+  expect(requests.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0);
 });
 
 it("장애 수 조회에 실패하면 메뉴에 알리고 다시 성공하면 수를 표시한다", async () => {
@@ -643,4 +738,163 @@ it("15초마다 배경 조회하고 확인 중에는 멈추며 실패하면 이�
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each([
+  ["집계", json(usage), /호출 3회 · 토큰 2,000미확인 1건 · 진행 중 1건$/],
+  ["실제 0건", json(noCalls), /호출 0회 · 토큰 0미확인 0건 · 진행 중 0건$/],
+  ["모두 미확인", json({ ...noCalls, total: { ...noCalls.total, calls: 2, unconfirmed: 2 } }), /호출 2회 · 토큰 모름미확인 2건 · 진행 중 0건$/],
+  ["집계 시작 전", json({ ...noCalls, since: usage.end }), /호출 수 수집 전$/],
+  ["조회 실패", { ok: false, status: 503 }, /호출 수 조회 실패$/],
+])("현황의 오늘 AI 호출은 %s을 구분한다", async (_, response, expected) => {
+  mockOperations("viewer", (path) => path === "usage?period=today" ? response : undefined);
+  expect((await screen.findByRole("button", { name: /^오늘 AI 작업/ })).textContent).toMatch(expected);
+});
+
+const cells = (table: string) => within(screen.getByRole("region", { name: table })).getAllByRole("row").slice(1)
+  .map((line) => [...line.children].map((cell) => cell.textContent));
+const openCost = async () => {
+  fireEvent.click(await screen.findByRole("button", { name: "사용량과 비용" }));
+  return screen.findByLabelText("조회 기간", { selector: "select" });
+};
+
+it("조회 전용도 사용량을 보고 캐시를 다시 더하지 않으며 비용은 수집 전으로 둔다", async () => {
+  mockOperations("viewer");
+  await openCost();
+  await screen.findByRole("heading", { name: "종류별 사용량" });
+  const line = ["1", "3", "1", "1", "1,600", "400", "400", "2,000"];
+  expect(cells("종류별 사용량")).toEqual([["페이지 생성", ...line]]);
+  expect(cells("사이트별 사용량")).toEqual([["사이트 미기록", ...line]]);
+  expect(screen.getByText("확인된 토큰").parentElement?.textContent).toBe("확인된 토큰2,000미확인 1건 · 진행 중 1건");
+  expect(pair("확인분")).toBe("확인분수집 전");
+  expect(pair("직접 귀속")).toBe("직접 귀속수집 전");
+});
+
+it("집계를 시작한 달은 날마다 수집 전, 0건, 사용량을 나누고 오지 않은 날은 뺀다", async () => {
+  mockOperations("admin", (path) => path === "usage?period=month" ? json({
+    ...usage, start: "2026-12-28T00:00:00+09:00", end: "2027-01-28T00:00:00+09:00", since: "2026-12-29T03:00:00Z",
+  }) : undefined);
+  fireEvent.change(await openCost(), { target: { value: "month" } });
+  await screen.findByRole("heading", { name: "날짜별 사용량" });
+  expect(cells("날짜별 사용량").map((line) => line.slice(0, 3))).toEqual([
+    ["2026-12-28", "수집 전"], ["2026-12-29", "0", "0"], ["2026-12-30", "0", "0"], ["2026-12-31", "1", "3"],
+  ]);
+  expect(screen.getByText(/그 전은 수집 전이라 합계에 없어요/)).toBeTruthy();
+});
+
+it("직접 지정은 두 날짜를 정한 뒤 조회하고 실패를 0으로 바꾸지 않으며 다시 시도한다", async () => {
+  let failing = true;
+  const custom = "usage?period=custom&start=2026-11-01&end=2026-12-01";
+  const fetchMock = mockOperations("admin", (path) => {
+    if (path === custom) return failing ? { ok: false, status: 503 } : json({
+      ...noCalls, start: "2026-11-01T00:00:00+09:00", end: "2026-12-01T00:00:00+09:00",
+    });
+  });
+  const select = await openCost();
+  await screen.findByRole("heading", { name: "종류별 사용량" });
+  fireEvent.change(select, { target: { value: "custom" } });
+  expect(screen.queryByText("2,000")).toBeNull();
+  fireEvent.change(screen.getByLabelText("시작일"), { target: { value: "2026-11-01" } });
+  const end = screen.getByLabelText<HTMLInputElement>("종료일(제외)");
+  expect([end.min, end.max]).toEqual(["2026-11-02", "2026-12-02"]);
+  fireEvent.change(end, { target: { value: "2026-12-01" } });
+  expect(fetchMock.mock.calls.some(([url]) => url.includes("custom"))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "조회" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("AI 사용량을 불러오지 못했어요.");
+  expect(screen.getByText("조회 실패")).toBeTruthy();
+  expect(screen.queryByText("확인된 토큰")).toBeNull();
+  failing = false;
+  fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+  expect(await screen.findByText(/그 전 기간의 사용량은 알 수 없어요/)).toBeTruthy();
+  expect(screen.queryByText("확인된 토큰")).toBeNull();
+});
+
+it("같은 날짜로 다시 조회하면 새로 불러오고 늦게 온 이전 응답과 이전 합계는 쓰지 않는다", async () => {
+  const withTotal = (total: number) => json({ ...usage, total: { ...totals, tokens: { ...totals.tokens, total } } });
+  const waiting: ((value: unknown) => void)[] = [];
+  mockOperations("admin", (path) => path === "usage?period=month" || path.startsWith("usage?period=custom")
+    ? new Promise((resolve) => waiting.push(resolve)) : undefined);
+  const select = await openCost();
+  const shown = () => screen.queryByText("확인된 토큰")?.parentElement?.textContent ?? null;
+  await waitFor(() => expect(shown()).toContain("2,000"));
+  fireEvent.change(select, { target: { value: "month" } });
+  fireEvent.change(select, { target: { value: "custom" } });
+  fireEvent.change(screen.getByLabelText("시작일"), { target: { value: "2026-12-01" } });
+  fireEvent.change(screen.getByLabelText("종료일(제외)"), { target: { value: "2026-12-31" } });
+  fireEvent.click(screen.getByRole("button", { name: "조회" }));
+  await waitFor(() => expect(waiting).toHaveLength(2));
+  await act(async () => waiting[1](withTotal(7001)));
+  await act(async () => waiting[0](withTotal(6001)));
+  expect(shown()).toContain("7,001");
+  fireEvent.click(screen.getByRole("button", { name: "조회" }));
+  await waitFor(() => expect(waiting).toHaveLength(3));
+  expect(shown()).toBeNull();
+  await act(async () => waiting[2](withTotal(8001)));
+  expect(shown()).toContain("8,001");
+});
+
+it("사용량 조회가 403이면 세션 역할을 다시 확인한다", async () => {
+  let denied = false;
+  mockOperations("admin", (path) => {
+    if (path === "me" && denied) return json({ role: "viewer", userId: "operator-a" });
+    if (path === "usage?period=month" && !denied) {
+      denied = true;
+      return { ok: false, status: 403 };
+    }
+    if (path === "usage?period=month") return json(usage);
+  });
+  fireEvent.change(await openCost(), { target: { value: "month" } });
+  expect(await screen.findByText("조회 전용")).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "종류별 사용량" })).toBeTruthy();
+});
+
+const job = "a".repeat(32);
+const call = {
+  attemptId: "1", order: 1, siteId: "site-a", kind: "generate", model: "fake", startedAt: time, status: "confirmed", result: "ok",
+  input: 700, cacheRead: 200, cacheWrite: null, output: 300, latencyMs: 1500,
+};
+async function openTask(since: string, calls: unknown[], task = {}) {
+  const fetchMock = mockOperations("viewer", (path) => {
+    if (path === "tasks") return json([{ kind: "job", id: job, type: "generate", siteId: "site-a", createdAt: time, outcome: "succeeded", ...task }]);
+    if (path === "usage/calls?taskId=" + job) return json({ since, calls });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "작업 기록" }));
+  fireEvent.click(await screen.findByRole("button", { name: "작업 상세 " + job }));
+  return fetchMock;
+}
+
+it("작업 상세는 호출을 차례대로 보이고 모르는 토큰을 0으로 바꾸지 않는다", async () => {
+  await openTask(usage.since, [call, {
+    ...call, attemptId: "2", order: 2, status: "unknown", result: null, input: null, cacheRead: null, output: null, latencyMs: null,
+  }]);
+  await screen.findByRole("region", { name: "AI 호출 내역" });
+  const rows = cells("AI 호출 내역").map((line) => [line[0], ...line.slice(3, 10)]);
+  expect(rows).toEqual([
+    ["1", "완료", "확인", "700", "200", "모름", "300", "1.5초"],
+    ["2", "모름", "미확인", "모름", "모름", "모름", "모름", "모름"],
+  ]);
+  expect(pair("AI 호출 2회 · 미확인 1건 · 진행 중 0건")).toContain("확인된 토큰 1,000");
+});
+
+it.each([
+  [0, "확인된 토큰 0"],
+  [null, "확인된 토큰 모름"],
+])("일부만 확인한 호출의 출력이 %s이면 %s으로 합친다", async (output, expected) => {
+  await openTask(usage.since, [{ ...call, status: "partial", input: null, cacheRead: null, output }]);
+  await screen.findByRole("region", { name: "AI 호출 내역" });
+  expect(pair("AI 호출 1회 · 미확인 1건 · 진행 중 0건")).toContain(expected);
+});
+
+it.each([
+  ["수집 전 작업", "2026-12-31T01:00:00Z", /^AI 호출수집 전$/],
+  ["호출이 없던 작업", usage.since, /^기록된 AI 호출이 없어요\.$/],
+])("호출 기록이 없으면 %s을 구분한다", async (_, since, expected) => {
+  await openTask(since, []);
+  expect(await screen.findByText((_text, element) => expected.test(element?.textContent ?? "") && element?.tagName !== "SPAN")).toBeTruthy();
+});
+
+it("게시 기록은 AI 호출을 조회하지 않는다", async () => {
+  const fetchMock = await openTask(usage.since, [], { kind: "release", type: "publish" });
+  expect(screen.getByRole("region", { name: "작업 상세" })).toBeTruthy();
+  expect(fetchMock.mock.calls.some(([url]) => url.includes("usage/calls"))).toBe(false);
 });

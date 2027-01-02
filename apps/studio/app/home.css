@@ -53,12 +53,51 @@
   font-size: 17px;
   color: var(--g-mute);
 }
-/* 로그아웃이나 로그인 확인에 실패했을 때. 아래 빈 줄에 두어 제목과 입력창이 움직이지 않는다. */
-.g-home .g-home-error {
+/* 로그아웃이나 로그인·초안 확인에 실패했을 때와 초안을 확인하는 동안. 아래 빈 줄에 두어 제목과 입력창이 움직이지 않는다. */
+.g-home-info {
   grid-row: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.g-home-note .g-retry {
+  margin-top: 4px;
+}
+.g-home-info > nav {
+  margin-block: auto 16px;
+}
+@media (max-width: 480px) {
+  .g-home {
+    height: auto;
+    min-height: max(560px, 100svh);
+  }
+  .g-home-info {
+    min-height: 92px;
+  }
+  .g-home-info > nav {
+    margin-right: 72px;
+  }
+}
+@media (max-width: 350px) {
+  .g-home { padding-inline: 12px; }
+  .g-home-intro { padding-bottom: 22px; }
+  .g-home-intro .g-home-sub { margin-top: 12px; font-size: 15px; }
+  .g-home-info > nav { margin-right: 78px; column-gap: 8px; }
+}
+.g-home .g-home-error {
   margin: 14px 0 0;
   font-size: 13px;
   color: var(--g-error-text);
+}
+/* 금방 끝나면 번쩍이지 않게 0.5초 뒤에 보여준다. 도는 원은 제작 화면의 .g-wait와 같다. */
+.g-home .g-wait {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--g-text-sub);
+  animation: g-enter 0.2s 0.5s both;
 }
 /* 자동 타이핑: 입력창의 글자 위치와 겹친다. 첨부한 파일이 위에 생기면 함께 내려간다. */
 .g-write {
@@ -93,6 +132,10 @@
   .g-home *::after {
     transition: none !important;
     animation: none !important;
+  }
+  /* 움직임은 없애도 0.5초 뒤에 보이는 것은 남긴다. */
+  .g-home .g-wait {
+    animation: g-enter 0s 0.5s both !important;
   }
 }
 
