@@ -1056,9 +1056,17 @@ function Studio({ onSignedOut }: { onSignedOut: () => void }) {
     const hash = hashOf(answered);
     try {
       // 화면을 먼저 잠그고 남은 저장을 끝낸 뒤에 보낸다. 다른 탭이 먼저 저장했으면 보내지 않고 묻는다.
-      const elsewhere = !versions.current.has(hash) && (shown.length
-        ? await saving.changed(target, (d) => shown.some((s) => s.jobId === d.jobId && s.revision === d.revision && same(s.spec, d.spec)))
-        : await saving.flush());
+      let elsewhere = false;
+      if (!versions.current.has(hash)) {
+        if (shown.length) {
+          const server = await loadDraft(target);
+          if (turn !== run.current) return;
+          if (shown.some((s) => s.jobId === server.jobId && s.revision === server.revision && same(s.spec, server.spec))) {
+            // 고르지 않은 공개본의 버전은 이번 요청에만 쓰고 자동 저장 기준은 유지한다.
+            versions.current.set(hash, server.version);
+          } else elsewhere = await saving.changed(target);
+        } else elsewhere = await saving.flush();
+      }
       if (turn !== run.current) return;
       if (elsewhere) return failed(text, SAVED_ELSEWHERE, files);
       editing.reset();

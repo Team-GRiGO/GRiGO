@@ -5018,8 +5018,8 @@ test("초안 버전 · 다른 탭의 저장과 공개가 겹치면 공개 충돌
   await other.close();
 });
 
-for (const changedAgain of [false, true]) {
-  test(`초안 버전 · 공개 충돌을 고르지 않고 새로 만들기 (${changedAgain ? "추가 저장" : "본 내용 그대로"})`, async ({ page, request }) => {
+for (const outcome of ["success", "changed", "failed", "stopped"] as const) {
+  test(`초안 버전 · 공개 충돌을 고르지 않고 새로 만들기 (${outcome})`, async ({ page, request }) => {
     const { open } = await savedDraft(page);
     const other = await open();
     const title = other.locator('[data-block="title"]');
@@ -5029,7 +5029,7 @@ for (const changedAgain of [false, true]) {
     await publish(other);
     await page.reload();
     await expect(page.getByRole("alertdialog", { name: "다른 창에서 공개한 내용이 있어요" })).toBeVisible();
-    if (changedAgain) {
+    if (outcome === "changed") {
       await title.dblclick();
       await other.getByLabel("제목", { exact: true }).fill("선택 뒤에 다시 저장한 제목");
       const saved = other.waitForResponse((r) => DRAFT.test(r.url()) && r.request().method() === "POST" && r.ok());
@@ -5039,6 +5039,14 @@ for (const changedAgain of [false, true]) {
     const url = "http://127.0.0.1:8000/v1/sites/founder-a/draft";
     const headers = { Authorization: "Bearer dev-a" };
     const before = await (await request.get(url, { headers })).json();
+    if (outcome === "failed") {
+      await page.route("**/generations", (route) => route.fulfill(answer({ detail: "busy" }, 429)));
+    } else if (outcome === "stopped") {
+      await page.route("**/generations", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await route.fulfill(answer({ detail: "busy" }, 429)).catch(() => {});
+      });
+    }
     const posted: { version: number }[] = [];
     page.on("request", (r) => {
       if (/\/generations$/.test(r.url()) && r.method() === "POST") posted.push(r.postDataJSON());
@@ -5049,15 +5057,22 @@ for (const changedAgain of [false, true]) {
     await prompt.press("Enter");
     await page.getByRole("alertdialog", { name: "새로 만들까요?" }).getByRole("button", { name: "새로 만들기" }).click();
     const conflict = page.getByRole("alertdialog", { name: "다른 창에서 고친 내용이 있어요" });
-    if (changedAgain) {
+    if (outcome === "changed") {
       await expect(conflict).toBeVisible();
       expect(posted).toHaveLength(0);
       expect(await (await request.get(url, { headers })).json()).toEqual(before);
     } else {
       await expect.poll(() => posted.length).toBe(1);
       expect(posted[0].version).toBe(before.version);
-      await expect(page.getByText("첫 화면이 완성됐어요", { exact: true })).toBeVisible();
-      await expect(conflict).toBeHidden();
+      if (outcome === "stopped") await page.getByRole("button", { name: "만들기 멈추기", exact: true }).click();
+      if (outcome === "success") {
+        await expect(page.getByText("첫 화면이 완성됐어요. 바꾸고 싶은 점이 있으면 편하게 말해주세요.", { exact: true })).toBeVisible();
+        await expect(conflict).toBeHidden();
+      } else {
+        await expect(page.getByRole("button", { name: "만들기 멈추기", exact: true })).toBeHidden();
+        await page.waitForTimeout(2500);
+        expect(await (await request.get(url, { headers })).json()).toEqual(before);
+      }
     }
     await other.close();
   });
