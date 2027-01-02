@@ -664,3 +664,88 @@ def test_feature_migration_matches_original_and_detects_drift(web, tmp_path, mon
             migrate(source, web)
     finally:
         source.close()
+
+
+def test_voice_permissions_and_migration_on_rds(web, tmp_path, monkeypatch):
+    from packages import voice
+
+    setup_site()
+    cfg = voice.VoiceConfig(
+        review=voice.ReviewConfig(enabled=True, prompt="후기를 남겨주세요", tags=["친절"], requireComment=False),
+        survey=voice.SurveyConfig(enabled=False),
+        consentPurpose="서비스 개선 목적",
+    )
+    with db() as conn:
+        saved = voice.save_config(conn, SITE, cfg)
+        voice.set_open(conn, SITE, True)
+    with db("runtime", read_only=True) as conn:
+        assert voice.offered(conn, SITE)["open"] is True
+    sub = voice.VoiceSubmission(
+        kind="review",
+        voiceVersion=saved["voiceVersion"],
+        rating=5,
+        comment="좋아요 010-1111-2222",
+        tags=["친절"],
+        consent=True,
+    )
+    with voice.voice_store("runtime") as conn:
+        first = voice.receive(conn, SITE, "k-rds-1", sub, "127.0.0.1")
+        again = voice.receive(conn, SITE, "k-rds-1", sub, "127.0.0.1")
+        assert again["entryId"] == first["entryId"]
+    with voice.voice_store() as conn:
+        listed = voice.listing(conn, SITE)["items"]
+        assert len(listed) == 1 and listed[0]["refinement"]["piiMasked"] is True
+        assert voice.moderate(conn, SITE, first["entryId"], "approved")["moderation"] == "approved"
+        assert voice.summary(conn, SITE)["reviews"]["count"] == 1
+    for scope, query in (
+        ("runtime", "SELECT payload FROM voice_entries"),
+        ("runtime", "SELECT redacted_summary FROM voice_refinements"),
+        ("runtime", "UPDATE voice_entries SET moderation='approved'"),
+        ("control", "UPDATE voice_entries SET payload='{}'"),
+    ):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with web(scope) as conn:
+                conn.execute(query)
+
+
+def test_voice_migration_on_rds(web, tmp_path, monkeypatch):
+    from packages import voice
+
+    cfg = voice.VoiceConfig(
+        review=voice.ReviewConfig(enabled=True, prompt="후기를 남겨주세요", tags=["친절"], requireComment=False),
+        survey=voice.SurveyConfig(enabled=False),
+        consentPurpose="서비스 개선 목적",
+    )
+    with monkeypatch.context() as src_env:
+        src_env.setenv("GRIGO_STORAGE", "sqlite")
+        src_env.setenv("GRIGO_DATA", str(tmp_path))
+        setup_site()
+        with login_store():
+            pass
+        with db() as conn:
+            src_saved = voice.save_config(conn, SITE, cfg)
+            voice.set_open(conn, SITE, True)
+        with voice.voice_store("runtime") as conn:
+            voice.receive(
+                conn,
+                SITE,
+                "k-mig-1",
+                voice.VoiceSubmission(
+                    kind="review",
+                    voiceVersion=src_saved["voiceVersion"],
+                    rating=4,
+                    comment="migrated 010-2222-3333",
+                    tags=["친절"],
+                    consent=True,
+                ),
+                "127.0.0.1",
+            )
+    with sqlite3.connect((tmp_path / "mock.sqlite").as_uri() + "?mode=ro", uri=True) as source:
+        migrate(source, web)
+        migrate(source, web, apply=True)
+        migrate(source, web)
+    with db("runtime", read_only=True) as conn:
+        assert voice.offered(conn, SITE)["open"] is True
+    with voice.voice_store() as conn:
+        items = voice.listing(conn, SITE)["items"]
+        assert len(items) == 1 and items[0]["refinement"]["piiMasked"] is True
