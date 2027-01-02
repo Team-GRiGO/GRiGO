@@ -9,6 +9,7 @@ import {
   SavedDraft,
   siteImageIssue,
   statusOf,
+  stockPhotoIssue,
 } from "./api";
 import type { Draft } from "./editor";
 import { keptDraft, TAB } from "./tab";
@@ -139,6 +140,7 @@ export function useDraftSave({
     rejected.current = "";
     version.current = server.version;
     sessionStorage.setItem(TAB.version, String(server.version));
+    rejected.current = "";
     saved.current = markOf(accepted);
     opened.current = "";
     sessionStorage.removeItem(TAB.unsaved);
@@ -212,6 +214,14 @@ export function useDraftSave({
         halt("stopped");
         return onExpired();
       }
+      const photo = stockPhotoIssue(e);
+      if (status === 409 && photo) {
+        // 같은 사진으로 반복 저장하지 않고, 다음 편집부터 자동 저장을 이어 간다.
+        if (latest.current && same(saved.current, latest.current)) return;
+        rejected.current = keyOf(d);
+        setTrouble("초안을 저장하지 못했어요.\n" + photo);
+        return;
+      }
       // 다른 탭이 먼저 저장했으면 묻는다. 고르면 덮어쓰거나 불러온다.
       if (changed) {
         halt("conflict");
@@ -258,7 +268,8 @@ export function useDraftSave({
         return;
       }
       // 일시적인 문제. 같은 내용을 다시 보내도 안전하다. 한 번 더 실패하면 알린다.
-      if (++fails.current >= 2) setTrouble(SAVE_FAILED);
+      if (++fails.current >= 2 || photo)
+        setTrouble(photo ? "공용 사진을 확인하지 못했어요. 잠시 뒤 다시 저장해요." : SAVE_FAILED);
       clearTimeout(timer.current);
       timer.current = setTimeout(() => void flush(), SAVE_RETRY_MS);
     }

@@ -1,5 +1,6 @@
 import { type FormConfig, offline, Spec } from "@grigo/renderer";
 import demo from "../../../fixtures/demo.json";
+import { heldLocation } from "./held-photos";
 import { ANSWERS, Note, Question } from "./questions";
 import { NOTES, QUESTIONS } from "./sample";
 // 하루 동안의 페이지 반응. cta는 버튼을 본 사람과 그중 누른 사람,
@@ -199,6 +200,41 @@ class ApiError extends Error {
 export const statusOf = (e: unknown) =>
   e instanceof ApiError ? e.status : undefined;
 export const detailOf = (e: unknown) => (e instanceof ApiError ? e.detail : "");
+
+export function heldPhotoPage(error: unknown) {
+  if (statusOf(error) === 409) return heldLocation(detailOf(error));
+}
+
+export const stockPhotoMessages = {
+  STOCK_PHOTO_UNAVAILABLE: "사용할 수 없는 공용 사진이 있어요. ‘색과 사진 바꾸기’에서 다른 사진을 고르고 ‘적용’을 눌러 주세요.",
+  STOCK_PHOTO_CHECK_FAILED: "공용 사진을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
+};
+
+// These requests never started a job. Refreshing or choosing a version cannot repair the content.
+export function editIssue(error: unknown) {
+  if (statusOf(error) === 409 && detailOf(error) === "RETIRED_SECTION_MIGRATION_REQUIRED")
+    return "지금은 지원하지 않는 섹션이 있어요. AI로 고치려면 먼저 관리자에게 이 페이지의 섹션 변환을 요청해 주세요. 이번 요청은 이용 한도에서 차감되지 않았어요.";
+  return stockPhotoIssue(error);
+}
+
+// A photo rejected before saving or publishing isn't a version conflict.
+export function stockPhotoIssue(error: unknown) {
+  const page = heldPhotoPage(error);
+  if (page) {
+    return "추가 페이지 /" + page.path + "의 " + page.sections + "번째 섹션에 " +
+      stockPhotoMessages.STOCK_PHOTO_UNAVAILABLE + "\n" +
+      "사진을 바꿀 수 없다면 편집한 글을 먼저 복사해 보관한 뒤 해당 섹션을 삭제해 주세요. 삭제할 수 없는 섹션이라면 메인 페이지 사진을 바꾼 뒤 추가 페이지를 다시 만들어 주세요.";
+  }
+  const held = /^STOCK_PHOTO_REPLACE_FIRST:([0-9,]*)$/.exec(detailOf(error));
+  if (statusOf(error) === 409 && held) {
+    const where = held[1] ? held[1].split(",").join(", ") + "번째 섹션에 " : "";
+    return where + "사용할 수 없는 공용 사진이 있어요. 선택을 풀고 ‘공용 사진을 모두 바꿔줘’라고 요청해 주세요.";
+  }
+  if (statusOf(error) === 409 && /^STOCK_PHOTO_UNAVAILABLE(?::|$)/.test(detailOf(error)))
+    return stockPhotoMessages.STOCK_PHOTO_UNAVAILABLE;
+  if (statusOf(error) === 503 && detailOf(error) === "STOCK_PHOTO_CHECK_FAILED")
+    return stockPhotoMessages.STOCK_PHOTO_CHECK_FAILED;
+}
 
 // 응답이 없으면 계속 기다리지 않는다.
 const patience = () => AbortSignal.timeout(10_000);
@@ -687,7 +723,7 @@ async function changePublication(site: string, action: "unpublish" | "reopen", s
     return (await call(site, action, slug ? { slug } : {}, key, AbortSignal.timeout(240_000))) as Publication;
   } catch (error) {
     const status = statusOf(error);
-    if (status && status < 500) throw error;
+    if ((status && status < 500) || stockPhotoIssue(error)) throw error;
     // 응답만 유실됐을 수 있으므로 변경을 재전송하지 않고 서버 상태를 확인한다.
     return checkPublication(site);
   }
@@ -726,7 +762,7 @@ export async function reopen(site: string, slug?: string, key?: string) {
     if (now.status !== "live") throw Error("사이트를 다시 열지 못했습니다.");
     return "";
   } catch (error) {
-    if (statusOf(error) !== 409 || detailOf(error) === "DOMAIN_TAKEN") throw error;
+    if (statusOf(error) !== 409 || detailOf(error) === "DOMAIN_TAKEN" || stockPhotoIssue(error)) throw error;
     // 기한 만료와 게시 진행 중 모두 409다. 다른 탭에서 이미 열었을 수도 있다.
     const now = await checkPublication(site);
     if (now.status === "live") return "";

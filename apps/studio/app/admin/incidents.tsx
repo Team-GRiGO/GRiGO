@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { control } from "../api";
+import { PhotoRestoreError } from "../held-photos";
 import { adminRequest, isAccessError, localTime, post, shortTime } from "./operations";
 import styles from "./page.module.css";
 import { Card, Grid, More, NoData, Note, Pair, Pill, Shielded, Table, Top, type PillKind } from "./ui";
@@ -223,6 +224,9 @@ export function Incidents({
       if (isAccessError(error)) {
         setPending(null);
         onAccessError();
+      } else if (error instanceof PhotoRestoreError) {
+        setPending(null);
+        setError(error.message);
       } else if (error === 428) {
         setFeed((current) => current && { ...current, mfaUntil: null });
         setPending(null);
