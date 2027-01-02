@@ -10,7 +10,7 @@ from main import app
 from runtime import app as runtime
 from test_admin import ACCOUNTS, enter, login
 
-from packages import conversions, local, oauth
+from packages import conversions, local, modules, oauth
 from packages.sitespec import A
 
 URL = "/v1/admin/conversions"
@@ -30,6 +30,8 @@ def clock(tmp_path, monkeypatch):
     monkeypatch.setenv("GRIGO_STUDIO_ORIGIN", "https://studio.example.test")
     monkeypatch.setenv("GRIGO_ADMIN_ACCOUNTS", ", ".join(ACCOUNTS))
     monkeypatch.setenv("GRIGO_CONVERSIONS", "1")
+    monkeypatch.setenv("GRIGO_FORWARDED_HOPS", "1")
+    modules.RECENT.clear()
     monkeypatch.setenv("GRIGO_DELAY", "0")
     monkeypatch.setenv("GRIGO_ROLE", "all")
     for name in ("GRIGO_STORAGE", "GRIGO_SPLIT_DB_TEST", "GRIGO_ADMIN_AUTH_MODE", "GRIGO_DAILY_JOB_LIMIT", "GRIGO_TEAM_USER_IDS",
@@ -397,6 +399,60 @@ def test_turning_off_keeps_earlier_records(monkeypatch):
     result = report()
     assert (result["recording"], result["since"]) == (False, "2026-12-31T15:00:00Z")
     assert logins()[:2] == (1, 1) and first() == (1, 1, 0, 0, 0)
+
+
+def saved_starts():
+    with local.db() as conn:
+        return tuple(conn.execute(f"SELECT COUNT(*) FROM {table} WHERE kind=?", (kind,)).fetchone()[0]
+                     for table, kind in (("records", "login-start"), ("logins", "landing")))
+
+
+def test_starts_over_the_address_limit_sign_in_unrecorded(monkeypatch, caplog):
+    client = browser()
+    client.headers["X-Forwarded-For"] = "203.0.113.7"
+    for _ in range(20):
+        start(client)
+    sign_in(client)
+    assert saved_starts() == (20, 20) and logins()[:2] == (20, 0) and first() == (0, 0, 0, 0, 0)
+    other = browser()
+    other.headers["X-Forwarded-For"] = "203.0.113.7, 198.51.100.9"  # only the proxy's entry counts
+    sign_in(other, "two")
+    assert saved_starts() == (21, 21) and logins()[:2] == (21, 1)
+    monkeypatch.setattr(modules, "WINDOW", 0)
+    start(client)
+    assert saved_starts() == (22, 22)
+    with local.db() as conn:
+        stored = str([conn.execute(f"SELECT * FROM {table}").fetchall() for table in ("records", "logins")])
+    for address in ("203.0.113.7", "198.51.100.9"):
+        assert address not in stored + caplog.text
+
+
+def test_daily_limit_starts_again_at_korean_midnight(clock, monkeypatch, caplog):
+    monkeypatch.setattr(conversions, "DAILY_STARTS", 2)
+    client = browser()
+    clock.at = AT + timedelta(days=1) - TICK
+    for _ in range(3):
+        start(client)
+    kept = len(next(iter(modules.RECENT.values())))
+    sign_in(client)
+    assert saved_starts() == (2, 2) and kept == 2 and logins()[:2] == (2, 0)
+    assert caplog.text.count("daily login start limit reached") == 1
+    clock.at += TICK
+    start(client)
+    assert saved_starts() == (3, 3)
+
+
+def test_real_login_without_the_visitor_address_records_nothing(monkeypatch):
+    monkeypatch.delenv("GRIGO_FORWARDED_HOPS")
+    client = browser()
+    sign_in(client)
+    assert generate(client) == 202
+    with local.db() as conn:
+        kinds = {kind for (kind,) in conn.execute("SELECT kind FROM records")}
+    assert "job" in kinds and not kinds & KINDS and saved_starts() == (0, 0)
+    assert report()["recording"] is True  # mock login, which report() uses, needs no address
+    monkeypatch.setattr(conversions, "real_login", lambda founder: founder)
+    assert report()["recording"] is False
 
 
 @pytest.mark.parametrize("fail", [False, True])

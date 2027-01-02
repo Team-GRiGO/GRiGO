@@ -259,7 +259,7 @@ def login_router(*, founder: bool):
             )
             if founder and entry == "landing":
                 # Outlives the state: the provider may answer just after it expires.
-                login_started(conn, login_key(state), int(time()) + 2 * STATE_TTL)
+                login_started(conn, login_key(state), int(time()) + 2 * STATE_TTL, request)
         res = RedirectResponse(
             url, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
         )
